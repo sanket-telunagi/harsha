@@ -1,0 +1,54 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+*.sqlite3
+*.sqlite3-*
+*.log
+.DS_Store
+.tester_data/
+security-audit/
+
+# Build targets & release packages
+target/
+**/target/
+packages/**/bin/*.exe
+packages/**/bin/*.zip
+
+# Go build caches
+.gocache/
+.gotmp/
+
+# Pytest & scratch test artifacts
+**/.test_scratch/
+.pytest_tmp/
+**/pytest-cache-files-*
+scratch/
+
+# Secrets, environments, and local data
+.env
+.env.*
+!.env.example
+*.local
+data/
+*data-key*
+build/
+*.spec
+
+# Agent / AI local tooling caches
+.gemini/
+.taste-skill/
+.agents/
+.cursor/
+
+archive/
+docs/
+
+# skills 
+skills-lock.json
+TEST_INFRA.md 
+TEST_READY.md 
+
