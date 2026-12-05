@@ -1,0 +1,2415 @@
+import { useNavigate } from "@tanstack/react-router";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Columns2,
+  Globe,
+  HelpCircle,
+  Keyboard,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Rows2,
+  Send,
+  Settings2,
+  ShieldCheck,
+  Terminal,
+  X,
+} from "lucide-react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { usePanelRef } from "react-resizable-panels";
+import { useServerChanges } from "@/api/live-sync";
+import { Button } from "@/components/ui/button";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { type TunnelsResponse, TunnelWizard, tunnelsApi } from "@/features/tunnels";
+import { cn } from "@/lib/utils";
+import { ApiError } from "../../api/client";
+import { FontSettingsButton } from "../../components/font-settings-dialog";
+import { AppLayout } from "../../shell/app-layout";
+import { runScript } from "../api-studio/scripts/run";
+import type { ScriptOutput, ScriptTableWriteOp, VariableScope } from "../api-studio/scripts/types";
+import { sequencesApi } from "../tables/sequences-api";
+import { tablesApi } from "../tables/tables-api";
+import {
+  apiClient,
+  type CollectionDetail,
+  type CollectionSummary,
+  type EnvironmentDetail,
+  type EnvironmentSummary,
+  type EnvironmentVariable,
+  type ExecuteInput,
+  type FolderItem,
+  type HistoryEntry,
+  type KeyValue,
+  type RequestSummary,
+} from "./api";
+import { CollectionRunnerDialog } from "./components/collection-runner-dialog";
+import {
+  CodeDialog,
+  CollectionSettingsDialog,
+  ConfirmDialog,
+  type ConfirmState,
+  CreateRequestDialog,
+  EnvironmentsDialog,
+  errorText,
+  PromptDialog,
+  type PromptState,
+  SaveRequestDialog,
+} from "./components/dialogs";
+import { ImportCollectionsDialog } from "./components/import-dialog";
+import { RequestEditor, type TunnelOption } from "./components/request-editor";
+import { ResponseViewer } from "./components/response-viewer";
+import { Sidebar, type SidebarActions } from "./components/sidebar";
+import {
+  type ResolvedVariable,
+  VariableProvider,
+  type VariableResolver,
+} from "./components/variables";
+import { looksSecret } from "./environment-import";
+import {
+  type CollectionExportFormat,
+  exportOpenApiCollection,
+  exportPostmanCollection,
+} from "./export-service";
+import { generateLoadScript, type LoadScriptTarget } from "./load-generators";
+import {
+  applyQueryChanges,
+  applyVariableChanges,
+  type DraftTab,
+  DYNAMIC_VARIABLES,
+  dataForSave,
+  draftFromDetail,
+  emptyData,
+  METHOD_COLORS,
+  newDraft,
+  parseQuery,
+  type TabRuntime,
+  toSnippet,
+  unresolvedVariables,
+} from "./model";
+
+const TABS_KEY = "tester_api_client_tabs_v1";
+const ENV_KEY = "tester_api_client_env_v1";
+const RESPONSE_LAYOUT_KEY = "tester_api_client_response_layout_v1";
+const MAX_TABS = 24;
+const MAX_PERSISTED_BODY = 256 * 1024;
+const PREFETCH_CONCURRENCY = 4;
+
+export type ResponseLayout = "horizontal" | "vertical";
+
+function loadResponseLayout(): ResponseLayout {
+  try {
+    const saved = localStorage.getItem(RESPONSE_LAYOUT_KEY);
+    if (saved === "horizontal" || saved === "vertical") return saved;
+  } catch {
+    // fall through
+  }
+  return "horizontal";
+}
+
+function loadTabs(): { tabs: DraftTab[]; activeKey: string } {
+  try {
+    const raw = localStorage.getItem(TABS_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as { tabs: DraftTab[]; activeKey: string };
+      if (Array.isArray(saved.tabs) && saved.tabs.length) {
+        const tabs = saved.tabs.map((t) => ({
+          ...newDraft(),
+          ...t,
+          data: { ...emptyData(), ...t.data },
+        }));
+        const activeKey = tabs.some((t) => t.key === saved.activeKey)
+          ? saved.activeKey
+          : tabs[0]!.key;
+        return { tabs, activeKey };
+      }
+    }
+  } catch {
+    // fall through to a fresh tab
+  }
+  const first = newDraft();
+  return { tabs: [first], activeKey: first.key };
+}
+
+function isPristine(tab: DraftTab): boolean {
+  return !tab.requestId && !tab.dirty && !tab.url;
+}
+
+export function ApiClientScreen() {
+  const initial = useMemo(loadTabs, []);
+  const [tabs, setTabs] = useState<DraftTab[]>(initial.tabs);
+  const navigate = useNavigate();
+  const [activeKey, setActiveKey] = useState(initial.activeKey);
+  const [runtime, setRuntime] = useState<Record<string, TabRuntime>>({});
+
+  const [collections, setCollections] = useState<CollectionSummary[] | null>(null);
+  const [details, setDetails] = useState<Record<string, CollectionDetail | undefined>>({});
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
+  const [environments, setEnvironments] = useState<EnvironmentSummary[]>([]);
+  const [activeEnvId, setActiveEnvId] = useState<string | null>(() =>
+    localStorage.getItem(ENV_KEY),
+  );
+  const [activeEnvironment, setActiveEnvironment] = useState<EnvironmentDetail | null>(null);
+  const [envVarNames, setEnvVarNames] = useState<Set<string>>(() => new Set());
+  const [envVars, setEnvVars] = useState<Record<string, string>>({});
+  const envVarsRef = useRef<Record<string, string>>({});
+  envVarsRef.current = envVars;
+  const activeEnvironmentRef = useRef(activeEnvironment);
+  activeEnvironmentRef.current = activeEnvironment;
+
+  const syncEnvironmentState = useCallback((updated: EnvironmentDetail | null) => {
+    activeEnvironmentRef.current = updated;
+    setActiveEnvironment(updated);
+    const map: Record<string, string> = {};
+    if (updated) {
+      for (const v of updated.variables) {
+        if (v.enabled && v.key) map[v.key] = v.value;
+      }
+    }
+    envVarsRef.current = map;
+    setEnvVars(map);
+    setEnvVarNames(new Set(Object.keys(map)));
+  }, []);
+  // Script-set values with nowhere writable to live; memory only, gone on reload.
+  const [sessionVars, setSessionVars] = useState<Record<string, string>>({});
+  const sessionVarsRef = useRef(sessionVars);
+  sessionVarsRef.current = sessionVars;
+  const persistQueue = useRef<Promise<void>>(Promise.resolve());
+  const [tunnelOptions, setTunnelOptions] = useState<TunnelOption[]>([]);
+  const [tunnelsData, setTunnelsData] = useState<TunnelsResponse | null>(null);
+  const [tunnelWizardOpen, setTunnelWizardOpen] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Per-user persistent storage for recent API client endpoints
+  const RECENT_URLS_STORAGE_KEY = useMemo(() => {
+    const userId = (details && Object.values(details)[0]?.summary.owner?.id) || "default_user";
+    return `tester_api_client_recent_urls_${userId}`;
+  }, [details]);
+
+  const recentUrls = useMemo(() => {
+    const set = new Set<string>();
+    try {
+      const stored = localStorage.getItem(RECENT_URLS_STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored) as string[];
+        if (Array.isArray(parsed)) {
+          parsed.forEach((u) => set.add(u));
+        }
+      }
+    } catch {
+      // ignore parsing error
+    }
+
+    history?.forEach((h) => {
+      if (h.url) set.add(h.url);
+    });
+    Object.values(details).forEach((d) => {
+      d?.requests.forEach((r) => {
+        if (r.url) set.add(r.url);
+      });
+    });
+    set.add("https://jsonplaceholder.typicode.com/todos/10");
+
+    const arr = Array.from(set);
+    try {
+      localStorage.setItem(RECENT_URLS_STORAGE_KEY, JSON.stringify(arr.slice(0, 50)));
+    } catch {
+      // ignore storage quota
+    }
+    return arr;
+  }, [history, details, RECENT_URLS_STORAGE_KEY]);
+
+  const [prompt, setPrompt] = useState<PromptState | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [saveTab, setSaveTab] = useState<DraftTab | null>(null);
+  const [newRequestState, setNewRequestState] = useState<{
+    collectionId: string;
+    folderId: string | null;
+  } | null>(null);
+  const [settingsDetail, setSettingsDetail] = useState<CollectionDetail | null>(null);
+  const [runnerCollection, setRunnerCollection] = useState<CollectionDetail | null>(null);
+  const [envDialog, setEnvDialog] = useState(false);
+  const [importDialog, setImportDialog] = useState(false);
+  const [codeTab, setCodeTab] = useState<DraftTab | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarRef = usePanelRef();
+
+  const toggleSidebarPanel = useCallback(() => {
+    const panel = sidebarRef.current;
+    if (!panel) return;
+    if (panel.isCollapsed()) {
+      panel.expand();
+      setSidebarOpen(true);
+    } else {
+      panel.collapse();
+      setSidebarOpen(false);
+    }
+  }, [sidebarRef]);
+
+  const [responseLayout, setResponseLayout] = useState<ResponseLayout>(() => loadResponseLayout());
+
+  const handleSetResponseLayout = useCallback((layout: ResponseLayout) => {
+    setResponseLayout(layout);
+    try {
+      localStorage.setItem(RESPONSE_LAYOUT_KEY, layout);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleResponseLayout = useCallback(() => {
+    setResponseLayout((prev) => {
+      const next = prev === "horizontal" ? "vertical" : "horizontal";
+      try {
+        localStorage.setItem(RESPONSE_LAYOUT_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const aborts = useRef(new Map<string, AbortController>());
+  const loading = useRef(new Set<string>());
+
+  const activeTab = tabs.find((t) => t.key === activeKey) ?? tabs[0]!;
+
+  // --- data loading ---
+
+  const loadDetail = useCallback(
+    async (id: string, force = false): Promise<CollectionDetail | undefined> => {
+      if (loading.current.has(id) && !force) return undefined;
+      loading.current.add(id);
+      try {
+        const detail = await apiClient.getCollection(id);
+        setDetails((prev) => ({ ...prev, [id]: detail }));
+        setCollections((prev) => prev?.map((c) => (c.id === id ? detail.summary : c)) ?? prev);
+        return detail;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          setCollections((prev) => prev?.filter((c) => c.id !== id) ?? prev);
+        }
+        return undefined;
+      } finally {
+        loading.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  const requestDetail = useCallback((id: string) => void loadDetail(id), [loadDetail]);
+
+  const refreshEnvironments = useCallback(async () => {
+    try {
+      setEnvironments(await apiClient.listEnvironments());
+    } catch {
+      // environments are optional for sending
+    }
+  }, []);
+
+  const refreshCollections = useCallback(async () => {
+    try {
+      setCollections(await apiClient.listCollections());
+    } catch (error) {
+      console.error("Failed to refresh API collections", error);
+    }
+  }, []);
+
+  const refreshTunnels = useCallback(async () => {
+    try {
+      const res = await tunnelsApi.list();
+      setTunnelsData(res);
+      const options: TunnelOption[] = [];
+      for (const t of res.tunnels) {
+        if (!t.enabled) continue;
+        options.push({
+          value: `tunnel:${t.id}`,
+          label: `${t.name} (SSH Tunnel)`,
+          group: "SSH Tunnels (Dynamic)",
+        });
+        for (const target of t.targets) {
+          if (!target.enabled || (target.protocol !== "http" && target.protocol !== "https"))
+            continue;
+          options.push({
+            value: `target:${target.id}`,
+            label: `${target.name} (${target.protocol}://${target.targetHost}:${target.targetPort})`,
+            group: `Targets · ${t.name}`,
+          });
+        }
+      }
+      setTunnelOptions(options);
+    } catch {
+      // tunnels are optional
+    }
+  }, []);
+
+  useServerChanges(["api-client:collections"], () => void refreshCollections());
+  useServerChanges(["api-client:environments"], () => void refreshEnvironments());
+  useServerChanges(["tunnels"], () => void refreshTunnels());
+
+  const handleOpenTunnelWizard = useCallback(async () => {
+    if (!tunnelsData) {
+      try {
+        const res = await tunnelsApi.list();
+        setTunnelsData(res);
+      } catch (err) {
+        toast.error(errorText(err));
+        return;
+      }
+    }
+    setTunnelWizardOpen(true);
+  }, [tunnelsData]);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .listCollections()
+      .then(async (list) => {
+        if (cancelled) return;
+        setCollections(list);
+        if (list[0]) setExpanded(new Set([list[0].id]));
+        // Prefetch so sidebar search covers every request without blocking first paint.
+        const queue = list.map((c) => c.id);
+        const worker = async () => {
+          while (!cancelled && queue.length) await loadDetail(queue.shift()!);
+        };
+        await Promise.all(Array.from({ length: PREFETCH_CONCURRENCY }, worker));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setCollections([]);
+          setLoadError(errorText(err));
+        }
+      });
+    apiClient
+      .listHistory()
+      .then((h) => !cancelled && setHistory(h))
+      .catch(() => !cancelled && setHistory([]));
+    void refreshEnvironments();
+    void refreshTunnels();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadDetail, refreshEnvironments, refreshTunnels]);
+
+  useEffect(() => {
+    if (activeEnvId) localStorage.setItem(ENV_KEY, activeEnvId);
+    else localStorage.removeItem(ENV_KEY);
+    if (!activeEnvId) {
+      setEnvVarNames(new Set());
+      setEnvVars({});
+      setActiveEnvironment(null);
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .getEnvironment(activeEnvId)
+      .then((env) => {
+        if (cancelled) return;
+        setActiveEnvironment(env);
+        const map: Record<string, string> = {};
+        for (const v of env.variables) {
+          if (v.enabled && v.key) map[v.key] = v.value;
+        }
+        setEnvVars(map);
+        setEnvVarNames(new Set(Object.keys(map)));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setActiveEnvId(null);
+          setActiveEnvironment(null);
+          setEnvVars({});
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEnvId]);
+
+  const handleUpdateEnvironmentVariables = useCallback(
+    async (variables: EnvironmentVariable[]) => {
+      if (!activeEnvironment) return;
+      try {
+        let updated: EnvironmentDetail;
+        if (activeEnvironment.summary.access === "read") {
+          updated = await apiClient.saveEnvironmentSecrets(
+            activeEnvironment.summary.id,
+            variables.filter((r) => r.secret).map((r) => ({ key: r.key, value: r.value })),
+          );
+        } else {
+          updated = await apiClient.updateEnvironment(activeEnvironment.summary.id, {
+            name: activeEnvironment.summary.name,
+            variables,
+          });
+        }
+        syncEnvironmentState(updated);
+        void refreshEnvironments();
+        toast.success("Environment variables saved");
+      } catch (err) {
+        toast.error(errorText(err));
+      }
+    },
+    [activeEnvironment, refreshEnvironments],
+  );
+
+  const handleUpdateCollectionVariables = useCallback(
+    async (collectionId: string, variables: KeyValue[]) => {
+      const col = details[collectionId];
+      if (!col) return;
+      try {
+        const updated = await apiClient.updateCollection(collectionId, {
+          name: col.summary.name,
+          description: col.summary.description,
+          content: {
+            ...col.content,
+            variables,
+          },
+          revision: col.summary.revision,
+        });
+        setDetails((prev) => ({ ...prev, [collectionId]: updated }));
+        toast.success("Collection variables saved");
+      } catch (err) {
+        toast.error(errorText(err));
+      }
+    },
+    [details],
+  );
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const persisted = tabs.map((t) =>
+        (t.data.body_content?.length ?? 0) > MAX_PERSISTED_BODY
+          ? { ...t, data: { ...t.data, body_content: "" } }
+          : t,
+      );
+      try {
+        localStorage.setItem(TABS_KEY, JSON.stringify({ tabs: persisted, activeKey }));
+      } catch {
+        // storage full; tabs still live in memory
+      }
+    }, 400);
+    return () => window.clearTimeout(id);
+  }, [tabs, activeKey]);
+
+  useEffect(() => {
+    const pending = aborts.current;
+    return () => {
+      for (const c of pending.values()) c.abort();
+    };
+  }, []);
+
+  // --- tabs ---
+
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+
+  const openTab = useCallback((tab: DraftTab) => {
+    setTabs((prev) => {
+      const current = prev.find((t) => t.key === activeKeyRef.current);
+      const base =
+        current && isPristine(current) ? prev.filter((t) => t.key !== current.key) : prev;
+      const next = [...base, tab];
+      return next.length > MAX_TABS ? next.slice(next.length - MAX_TABS) : next;
+    });
+    setActiveKey(tab.key);
+  }, []);
+
+  const closeTab = useCallback((key: string) => {
+    aborts.current.get(key)?.abort();
+    setTabs((prev) => {
+      const index = prev.findIndex((t) => t.key === key);
+      const next = prev.filter((t) => t.key !== key);
+      if (next.length === 0) {
+        const fresh = newDraft();
+        setActiveKey(fresh.key);
+        return [fresh];
+      }
+      if (key === activeKeyRef.current) setActiveKey(next[Math.max(0, index - 1)]!.key);
+      return next;
+    });
+    setRuntime((prev) => {
+      const { [key]: _gone, ...rest } = prev;
+      return rest;
+    });
+  }, []);
+
+  const patchTab = useCallback((key: string, patch: Partial<DraftTab>) => {
+    setTabs((prev) => prev.map((t) => (t.key === key ? { ...t, ...patch, dirty: true } : t)));
+  }, []);
+
+  const replaceTab = useCallback((key: string, patch: Partial<DraftTab>) => {
+    setTabs((prev) => prev.map((t) => (t.key === key ? { ...t, ...patch } : t)));
+  }, []);
+
+  const detachRequests = useCallback((predicate: (t: DraftTab) => boolean) => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        predicate(t) ? { ...t, requestId: null, collectionId: null, folder: null, dirty: true } : t,
+      ),
+    );
+  }, []);
+
+  // --- send / save ---
+
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const envRef = useRef(activeEnvId);
+  envRef.current = activeEnvId;
+
+  /**
+   * Writes script variable changes where the script asked for them. Anything that can't be
+   * stored (read-only target, no environment selected, `pm.variables`) stays in session memory.
+   */
+  const persistScriptVariables = useCallback(
+    (
+      changes: Record<string, string | null>,
+      scopes: Record<string, VariableScope>,
+      collectionId: string | null,
+    ) => {
+      const run = async () => {
+        const byScope = { environment: {}, collection: {}, local: {} } as Record<
+          VariableScope,
+          Record<string, string | null>
+        >;
+        for (const [k, v] of Object.entries(changes)) byScope[scopes[k] ?? "local"][k] = v;
+        const session: Record<string, string | null> = { ...byScope.local };
+        const saved: string[] = [];
+
+        const envChanges = byScope.environment;
+        const env = activeEnvironmentRef.current;
+        if (Object.keys(envChanges).length) {
+          if (!env || env.summary.id !== envRef.current) {
+            Object.assign(session, envChanges);
+          } else {
+            const changed = Object.entries(envChanges).filter(([k, v]) => {
+              const current = env.variables.find((row) => row.key === k);
+              return v === null ? current !== undefined : current?.value !== v || !current.enabled;
+            });
+            try {
+              let updated: EnvironmentDetail | null = null;
+              if (changed.length && env.summary.access !== "read") {
+                // Optimistically update envVars immediately so autocomplete & UI reflect changes in realtime
+                const optimisticVars = applyVariableChanges(
+                  env.variables.map((row) => ({
+                    ...row,
+                    enabled: row.enabled || row.key in envChanges,
+                  })),
+                  Object.fromEntries(changed),
+                  (key, value) => ({ key, value, enabled: true, secret: looksSecret(key) }),
+                );
+                syncEnvironmentState({ ...env, variables: optimisticVars });
+                updated = await apiClient.updateEnvironment(env.summary.id, {
+                  name: env.summary.name,
+                  variables: applyVariableChanges(
+                    env.variables.map((row) => ({
+                      ...row,
+                      enabled: row.enabled || row.key in envChanges,
+                    })),
+                    Object.fromEntries(changed),
+                    (key, value) => ({ key, value, enabled: true, secret: looksSecret(key) }),
+                  ),
+                });
+              } else if (changed.length) {
+                // Read-only shared environment: only this user's secret values are writable.
+                const secrets = changed.filter(
+                  ([k, v]) =>
+                    v !== null && env.variables.some((row) => row.key === k && row.secret),
+                );
+                if (secrets.length) {
+                  updated = await apiClient.saveEnvironmentSecrets(
+                    env.summary.id,
+                    secrets.map(([key, value]) => ({ key, value: value! })),
+                  );
+                }
+                for (const [k, v] of changed) if (!secrets.some(([s]) => s === k)) session[k] = v;
+              }
+              if (updated && envRef.current === updated.summary.id) {
+                syncEnvironmentState(updated);
+                saved.push(`environment "${updated.summary.name}"`);
+              }
+            } catch (err) {
+              Object.assign(session, envChanges);
+              toast.error("Couldn't save environment variables", errorText(err));
+            }
+          }
+        }
+
+        const colChanges = byScope.collection;
+        const col = collectionId ? detailsRef.current[collectionId] : undefined;
+        if (Object.keys(colChanges).length) {
+          const changed = Object.entries(colChanges).filter(([k, v]) => {
+            const current = col?.content.variables.find((row) => row.key === k);
+            return v === null ? current !== undefined : current?.value !== v || !current.enabled;
+          });
+          if (!col || col.summary.access === "read") {
+            Object.assign(session, colChanges);
+          } else if (changed.length) {
+            try {
+              const nextColVars = applyVariableChanges(
+                col.content.variables.map((row) => ({
+                  ...row,
+                  enabled: row.enabled || row.key in colChanges,
+                })),
+                Object.fromEntries(changed),
+                (key, value) => ({ key, value, enabled: true, description: null }),
+              );
+              const optimisticCol: CollectionDetail = {
+                ...col,
+                content: { ...col.content, variables: nextColVars },
+              };
+              detailsRef.current = { ...detailsRef.current, [col.summary.id]: optimisticCol };
+              setDetails((prev) => ({ ...prev, [col.summary.id]: optimisticCol }));
+              const updated = await apiClient.updateCollection(col.summary.id, {
+                name: col.summary.name,
+                description: col.summary.description,
+                content: optimisticCol.content,
+                revision: col.summary.revision,
+              });
+              detailsRef.current = { ...detailsRef.current, [updated.summary.id]: updated };
+              setDetails((prev) => ({ ...prev, [updated.summary.id]: updated }));
+              saved.push(`collection "${updated.summary.name}"`);
+            } catch (err) {
+              Object.assign(session, colChanges);
+              toast.error("Couldn't save collection variables", errorText(err));
+            }
+          }
+        }
+
+        const prevSession = sessionVarsRef.current;
+        const next = { ...prevSession };
+        for (const k of Object.keys(changes)) if (!(k in session)) delete next[k];
+        for (const [k, v] of Object.entries(session)) {
+          if (v === null) delete next[k];
+          else next[k] = v;
+        }
+        const keys = new Set([...Object.keys(prevSession), ...Object.keys(next)]);
+        if ([...keys].some((k) => prevSession[k] !== next[k])) {
+          sessionVarsRef.current = next;
+          setSessionVars(next);
+          if (Object.entries(session).some(([k, v]) => v !== null && prevSession[k] !== v)) {
+            saved.push("this session (memory only)");
+          }
+        }
+        if (saved.length) toast.success("Script variables saved", `Stored in ${saved.join(", ")}.`);
+      };
+      persistQueue.current = persistQueue.current.then(run, run);
+    },
+    [syncEnvironmentState],
+  );
+
+  const send = useCallback(
+    async (key: string) => {
+      const tab = tabsRef.current.find((t) => t.key === key);
+      if (!tab?.url.trim()) return;
+      aborts.current.get(key)?.abort();
+      const controller = new AbortController();
+      aborts.current.set(key, controller);
+      setRuntime((prev) => ({
+        ...prev,
+        [key]: {
+          response: prev[key]?.response ?? null,
+          error: null,
+          sending: true,
+          preScriptResult: prev[key]?.preScriptResult ?? null,
+          postScriptResult: prev[key]?.postScriptResult ?? null,
+        },
+      }));
+
+      const input: ExecuteInput = {
+        method: tab.method,
+        url: tab.url,
+        headers: [...tab.data.headers],
+        params: [],
+        auth: tab.data.auth,
+        body_type: tab.data.body_type,
+        body_content: tab.data.body_content,
+        timeout_seconds: tab.data.timeout_seconds,
+        follow_redirects: tab.data.follow_redirects,
+        tls_verify: tab.data.tls_verify,
+        tunnel_target_id: tab.data.tunnel_target_id,
+        tunnel_id: tab.data.tunnel_id,
+        environment_id: envRef.current,
+        collection_id: tab.collectionId,
+        request_id: tab.requestId,
+      };
+
+      let preScriptResult: ScriptOutput | null = null;
+      let postScriptResult: ScriptOutput | null = null;
+
+      // Same precedence as the server: collection, then environment, then session/script values.
+      const mergedVariables: Record<string, string> = Object.create(null);
+      for (const v of detailsRef.current[tab.collectionId ?? ""]?.content.variables ?? []) {
+        if (v.enabled && v.key) mergedVariables[v.key] = v.value;
+      }
+      Object.assign(mergedVariables, envVarsRef.current, sessionVarsRef.current);
+      const overrides: Record<string, string> = { ...sessionVarsRef.current };
+      const changes: Record<string, string | null> = {};
+      const scopes: Record<string, VariableScope> = {};
+      const collect = (result: ScriptOutput) => {
+        for (const [k, v] of Object.entries(result.variables)) {
+          if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+          changes[k] = v;
+          scopes[k] = result.variableScopes?.[k] ?? "local";
+          if (v === null) {
+            delete mergedVariables[k];
+            delete overrides[k];
+          } else {
+            mergedVariables[k] = v;
+            overrides[k] = v;
+          }
+        }
+      };
+
+      const preallocateSequencesForScript = async (code: string) => {
+        const preallocatedSeqs: Record<
+          string,
+          Awaited<ReturnType<typeof sequencesApi.nextBatch>>["items"]
+        > = {};
+        const seqCallCounts = new Map<string, number>();
+        for (const match of code.matchAll(
+          /\.seq\.next\(\s*['"]([A-Za-z_][A-Za-z0-9_.-]*)['"]\s*\)/g,
+        )) {
+          const seqName = match[1]!;
+          seqCallCounts.set(seqName, (seqCallCounts.get(seqName) ?? 0) + 1);
+        }
+        for (const [seqName, count] of seqCallCounts) {
+          const batch = await sequencesApi.nextBatch(seqName, count);
+          const items = batch.items;
+          preallocatedSeqs[seqName] = items;
+          const lastItem = items[items.length - 1];
+          if (lastItem?.warning) {
+            toast.warning(`Sequence "${seqName}" alert`, lastItem.warning);
+          }
+        }
+        return preallocatedSeqs;
+      };
+
+      // 1. Run Pre-request script if configured
+      if (tab.data.pre_request_script?.trim()) {
+        try {
+          const preallocatedSeqs = await preallocateSequencesForScript(tab.data.pre_request_script);
+
+          preScriptResult = await runScript({
+            phase: "pre-request",
+            code: tab.data.pre_request_script,
+            requestName: tab.name,
+            variables: mergedVariables,
+            sequences: preallocatedSeqs,
+            request: {
+              method: tab.method,
+              url: tab.url,
+              headers: tab.data.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
+              body: tab.data.body_content,
+            },
+            response: null,
+          });
+
+          if (preScriptResult.error) {
+            toast.error("Pre-request script error", preScriptResult.error);
+          }
+          collect(preScriptResult);
+          setRuntime((prev) => ({
+            ...prev,
+            [key]: {
+              response: prev[key]?.response ?? null,
+              error: prev[key]?.error ?? null,
+              sending: true,
+              preScriptResult,
+              postScriptResult: prev[key]?.postScriptResult ?? null,
+            },
+          }));
+          if (Object.keys(preScriptResult.variables).length) {
+            const preScopes: Record<string, VariableScope> = {};
+            for (const k of Object.keys(preScriptResult.variables)) {
+              preScopes[k] = preScriptResult.variableScopes?.[k] ?? "local";
+            }
+            persistScriptVariables(preScriptResult.variables, preScopes, tab.collectionId);
+          }
+          input.url = applyQueryChanges(input.url, preScriptResult.query ?? {});
+
+          // Apply any headers mutated by pre-request script
+          if (preScriptResult.headers && Object.keys(preScriptResult.headers).length > 0) {
+            const modHeaders = [...input.headers];
+            for (const [k, v] of Object.entries(preScriptResult.headers)) {
+              if (v === null) {
+                const idx = modHeaders.findIndex((h) => h.name.toLowerCase() === k.toLowerCase());
+                if (idx >= 0) modHeaders.splice(idx, 1);
+              } else {
+                const idx = modHeaders.findIndex((h) => h.name.toLowerCase() === k.toLowerCase());
+                if (idx >= 0) modHeaders[idx] = { ...modHeaders[idx]!, value: v, enabled: true };
+                else modHeaders.push({ name: k, value: v, enabled: true });
+              }
+            }
+            input.headers = modHeaders;
+          }
+        } catch (scriptErr) {
+          console.error("Pre-request script error:", scriptErr);
+        }
+      }
+      if (Object.keys(overrides).length) input.variables = overrides;
+
+      try {
+        const response = await apiClient.send(input, controller.signal);
+
+        // 2. Run Post-request script (tests) if configured
+        if (tab.data.post_request_script?.trim()) {
+          try {
+            const postSeqs = await preallocateSequencesForScript(tab.data.post_request_script);
+            postScriptResult = await runScript({
+              phase: "post-response",
+              code: tab.data.post_request_script,
+              requestName: tab.name,
+              variables: mergedVariables,
+              sequences: postSeqs,
+              request: {
+                method: tab.method,
+                url: response.url,
+                headers: input.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
+                body: tab.data.body_content,
+              },
+              response: {
+                status: response.status,
+                statusText: response.status_text || "",
+                headers: response.headers.map((h) => [h.name, h.value]),
+                body: response.body,
+                bodyTruncated: false,
+                responseTimeMs: response.duration_ms,
+                sizeBytes: response.size_bytes,
+              },
+            });
+            if (postScriptResult.error) {
+              toast.error("Post-request script error", postScriptResult.error);
+            }
+            collect(postScriptResult);
+            if (Object.keys(postScriptResult.variables).length) {
+              const postScopes: Record<string, VariableScope> = {};
+              for (const k of Object.keys(postScriptResult.variables)) {
+                postScopes[k] = postScriptResult.variableScopes?.[k] ?? "local";
+              }
+              persistScriptVariables(postScriptResult.variables, postScopes, tab.collectionId);
+            }
+          } catch (scriptErr) {
+            console.error("Post-request script error:", scriptErr);
+          }
+        }
+
+        const tableOps: ScriptTableWriteOp[] = [
+          ...(preScriptResult?.tableWrites ?? []),
+          ...(postScriptResult?.tableWrites ?? []),
+        ];
+        for (const op of tableOps) {
+          try {
+            const cap = await tablesApi.capture({
+              table: op.table,
+              records: [op.record],
+              upsert_by: op.upsertBy ?? null,
+              create_if_missing: op.createIfMissing ?? true,
+              auto_add_columns: true,
+              notes: op.notes ?? "",
+              source: {
+                source: "script",
+                request_name: tab.name,
+                method: tab.method,
+                url: response.url,
+                status: response.status,
+                duration_ms: response.duration_ms,
+              },
+            });
+            toast.success(
+              cap.updated > 0
+                ? `Updated record in table "${cap.table_name}"`
+                : `Saved record to table "${cap.table_name}"`,
+            );
+          } catch (tblErr) {
+            toast.error(
+              `Failed to save to table "${op.table}"`,
+              tblErr instanceof Error ? tblErr.message : String(tblErr),
+            );
+          }
+        }
+
+        setRuntime((prev) => ({
+          ...prev,
+          [key]: {
+            response,
+            error: null,
+            sending: false,
+            preScriptResult,
+            postScriptResult,
+          },
+        }));
+        if (response.history_id) {
+          const entry: HistoryEntry = {
+            id: response.history_id,
+            method: tab.method,
+            url: response.url,
+            status: response.status || null,
+            duration_ms: response.duration_ms,
+            size_bytes: response.size_bytes,
+            error_code: response.error_code,
+            created_at: Date.now(),
+          };
+          setHistory((prev) => [entry, ...(prev ?? [])].slice(0, 500));
+        }
+      } catch (err) {
+        if (controller.signal.aborted) {
+          setRuntime((prev) => ({
+            ...prev,
+            [key]: {
+              response: prev[key]?.response ?? null,
+              error: null,
+              sending: false,
+              preScriptResult,
+              postScriptResult: null,
+            },
+          }));
+        } else {
+          const msg = errorText(err);
+          toast.error("Request failed", msg);
+          setRuntime((prev) => ({
+            ...prev,
+            [key]: {
+              response: null,
+              error: msg,
+              sending: false,
+              preScriptResult,
+              postScriptResult: null,
+            },
+          }));
+        }
+      } finally {
+        if (aborts.current.get(key) === controller) aborts.current.delete(key);
+      }
+    },
+    [persistScriptVariables],
+  );
+
+  const cancel = useCallback((key: string) => aborts.current.get(key)?.abort(), []);
+
+  const afterSave = useCallback(
+    async (collectionId: string) => {
+      await loadDetail(collectionId, true);
+      setExpanded((prev) => new Set(prev).add(collectionId));
+    },
+    [loadDetail],
+  );
+
+  const save = useCallback(
+    async (key: string, silent = false) => {
+      const tab = tabsRef.current.find((t) => t.key === key);
+      if (!tab) return;
+      if (!tab.requestId) {
+        if (!silent) setSaveTab(tab);
+        return;
+      }
+      try {
+        const saved = await apiClient.updateRequest(tab.requestId, {
+          name: tab.name,
+          method: tab.method,
+          url: tab.url,
+          folder: tab.folder,
+          data: dataForSave(tab),
+          sort_order: tab.sortOrder,
+        });
+        replaceTab(key, { dirty: false, name: saved.summary.name });
+        void afterSave(saved.summary.collection_id);
+        if (!silent) {
+          toast.success(`Saved "${saved.summary.name}"`);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          replaceTab(key, { requestId: null, collectionId: null });
+          if (!silent) setSaveTab({ ...tab, requestId: null, collectionId: null });
+        } else {
+          const msg = errorText(err);
+          toast.error("Save failed", msg);
+          setRuntime((prev) => ({
+            ...prev,
+            [key]: {
+              response: prev[key]?.response ?? null,
+              sending: false,
+              error: `Save failed: ${msg}`,
+            },
+          }));
+        }
+      }
+    },
+    [afterSave, replaceTab],
+  );
+
+  const saveAs = useCallback(
+    async ({
+      name,
+      collectionId,
+      folder,
+    }: {
+      name: string;
+      collectionId: string;
+      folder: string | null;
+    }) => {
+      if (!saveTab) return;
+      try {
+        const tab = tabsRef.current.find((t) => t.key === saveTab.key) ?? saveTab;
+        const created = await apiClient.createRequest(collectionId, {
+          name,
+          method: tab.method,
+          url: tab.url,
+          folder,
+          data: dataForSave(tab),
+          sort_order: details[collectionId]?.requests.length ?? 0,
+        });
+        replaceTab(tab.key, {
+          requestId: created.summary.id,
+          collectionId,
+          folder,
+          name: created.summary.name,
+          sortOrder: created.summary.sort_order,
+          dirty: false,
+        });
+        await afterSave(collectionId);
+        toast.success(`Request "${name}" saved`);
+      } catch (err) {
+        toast.error("Failed to save request", errorText(err));
+      }
+    },
+    [saveTab, details, replaceTab, afterSave],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.altKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        toggleResponseLayout();
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void send(activeKeyRef.current);
+      } else if (e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void save(activeKeyRef.current);
+      } else if (e.key === "\\") {
+        e.preventDefault();
+        toggleResponseLayout();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [send, save, toggleResponseLayout]);
+
+  // --- collection mutations ---
+
+  const detailsRef = useRef(details);
+  detailsRef.current = details;
+
+  const mutateFolders = useCallback(
+    async (collectionId: string, change: (folders: FolderItem[]) => FolderItem[]) => {
+      const detail = detailsRef.current[collectionId] ?? (await loadDetail(collectionId, true));
+      if (!detail) throw new Error("Collection not found.");
+      const updated = await apiClient.updateCollection(collectionId, {
+        name: detail.summary.name,
+        description: detail.summary.description,
+        revision: detail.summary.revision,
+        content: { ...detail.content, folders: change(detail.content.folders) },
+      });
+      setDetails((prev) => ({ ...prev, [collectionId]: updated }));
+      setCollections(
+        (prev) => prev?.map((c) => (c.id === collectionId ? updated.summary : c)) ?? prev,
+      );
+    },
+    [loadDetail],
+  );
+
+  const actions = useMemo<SidebarActions>(
+    () => ({
+      toggleCollection: (id) => {
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+        if (!detailsRef.current[id]) void loadDetail(id);
+      },
+      openRequest: async (summary: RequestSummary) => {
+        const existing = tabsRef.current.find((t) => t.requestId === summary.id);
+        if (existing) {
+          setActiveKey(existing.key);
+          return;
+        }
+        try {
+          openTab(draftFromDetail(await apiClient.getRequest(summary.id)));
+        } catch (err) {
+          setLoadError(errorText(err));
+        }
+      },
+      newRequest: (collectionId, folderId) => {
+        setNewRequestState({ collectionId, folderId });
+      },
+      newGraphqlRequest: (collectionId, folderId) => {
+        setNewRequestState({ collectionId, folderId });
+      },
+      runCollection: async (summary) => {
+        const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
+        if (!detail || detail.requests.length === 0) {
+          toast.info(`Collection "${summary.name}" has no requests to run.`);
+          return;
+        }
+        setRunnerCollection(detail);
+      },
+      openDocumentation: async (summary) => {
+        const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
+        if (detail) setSettingsDetail(detail);
+      },
+      configureMockServer: (summary) => {
+        toast.info(`Mock server configuration for "${summary.name}" is coming soon.`);
+      },
+      renameCollection: (summary) =>
+        setPrompt({
+          title: "Rename collection",
+          label: "Name",
+          initial: summary.name,
+          confirm: "Save",
+          onSubmit: async (name) => {
+            try {
+              const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
+              if (!detail) throw new Error("Collection details could not be loaded.");
+              const updated = await apiClient.updateCollection(summary.id, {
+                name,
+                description: detail.summary.description,
+                content: detail.content,
+                revision: detail.summary.revision,
+              });
+              setDetails((prev) => ({ ...prev, [summary.id]: updated }));
+              setCollections(
+                (prev) => prev?.map((c) => (c.id === summary.id ? updated.summary : c)) ?? prev,
+              );
+              toast.success(`Renamed collection to "${name}"`);
+            } catch (err) {
+              toast.error("Failed to rename collection", errorText(err));
+            }
+          },
+        }),
+      duplicateCollection: async (summary) => {
+        try {
+          const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
+          const created = await apiClient.createCollection({ name: `${summary.name} copy` });
+          setCollections((prev) => [created.summary, ...(prev ?? [])]);
+          setDetails((prev) => ({ ...prev, [created.summary.id]: created }));
+          setExpanded((prev) => new Set(prev).add(created.summary.id));
+          if (detail?.requests.length) {
+            for (const r of detail.requests) {
+              const reqDetail = await apiClient.getRequest(r.id);
+              await apiClient.createRequest(created.summary.id, {
+                name: reqDetail.summary.name,
+                method: reqDetail.summary.method,
+                url: reqDetail.summary.url,
+                folder: null,
+                data: reqDetail.data,
+                sort_order: reqDetail.summary.sort_order,
+              });
+            }
+            await loadDetail(created.summary.id, true);
+          }
+          toast.success(`Duplicated "${summary.name}"`);
+        } catch (err) {
+          toast.error("Failed to duplicate collection", errorText(err));
+        }
+      },
+      exportCollection: async (summary, format: CollectionExportFormat) => {
+        try {
+          const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
+          if (!detail) throw new Error("Collection details are unavailable.");
+          const requests: Awaited<ReturnType<typeof apiClient.getRequest>>[] = [];
+          for (const r of detail?.requests ?? []) {
+            requests.push(await apiClient.getRequest(r.id));
+          }
+          const payload =
+            format === "postman"
+              ? exportPostmanCollection(detail, requests)
+              : format === "openapi"
+                ? exportOpenApiCollection(detail, requests)
+                : {
+                    schema: "tester_rs/collection/v1",
+                    exported_at: new Date().toISOString(),
+                    collection: detail.summary,
+                    folders: detail.content.folders,
+                    requests,
+                  };
+          const extension =
+            format === "postman"
+              ? ".postman_collection.json"
+              : format === "openapi"
+                ? ".openapi.json"
+                : ".collection.json";
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+          const href = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = href;
+          a.download = `${summary.name.replace(/[^a-z0-9-_]+/gi, "_")}${extension}`;
+          a.click();
+          window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+          toast.success(
+            `Exported "${summary.name}" as ${format === "tester" ? "Tester JSON" : format === "postman" ? "Postman" : "OpenAPI"}`,
+          );
+        } catch (err) {
+          toast.error("Failed to export collection", errorText(err));
+        }
+      },
+      newBlankRequest: () => openTab(newDraft()),
+      newCollection: () =>
+        setPrompt({
+          title: "New collection",
+          label: "Name",
+          initial: "",
+          confirm: "Create",
+          onSubmit: async (name) => {
+            try {
+              const created = await apiClient.createCollection({ name });
+              setCollections((prev) => [created.summary, ...(prev ?? [])]);
+              setDetails((prev) => ({ ...prev, [created.summary.id]: created }));
+              setExpanded((prev) => new Set(prev).add(created.summary.id));
+              toast.success(`Collection "${name}" created`);
+            } catch (err) {
+              toast.error("Failed to create collection", errorText(err));
+            }
+          },
+        }),
+      openEnvironments: () => setEnvDialog(true),
+      openImport: () => setImportDialog(true),
+      collectionSettings: async (id) => {
+        const detail = (await loadDetail(id, true)) ?? detailsRef.current[id];
+        if (detail) setSettingsDetail(detail);
+      },
+      deleteCollection: (summary) =>
+        setConfirm({
+          title: `Delete “${summary.name}”?`,
+          message: `This deletes the collection and its ${summary.request_count} saved requests for everyone it's shared with.`,
+          confirm: "Delete collection",
+          onConfirm: async () => {
+            try {
+              await apiClient.deleteCollection(summary.id);
+              setCollections((prev) => prev?.filter((c) => c.id !== summary.id) ?? prev);
+              setDetails((prev) => ({ ...prev, [summary.id]: undefined }));
+              detachRequests((t) => t.collectionId === summary.id);
+              toast.success(`Collection "${summary.name}" deleted`);
+            } catch (err) {
+              toast.error("Failed to delete collection", errorText(err));
+            }
+          },
+        }),
+      newFolder: (collectionId) =>
+        setPrompt({
+          title: "New folder",
+          label: "Folder name",
+          initial: "",
+          confirm: "Create",
+          onSubmit: (name) =>
+            mutateFolders(collectionId, (folders) => [
+              ...folders,
+              { id: `fld_${crypto.randomUUID().slice(0, 12)}`, name, parent_id: null },
+            ]),
+        }),
+      renameFolder: (collectionId, folder) =>
+        setPrompt({
+          title: "Rename folder",
+          label: "Folder name",
+          initial: folder.name,
+          confirm: "Rename",
+          onSubmit: (name) =>
+            mutateFolders(collectionId, (folders) =>
+              folders.map((f) => (f.id === folder.id ? { ...f, name } : f)),
+            ),
+        }),
+      deleteFolder: (collectionId, folder) =>
+        setConfirm({
+          title: `Delete folder “${folder.name}”?`,
+          message: "Requests inside it move to the top level of the collection.",
+          confirm: "Delete folder",
+          onConfirm: () =>
+            mutateFolders(collectionId, (folders) => folders.filter((f) => f.id !== folder.id)),
+        }),
+      renameRequest: (summary) =>
+        setPrompt({
+          title: "Rename request",
+          label: "Name",
+          initial: summary.name,
+          confirm: "Rename",
+          onSubmit: async (name) => {
+            const detail = await apiClient.getRequest(summary.id);
+            await apiClient.updateRequest(summary.id, {
+              name,
+              method: detail.summary.method,
+              url: detail.summary.url,
+              folder: detail.summary.folder,
+              data: detail.data,
+              sort_order: detail.summary.sort_order,
+            });
+            setTabs((prev) => prev.map((t) => (t.requestId === summary.id ? { ...t, name } : t)));
+            await loadDetail(summary.collection_id, true);
+          },
+        }),
+      duplicateRequest: async (summary) => {
+        try {
+          const detail = await apiClient.getRequest(summary.id);
+          const copy = await apiClient.createRequest(summary.collection_id, {
+            name: `${detail.summary.name} copy`,
+            method: detail.summary.method,
+            url: detail.summary.url,
+            folder: detail.summary.folder,
+            data: detail.data,
+            sort_order: detail.summary.sort_order + 1,
+          });
+          await loadDetail(summary.collection_id, true);
+          openTab(draftFromDetail(copy));
+          toast.success(`Cloned "${summary.name}"`);
+        } catch (err) {
+          toast.error("Failed to clone request", errorText(err));
+          setLoadError(errorText(err));
+        }
+      },
+      copyRequest: async (summary, format) => {
+        try {
+          const value =
+            format === "url"
+              ? summary.url
+              : toSnippet(draftFromDetail(await apiClient.getRequest(summary.id)), "curl");
+          await navigator.clipboard.writeText(value);
+          toast.success(format === "url" ? "Request URL copied" : "cURL command copied");
+        } catch (err) {
+          toast.error(
+            format === "url" ? "Failed to copy request URL" : "Failed to copy cURL command",
+            errorText(err),
+          );
+        }
+      },
+      generateRequestCode: async (summary) => {
+        try {
+          const detail = await apiClient.getRequest(summary.id);
+          setCodeTab(draftFromDetail(detail));
+        } catch (err) {
+          toast.error("Failed to load request code", errorText(err));
+        }
+      },
+      deleteRequest: (summary) =>
+        setConfirm({
+          title: `Delete “${summary.name}”?`,
+          message:
+            "The saved request is removed from the collection. Open tabs keep an unsaved copy.",
+          confirm: "Delete request",
+          onConfirm: async () => {
+            try {
+              await apiClient.deleteRequest(summary.id);
+              detachRequests((t) => t.requestId === summary.id);
+              await loadDetail(summary.collection_id, true);
+              toast.success(`Request "${summary.name}" deleted`);
+            } catch (err) {
+              toast.error("Failed to delete request", errorText(err));
+            }
+          },
+        }),
+      openHistory: async (entry) => {
+        try {
+          const detail = await apiClient.getHistory(entry.id);
+          const body = detail.request_body ?? "";
+          let isJson = false;
+          if (body) {
+            try {
+              JSON.parse(body);
+              isJson = true;
+            } catch {
+              isJson = false;
+            }
+          }
+          const tab = newDraft({
+            name: `${entry.method} ${entry.url.replace(/^https?:\/\//, "").slice(0, 60)}`,
+            method: entry.method,
+            url: entry.url,
+            data: {
+              ...emptyData(),
+              auth: { type: "none" },
+              params: parseQuery(entry.url),
+              headers: detail.request_headers.map((h) => ({
+                name: h.name,
+                value: h.value,
+                enabled: true,
+              })),
+              body_type: body ? (isJson ? "json" : "raw") : "none",
+              body_content: body || null,
+            },
+          });
+          openTab(tab);
+          setRuntime((prev) => ({
+            ...prev,
+            [tab.key]: {
+              sending: false,
+              error: null,
+              response: {
+                status: entry.status ?? 0,
+                status_text: "",
+                headers: detail.response_headers,
+                body: detail.response_body ?? "",
+                body_base64: "",
+                is_binary: false,
+                url: entry.url,
+                redirected: false,
+                duration_ms: entry.duration_ms,
+                size_bytes: entry.size_bytes,
+                history_id: entry.id,
+                error_code: entry.error_code,
+                error_message: detail.error_message,
+              },
+            },
+          }));
+        } catch (err) {
+          setLoadError(errorText(err));
+          setHistory((prev) => prev?.filter((h) => h.id !== entry.id) ?? prev);
+        }
+      },
+      deleteHistory: (id) => {
+        setHistory((prev) => prev?.filter((h) => h.id !== id) ?? prev);
+        void apiClient.deleteHistory(id).catch(() => undefined);
+      },
+      clearHistory: () =>
+        setConfirm({
+          title: "Clear history?",
+          message: "Every request in your history is removed. Saved requests are not affected.",
+          confirm: "Clear history",
+          onConfirm: async () => {
+            await apiClient.clearHistory();
+            setHistory([]);
+          },
+        }),
+      convertCollectionToLoad: async (summary, target: LoadScriptTarget | "k6-open") => {
+        try {
+          const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
+          if (!detail || detail.requests.length === 0) {
+            toast.info(`Collection "${summary.name}" has no requests to convert.`);
+            return;
+          }
+          const reqDetails = await Promise.all(
+            detail.requests.map((r) => apiClient.getRequest(r.id)),
+          );
+          const actualTarget: LoadScriptTarget = target === "k6-open" ? "k6" : target;
+          const { filename, content } = generateLoadScript(actualTarget, summary.name, reqDetails);
+          if (target === "k6-open") {
+            sessionStorage.setItem("loadtest_draft_script", content);
+            sessionStorage.setItem("loadtest_draft_name", `${summary.name} Load Test`);
+            void navigate({ to: "/load-testing" });
+            return;
+          }
+          await navigator.clipboard.writeText(content).catch(() => undefined);
+          const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          a.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          toast.success(
+            `Generated ${actualTarget.toUpperCase()} script`,
+            `${filename} downloaded & copied to clipboard.`,
+          );
+        } catch (err) {
+          toast.error("Failed to generate load script", errorText(err));
+        }
+      },
+      convertRequestToLoad: async (summary, target: LoadScriptTarget | "k6-open") => {
+        try {
+          const reqDetail = await apiClient.getRequest(summary.id);
+          const actualTarget: LoadScriptTarget = target === "k6-open" ? "k6" : target;
+          const { filename, content } = generateLoadScript(actualTarget, summary.name, [reqDetail]);
+          if (target === "k6-open") {
+            sessionStorage.setItem("loadtest_draft_script", content);
+            sessionStorage.setItem("loadtest_draft_name", `${summary.name} Load Test`);
+            void navigate({ to: "/load-testing" });
+            return;
+          }
+          await navigator.clipboard.writeText(content).catch(() => undefined);
+          const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          a.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          toast.success(
+            `Generated ${actualTarget.toUpperCase()} script`,
+            `${filename} downloaded & copied to clipboard.`,
+          );
+        } catch (err) {
+          toast.error("Failed to generate load script", errorText(err));
+        }
+      },
+      reorderRequests: async (
+        collectionId: string,
+        requestIds: string[],
+        folder?: string | null,
+        updateFolder = false,
+      ) => {
+        setDetails((prev) => {
+          const current = prev[collectionId];
+          if (!current) return prev;
+          const reqMap = new Map(current.requests.map((r) => [r.id, r]));
+          const updatedSubset = requestIds
+            .map((id, idx) => {
+              const r = reqMap.get(id);
+              if (!r) return null;
+              return {
+                ...r,
+                sort_order: idx,
+                folder: updateFolder ? (folder ?? null) : r.folder,
+              };
+            })
+            .filter((r): r is RequestSummary => r !== null);
+
+          const reorderedSet = new Set(requestIds);
+          const remaining = current.requests.filter((r) => !reorderedSet.has(r.id));
+          const merged = [...updatedSubset, ...remaining].sort(
+            (a, b) => a.sort_order - b.sort_order,
+          );
+
+          return {
+            ...prev,
+            [collectionId]: {
+              ...current,
+              requests: merged,
+            },
+          };
+        });
+
+        try {
+          const updated = await apiClient.reorderRequests(
+            collectionId,
+            requestIds,
+            folder,
+            updateFolder,
+          );
+          setDetails((prev) => ({ ...prev, [collectionId]: updated }));
+        } catch (err) {
+          toast.error("Failed to reorder requests", errorText(err));
+          void loadDetail(collectionId, true);
+        }
+      },
+    }),
+    [loadDetail, openTab, detachRequests, mutateFolders],
+  );
+
+  // --- derived ---
+
+  const activeCollection = activeTab.collectionId ? details[activeTab.collectionId] : undefined;
+  const canSave = activeCollection?.summary.access !== "read";
+
+  const [autoSave, setAutoSave] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("tester.apiClient.autoSave") !== "false";
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleAutoSave = useCallback(() => {
+    setAutoSave((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("tester.apiClient.autoSave", String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!autoSave || !activeTab.dirty || !activeTab.requestId || !canSave) return;
+    const timer = window.setTimeout(() => {
+      void save(activeTab.key, true);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoSave,
+    activeTab.key,
+    activeTab.dirty,
+    activeTab.requestId,
+    activeTab.method,
+    activeTab.url,
+    activeTab.name,
+    activeTab.data,
+    canSave,
+    save,
+  ]);
+
+  const resolveVariable = useCallback<VariableResolver>(
+    (name) => {
+      if (name.startsWith("$")) {
+        const description = DYNAMIC_VARIABLES[name];
+        return description
+          ? {
+              name,
+              value: description,
+              source: "dynamic",
+              sourceLabel: "Dynamic · generated on every send",
+              secret: false,
+            }
+          : { name, value: null, source: null, sourceLabel: "", secret: false };
+      }
+      if (Object.hasOwn(sessionVars, name)) {
+        return {
+          name,
+          value: sessionVars[name]!,
+          source: "session",
+          sourceLabel: "Set by a script · this session only",
+          secret: looksSecret(name),
+        };
+      }
+      const envVar = activeEnvironment?.variables.find((v) => v.enabled && v.key === name);
+      if (envVar) {
+        return {
+          name,
+          value: envVar.value,
+          source: "environment",
+          sourceLabel: `Environment · ${activeEnvironment!.summary.name}`,
+          secret: envVar.secret,
+          updatedAt: activeEnvironment?.summary.updated_at,
+        };
+      }
+      const colVar = activeCollection?.content.variables.find((v) => v.enabled && v.key === name);
+      if (colVar) {
+        return {
+          name,
+          value: colVar.value,
+          source: "collection",
+          sourceLabel: `Collection · ${activeCollection!.summary.name}`,
+          secret: false,
+          updatedAt: activeCollection?.summary.updated_at,
+        };
+      }
+      return { name, value: null, source: null, sourceLabel: "", secret: false };
+    },
+    [sessionVars, activeEnvironment, activeCollection],
+  );
+
+  const deferredTab = useDeferredValue(activeTab);
+  const missingVariables = useMemo(() => {
+    const known = new Set([...envVarNames, ...Object.keys(sessionVars)]);
+    for (const v of activeCollection?.content.variables ?? []) if (v.enabled) known.add(v.key);
+    const { data } = deferredTab;
+    return unresolvedVariables(
+      [
+        deferredTab.url,
+        ...data.headers.filter((h) => h.enabled).flatMap((h) => [h.name, h.value]),
+        data.auth.token ?? "",
+        data.auth.username ?? "",
+        data.auth.password ?? "",
+        data.auth.value ?? "",
+        data.body_type === "binary" ? "" : (data.body_content ?? ""),
+      ],
+      known,
+    );
+  }, [deferredTab, envVarNames, sessionVars, activeCollection]);
+
+  const onSend = useCallback(() => void send(activeKeyRef.current), [send]);
+  const onCancel = useCallback(() => cancel(activeKeyRef.current), [cancel]);
+  const onSave = useCallback(() => void save(activeKeyRef.current), [save]);
+  const onShowCode = useCallback(() => {
+    const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+    if (tab) setCodeTab(tab);
+  }, []);
+
+  const activeRuntime = runtime[activeTab.key];
+  const breadcrumb = activeCollection
+    ? `${activeCollection.summary.name} / ${activeTab.name}`
+    : activeTab.name;
+
+  const availableVariables = useMemo<ResolvedVariable[]>(() => {
+    const seen = new Set<string>();
+    const list: ResolvedVariable[] = [];
+    const add = (name: string) => {
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      list.push(resolveVariable(name));
+    };
+    Object.keys(sessionVars).forEach(add);
+    Object.keys(envVars).forEach(add);
+    activeEnvironment?.variables?.forEach((v) => add(v.key));
+    activeCollection?.content?.variables?.forEach((v) => add(v.key));
+    Object.keys(DYNAMIC_VARIABLES).forEach(add);
+    return list;
+  }, [sessionVars, envVars, activeEnvironment, activeCollection, resolveVariable]);
+
+  return (
+    <VariableProvider resolve={resolveVariable} variables={availableVariables}>
+      <AppLayout
+        flush
+        wide
+        topBarCenter={
+          <div className="flex min-w-0 items-center gap-8">
+            <div className="flex size-20 shrink-0 items-center justify-center rounded-control bg-primary text-on-action shadow-xs">
+              <Send className="size-11" />
+            </div>
+            <span className="text-caption font-semibold tracking-tight text-primary">
+              API Client
+            </span>
+            <span className="text-caption text-secondary/60">/</span>
+            <span className="max-w-320 truncate text-caption font-medium text-secondary">
+              {breadcrumb}
+            </span>
+          </div>
+        }
+        topBarRight={
+          <div className="flex items-center gap-6">
+            <Globe className="size-13 text-secondary" />
+            <Select
+              value={activeEnvId ?? "__none"}
+              onValueChange={(v) => setActiveEnvId(v === "__none" ? null : v)}
+            >
+              <SelectTrigger className="h-26 w-180 text-caption">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" className="w-220">
+                <SelectItem value="__none" className="text-caption">
+                  No environment
+                </SelectItem>
+                {environments.map((e) => (
+                  <SelectItem key={e.id} value={e.id} className="text-caption">
+                    {e.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button variant="ghost" size="icon" onClick={() => setEnvDialog(true)}>
+                    <Settings2 />
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                <p>Manage environments</p>
+              </TooltipContent>
+            </Tooltip>
+            <FontSettingsButton className="h-28" />
+            <Button variant="outline" size="xs" onClick={() => openTab(newDraft())}>
+              <Plus />
+              New request
+            </Button>
+          </div>
+        }
+      >
+        <div className="api-client flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-canvas text-body">
+          {loadError && (
+            <div className="flex items-center gap-8 border-b border-line bg-[#B42318]/8 px-12 py-5 text-caption text-[#B42318]">
+              <span className="flex-1">{loadError}</span>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setLoadError(null)}
+                title="Dismiss"
+              >
+                <X />
+              </Button>
+            </div>
+          )}
+          <ResizablePanelGroup
+            id="api-client-workspace"
+            orientation="horizontal"
+            className="min-h-0 flex-1"
+          >
+            <ResizablePanel id="api-client-main" defaultSize="78%" minSize="40%">
+              <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+                <TabStrip
+                  tabs={tabs}
+                  activeKey={activeTab.key}
+                  runtime={runtime}
+                  onSelect={setActiveKey}
+                  onClose={closeTab}
+                  onNew={() => openTab(newDraft())}
+                />
+                <ResizablePanelGroup
+                  key={responseLayout}
+                  id={`api-client-editor-group-${responseLayout}`}
+                  orientation={responseLayout === "vertical" ? "horizontal" : "vertical"}
+                  className="min-h-0 flex-1"
+                >
+                  <ResizablePanel
+                    id="api-client-request"
+                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    defaultSize="50%"
+                    minSize={responseLayout === "vertical" ? "25%" : "25%"}
+                  >
+                    <RequestEditor
+                      key={activeTab.key}
+                      tab={activeTab}
+                      sending={activeRuntime?.sending ?? false}
+                      canSave={canSave}
+                      missingVariables={missingVariables}
+                      tunnelOptions={tunnelOptions}
+                      recentUrls={recentUrls}
+                      environments={environments}
+                      activeEnvId={activeEnvId}
+                      activeEnvironment={activeEnvironment}
+                      sessionVars={sessionVars}
+                      activeCollection={
+                        activeTab.collectionId ? (details[activeTab.collectionId] ?? null) : null
+                      }
+                      onSelectEnvironment={setActiveEnvId}
+                      onUpdateEnvironmentVariables={handleUpdateEnvironmentVariables}
+                      onUpdateCollectionVariables={handleUpdateCollectionVariables}
+                      onOpenVariables={() => setEnvDialog(true)}
+                      onOpenTunnelWizard={handleOpenTunnelWizard}
+                      onChange={patchTab}
+                      onSend={onSend}
+                      onCancel={onCancel}
+                      onSave={onSave}
+                      onShowCode={onShowCode}
+                    />
+                  </ResizablePanel>
+                  <ResizableHandle withHandle />
+                  <ResizablePanel
+                    id="api-client-response"
+                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    defaultSize="50%"
+                    minSize={responseLayout === "vertical" ? "20%" : "18%"}
+                    maxSize={responseLayout === "vertical" ? "75%" : "78%"}
+                  >
+                    <ResponseViewer
+                      runtime={activeRuntime}
+                      requestName={activeTab.name}
+                      requestMethod={activeTab.method}
+                      onClearResponse={() => {
+                        setRuntime((prev) => {
+                          const current = prev[activeTab.key];
+                          return {
+                            ...prev,
+                            [activeTab.key]: {
+                              sending: current?.sending ?? false,
+                              preScriptResult: current?.preScriptResult,
+                              postScriptResult: current?.postScriptResult,
+                              response: null,
+                              error: null,
+                            },
+                          };
+                        });
+                      }}
+                    />
+                  </ResizablePanel>
+                </ResizablePanelGroup>
+              </div>
+            </ResizablePanel>
+            <ResizableHandle withHandle />
+            <ResizablePanel
+              id="api-client-sidebar"
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+              panelRef={sidebarRef}
+              collapsible
+              collapsedSize="40px"
+              defaultSize="22%"
+              minSize="14%"
+              maxSize="35%"
+              onResize={() => setSidebarOpen(!(sidebarRef.current?.isCollapsed() ?? false))}
+            >
+              <Sidebar
+                panelExpanded={sidebarOpen}
+                collections={collections}
+                details={details}
+                expanded={expanded}
+                history={history}
+                activeRequestId={activeTab.requestId}
+                actions={actions}
+              />
+            </ResizablePanel>
+          </ResizablePanelGroup>
+
+          {/* Bottom Status / Utility Bar */}
+          <div className="flex h-28 shrink-0 items-center justify-between border-t border-line bg-canvas px-12 text-caption text-secondary select-none">
+            {/* Left action icons */}
+            <div className="flex items-center gap-6">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      onClick={toggleSidebarPanel}
+                    >
+                      {sidebarOpen ? (
+                        <PanelLeftClose className="size-13 text-secondary hover:text-foreground" />
+                      ) : (
+                        <PanelLeftOpen className="size-13 text-primary" />
+                      )}
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>{sidebarOpen ? "Collapse sidebar (Ctrl+B)" : "Expand sidebar (Ctrl+B)"}</p>
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      onClick={() => setEnvDialog(true)}
+                    >
+                      <ShieldCheck className="size-13 text-emerald-600 dark:text-emerald-400" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>Environment Security & Secrets</p>
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      onClick={() => {
+                        const el = document.querySelector(
+                          '[data-tab="console"]',
+                        ) as HTMLElement | null;
+                        if (el) {
+                          el.click();
+                        } else {
+                          toast({
+                            title: "Console",
+                            description: "Execute a request to view execution console logs.",
+                          });
+                        }
+                      }}
+                    >
+                      <Terminal className="size-13 text-secondary hover:text-foreground" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>Console Logs & Debugger</p>
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={cn(
+                        "flex h-20 items-center gap-4 rounded-control px-6 text-caption font-medium transition-all duration-150 ease-out",
+                        autoSave
+                          ? "text-emerald-600 dark:text-emerald-400 hover:bg-subtle"
+                          : "text-secondary hover:bg-subtle hover:text-foreground",
+                      )}
+                      onClick={toggleAutoSave}
+                    >
+                      <span
+                        className={cn(
+                          "size-6 rounded-full",
+                          autoSave ? "bg-emerald-500" : "bg-secondary/40",
+                        )}
+                      />
+                      <span>Auto-save</span>
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>
+                    {autoSave
+                      ? "Auto-save enabled (saves changes after 1.2s)"
+                      : "Auto-save disabled (click to enable)"}
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            </div>
+
+            {/* Right action icons & Help */}
+            <div className="flex items-center gap-6">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex items-center gap-4 rounded-control px-4 py-2 hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      onClick={() => {
+                        window.open("https://github.com", "_blank");
+                      }}
+                    >
+                      <HelpCircle className="size-13" />
+                      <span className="text-caption font-medium">Help & feedback</span>
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>Help & Documentation</p>
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      onClick={() => {
+                        window.dispatchEvent(
+                          new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+                        );
+                      }}
+                    >
+                      <Keyboard className="size-13" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>Keyboard Shortcuts & Commands (Ctrl+K)</p>
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      onClick={() => onShowCode()}
+                    >
+                      <Code2 className="size-13" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>Generate Code Snippets & cURL</p>
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex size-20 items-center justify-center rounded-control text-secondary hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out active:scale-90"
+                      onClick={() =>
+                        handleSetResponseLayout(
+                          responseLayout === "horizontal" ? "vertical" : "horizontal",
+                        )
+                      }
+                    >
+                      {responseLayout === "horizontal" ? (
+                        <Columns2 className="size-13 text-primary" />
+                      ) : (
+                        <Rows2 className="size-13 text-primary" />
+                      )}
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" sideOffset={6}>
+                  <p>
+                    {responseLayout === "horizontal"
+                      ? "Side-by-side layout (click for two-row layout)"
+                      : "Two-row layout (click for side-by-side layout)"}
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+        </div>
+
+        <PromptDialog state={prompt} onClose={() => setPrompt(null)} />
+        <CollectionRunnerDialog
+          open={runnerCollection !== null}
+          collection={runnerCollection}
+          activeEnvironmentId={activeEnvId}
+          variables={sessionVars}
+          environmentVariables={envVars}
+          onClose={() => setRunnerCollection(null)}
+        />
+        <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
+        <CreateRequestDialog
+          open={newRequestState !== null}
+          collectionId={newRequestState?.collectionId ?? ""}
+          folderId={newRequestState?.folderId ?? null}
+          collections={collections ?? []}
+          details={details}
+          loadDetail={requestDetail}
+          onClose={() => setNewRequestState(null)}
+          onCreate={async ({ name, method, url, collectionId, folder, data }) => {
+            try {
+              const created = await apiClient.createRequest(collectionId, {
+                name,
+                method,
+                url: url || "",
+                folder,
+                data: data ?? emptyData(),
+                sort_order: details[collectionId]?.requests.length ?? 0,
+              });
+              await loadDetail(collectionId, true);
+              openTab(draftFromDetail(created));
+              setExpanded((prev) => new Set(prev).add(collectionId));
+              toast.success(`Request "${name}" created`);
+            } catch (err) {
+              toast.error("Failed to create request", errorText(err));
+            }
+          }}
+        />
+        <SaveRequestDialog
+          tab={saveTab}
+          collections={collections ?? []}
+          details={details}
+          loadDetail={requestDetail}
+          onClose={() => setSaveTab(null)}
+          onSave={saveAs}
+        />
+        <CollectionSettingsDialog
+          detail={settingsDetail}
+          onClose={() => setSettingsDetail(null)}
+          onSaved={(detail) => {
+            setDetails((prev) => ({ ...prev, [detail.summary.id]: detail }));
+            setCollections(
+              (prev) => prev?.map((c) => (c.id === detail.summary.id ? detail.summary : c)) ?? prev,
+            );
+          }}
+        />
+        <EnvironmentsDialog
+          open={envDialog}
+          environments={environments}
+          initialId={activeEnvId}
+          onClose={() => setEnvDialog(false)}
+          onChanged={(created, deletedId) => {
+            void refreshEnvironments();
+            if (created) setActiveEnvId(created.id);
+            else if (deletedId && deletedId === envRef.current) setActiveEnvId(null);
+            else if (envRef.current) {
+              const id = envRef.current;
+              void apiClient
+                .getEnvironment(id)
+                .then((env) => {
+                  if (envRef.current !== id) return;
+                  syncEnvironmentState(env);
+                })
+                .catch(() => undefined);
+            }
+          }}
+        />
+        <CodeDialog tab={codeTab} onClose={() => setCodeTab(null)} />
+        {tunnelWizardOpen && tunnelsData && (
+          <TunnelWizard
+            teams={tunnelsData.teams}
+            ownedTeamIds={tunnelsData.ownedTeamIds}
+            canCreatePlatform={tunnelsData.canCreatePlatform}
+            onClose={() => setTunnelWizardOpen(false)}
+            onCreated={(tunnel) => {
+              setTunnelWizardOpen(false);
+              void refreshTunnels();
+              if (activeTab) {
+                patchTab(activeTab.key, {
+                  data: {
+                    ...activeTab.data,
+                    tunnel_id: tunnel.id,
+                    tunnel_target_id: null,
+                  },
+                });
+              }
+              toast.success(`Tunnel "${tunnel.name}" connected and selected`);
+            }}
+          />
+        )}
+        <ImportCollectionsDialog
+          open={importDialog}
+          onClose={() => setImportDialog(false)}
+          existingCollections={collections ?? []}
+          onImportComplete={async (created) => {
+            void refreshEnvironments();
+            const list = await apiClient.listCollections();
+            setCollections(list);
+            if (created.length > 0) {
+              for (const c of created) {
+                await loadDetail(c.id, true);
+              }
+              setExpanded((prev) => {
+                const next = new Set(prev);
+                created.forEach((c) => next.add(c.id));
+                return next;
+              });
+              toast.success(
+                `Imported ${created.length} collection${created.length === 1 ? "" : "s"}`,
+              );
+            }
+          }}
+        />
+      </AppLayout>
+    </VariableProvider>
+  );
+}
+
+function TabStrip({
+  tabs,
+  activeKey,
+  runtime,
+  onSelect,
+  onClose,
+  onNew,
+}: {
+  tabs: DraftTab[];
+  activeKey: string;
+  runtime: Record<string, TabRuntime>;
+  onSelect: (key: string) => void;
+  onClose: (key: string) => void;
+  onNew: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const checkScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    checkScroll();
+    window.addEventListener("resize", checkScroll);
+    return () => window.removeEventListener("resize", checkScroll);
+  }, [checkScroll, tabs]);
+
+  // Scroll active tab into view smoothly when activeKey changes
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const activeEl = el.querySelector('[aria-selected="true"]') as HTMLElement | null;
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    }
+    setTimeout(checkScroll, 150);
+  }, [activeKey, checkScroll]);
+
+  // Support mouse wheel scrolling horizontally across tabs
+  const handleWheel = (e: React.WheelEvent) => {
+    if (e.deltaY !== 0 && scrollRef.current) {
+      e.preventDefault();
+      scrollRef.current.scrollLeft += e.deltaY;
+      checkScroll();
+    }
+  };
+
+  const scrollBy = (offset: number) => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollBy({ left: offset, behavior: "smooth" });
+      setTimeout(checkScroll, 200);
+    }
+  };
+
+  return (
+    <div className="relative flex h-34 shrink-0 items-center border-b border-line bg-subtle/30 overflow-hidden select-none">
+      {canScrollLeft && (
+        <button
+          type="button"
+          onClick={() => scrollBy(-180)}
+          className="absolute left-0 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas/90 backdrop-blur-xs text-secondary hover:text-primary border-r border-line shadow-xs"
+          title="Scroll left"
+        >
+          <ChevronLeft className="size-13" />
+        </button>
+      )}
+
+      <div
+        ref={scrollRef}
+        onScroll={checkScroll}
+        onWheel={handleWheel}
+        className={cn(
+          "flex h-full min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar",
+          canScrollLeft && "pl-22",
+          canScrollRight && "pr-22",
+        )}
+      >
+        {tabs.map((t) => (
+          <div
+            key={t.key}
+            role="tab"
+            tabIndex={0}
+            aria-selected={t.key === activeKey}
+            onClick={() => onSelect(t.key)}
+            onKeyDown={(e) => e.key === "Enter" && onSelect(t.key)}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                onClose(t.key);
+              }
+            }}
+            className={cn(
+              "group relative flex max-w-220 min-w-100 shrink-0 cursor-pointer select-none items-center gap-6 border-r border-line px-10 text-caption transition-all duration-150 ease-out",
+              t.key === activeKey
+                ? "bg-canvas text-primary font-medium after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-primary"
+                : "text-secondary hover:bg-canvas/50 hover:text-primary",
+            )}
+            title={t.url || t.name}
+          >
+            <span
+              className={cn(
+                "shrink-0 font-mono text-caption font-semibold",
+                METHOD_COLORS[t.method],
+              )}
+            >
+              {t.method === "DELETE" ? "DEL" : t.method === "OPTIONS" ? "OPT" : t.method}
+            </span>
+            <span className="truncate flex-1 font-sans">{t.name}</span>
+            {runtime[t.key]?.sending && (
+              <span className="size-6 shrink-0 animate-pulse rounded-full bg-action" />
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose(t.key);
+              }}
+              className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-all duration-150 ease-out"
+              title="Close tab"
+            >
+              {t.dirty && (
+                <span className="absolute size-6 rounded-full bg-secondary group-hover:hidden" />
+              )}
+              <X
+                className={cn(
+                  "size-12",
+                  t.dirty ? "hidden group-hover:block" : "opacity-0 group-hover:opacity-100",
+                  t.key === activeKey && !t.dirty && "opacity-100",
+                )}
+              />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {canScrollRight && (
+        <button
+          type="button"
+          onClick={() => scrollBy(180)}
+          className="absolute right-32 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas/90 backdrop-blur-xs text-secondary hover:text-primary border-l border-line shadow-xs"
+          title="Scroll right"
+        >
+          <ChevronRight className="size-13" />
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={onNew}
+        className="flex h-full w-32 shrink-0 items-center justify-center border-l border-line bg-subtle/20 text-secondary hover:bg-canvas hover:text-primary transition-all duration-150 ease-out"
+        title="New tab"
+      >
+        <Plus className="size-13" />
+      </button>
+    </div>
+  );
+}

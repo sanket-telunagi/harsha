@@ -1,0 +1,2 @@
+ALTER TABLE teams ADD COLUMN join_policy TEXT NOT NULL DEFAULT 'request';
+ALTER TABLE teams ADD COLUMN allowed_domains TEXT NOT NULL DEFAULT '';

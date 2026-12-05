@@ -1,0 +1,33 @@
+{
+  "$schema": "https://tester.dev/schemas/tool-manifest.v1.json",
+  "id": "k8s-configmap-flags",
+  "version": "1.0.0",
+  "name": "Kubernetes ConfigMap Flag Manager",
+  "description": "Inspect and toggle YAML feature flags in Kubernetes ConfigMaps over SSH tunnels with visual path selection, auto-restart, and pod readiness monitoring.",
+  "icon": "flag",
+  "gridColSpan": 3,
+  "gridRowSpan": 2,
+  "defaultLaunchMode": "modal",
+  "layout": {
+    "id": "root_stack",
+    "type": "container",
+    "containerType": "stack",
+    "props": {
+      "direction": "vertical",
+      "gap": 16
+    },
+    "children": [
+      {
+        "id": "w_k8s_flags",
+        "type": "widget",
+        "widgetId": "core.k8s-configmap-flags",
+        "title": "Kubernetes ConfigMap Flag Manager",
+        "config": {
+          "namespace": "default",
+          "apiMode": "auto",
+          "tlsVerify": true
+        }
+      }
+    ]
+  }
+}

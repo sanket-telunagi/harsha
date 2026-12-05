@@ -1,0 +1,132 @@
+.loadtest-chart {
+  position: relative;
+  user-select: none;
+  width: 100%;
+}
+
+.loadtest-chart .uplot {
+  font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
+  touch-action: none;
+}
+
+/* Custom styled modern legend header */
+.loadtest-legend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px 8px 6px;
+  font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
+  font-size: 11px;
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 6px;
+}
+
+.loadtest-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-secondary);
+  transition: opacity 0.15s ease;
+}
+
+.loadtest-legend-pill {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.loadtest-legend-val {
+  font-weight: 600;
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.1s ease;
+}
+
+/* Hide default uPlot legend table to use our own reactive legend */
+.loadtest-chart .u-legend {
+  display: none !important;
+}
+
+.loadtest-chart .u-select {
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+.loadtest-chart .u-cursor-x,
+.loadtest-chart .u-cursor-y {
+  border-color: rgba(148, 163, 184, 0.45) !important;
+}
+
+.loadtest-chart .u-cursor-pt {
+  box-shadow: 0 0 8px rgba(59, 130, 246, 0.7);
+  border-width: 1.5px !important;
+}
+
+/* Custom interactive floating tooltip */
+.loadtest-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 50;
+  background: var(--color-canvas);
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  padding: 6px 10px;
+  font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  backdrop-filter: blur(10px);
+  transition:
+    opacity 0.08s ease-out,
+    transform 0.08s ease-out;
+}
+
+/* Terminal Styling */
+.loadtest-terminal {
+  background: #090d16;
+  color: #e2e8f0;
+  font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
+}
+
+.loadtest-terminal ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.loadtest-terminal ::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+
+.loadtest-terminal ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 3px;
+}
+
+.loadtest-terminal ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+.loadtest-terminal ::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+@keyframes loadtest-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.92);
+  }
+}
+
+.loadtest-pulse {
+  animation: loadtest-pulse 1.4s ease-in-out infinite;
+}

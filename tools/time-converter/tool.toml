@@ -1,0 +1,34 @@
+# In-Tree Tool Manifest conforming to docs/features/tools.md
+[tool]
+id = "time-converter"
+name = "Timezone Converter"
+version = "1.0.0"
+description = "Multi-timezone conversion workbench with DST computation, relative day shifts, and world hub matrix."
+icon = "clock"
+
+[capabilities]
+storage = "private"      # Isolated encrypted storage for saved favorite timezone pairs
+network = []             # Pure local computation, zero network egress required
+database = []            # No database permissions required
+system = []              # Sandboxed Python runtime without raw OS execution
+
+[bento]
+col_span = 3
+row_span = 2
+default_launch_mode = "glance"
+
+[[widgets.card]]
+id = "time-conv-main"
+title = "Timezone Converter"
+type = "utility"
+widget_id = "core.time-converter"
+config = { defaultSourceZone = "UTC", defaultTargetZone = "Asia/Kolkata", default24Hour = false, showWorldClock = true }
+
+[backend]
+runtime = "python"
+timeout_seconds = 10.0
+
+[ui]
+container_type = "stack"
+direction = "vertical"
+gap = 16

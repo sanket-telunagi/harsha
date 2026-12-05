@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["app/src/*"],
+      "ui": ["ui/src/index.ts"],
+      "monaco-editor/esm/*": ["app/node_modules/monaco-editor/esm/*"],
+      "sql-formatter": ["../node_modules/sql-formatter"]
+    }
+  }
+}

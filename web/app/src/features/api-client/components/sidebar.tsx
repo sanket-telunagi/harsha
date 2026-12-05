@@ -1,0 +1,1077 @@
+import {
+  BookOpen,
+  ChevronRight,
+  Code2,
+  Copy,
+  Download,
+  FilePlus,
+  Folder,
+  FolderPlus,
+  Globe,
+  GripVertical,
+  Hexagon,
+  History,
+  Layers,
+  Loader2,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Server,
+  Settings2,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  Users,
+} from "lucide-react";
+import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import type {
+  CollectionDetail,
+  CollectionSummary,
+  FolderItem,
+  HistoryEntry,
+  RequestSummary,
+} from "../api";
+import { formatDuration, METHOD_COLORS, relativeTime, statusVariant } from "../model";
+
+export interface SidebarActions {
+  toggleCollection: (id: string) => void;
+  openRequest: (summary: RequestSummary) => void;
+  newRequest: (collectionId: string, folderId: string | null) => void;
+  newGraphqlRequest?: (collectionId: string, folderId: string | null) => void;
+  runCollection?: (summary: CollectionSummary) => void;
+  openDocumentation?: (summary: CollectionSummary) => void;
+  configureMockServer?: (summary: CollectionSummary) => void;
+  renameCollection?: (summary: CollectionSummary) => void;
+  duplicateCollection?: (summary: CollectionSummary) => void;
+  exportCollection?: (summary: CollectionSummary, format: "tester" | "postman" | "openapi") => void;
+  newBlankRequest: () => void;
+  newCollection: () => void;
+  collectionSettings: (id: string) => void;
+  deleteCollection: (summary: CollectionSummary) => void;
+  newFolder: (collectionId: string) => void;
+  renameFolder: (collectionId: string, folder: FolderItem) => void;
+  deleteFolder: (collectionId: string, folder: FolderItem) => void;
+  renameRequest: (summary: RequestSummary) => void;
+  duplicateRequest: (summary: RequestSummary) => void;
+  copyRequest?: (summary: RequestSummary, format: "url" | "curl") => void;
+  generateRequestCode?: (summary: RequestSummary) => void;
+  deleteRequest: (summary: RequestSummary) => void;
+  openHistory: (entry: HistoryEntry) => void;
+  deleteHistory: (id: string) => void;
+  clearHistory: () => void;
+  openEnvironments: () => void;
+  openImport: () => void;
+  convertCollectionToLoad?: (
+    summary: CollectionSummary,
+    target: "k6" | "jmeter" | "loadrunner" | "k6-open",
+  ) => void;
+  convertRequestToLoad?: (
+    summary: RequestSummary,
+    target: "k6" | "jmeter" | "loadrunner" | "k6-open",
+  ) => void;
+  reorderRequests?: (
+    collectionId: string,
+    requestIds: string[],
+    folder?: string | null,
+    updateFolder?: boolean,
+  ) => void;
+}
+
+interface SidebarProps {
+  /** When false, only the icon rail is shown (collapsed right panel). */
+  panelExpanded?: boolean;
+  collections: CollectionSummary[] | null;
+  details: Record<string, CollectionDetail | undefined>;
+  expanded: Set<string>;
+  history: HistoryEntry[] | null;
+  activeRequestId: string | null;
+  actions: SidebarActions;
+}
+
+type SidebarView = "collections" | "history";
+
+const STATUS_TEXT: Record<ReturnType<typeof statusVariant>, string> = {
+  good: "text-[#047857]",
+  info: "text-[#1d4ed8]",
+  warn: "text-[#b45309]",
+  bad: "text-[#B42318]",
+};
+
+const RAIL: { id: SidebarView | "environments"; label: string; icon: typeof Layers }[] = [
+  { id: "collections", label: "Collections", icon: Layers },
+  { id: "history", label: "History", icon: History },
+  { id: "environments", label: "Environments", icon: Globe },
+];
+
+export const Sidebar = memo(function Sidebar({
+  panelExpanded = true,
+  collections,
+  details,
+  expanded,
+  history,
+  activeRequestId,
+  actions,
+}: SidebarProps) {
+  const [view, setView] = useState<SidebarView>("collections");
+  const [query, setQuery] = useState("");
+  const q = useDeferredValue(query.trim().toLowerCase());
+
+  const filteredHistory = useMemo(
+    () =>
+      (history ?? []).filter(
+        (h) => !q || h.url.toLowerCase().includes(q) || h.method.toLowerCase() === q,
+      ),
+    [history, q],
+  );
+
+  return (
+    <div className="flex h-full min-h-0 overflow-hidden border-l border-line bg-canvas">
+      <nav
+        aria-label="API Client views"
+        className="flex w-40 shrink-0 flex-col items-center gap-4 border-r border-line bg-subtle/30 py-8"
+      >
+        {RAIL.map((item) => {
+          const Icon = item.icon;
+          const active = item.id === view;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              title={item.label}
+              aria-label={item.label}
+              aria-current={active ? "page" : undefined}
+              onClick={() => {
+                if (item.id === "environments") {
+                  actions.openEnvironments();
+                  return;
+                }
+                setView(item.id);
+                setQuery("");
+              }}
+              className={cn(
+                "flex size-28 items-center justify-center rounded-control transition-colors",
+                active
+                  ? "bg-canvas text-action shadow-xs"
+                  : "text-secondary hover:bg-canvas/80 hover:text-primary",
+              )}
+            >
+              <Icon className="size-14" strokeWidth={1.75} />
+            </button>
+          );
+        })}
+      </nav>
+
+      {panelExpanded ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex flex-col gap-8 border-b border-line px-12 py-10">
+            <div className="flex items-center gap-6 text-caption text-secondary">
+              <span className="truncate">Workspace</span>
+              <ChevronRight className="size-11 shrink-0 opacity-50" />
+              <span className="truncate font-medium text-primary">
+                {view === "collections" ? "Collections" : "History"}
+              </span>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-0 top-1/2 size-13 -translate-y-1/2 text-secondary/70" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search"
+                className="h-28 border-0 bg-transparent pl-22 shadow-none focus-visible:ring-0"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-6">
+              {view === "collections" ? (
+                <div className="flex items-center gap-6">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger className="inline-flex h-24 items-center justify-center gap-4 rounded-control border border-line bg-canvas px-8 text-caption font-medium text-primary hover:bg-subtle">
+                      <Plus className="size-12" /> New
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-180 text-caption">
+                      <DropdownMenuItem onClick={actions.newCollection}>
+                        <FolderPlus className="mr-6 size-12" /> Collection
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={actions.newBlankRequest}>
+                        <Plus className="mr-6 size-12" /> Request
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    className="h-24 gap-4 px-8 text-caption"
+                    onClick={actions.openImport}
+                    title="Import collections (Postman, OpenAPI, Insomnia, Hoppscotch, HAR, cURL)"
+                  >
+                    <Upload className="size-12" /> Import
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={actions.clearHistory}
+                  disabled={!history?.length}
+                >
+                  <Trash2 /> Clear
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-6 py-6 [scrollbar-width:thin]">
+            {view === "collections" ? (
+              collections === null ? (
+                <Loading />
+              ) : collections.length === 0 ? (
+                <CollectionsEmptyState
+                  onAdd={actions.newCollection}
+                  onImport={actions.openImport}
+                />
+              ) : (
+                collections.map((c) => (
+                  <CollectionNode
+                    key={c.id}
+                    summary={c}
+                    detail={details[c.id]}
+                    open={expanded.has(c.id) || q.length > 0}
+                    query={q}
+                    activeRequestId={activeRequestId}
+                    actions={actions}
+                  />
+                ))
+              )
+            ) : history === null ? (
+              <Loading />
+            ) : filteredHistory.length === 0 ? (
+              <Empty text={q ? "Nothing matches." : "Requests you send show up here."} />
+            ) : (
+              filteredHistory.map((h) => <HistoryRow key={h.id} entry={h} actions={actions} />)
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+function Loading() {
+  return (
+    <div className="flex justify-center p-16">
+      <Loader2 className="size-14 animate-spin text-secondary" />
+    </div>
+  );
+}
+
+function Empty({ text, action }: { text: string; action?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-8 px-12 py-24 text-center text-caption text-secondary">
+      <span>{text}</span>
+      {action}
+    </div>
+  );
+}
+
+function EmptyBoxIllustration({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 100 80"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={cn("w-24 h-20 text-secondary/40", className)}
+    >
+      {/* Background soft circular glow/pedestal */}
+      <ellipse
+        cx="50"
+        cy="38"
+        rx="28"
+        ry="18"
+        className="stroke-line/60"
+        strokeWidth="1.2"
+        strokeDasharray="3 3"
+      />
+      {/* Box back flap */}
+      <polygon
+        points="32,24 50,14 68,24 50,30"
+        className="fill-subtle/50 stroke-line"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      {/* Left open flap */}
+      <polygon
+        points="26,35 32,24 50,30 40,40"
+        className="fill-canvas stroke-line"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      {/* Right open flap */}
+      <polygon
+        points="74,35 68,24 50,30 60,40"
+        className="fill-canvas stroke-line"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      {/* Main box front & body */}
+      <polygon
+        points="26,35 50,42 74,35 70,58 50,65 30,58"
+        className="fill-canvas stroke-primary/70"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      {/* Center seam */}
+      <line x1="50" y1="42" x2="50" y2="65" className="stroke-line" strokeWidth="1.2" />
+      {/* Label on front left */}
+      <rect
+        x="33"
+        y="47"
+        width="12"
+        height="7"
+        rx="1"
+        className="stroke-line fill-subtle/40"
+        strokeWidth="1"
+      />
+      <line
+        x1="35"
+        y1="50"
+        x2="41"
+        y2="50"
+        className="stroke-secondary/50"
+        strokeWidth="0.9"
+        strokeLinecap="round"
+      />
+      <line
+        x1="35"
+        y1="52.5"
+        x2="39"
+        y2="52.5"
+        className="stroke-secondary/50"
+        strokeWidth="0.9"
+        strokeLinecap="round"
+      />
+      {/* Ground shadow line */}
+      <line
+        x1="22"
+        y1="65"
+        x2="78"
+        y2="65"
+        className="stroke-line/60"
+        strokeWidth="1"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function CollectionsEmptyState({ onAdd, onImport }: { onAdd: () => void; onImport?: () => void }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-16 py-32 text-center select-none animate-in fade-in duration-200">
+      <EmptyBoxIllustration className="mb-12" />
+      <div className="flex flex-col items-center gap-2 mb-16">
+        <h4 className="text-body font-medium text-primary">Collections are empty</h4>
+        <p className="text-caption text-secondary">Import or create a collection</p>
+      </div>
+
+      <div className="flex flex-col items-center gap-8 w-full max-w-160">
+        <Button
+          size="sm"
+          className="w-full justify-center gap-6 shadow-xs"
+          onClick={onImport || onAdd}
+        >
+          <Upload className="size-13" /> Import
+        </Button>
+        <Button variant="outline" size="sm" className="w-full justify-center gap-6" onClick={onAdd}>
+          <Plus className="size-13" /> Add new
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const CollectionNode = memo(function CollectionNode({
+  summary,
+  detail,
+  open,
+  query,
+  activeRequestId,
+  actions,
+}: {
+  summary: CollectionSummary;
+  detail: CollectionDetail | undefined;
+  open: boolean;
+  query: string;
+  activeRequestId: string | null;
+  actions: SidebarActions;
+}) {
+  const writable = summary.access !== "read";
+  const { roots, byFolder, folders } = useMemo(() => {
+    const requests = (detail?.requests ?? []).filter(
+      (r) => !query || r.name.toLowerCase().includes(query) || r.url.toLowerCase().includes(query),
+    );
+    const folderList = detail?.content.folders ?? [];
+    const known = new Set(folderList.map((f) => f.id));
+    const grouped = new Map<string, RequestSummary[]>();
+    const rootList: RequestSummary[] = [];
+    for (const r of requests) {
+      if (r.folder && known.has(r.folder))
+        grouped.set(r.folder, [...(grouped.get(r.folder) ?? []), r]);
+      else rootList.push(r);
+    }
+    return { roots: rootList, byFolder: grouped, folders: folderList };
+  }, [detail, query]);
+
+  if (
+    query &&
+    detail &&
+    roots.length === 0 &&
+    byFolder.size === 0 &&
+    !summary.name.toLowerCase().includes(query)
+  ) {
+    return null;
+  }
+
+  const handleReorderRoots = useCallback(
+    (draggedId: string, targetId: string, side: "before" | "after") => {
+      const allRequests = detail?.requests ?? [];
+      const draggedReq = allRequests.find((r) => r.id === draggedId);
+      if (!draggedReq) return;
+
+      const currentRoots = roots.filter((r) => r.id !== draggedId);
+      const targetIndex = currentRoots.findIndex((r) => r.id === targetId);
+      if (targetIndex === -1) return;
+
+      const insertIndex = side === "before" ? targetIndex : targetIndex + 1;
+      const updatedRoots = [
+        ...currentRoots.slice(0, insertIndex),
+        { ...draggedReq, folder: null },
+        ...currentRoots.slice(insertIndex),
+      ];
+      const newIds = updatedRoots.map((r) => r.id);
+      actions.reorderRequests?.(summary.id, newIds, null, draggedReq.folder !== null);
+    },
+    [detail?.requests, roots, actions, summary.id],
+  );
+
+  return (
+    <div className="flex flex-col">
+      <div className="group flex items-center rounded-control hover:bg-subtle/60">
+        <button
+          type="button"
+          onClick={() => actions.toggleCollection(summary.id)}
+          className="flex min-w-0 flex-1 items-center gap-6 px-6 py-6 text-left"
+        >
+          <ChevronRight
+            className={cn(
+              "size-12 shrink-0 text-secondary transition-transform",
+              open && "rotate-90",
+            )}
+            style={{ transition: "transform 150ms cubic-bezier(0.4, 0, 0.2, 1)" }}
+          />
+          <Folder className="size-13 shrink-0 text-secondary" strokeWidth={1.75} />
+          <span className="truncate text-[12px] font-medium text-primary">{summary.name}</span>
+          {summary.team_access !== "none" && (
+            <Users
+              className="size-11 shrink-0 text-secondary"
+              aria-label={`Shared with team (${summary.team_access})`}
+            />
+          )}
+        </button>
+        <RowMenu contentClassName="w-220">
+          {writable && (
+            <DropdownMenuItem onClick={() => actions.newRequest(summary.id, null)}>
+              <FilePlus className="mr-8 size-13 text-secondary" />
+              <span>New Request</span>
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+                R
+              </kbd>
+            </DropdownMenuItem>
+          )}
+          {writable && (
+            <DropdownMenuItem
+              onClick={() => (actions.newGraphqlRequest ?? actions.newRequest)(summary.id, null)}
+            >
+              <Hexagon className="mr-8 size-13 text-pink-500" />
+              <span>New GraphQL Request</span>
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+                G
+              </kbd>
+            </DropdownMenuItem>
+          )}
+          {writable && (
+            <DropdownMenuItem onClick={() => actions.newFolder(summary.id)}>
+              <FolderPlus className="mr-8 size-13 text-secondary" />
+              <span>New Folder</span>
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+                N
+              </kbd>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={() => actions.runCollection?.(summary)}>
+            <Play className="mr-8 size-13 text-emerald-500" />
+            <span>Run collection</span>
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              T
+            </kbd>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => actions.openDocumentation?.(summary)}>
+            <BookOpen className="mr-8 size-13 text-secondary" />
+            <span>Documentation</span>
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              I
+            </kbd>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => actions.configureMockServer?.(summary)}>
+            <Server className="mr-8 size-13 text-secondary" />
+            <span>Configure Mock Server</span>
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              M
+            </kbd>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {writable && (
+            <DropdownMenuItem onClick={() => actions.renameCollection?.(summary)}>
+              <Pencil className="mr-8 size-13 text-secondary" />
+              <span>Edit</span>
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+                E
+              </kbd>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={() => actions.duplicateCollection?.(summary)}>
+            <Copy className="mr-8 size-13 text-secondary" />
+            <span>Duplicate</span>
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              D
+            </kbd>
+          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Download className="mr-8 size-13 text-secondary" />
+              <span>Export collection</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent side="bottom">
+              <DropdownMenuItem onClick={() => actions.exportCollection?.(summary, "tester")}>
+                Tester collection (.json)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => actions.exportCollection?.(summary, "postman")}>
+                Postman v2.1 (.json)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => actions.exportCollection?.(summary, "openapi")}>
+                OpenAPI 3.0 (.json)
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Play className="mr-8 size-13 text-secondary" />
+              <span>Convert to Load Script</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent side="bottom">
+              <DropdownMenuItem
+                onClick={() => actions.convertCollectionToLoad?.(summary, "k6-open")}
+              >
+                Send to Load Testing (k6)
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => actions.convertCollectionToLoad?.(summary, "k6")}>
+                k6 (.js)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => actions.convertCollectionToLoad?.(summary, "jmeter")}
+              >
+                JMeter (.jmx)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => actions.convertCollectionToLoad?.(summary, "loadrunner")}
+              >
+                LoadRunner (.c)
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuItem onClick={() => actions.collectionSettings(summary.id)}>
+            <SlidersHorizontal className="mr-8 size-13 text-secondary" />
+            <span>Properties</span>
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              P
+            </kbd>
+          </DropdownMenuItem>
+          {summary.can_manage && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() => actions.deleteCollection(summary)}
+                className="text-rose-600 dark:text-rose-400 focus:text-rose-600"
+              >
+                <Trash2 className="mr-8 size-13" />
+                <span>Delete</span>
+                <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+                  ⌫
+                </kbd>
+              </DropdownMenuItem>
+            </>
+          )}
+        </RowMenu>
+      </div>
+
+      {open && (
+        <div className="ml-14 flex flex-col border-l border-line pl-4">
+          {!detail ? (
+            <div className="px-8 py-4">
+              <Loader2 className="size-12 animate-spin text-secondary" />
+            </div>
+          ) : (
+            <>
+              {folders.map((f) => {
+                const items = byFolder.get(f.id) ?? [];
+                if (query && items.length === 0) return null;
+                return (
+                  <FolderNode
+                    key={f.id}
+                    folder={f}
+                    collectionId={summary.id}
+                    requests={items}
+                    writable={writable}
+                    activeRequestId={activeRequestId}
+                    actions={actions}
+                  />
+                );
+              })}
+              {roots.map((r) => (
+                <RequestRow
+                  key={r.id}
+                  summary={r}
+                  active={r.id === activeRequestId}
+                  writable={writable}
+                  actions={actions}
+                  onReorder={handleReorderRoots}
+                />
+              ))}
+              {detail.requests.length === 0 && (
+                <button
+                  type="button"
+                  disabled={!writable}
+                  onClick={() => actions.newRequest(summary.id, null)}
+                  className="px-8 py-4 text-left text-caption text-secondary hover:text-primary disabled:hover:text-secondary"
+                >
+                  {writable ? "+ Add a request" : "No requests"}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+function FolderNode({
+  folder,
+  collectionId,
+  requests,
+  writable,
+  activeRequestId,
+  actions,
+}: {
+  folder: FolderItem;
+  collectionId: string;
+  requests: RequestSummary[];
+  writable: boolean;
+  activeRequestId: string | null;
+  actions: SidebarActions;
+}) {
+  const [open, setOpen] = useState(true);
+  const [folderDragOver, setFolderDragOver] = useState(false);
+
+  const handleReorderFolderRequests = useCallback(
+    (draggedId: string, targetId: string, side: "before" | "after") => {
+      const currentList = requests.filter((r) => r.id !== draggedId);
+      const targetIndex = currentList.findIndex((r) => r.id === targetId);
+      if (targetIndex === -1) return;
+
+      const insertIndex = side === "before" ? targetIndex : targetIndex + 1;
+      const updatedList = [
+        ...currentList.slice(0, insertIndex),
+        { id: draggedId } as RequestSummary,
+        ...currentList.slice(insertIndex),
+      ];
+      const newIds = updatedList.map((r) => r.id);
+      actions.reorderRequests?.(collectionId, newIds, folder.id, true);
+    },
+    [requests, actions, collectionId, folder.id],
+  );
+
+  const handleDropOnFolder = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setFolderDragOver(false);
+      try {
+        const raw = e.dataTransfer.getData("application/json");
+        if (!raw) return;
+        const data = JSON.parse(raw);
+        if (data.collectionId !== collectionId) return;
+        if (data.folder === folder.id) return;
+        const existingIds = requests.map((r) => r.id).filter((id) => id !== data.requestId);
+        actions.reorderRequests?.(collectionId, [...existingIds, data.requestId], folder.id, true);
+        setOpen(true);
+      } catch {}
+    },
+    [collectionId, folder.id, requests, actions],
+  );
+
+  return (
+    <div className="flex flex-col">
+      <div
+        onDragOver={(e) => {
+          if (!writable) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setFolderDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setFolderDragOver(false);
+          }
+        }}
+        onDrop={handleDropOnFolder}
+        className={cn(
+          "group flex items-center rounded-control transition-colors",
+          folderDragOver ? "bg-action/10 ring-1 ring-action" : "hover:bg-subtle/60",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-4 px-4 py-4 text-left"
+        >
+          <ChevronRight
+            className={cn(
+              "size-11 shrink-0 text-secondary transition-transform",
+              open && "rotate-90",
+            )}
+          />
+          <Folder className="size-12 shrink-0 text-secondary" strokeWidth={1.75} />
+          <span className="truncate text-[12px] text-primary">{folder.name}</span>
+        </button>
+        {writable && (
+          <RowMenu>
+            <DropdownMenuItem onClick={() => actions.newRequest(collectionId, folder.id)}>
+              <Plus className="mr-6 size-12" /> Add request
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.renameFolder(collectionId, folder)}>
+              <Pencil className="mr-6 size-12" /> Rename
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={() => actions.deleteFolder(collectionId, folder)}
+              className="text-[#B42318]"
+            >
+              <Trash2 className="mr-6 size-12" /> Delete folder
+            </DropdownMenuItem>
+          </RowMenu>
+        )}
+      </div>
+      {open && (
+        <div className="ml-10 flex flex-col border-l border-line pl-4">
+          {requests.map((r) => (
+            <RequestRow
+              key={r.id}
+              summary={r}
+              active={r.id === activeRequestId}
+              writable={writable}
+              actions={actions}
+              onReorder={handleReorderFolderRequests}
+            />
+          ))}
+          {requests.length === 0 && (
+            <span className="px-8 py-3 text-caption text-secondary">Empty</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const RequestRow = memo(function RequestRow({
+  summary,
+  active,
+  writable,
+  actions,
+  onReorder,
+}: {
+  summary: RequestSummary;
+  active: boolean;
+  writable: boolean;
+  actions: SidebarActions;
+  onReorder?: (draggedId: string, targetId: string, side: "before" | "after") => void;
+}) {
+  const [isDragging, setIsDragging] = useState(false);
+  const [dropSide, setDropSide] = useState<"before" | "after" | null>(null);
+
+  return (
+    <div
+      draggable={writable}
+      onDragStart={(e) => {
+        if (!writable) return;
+        setIsDragging(true);
+        e.dataTransfer.setData(
+          "application/json",
+          JSON.stringify({
+            requestId: summary.id,
+            collectionId: summary.collection_id,
+            folder: summary.folder,
+          }),
+        );
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      onDragEnd={() => {
+        setIsDragging(false);
+        setDropSide(null);
+      }}
+      onDragOver={(e) => {
+        if (!writable) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        const rect = e.currentTarget.getBoundingClientRect();
+        const mid = rect.top + rect.height / 2;
+        setDropSide(e.clientY < mid ? "before" : "after");
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setDropSide(null);
+        }
+      }}
+      onDrop={(e) => {
+        if (!writable) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const side = dropSide;
+        setDropSide(null);
+        try {
+          const raw = e.dataTransfer.getData("application/json");
+          if (!raw) return;
+          const data = JSON.parse(raw);
+          if (data.collectionId !== summary.collection_id) return;
+          if (data.requestId === summary.id) return;
+          onReorder?.(data.requestId, summary.id, side ?? "before");
+        } catch {}
+      }}
+      className={cn(
+        "group relative flex items-center rounded-control transition-colors",
+        active ? "bg-subtle" : "hover:bg-subtle/60",
+        isDragging && "opacity-40 bg-subtle/50",
+      )}
+    >
+      {/* Drop indicator lines */}
+      {dropSide === "before" && (
+        <div className="absolute -top-px left-0 right-0 h-[2px] bg-primary z-20 pointer-events-none rounded-full" />
+      )}
+      {dropSide === "after" && (
+        <div className="absolute -bottom-px left-0 right-0 h-[2px] bg-primary z-20 pointer-events-none rounded-full" />
+      )}
+
+      {writable && (
+        <span
+          className="flex h-full items-center pl-4 pr-1 text-secondary/40 opacity-0 group-hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing select-none"
+          title="Drag to reorder sequence"
+        >
+          <GripVertical className="size-11" />
+        </span>
+      )}
+
+      <button
+        type="button"
+        onClick={() => actions.openRequest(summary)}
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-6 py-4 text-left",
+          writable ? "px-2" : "px-6",
+        )}
+        title={summary.url}
+      >
+        <span
+          className={cn(
+            "w-48 shrink-0 font-mono text-caption font-semibold",
+            METHOD_COLORS[summary.method],
+          )}
+        >
+          {summary.method === "DELETE"
+            ? "DEL"
+            : summary.method === "OPTIONS"
+              ? "OPT"
+              : summary.method}
+        </span>
+        <span
+          className={cn(
+            "truncate text-[12px]",
+            active ? "font-medium text-primary" : "text-primary/90",
+          )}
+        >
+          {summary.name}
+        </span>
+      </button>
+      <RowMenu>
+        {writable && (
+          <DropdownMenuItem onClick={() => actions.renameRequest(summary)}>
+            <Pencil className="mr-6 size-12" /> Rename
+          </DropdownMenuItem>
+        )}
+        {writable && (
+          <DropdownMenuItem onClick={() => actions.duplicateRequest(summary)}>
+            <Copy className="mr-6 size-12" /> Clone
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <Copy className="mr-6 size-12" /> Copy
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent side="bottom">
+            <DropdownMenuItem onClick={() => actions.copyRequest?.(summary, "url")}>
+              Copy URL
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.copyRequest?.(summary, "curl")}>
+              Copy as cURL
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuItem onClick={() => actions.generateRequestCode?.(summary)}>
+          <Code2 className="mr-6 size-12" /> Generate Code
+        </DropdownMenuItem>
+        {writable && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Play className="mr-6 size-12" /> Convert to Load Script
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent side="bottom">
+              <DropdownMenuItem onClick={() => actions.convertRequestToLoad?.(summary, "k6-open")}>
+                Send to Load Testing (k6)
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => actions.convertRequestToLoad?.(summary, "k6")}>
+                k6 (.js)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => actions.convertRequestToLoad?.(summary, "jmeter")}>
+                JMeter (.jmx)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => actions.convertRequestToLoad?.(summary, "loadrunner")}
+              >
+                LoadRunner (.c)
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
+        {writable && <DropdownMenuSeparator />}
+        {writable && (
+          <DropdownMenuItem
+            onClick={() => actions.deleteRequest(summary)}
+            className="text-[#B42318]"
+          >
+            <Trash2 className="mr-6 size-12" /> Delete
+          </DropdownMenuItem>
+        )}
+      </RowMenu>
+    </div>
+  );
+});
+
+const HistoryRow = memo(function HistoryRow({
+  entry,
+  actions,
+}: {
+  entry: HistoryEntry;
+  actions: SidebarActions;
+}) {
+  let path = entry.url;
+  try {
+    const u = new URL(entry.url);
+    path = `${u.host}${u.pathname}${u.search}`;
+  } catch {
+    // keep raw
+  }
+  return (
+    <div className="group flex items-center rounded-control hover:bg-subtle/60">
+      <button
+        type="button"
+        onClick={() => actions.openHistory(entry)}
+        className="flex min-w-0 flex-1 flex-col gap-1 px-6 py-5 text-left"
+        title={entry.url}
+      >
+        <span className="flex items-center gap-6">
+          <span
+            className={cn(
+              "w-52 shrink-0 font-mono text-caption font-semibold",
+              METHOD_COLORS[entry.method],
+            )}
+          >
+            {entry.method === "DELETE" ? "DEL" : entry.method === "OPTIONS" ? "OPT" : entry.method}
+          </span>
+          <span className="truncate font-mono text-[12px] text-primary">{path}</span>
+        </span>
+        <span className="flex items-center gap-6 pl-58 text-caption text-secondary">
+          {entry.status ? (
+            <span
+              className={cn("font-mono font-semibold", STATUS_TEXT[statusVariant(entry.status)])}
+            >
+              {entry.status}
+            </span>
+          ) : (
+            <span className="font-mono font-semibold text-[#B42318]">
+              {entry.error_code ?? "ERR"}
+            </span>
+          )}
+          <span className="tabular-nums">{formatDuration(entry.duration_ms)}</span>
+          <span>{relativeTime(entry.created_at)}</span>
+        </span>
+      </button>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="mr-4 opacity-0 group-hover:opacity-100"
+        title="Remove from history"
+        onClick={() => actions.deleteHistory(entry.id)}
+      >
+        <Trash2 />
+      </Button>
+    </div>
+  );
+});
+
+function RowMenu({
+  children,
+  contentClassName,
+}: {
+  children: React.ReactNode;
+  contentClassName?: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="mr-2 flex size-20 items-center justify-center rounded-control text-secondary opacity-0 hover:bg-line/60 hover:text-primary group-hover:opacity-100 aria-expanded:opacity-100"
+        title="More actions"
+      >
+        <MoreHorizontal className="size-13" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className={cn("w-180 text-caption", contentClassName)}>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

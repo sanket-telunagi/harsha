@@ -1,0 +1,637 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/fira-code";
+@import "@fontsource-variable/montserrat";
+@import "@fontsource/fira-code/300.css";
+@import "@fontsource/fira-code/400.css";
+@import "@fontsource/fira-code/500.css";
+@import "@fontsource/fira-code/600.css";
+@import "@fontsource/fira-code/700.css";
+
+/*
+ * Apple & San Francisco Typography Local Mappings
+ * Maps local installations across Windows, macOS, and Linux to standard font names.
+ */
+@font-face {
+  font-family: "SF Pro";
+  src:
+    local("SF Pro"), local("SF Pro Display"), local("SF Pro Text"), local(".SF Pro Text"),
+    local(".SF Pro Display"), local("SFPro-Regular"), local("SF-Pro-Text-Regular"),
+    local("SF-Pro-Display-Regular");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "SF Mono";
+  src:
+    local("SF Mono"), local("SFMono-Regular"), local(".SF Mono"), local("SF-Mono"), local("SFMono");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "SF Pro Rounded";
+  src:
+    local("SF Pro Rounded"), local(".SF Pro Rounded"), local("SF-Pro-Rounded"),
+    local("SFProRounded-Regular");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "SF Compact";
+  src:
+    local("SF Compact Display"), local("SF Compact Text"), local("SF Compact"),
+    local(".SF Compact Text");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "New York";
+  src: local("New York"), local("NewYork"), local(".New York"), local("New York Regular");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
+ * Google Sans Code Typography Local Mappings
+ * Maps local installations across Windows, macOS, and Linux to standard font names.
+ */
+@font-face {
+  font-family: "Google Sans Code";
+  src:
+    local("Google Sans Code"), local("GoogleSansCode"), local("GoogleSansCode-Regular"),
+    local("Google Sans Code Regular");
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Google Sans Code";
+  src:
+    local("Google Sans Code Italic"), local("GoogleSansCode-Italic"), local("GoogleSansCodeItalic");
+  font-weight: 300 800;
+  font-style: italic;
+  font-display: swap;
+}
+
+/*
+ * Atlassian Typography Local Mappings
+ * Maps local installations across Windows, macOS, and Linux to standard font names.
+ */
+@font-face {
+  font-family: "Atlassian Sans";
+  src:
+    local("Atlassian Sans"), local("AtlassianSans"), local("AtlassianSans-Regular"),
+    local("Atlassian Sans Regular");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atlassian Sans";
+  src: local("Atlassian Sans Italic"), local("AtlassianSans-Italic"), local("AtlassianSansItalic");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atlassian Mono";
+  src:
+    local("Atlassian Mono"), local("AtlassianMono"), local("AtlassianMono-Regular"),
+    local("Atlassian Mono Regular");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atlassian Mono";
+  src: local("Atlassian Mono Italic"), local("AtlassianMono-Italic"), local("AtlassianMonoItalic");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+/*
+ * Fira Code Typography Local Mappings (Google Fonts)
+ * Maps local installations across Windows, macOS, and Linux to standard font names.
+ */
+@font-face {
+  font-family: "Fira Code";
+  src: local("Fira Code"), local("FiraCode"), local("FiraCode-Regular"), local("Fira Code Regular");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
+ * Design tokens from docs/design-system.md plus full Tailwind subtle color support
+ * for light and dark mode. Type scale, spacing, radii, and shadows remain strictly
+ * controlled by the design system.
+ */
+@theme {
+  --color-canvas: #f8fafc;
+  --color-field: #ffffff;
+  --color-subtle: #eff3f8;
+  --color-field-disabled: var(--color-subtle);
+  --color-primary: #0f172a;
+  --color-secondary: #5a6578;
+  --color-placeholder: #737e91;
+  --color-disabled: #94a3b8;
+  --color-error: var(--color-line-error);
+  --color-line: #dfe5ef;
+  --color-line-focus: #4f6ef7;
+  --color-line-selected: #4f6ef7;
+  --color-line-error: #dc2626;
+  --color-action: #1e293b;
+  --color-on-action: #ffffff;
+  --color-action-hover: #334155;
+  --color-action-disabled: var(--color-line);
+  --color-on-action-disabled: #64748b;
+  --color-accent-primary: #4f46e5;
+  --color-accent-soft: #eef2ff;
+
+  /* Subtle Pastel Design Palette (Light Mode) */
+  --color-pastel-lavender: #f3effe;
+  --color-pastel-lavender-border: #ddd4fc;
+  --color-pastel-lavender-text: #5b38a6;
+  --color-pastel-sage: #ebf7f0;
+  --color-pastel-sage-border: #c9ead5;
+  --color-pastel-sage-text: #1e663d;
+  --color-pastel-cyan: #e9f6fb;
+  --color-pastel-cyan-border: #c2e8f5;
+  --color-pastel-cyan-text: #125f78;
+  --color-pastel-blush: #fdf0f1;
+  --color-pastel-blush-border: #f8d2d6;
+  --color-pastel-blush-text: #9f2531;
+  --color-pastel-amber: #fef7e8;
+  --color-pastel-amber-border: #f7e2b5;
+  --color-pastel-amber-text: #8c550e;
+  --color-pastel-cream: #f8f6f2;
+  --color-pastel-cream-border: #e9e3d8;
+  --color-pastel-cream-text: #5d5347;
+
+  /* Standard shadcn semantic token aliases */
+  --color-background: var(--color-canvas);
+  --color-foreground: var(--color-primary);
+  --color-card: var(--color-field);
+  --color-card-foreground: var(--color-primary);
+  --color-popover: var(--color-field);
+  --color-popover-foreground: var(--color-primary);
+  --color-border: var(--color-line);
+  --color-input: var(--color-line);
+  --color-ring: var(--color-line-focus);
+  --color-muted: var(--color-subtle);
+  --color-muted-foreground: var(--color-secondary);
+  --color-accent: var(--color-subtle);
+  --color-accent-foreground: var(--color-primary);
+  --color-primary-foreground: var(--color-on-action);
+  --color-secondary-foreground: var(--color-primary);
+  --color-destructive: var(--color-line-error);
+  --color-destructive-foreground: #ffffff;
+
+  --font-*: initial;
+  --font-sans: var(
+    --user-font-sans,
+    "Inter Variable",
+    "Geist Variable",
+    "Atlassian Sans",
+    "SF Pro",
+    "SF Pro Text",
+    -apple-system,
+    BlinkMacSystemFont,
+    ui-sans-serif,
+    system-ui,
+    sans-serif
+  );
+  --font-geist: "Geist Variable", "Geist Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(
+    --user-font-mono,
+    "Google Sans Code",
+    "Atlassian Mono",
+    "Fira Code",
+    "Fira Code Variable",
+    "JetBrains Mono Variable",
+    "JetBrains Mono",
+    "SF Mono",
+    "SFMono-Regular",
+    "Geist Mono Variable",
+    "Geist Mono",
+    ui-monospace,
+    monospace
+  );
+
+  --text-*: initial;
+  /* Standard Tailwind / Shadcn optical type scales */
+  --text-2xs: 10px;
+  --text-2xs--line-height: 14px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+
+  /* Custom design system semantic typography */
+  --text-heading: 32px;
+  --text-heading--line-height: 1.21;
+  --text-heading--font-weight: 600;
+  --text-brand: 22px;
+  --text-brand--line-height: 1.21;
+  --text-brand--font-weight: 600;
+  --text-body: 14px;
+  --text-body--line-height: 1.21;
+  --text-body--font-weight: 400;
+  --text-label-strong: 14px;
+  --text-label-strong--line-height: 1.21;
+  --text-label-strong--font-weight: 500;
+  --text-button: 14px;
+  --text-button--line-height: 1.21;
+  --text-button--font-weight: 600;
+  --text-body-small: 13px;
+  --text-body-small--line-height: 1.21;
+  --text-body-small--font-weight: 400;
+  --text-label: 13px;
+  --text-label--line-height: 1.21;
+  --text-label--font-weight: 500;
+  --text-caption: 12px;
+  --text-caption--line-height: 1.21;
+  --text-caption--font-weight: 400;
+  --text-label-small: 12px;
+  --text-label-small--line-height: 1.21;
+  --text-label-small--font-weight: 500;
+  --text-footer: 11px;
+  --text-footer--line-height: 1.21;
+  --text-footer--font-weight: 400;
+  --text-eyebrow: 10px;
+  --text-eyebrow--line-height: 1.21;
+  --text-eyebrow--font-weight: 600;
+
+  --spacing: 1px;
+
+  --radius-*: initial;
+  /* Standard Tailwind / Shadcn radii */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 24px;
+  /* Custom design system radii */
+  --radius-mark: 2px;
+  --radius-control: 6px;
+  --radius-input: 7px;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  /* Standard Tailwind / Shadcn multi-layer shadows */
+  --shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+}
+
+:root {
+  --layout-page-x: clamp(20px, 8.333vw, 120px);
+  --layout-content-top: clamp(32px, 20vh, 200px);
+
+  /* Fallback CSS variables for standard shadcn tokens */
+  --background: var(--color-canvas);
+  --foreground: var(--color-primary);
+  --card: var(--color-field);
+  --card-foreground: var(--color-primary);
+  --popover: var(--color-field);
+  --popover-foreground: var(--color-primary);
+  --primary: var(--color-action);
+  --primary-foreground: var(--color-on-action);
+  --secondary: var(--color-subtle);
+  --secondary-foreground: var(--color-primary);
+  --muted: var(--color-subtle);
+  --muted-foreground: var(--color-secondary);
+  --accent: var(--color-subtle);
+  --accent-foreground: var(--color-primary);
+  --destructive: var(--color-line-error);
+  --destructive-foreground: #ffffff;
+  --border: var(--color-line);
+  --input: var(--color-line);
+  --ring: var(--color-line-focus);
+  --radius: 8px;
+}
+
+@utility border-mark {
+  border-width: 1.5px;
+}
+
+@utility glass-panel {
+  background: color-mix(in srgb, var(--color-field) 82%, transparent);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  border: 1px solid color-mix(in srgb, var(--color-line) 75%, transparent);
+  box-shadow:
+    0 4px 20px -2px rgb(15 23 42 / 0.06),
+    0 1px 2px rgb(15 23 42 / 0.03),
+    inset 0 1px 0 rgb(255 255 255 / 0.55);
+  html.dark & {
+    box-shadow:
+      0 8px 28px -4px rgb(0 0 0 / 0.45),
+      inset 0 1px 0 rgb(255 255 255 / 0.06);
+  }
+}
+
+@utility glass-card {
+  background: color-mix(in srgb, var(--color-field) 88%, transparent);
+  backdrop-filter: blur(12px) saturate(155%);
+  -webkit-backdrop-filter: blur(12px) saturate(155%);
+  border: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent);
+  box-shadow:
+    0 4px 16px -2px rgb(15 23 42 / 0.05),
+    0 1px 3px rgb(15 23 42 / 0.02),
+    inset 0 1px 0 rgb(255 255 255 / 0.6);
+  html.dark & {
+    box-shadow:
+      0 6px 20px -4px rgb(0 0 0 / 0.4),
+      inset 0 1px 0 rgb(255 255 255 / 0.05);
+  }
+}
+
+@utility glass-card-hover {
+  transition: all 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  &:hover {
+    background: var(--color-field);
+    border-color: color-mix(in srgb, var(--color-accent-primary) 28%, var(--color-line));
+    box-shadow:
+      0 10px 25px -4px rgb(15 23 42 / 0.08),
+      0 2px 6px -1px rgb(15 23 42 / 0.04),
+      inset 0 1px 0 rgb(255 255 255 / 0.75);
+    transform: translateY(-1px);
+  }
+  html.dark &:hover {
+    box-shadow:
+      0 12px 28px -6px rgb(0 0 0 / 0.55),
+      inset 0 1px 0 rgb(255 255 255 / 0.08);
+  }
+}
+
+@utility btn-gloss-primary {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-action) 92%, #ffffff) 0%,
+    var(--color-action) 100%
+  );
+  color: var(--color-on-action);
+  border: 1px solid color-mix(in srgb, var(--color-action) 85%, var(--color-line));
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.14),
+    inset 0 1px 0.5px rgb(255 255 255 / 0.22);
+  transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  &:hover {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-action-hover) 92%, #ffffff) 0%,
+      var(--color-action-hover) 100%
+    );
+    box-shadow:
+      0 2px 6px rgb(15 23 42 / 0.18),
+      inset 0 1px 0.5px rgb(255 255 255 / 0.28);
+  }
+  &:active {
+    background: var(--color-action);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25);
+  }
+}
+
+@utility btn-gloss-subtle {
+  background: linear-gradient(180deg, var(--color-field) 0%, var(--color-subtle) 100%);
+  color: var(--color-primary);
+  border: 1px solid var(--color-line);
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.04),
+    inset 0 1px 0 rgb(255 255 255 / 0.6);
+  transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  &:hover {
+    background: var(--color-subtle);
+    border-color: color-mix(in srgb, var(--color-primary) 22%, var(--color-line));
+    box-shadow:
+      0 2px 5px rgb(15 23 42 / 0.06),
+      inset 0 1px 0 rgb(255 255 255 / 0.7);
+  }
+  html.dark & {
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 0.25),
+      inset 0 1px 0 rgb(255 255 255 / 0.05);
+  }
+  html.dark &:hover {
+    box-shadow:
+      0 2px 6px rgb(0 0 0 / 0.35),
+      inset 0 1px 0 rgb(255 255 255 / 0.08);
+  }
+}
+
+@utility gloss-specular {
+  position: relative;
+  overflow: hidden;
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, #ffffff 70%, transparent) 50%,
+      transparent
+    );
+    pointer-events: none;
+  }
+  html.dark &::before {
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.14) 50%, transparent);
+  }
+}
+
+@utility pastel-pill-lavender {
+  background-color: var(--color-pastel-lavender);
+  color: var(--color-pastel-lavender-text);
+  border: 1px solid var(--color-pastel-lavender-border);
+}
+
+@utility pastel-pill-sage {
+  background-color: var(--color-pastel-sage);
+  color: var(--color-pastel-sage-text);
+  border: 1px solid var(--color-pastel-sage-border);
+}
+
+@utility pastel-pill-cyan {
+  background-color: var(--color-pastel-cyan);
+  color: var(--color-pastel-cyan-text);
+  border: 1px solid var(--color-pastel-cyan-border);
+}
+
+@utility pastel-pill-amber {
+  background-color: var(--color-pastel-amber);
+  color: var(--color-pastel-amber-text);
+  border: 1px solid var(--color-pastel-amber-border);
+}
+
+@utility pastel-pill-blush {
+  background-color: var(--color-pastel-blush);
+  color: var(--color-pastel-blush-text);
+  border: 1px solid var(--color-pastel-blush-border);
+}
+
+@utility pastel-pill-cream {
+  background-color: var(--color-pastel-cream);
+  color: var(--color-pastel-cream-text);
+  border: 1px solid var(--color-pastel-cream-border);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    transition:
+      background-color 250ms cubic-bezier(0.4, 0, 0.2, 1),
+      color 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  html.dark {
+    color-scheme: dark;
+    --color-canvas: #0b0f17;
+    --color-field: #121824;
+    --color-subtle: #192131;
+    --color-primary: #eef2f8;
+    --color-secondary: #94a3b8;
+    --color-placeholder: #64748b;
+    --color-disabled: #475569;
+    --color-line: #232d40;
+    --color-line-focus: #7c93ff;
+    --color-line-selected: #7c93ff;
+    --color-line-error: #f87171;
+    --color-action: #eef2ff;
+    --color-on-action: #0f172a;
+    --color-action-hover: #dce4ff;
+    --color-on-action-disabled: #64748b;
+    --color-accent-primary: #818cf8;
+    --color-accent-soft: #1e2444;
+
+    --color-pastel-lavender: #221a38;
+    --color-pastel-lavender-border: #3d2e63;
+    --color-pastel-lavender-text: #d1c1f7;
+    --color-pastel-sage: #13281f;
+    --color-pastel-sage-border: #224a38;
+    --color-pastel-sage-text: #a2e2bc;
+    --color-pastel-cyan: #102633;
+    --color-pastel-cyan-border: #1d465c;
+    --color-pastel-cyan-text: #94def2;
+    --color-pastel-blush: #2e161b;
+    --color-pastel-blush-border: #562731;
+    --color-pastel-blush-text: #f6b5be;
+    --color-pastel-amber: #2a2011;
+    --color-pastel-amber-border: #4e3b1b;
+    --color-pastel-amber-text: #f0d290;
+    --color-pastel-cream: #201f1d;
+    --color-pastel-cream-border: #383530;
+    --color-pastel-cream-text: #ddd8cf;
+
+    --color-background: var(--color-canvas);
+    --color-foreground: var(--color-primary);
+    --color-card: var(--color-field);
+    --color-card-foreground: var(--color-primary);
+    --color-popover: #1a1a1e;
+    --color-popover-foreground: #f4f4f5;
+    --color-border: var(--color-line);
+    --color-input: var(--color-line);
+    --color-ring: var(--color-line-focus);
+    --color-muted: var(--color-subtle);
+    --color-muted-foreground: var(--color-secondary);
+    --color-accent: var(--color-subtle);
+    --color-accent-foreground: var(--color-primary);
+    --color-primary-foreground: var(--color-on-action);
+    --color-secondary-foreground: var(--color-primary);
+    --color-destructive: var(--color-line-error);
+    --color-destructive-foreground: #ffffff;
+
+    --background: var(--color-canvas);
+    --foreground: var(--color-primary);
+    --card: var(--color-field);
+    --card-foreground: var(--color-primary);
+    --popover: #1a1a1e;
+    --popover-foreground: #f4f4f5;
+    --primary: var(--color-action);
+    --primary-foreground: var(--color-on-action);
+    --secondary: var(--color-subtle);
+    --secondary-foreground: var(--color-primary);
+    --muted: var(--color-subtle);
+    --muted-foreground: var(--color-secondary);
+    --accent: var(--color-subtle);
+    --accent-foreground: var(--color-primary);
+    --destructive: var(--color-line-error);
+    --destructive-foreground: #ffffff;
+    --border: var(--color-line);
+    --input: var(--color-line);
+    --ring: var(--color-line-focus);
+  }
+
+  body {
+    @apply bg-canvas font-sans text-body text-primary antialiased;
+    transition:
+      background-color 250ms cubic-bezier(0.4, 0, 0.2, 1),
+      color 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* Suppress browser native password reveal and clear buttons to avoid duplicate toggles */
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  /* View transitions for smooth GPU-accelerated theme blending */
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 250ms;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* When theme toggles, smoothly interpolate all borders, backgrounds, and texts */
+  .theme-transition,
+  .theme-transition *,
+  .theme-transition *::before,
+  .theme-transition *::after {
+    transition:
+      background-color 250ms cubic-bezier(0.4, 0, 0.2, 1),
+      border-color 250ms cubic-bezier(0.4, 0, 0.2, 1),
+      color 250ms cubic-bezier(0.4, 0, 0.2, 1),
+      fill 250ms cubic-bezier(0.4, 0, 0.2, 1),
+      stroke 250ms cubic-bezier(0.4, 0, 0.2, 1) !important;
+    transition-delay: 0s !important;
+  }
+}

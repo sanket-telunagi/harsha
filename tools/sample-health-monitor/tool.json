@@ -1,0 +1,95 @@
+{
+  "$schema": "https://tester.dev/schemas/tool-manifest.v1.json",
+  "id": "sample-health-monitor",
+  "version": "1.0.0",
+  "name": "System & API Health Monitor",
+  "description": "Composite workbench tool combining system metrics, SQL status checks, and HTTP probes.",
+  "icon": "activity",
+  "layout": {
+    "id": "root_split",
+    "type": "container",
+    "containerType": "split",
+    "props": {
+      "direction": "horizontal",
+      "ratio": [40, 60]
+    },
+    "children": [
+      {
+        "id": "w_metrics_stack",
+        "type": "container",
+        "containerType": "stack",
+        "props": {
+          "direction": "vertical",
+          "gap": 16
+        },
+        "children": [
+          {
+            "id": "w_cpu",
+            "type": "widget",
+            "widgetId": "core.metric-sparkline",
+            "title": "CPU Utilization",
+            "config": {
+              "metricKey": "cpu",
+              "timeWindow": "5m"
+            }
+          },
+          {
+            "id": "w_mem",
+            "type": "widget",
+            "widgetId": "core.metric-sparkline",
+            "title": "Memory Usage",
+            "config": {
+              "metricKey": "memory",
+              "timeWindow": "5m"
+            }
+          }
+        ]
+      },
+      {
+        "id": "w_panels_tabs",
+        "type": "container",
+        "containerType": "tabs",
+        "props": {
+          "defaultTab": "tab_http"
+        },
+        "children": [
+          {
+            "id": "w_http",
+            "type": "widget",
+            "widgetId": "core.http-requester",
+            "title": "Health Endpoint Probe",
+            "config": {
+              "method": "GET",
+              "url": "https://httpbin.org/get"
+            }
+          },
+          {
+            "id": "w_sql",
+            "type": "widget",
+            "widgetId": "core.sql-runner",
+            "title": "Database Status Query",
+            "config": {
+              "query": "SELECT 1 AS service_healthy, 'active' AS cluster_state;"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "variables": {
+    "target_host": {
+      "type": "string",
+      "defaultValue": "api.example.com",
+      "description": "Base hostname for health probes"
+    },
+    "api_token": {
+      "type": "secret",
+      "description": "Authorization token for private health endpoints"
+    }
+  },
+  "backendScript": {
+    "runtime": "python",
+    "code": "# Composite Health Check Routine\nasync def run(ctx):\n    who = await ctx.call_tool(\"whoami\")\n    return {\n        \"status\": \"healthy\",\n        \"operator\": who.get(\"user\", {}).get(\"email\", \"unknown\"),\n        \"verified_at\": 1730000000\n    }\n",
+    "timeoutSeconds": 15
+  }
+}

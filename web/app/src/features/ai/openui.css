@@ -1,0 +1,321 @@
+/**
+ * openui.css
+ * Standard OpenUI Color Scheme & Visual Specification.
+ * Provides authentic OpenUI styling independent of the host app's monochrome palette.
+ */
+
+:root {
+  --openui-font-sans:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --openui-font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+
+  --openui-bg: #ffffff;
+  --openui-card: #ffffff;
+  --openui-border: #e2e8f0;
+  --openui-border-subtle: #f1f5f9;
+  --openui-text: #0f172a;
+  --openui-text-muted: #64748b;
+  --openui-subtle: #f8fafc;
+
+  --openui-primary: #2563eb;
+  --openui-primary-hover: #1d4ed8;
+  --openui-primary-fg: #ffffff;
+
+  --openui-good: #10b981;
+  --openui-good-bg: #ecfdf5;
+  --openui-good-border: #a7f3d0;
+  --openui-good-text: #065f46;
+
+  --openui-warning: #f59e0b;
+  --openui-warning-bg: #fffbeb;
+  --openui-warning-border: #fde68a;
+  --openui-warning-text: #92400e;
+
+  --openui-error: #ef4444;
+  --openui-error-bg: #fef2f2;
+  --openui-error-border: #fecaca;
+  --openui-error-text: #991b1b;
+
+  --openui-info: #0ea5e9;
+  --openui-info-bg: #f0f9ff;
+  --openui-info-border: #bae6fd;
+  --openui-info-text: #075985;
+}
+
+.dark {
+  --openui-bg: #090d16;
+  --openui-card: #0f172a;
+  --openui-border: #1e293b;
+  --openui-border-subtle: #172033;
+  --openui-text: #f8fafc;
+  --openui-text-muted: #94a3b8;
+  --openui-subtle: #1e293b;
+
+  --openui-primary: #3b82f6;
+  --openui-primary-hover: #60a5fa;
+  --openui-primary-fg: #ffffff;
+
+  --openui-good: #34d399;
+  --openui-good-bg: rgba(16, 185, 129, 0.15);
+  --openui-good-border: rgba(16, 185, 129, 0.3);
+  --openui-good-text: #6ee7b7;
+
+  --openui-warning: #fbbf24;
+  --openui-warning-bg: rgba(245, 158, 11, 0.15);
+  --openui-warning-border: rgba(245, 158, 11, 0.3);
+  --openui-warning-text: #fcd34d;
+
+  --openui-error: #f87171;
+  --openui-error-bg: rgba(239, 68, 68, 0.15);
+  --openui-error-border: rgba(239, 68, 68, 0.3);
+  --openui-error-text: #fca5a5;
+
+  --openui-info: #38bdf8;
+  --openui-info-bg: rgba(14, 165, 233, 0.15);
+  --openui-info-border: rgba(14, 165, 233, 0.3);
+  --openui-info-text: #7dd3fc;
+}
+
+/* OpenUI Component Styles */
+.openui-root {
+  font-family: var(--openui-font-sans);
+  color: var(--openui-text);
+}
+
+.openui-card {
+  background-color: var(--openui-card);
+  border: 1px solid var(--openui-border);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 3px 0 rgba(0, 0, 0, 0.05),
+    0 1px 2px 0 rgba(0, 0, 0, 0.03);
+  overflow: hidden;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.openui-card:hover {
+  border-color: rgba(59, 130, 246, 0.4);
+}
+
+.openui-header {
+  border-bottom: 1px solid var(--openui-border-subtle);
+  padding: 12px 14px;
+}
+
+.openui-stat-card {
+  background: var(--openui-card);
+  border: 1px solid var(--openui-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.openui-stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.07);
+}
+
+/* Badges */
+.openui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.openui-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.openui-badge-healthy {
+  background-color: var(--openui-good-bg);
+  border: 1px solid var(--openui-good-border);
+  color: var(--openui-good-text);
+}
+.openui-badge-healthy .openui-badge-dot {
+  background-color: var(--openui-good);
+}
+
+.openui-badge-warning {
+  background-color: var(--openui-warning-bg);
+  border: 1px solid var(--openui-warning-border);
+  color: var(--openui-warning-text);
+}
+.openui-badge-warning .openui-badge-dot {
+  background-color: var(--openui-warning);
+}
+
+.openui-badge-error {
+  background-color: var(--openui-error-bg);
+  border: 1px solid var(--openui-error-border);
+  color: var(--openui-error-text);
+}
+.openui-badge-error .openui-badge-dot {
+  background-color: var(--openui-error);
+}
+
+.openui-badge-info {
+  background-color: var(--openui-info-bg);
+  border: 1px solid var(--openui-info-border);
+  color: var(--openui-info-text);
+}
+.openui-badge-info .openui-badge-dot {
+  background-color: var(--openui-info);
+}
+
+/* Callouts / Alerts */
+.openui-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border-left-width: 4px;
+  border-left-style: solid;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.openui-callout-info {
+  background-color: var(--openui-info-bg);
+  border: 1px solid var(--openui-info-border);
+  border-left: 4px solid var(--openui-info);
+  color: var(--openui-info-text);
+}
+
+.openui-callout-success {
+  background-color: var(--openui-good-bg);
+  border: 1px solid var(--openui-good-border);
+  border-left: 4px solid var(--openui-good);
+  color: var(--openui-good-text);
+}
+
+.openui-callout-warning {
+  background-color: var(--openui-warning-bg);
+  border: 1px solid var(--openui-warning-border);
+  border-left: 4px solid var(--openui-warning);
+  color: var(--openui-warning-text);
+}
+
+.openui-callout-error {
+  background-color: var(--openui-error-bg);
+  border: 1px solid var(--openui-error-border);
+  border-left: 4px solid var(--openui-error);
+  color: var(--openui-error-text);
+}
+
+/* Tables */
+.openui-table-container {
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--openui-border);
+  background-color: var(--openui-card);
+}
+
+.openui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.openui-table th {
+  padding: 8px 12px;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--openui-text-muted);
+  background-color: var(--openui-subtle);
+  border-bottom: 1px solid var(--openui-border);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.openui-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--openui-border-subtle);
+  color: var(--openui-text);
+}
+
+.openui-table tr:last-child td {
+  border-bottom: none;
+}
+
+.openui-table tr:hover td {
+  background-color: rgba(37, 99, 235, 0.03);
+}
+
+/* Forms */
+.openui-input,
+.openui-select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--openui-border);
+  background-color: var(--openui-bg);
+  color: var(--openui-text);
+  font-size: 12px;
+  outline: none;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.openui-input:focus,
+.openui-select:focus {
+  border-color: var(--openui-primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.openui-input::placeholder {
+  color: var(--openui-text-muted);
+}
+
+.openui-btn-primary {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2);
+}
+
+.openui-btn-primary:hover {
+  background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+}
+
+.openui-btn-secondary {
+  background-color: var(--openui-subtle);
+  color: var(--openui-text);
+  border: 1px solid var(--openui-border);
+}
+
+.openui-btn-secondary:hover {
+  background-color: rgba(59, 130, 246, 0.08);
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+.openui-btn-destructive {
+  background-color: var(--openui-error-bg);
+  color: var(--openui-error-text);
+  border: 1px solid var(--openui-error-border);
+}
+
+.openui-btn-destructive:hover {
+  background-color: rgba(239, 68, 68, 0.2);
+}

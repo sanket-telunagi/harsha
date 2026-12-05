@@ -1,0 +1,268 @@
+import { createRoute, lazyRouteComponent, Outlet } from "@tanstack/react-router";
+import { rootRoute } from "@/app/root";
+import { loadAuthGuard } from "./route-context";
+import { ConnectionErrorScreen } from "./screens/connection-error";
+import {
+  ChooseNewPasswordScreen,
+  PasswordUpdatedScreen,
+  ResetPasswordScreen,
+  ResetSentScreen,
+} from "./screens/reset-password";
+import {
+  SetupAdministratorScreen,
+  SetupAuthenticatorScreen,
+  SetupCompleteScreen,
+  SetupRecoveryCodesScreen,
+  SetupTokenScreen,
+} from "./screens/setup";
+import { RecoveryCodeScreen, SignInScreen, VerifyAuthenticatorScreen } from "./screens/sign-in";
+import { SignUpScreen } from "./screens/sign-up";
+import {
+  ChooseTeamScreen,
+  CreateFirstTeamScreen,
+  TeamAccessPendingScreen,
+  WorkspaceScreen,
+} from "./screens/teams";
+
+const teamSearch = (
+  search: Record<string, unknown>,
+): {
+  team?: string;
+  database?: string;
+  connection?: string;
+  notebook?: string;
+  exampleSeed?: string;
+  tab?: string;
+} => ({
+  ...(typeof search.team === "string" ? { team: search.team } : {}),
+  ...(typeof search.database === "string" ? { database: search.database } : {}),
+  ...(typeof search.connection === "string" ? { connection: search.connection } : {}),
+  ...(typeof search.notebook === "string" ? { notebook: search.notebook } : {}),
+  ...(typeof search.exampleSeed === "string" ? { exampleSeed: search.exampleSeed } : {}),
+  ...(typeof search.tab === "string" ? { tab: search.tab } : {}),
+});
+
+const apiStudioSearch = (
+  search: Record<string, unknown>,
+): {
+  team?: string;
+  workspace?: string;
+  doc?: string;
+} => ({
+  ...(typeof search.team === "string" ? { team: search.team } : {}),
+  ...(typeof search.workspace === "string" ? { workspace: search.workspace } : {}),
+  ...(typeof search.doc === "string" ? { doc: search.doc } : {}),
+});
+
+export const connectionErrorRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connection-error",
+  component: ConnectionErrorScreen,
+});
+
+export const authLayoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "auth",
+  component: () => <Outlet />,
+  beforeLoad: ({ location }) => loadAuthGuard(location.pathname),
+});
+
+const parent = () => authLayoutRoute;
+
+export const workspaceRoute = createRoute({
+  getParentRoute: parent,
+  path: "/workspace",
+  validateSearch: teamSearch,
+  component: WorkspaceScreen,
+});
+
+export const workbookRoute = createRoute({
+  getParentRoute: parent,
+  path: "/databases/workbook",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/databases/workbook-screen"),
+    "WorkbookScreen",
+  ),
+});
+
+export const tablesRoute = createRoute({
+  getParentRoute: parent,
+  path: "/databases/tables",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(() => import("@/features/tables/tables-screen"), "TablesScreen"),
+});
+
+export const notebooksRoute = createRoute({
+  getParentRoute: parent,
+  path: "/notebooks",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/notebooks/notebooks-screen"),
+    "NotebooksScreen",
+  ),
+});
+
+export const adminRoute = createRoute({
+  getParentRoute: parent,
+  path: "/admin",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(() => import("./screens/admin"), "AdminDashboardScreen"),
+});
+
+export const tunnelsRoute = createRoute({
+  getParentRoute: parent,
+  path: "/tunnels",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(() => import("@/features/tunnels/tunnels-screen"), "TunnelsScreen"),
+});
+
+export const apiStudioRoute = createRoute({
+  getParentRoute: parent,
+  path: "/api-studio",
+  validateSearch: apiStudioSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/api-studio/api-studio-screen"),
+    "ApiStudioScreen",
+  ),
+});
+
+export const apiClientRoute = createRoute({
+  getParentRoute: parent,
+  path: "/api-client",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/api-client/api-client-screen"),
+    "ApiClientScreen",
+  ),
+});
+
+export const loadTestingRoute = createRoute({
+  getParentRoute: parent,
+  path: "/load-testing",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/loadtesting/loadtesting-screen"),
+    "LoadTestingScreen",
+  ),
+});
+
+export const schedulesRoute = createRoute({
+  getParentRoute: parent,
+  path: "/schedules",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/schedules/schedules-screen"),
+    "SchedulesScreen",
+  ),
+});
+
+export const toolsRoute = createRoute({
+  getParentRoute: parent,
+  path: "/tools",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(() => import("@/features/tools/gallery/tools-page"), "ToolsPage"),
+});
+
+export const toolDetailRoute = createRoute({
+  getParentRoute: parent,
+  path: "/tools/$toolId",
+  component: lazyRouteComponent(
+    () => import("@/features/tools/tool-runner-screen"),
+    "ToolRunnerScreen",
+  ),
+});
+
+export const toolEditRoute = createRoute({
+  getParentRoute: parent,
+  path: "/tools/$toolId/edit",
+  component: lazyRouteComponent(
+    () => import("@/features/tools/canvas/canvas-builder"),
+    "CanvasBuilder",
+  ),
+});
+
+export const accountRoute = createRoute({
+  getParentRoute: parent,
+  path: "/account",
+  component: lazyRouteComponent(() => import("./screens/account"), "AccountScreen"),
+});
+
+export const settingsRoute = createRoute({
+  getParentRoute: parent,
+  path: "/settings",
+  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+    ...(typeof search.tab === "string" ? { tab: search.tab } : {}),
+  }),
+  component: lazyRouteComponent(
+    () => import("@/features/settings/settings-screen"),
+    "SettingsScreen",
+  ),
+});
+
+export const authRoutes = [
+  accountRoute,
+  settingsRoute,
+  adminRoute,
+  createRoute({ getParentRoute: parent, path: "/sign-in", component: SignInScreen }),
+  createRoute({ getParentRoute: parent, path: "/sign-up", component: SignUpScreen }),
+
+  createRoute({
+    getParentRoute: parent,
+    path: "/sign-in/verify",
+    component: VerifyAuthenticatorScreen,
+  }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/sign-in/recovery-code",
+    component: RecoveryCodeScreen,
+  }),
+  createRoute({ getParentRoute: parent, path: "/teams", component: ChooseTeamScreen }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/teams/pending",
+    component: TeamAccessPendingScreen,
+  }),
+  createRoute({ getParentRoute: parent, path: "/teams/new", component: CreateFirstTeamScreen }),
+  workspaceRoute,
+  workbookRoute,
+  tablesRoute,
+  notebooksRoute,
+  tunnelsRoute,
+  apiStudioRoute,
+  apiClientRoute,
+  loadTestingRoute,
+  schedulesRoute,
+  toolsRoute,
+  toolDetailRoute,
+  toolEditRoute,
+  createRoute({ getParentRoute: parent, path: "/reset-password", component: ResetPasswordScreen }),
+  createRoute({ getParentRoute: parent, path: "/reset-password/sent", component: ResetSentScreen }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/reset-password/new",
+    component: ChooseNewPasswordScreen,
+  }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/reset-password/done",
+    component: PasswordUpdatedScreen,
+  }),
+  createRoute({ getParentRoute: parent, path: "/setup", component: SetupTokenScreen }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/setup/administrator",
+    component: SetupAdministratorScreen,
+  }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/setup/authenticator",
+    component: SetupAuthenticatorScreen,
+  }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/setup/recovery-codes",
+    component: SetupRecoveryCodesScreen,
+  }),
+  createRoute({ getParentRoute: parent, path: "/setup/complete", component: SetupCompleteScreen }),
+] as const;

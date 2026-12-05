@@ -1,0 +1,112 @@
+from typing import Any, Literal
+
+import msgspec
+
+ColumnType = Literal[
+    "text",
+    "number",
+    "checkbox",
+    "date",
+    "select",
+    "multiSelect",
+    "status",
+    "sequence",
+    "url",
+    "email",
+    "rating",
+    "progress",
+    "person",
+    "json",
+]
+
+SchemaMode = Literal["auto_evolve", "strict"]
+ExportFormat = Literal["csv", "json", "ndjson", "sql", "markdown"]
+Visibility = Literal["private", "team", "public"]
+TeamAccess = Literal["none", "read", "write"]
+
+
+class TableColumnSpec(msgspec.Struct, kw_only=True):
+    id: str
+    name: str
+    type: ColumnType = "text"
+    width: int | None = None
+    options: list[dict[str, Any]] = msgspec.field(default_factory=list)
+    config: dict[str, Any] = msgspec.field(default_factory=dict)
+
+
+class TableRowSpec(msgspec.Struct, kw_only=True):
+    id: str
+    cells: dict[str, Any] = msgspec.field(default_factory=dict)
+    source: dict[str, Any] = msgspec.field(default_factory=dict)
+    notes: str = ""
+    created_at: str
+    updated_at: str
+
+
+class UserTableSpec(msgspec.Struct, kw_only=True):
+    id: str
+    owner_user_id: str
+    team_id: str | None = None
+    visibility: Visibility = "private"
+    team_access: TeamAccess = "none"
+    name: str
+    description: str = ""
+    primary_key_column: str | None = None
+    schema_mode: SchemaMode = "auto_evolve"
+    columns: list[TableColumnSpec] = msgspec.field(default_factory=list)
+    rows: list[TableRowSpec] = msgspec.field(default_factory=list)
+    views: list[dict[str, Any]] = msgspec.field(default_factory=list)
+    active_view_id: str = "view_default"
+    metadata: dict[str, Any] = msgspec.field(default_factory=dict)
+    created_at: int
+    updated_at: int
+
+
+class UpsertTableRequest(msgspec.Struct, kw_only=True):
+    id: str | None = None
+    name: str
+    description: str = ""
+    visibility: Visibility | None = None
+    team_access: TeamAccess | None = None
+    primary_key_column: str | None = None
+    schema_mode: SchemaMode = "auto_evolve"
+    columns: list[TableColumnSpec] = msgspec.field(default_factory=list)
+    rows: list[TableRowSpec] = msgspec.field(default_factory=list)
+    views: list[dict[str, Any]] = msgspec.field(default_factory=list)
+    active_view_id: str = "view_default"
+    metadata: dict[str, Any] = msgspec.field(default_factory=dict)
+
+
+class CaptureRecordsRequest(msgspec.Struct, kw_only=True):
+    table: str  # Table ID or case-insensitive Table name
+    records: list[dict[str, Any]] = msgspec.field(default_factory=list)
+    upsert_by: str | None = None
+    create_if_missing: bool = True
+    auto_add_columns: bool = True
+    source: dict[str, Any] = msgspec.field(default_factory=dict)
+    notes: str = ""
+
+
+class CaptureRecordsResponse(msgspec.Struct, kw_only=True):
+    table_id: str
+    table_name: str
+    inserted: int
+    updated: int
+    total_rows: int
+    added_columns: list[str] = msgspec.field(default_factory=list)
+    row_ids: list[str] = msgspec.field(default_factory=list)
+
+
+class ExportTableRequest(msgspec.Struct, kw_only=True):
+    format: str = "csv"
+    column_ids: list[str] | None = None
+    row_ids: list[str] | None = None
+    include_source: bool = False
+    sql_table_name: str | None = None
+
+
+class ExportTableResponse(msgspec.Struct, kw_only=True):
+    filename: str
+    mime_type: str
+    content: str
+    row_count: int

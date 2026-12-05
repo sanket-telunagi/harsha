@@ -1,0 +1,316 @@
+import { Check, Copy, ExternalLink, HelpCircle, Sparkles, Trash2, WrapText } from "lucide-react";
+import { memo, useCallback, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { CodeEditor } from "./code-editor";
+
+export interface ScriptSnippet {
+  label: string;
+  code: string;
+}
+
+const PRE_REQUEST_SNIPPETS: ScriptSnippet[] = [
+  {
+    label: "Environment: Set an environment variable",
+    code: '// Set an environment variable\npw.env.set("variable", "value");\n',
+  },
+  {
+    label: "Environment: Get an environment variable",
+    code: '// Get an environment variable\nconst variable = pw.env.get("variable");\n',
+  },
+  {
+    label: "Environment: Set a global variable",
+    code: '// Set a global variable\npw.globals.set("variable", "value");\n',
+  },
+  {
+    label: "Request: Add request header",
+    code: '// Add request header\npw.request.headers.add({ key: "header-name", value: "value" });\n',
+  },
+  {
+    label: "Request: Add query parameter",
+    code: '// Add query parameter\npw.request.params.add({ key: "param-name", value: "value" });\n',
+  },
+  {
+    label: "Utils: Generate UUID",
+    code: '// Generate random UUID\npw.env.set("guid", crypto.randomUUID());\n',
+  },
+  {
+    label: "Utils: Current Unix timestamp",
+    code: '// Set current timestamp\npw.env.set("timestamp", Date.now().toString());\n',
+  },
+  {
+    label: "Sequence: Fetch next value (pw.seq.next)",
+    code: '// Fetch the next value from a Sequence (Tables -> Sequences)\n// Use {{$seq(Name)}} in URL/body, or pw.seq.next() in pre-request scripts\nconst seq = pw.seq.next("PhoneNumbers");\npw.env.set("assigned_phone", seq.formatted);\n',
+  },
+  {
+    label: "Tables: Save pre-request record (pw.tables.save)",
+    code: '// Save generated values to a Table (auto-creates table & columns if missing)\npw.tables.save("Orders", {\n  assigned_phone: pw.env.get("assigned_phone"),\n  stage: "pre-request",\n});\n',
+  },
+];
+
+const POST_REQUEST_SNIPPETS: ScriptSnippet[] = [
+  {
+    label: "Environment: Set an environment variable",
+    code: '// Set an environment variable\npw.env.set("variable", "value");\n',
+  },
+  {
+    label: "Response: Status code is 200",
+    code: '// Check if status code is 200\npw.test("Status code is 200", () => {\n  pw.expect(pw.response.status).toBe(200);\n});\n',
+  },
+  {
+    label: "Response: Assert property from body",
+    code: '// Assert property from JSON body\npw.test("Assert property from body", () => {\n  const body = pw.response.body;\n  pw.expect(body).toBeType("object");\n});\n',
+  },
+  {
+    label: "Status code: Status code is 2xx",
+    code: '// Check if status code is 2xx\npw.test("Status code is 2xx", () => {\n  pw.expect(pw.response.status).toBeLevel2xx();\n});\n',
+  },
+  {
+    label: "Status code: Status code is 3xx",
+    code: '// Check if status code is 3xx\npw.test("Status code is 3xx", () => {\n  pw.expect(pw.response.status).toBeLevel3xx();\n});\n',
+  },
+  {
+    label: "Status code: Status code is 4xx",
+    code: '// Check if status code is 4xx\npw.test("Status code is 4xx", () => {\n  pw.expect(pw.response.status).toBeLevel4xx();\n});\n',
+  },
+  {
+    label: "Status code: Status code is 5xx",
+    code: '// Check if status code is 5xx\npw.test("Status code is 5xx", () => {\n  pw.expect(pw.response.status).toBeLevel5xx();\n});\n',
+  },
+  {
+    label: "Response: Header exists",
+    code: '// Check if response header exists\npw.test("Header is present", () => {\n  pw.expect(pw.response.headers["content-type"]).toBeType("string");\n});\n',
+  },
+  {
+    label: "Tables: Save order ID & details (pm.tables.save)",
+    code: '// Save order ID and response details to a Table (auto-creates table & columns if missing)\nconst res = pm.response.json();\npm.tables.save("Orders", {\n  order_id: res.order_id,\n  phone: pm.variables.get("assigned_phone"),\n  status: res.status,\n  payload: res,\n});\n',
+  },
+  {
+    label: "Tables: Upsert by order_id (pw.tables.upsert)",
+    code: '// Upsert by order_id (updates existing row if order_id matches, otherwise inserts)\nconst body = pw.response.body;\npw.tables.upsert(\n  "Orders",\n  {\n    order_id: body.order_id,\n    status: "confirmed",\n  },\n  "order_id",\n);\n',
+  },
+  {
+    label: "Sequence: Fetch next value (pw.seq.next)",
+    code: '// Fetch the next value from a Sequence (Tables -> Sequences)\nconst seq = pw.seq.next("PhoneNumbers");\npw.env.set("assigned_phone", seq.formatted);\n',
+  },
+];
+
+export interface ScriptEditorPanelProps {
+  type: "pre-request" | "post-request";
+  value: string;
+  onChange: (value: string) => void;
+  onSend?: () => void;
+  onSave?: () => void;
+}
+
+export const ScriptEditorPanel = memo(function ScriptEditorPanel({
+  type,
+  value,
+  onChange,
+  onSend,
+  onSave,
+}: ScriptEditorPanelProps) {
+  const [showSnippets, setShowSnippets] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const [wordWrap, setWordWrap] = useState(true);
+
+  const isPre = type === "pre-request";
+  const title = "JavaScript Code";
+  const description = isPre
+    ? "Pre-request scripts are written in JavaScript, and are run before the request is sent."
+    : "Post-request scripts are written in JavaScript, and are run after the response is received.";
+  const docsUrl = isPre
+    ? "https://docs.hoppscotch.io/documentation/features/scripts"
+    : "https://docs.hoppscotch.io/documentation/features/tests";
+  const snippets = isPre ? PRE_REQUEST_SNIPPETS : POST_REQUEST_SNIPPETS;
+
+  const handleCopy = useCallback(() => {
+    if (!value) return;
+    navigator.clipboard.writeText(value);
+    setCopied(true);
+    toast.success("Script copied to clipboard");
+    setTimeout(() => setCopied(false), 2000);
+  }, [value]);
+
+  const handleClear = useCallback(() => {
+    if (!value) return;
+    onChange("");
+    toast.success("Script cleared");
+  }, [value, onChange]);
+
+  const handleInsertSnippet = useCallback(
+    (code: string) => {
+      const current = value || "";
+      const separator = current.trim() ? (current.endsWith("\n") ? "\n" : "\n\n") : "";
+      const next = `${current.trim() ? current.trimEnd() + separator : ""}${code}`;
+      onChange(next);
+      toast.success("Snippet inserted");
+    },
+    [value, onChange],
+  );
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+      {/* Toolbar Header */}
+      <div className="flex shrink-0 items-center justify-between gap-8 border-b border-line bg-canvas px-12 py-7">
+        <div className="flex items-center gap-8 min-w-0">
+          <span className="text-[13px] font-semibold text-primary">{title}</span>
+        </div>
+
+        <div className="flex items-center gap-4">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => window.open(docsUrl, "_blank", "noopener,noreferrer")}
+                  className="text-secondary hover:text-primary transition-colors"
+                >
+                  <HelpCircle className="size-15" />
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" sideOffset={6}>
+              <p>Read documentation</p>
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={!value?.trim()}
+                  onClick={handleClear}
+                  className="text-secondary hover:text-rose-500 transition-colors"
+                >
+                  <Trash2 className="size-15" />
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" sideOffset={6}>
+              <p>Clear script</p>
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={!value?.trim()}
+                  onClick={handleCopy}
+                  className="text-secondary hover:text-primary transition-colors"
+                >
+                  {copied ? (
+                    <Check className="size-15 text-emerald-500" />
+                  ) : (
+                    <Copy className="size-15" />
+                  )}
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" sideOffset={6}>
+              <p>{copied ? "Copied" : "Copy script"}</p>
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant={wordWrap ? "secondary" : "ghost"}
+                  size="icon-xs"
+                  onClick={() => setWordWrap((w) => !w)}
+                  className={cn(
+                    "text-secondary hover:text-primary transition-colors",
+                    wordWrap && "text-primary bg-subtle",
+                  )}
+                >
+                  <WrapText className="size-15" />
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" sideOffset={6}>
+              <p>{wordWrap ? "Disable word wrap" : "Enable word wrap"}</p>
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant={showSnippets ? "secondary" : "ghost"}
+                  size="icon-xs"
+                  onClick={() => setShowSnippets((s) => !s)}
+                  className={cn(
+                    "text-secondary hover:text-primary transition-colors",
+                    showSnippets && "text-action bg-subtle border border-line/60",
+                  )}
+                >
+                  <Sparkles className="size-15 text-indigo-500" />
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" sideOffset={6}>
+              <p>{showSnippets ? "Hide snippets" : "Show snippets"}</p>
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Main Split Area */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left: Code Editor */}
+        <div className="relative min-w-0 flex-1 h-full overflow-hidden">
+          <CodeEditor
+            value={value}
+            language="javascript"
+            ariaLabel={isPre ? "Pre-request script editor" : "Post-request script editor"}
+            wordWrap={wordWrap}
+            onChange={onChange}
+            onSend={onSend}
+            onSave={onSave}
+          />
+        </div>
+
+        {/* Right: Snippets Sidebar */}
+        {showSnippets && (
+          <aside className="flex w-[320px] shrink-0 flex-col min-h-0 border-l border-line bg-canvas p-16 overflow-y-auto overflow-x-hidden scrollbar-minimal">
+            <p className="text-[13px] text-secondary leading-relaxed">{description}</p>
+            <a
+              href={docsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-6 inline-flex items-center gap-4 text-[13px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline transition-colors w-fit"
+            >
+              <span>Read documentation</span>
+              <ExternalLink className="size-11" />
+            </a>
+
+            <div className="mt-20 border-t border-line/60 pt-16">
+              <h4 className="text-[13px] font-semibold text-primary mb-12">Snippets</h4>
+              <div className="flex flex-col gap-6">
+                {snippets.map((s) => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    onClick={() => handleInsertSnippet(s.code)}
+                    className="text-left text-[13px] font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:underline transition-colors py-2 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus rounded"
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+});

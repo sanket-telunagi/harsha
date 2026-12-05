@@ -1,0 +1,1610 @@
+"""Tester Cargo-style Build & Release Packaging Orchestrator.
+
+Enables building production-ready deployment targets via:
+    uv run build --release --target <target> --format <format>
+or
+    uv run tester build --release --target <target> --format <format>
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+_src_dir = str(Path(__file__).resolve().parent.parent)
+if _src_dir not in sys.path:
+    sys.path.insert(0, _src_dir)
+
+from server.format import format_bytes, format_duration  # noqa: E402
+
+TargetType = Literal[
+    "windows-direct", "windows-proxy", "linux-systemd", "docker", "all"
+]
+FormatType = Literal["wheel", "portable", "standalone"]
+
+
+VALID_TARGETS: tuple[TargetType, ...] = (
+    "windows-direct",
+    "windows-proxy",
+    "linux-systemd",
+    "docker",
+    "all",
+)
+VALID_FORMATS: tuple[FormatType, ...] = ("wheel", "portable", "standalone")
+
+
+@dataclass(frozen=True)
+class BuildContext:
+    repo_root: Path
+    out_dir: Path
+    target: TargetType
+    format: FormatType
+    release: bool
+    skip_frontend: bool
+    zip_output: bool
+    port: int
+    host: str
+    origin: str
+
+
+def get_repo_root() -> Path:
+    # packages/server/src/server/build.py -> repo root is parents[4]
+    return Path(__file__).resolve().parents[4]
+
+
+def get_dir_size_bytes(directory: Path) -> int:
+    total = 0
+    if not directory.exists():
+        return 0
+    for root, _, files in os.walk(directory):
+        for f in files:
+            fp = Path(root) / f
+            if fp.is_file() and not fp.is_symlink():
+                total += fp.stat().st_size
+    return total
+
+
+def format_size(size_bytes: int) -> str:
+    return format_bytes(size_bytes)
+
+
+def build_frontend(repo_root: Path, skip_if_exists: bool = False) -> Path:
+    web_app_dist = repo_root / "web" / "app" / "dist"
+    index_html = web_app_dist / "index.html"
+
+    if skip_if_exists and index_html.is_file():
+        print(f"[*] Frontend already built at: {web_app_dist} (skipping vite build)")
+        return web_app_dist
+
+    # Try building with bun or npm if available
+    web_app_dir = repo_root / "web" / "app"
+    bun_bin = shutil.which("bun")
+    npm_bin = shutil.which("npm")
+
+    if bun_bin:
+        print("[*] Compiling frontend SPA using Bun & Vite...")
+        subprocess.run([bun_bin, "x", "vite", "build"], cwd=web_app_dir, check=True)
+    elif npm_bin:
+        print("[*] Compiling frontend SPA using npm & Vite...")
+        subprocess.run([npm_bin, "run", "build"], cwd=web_app_dir, check=True)
+    elif index_html.is_file():
+        print(
+            f"[*] Build tools (bun/npm) not in PATH; using existing frontend at: {web_app_dist}"
+        )
+    else:
+        raise RuntimeError(
+            "Frontend build failed: Neither 'bun' nor 'npm' is found in PATH, and "
+            f"no pre-built {index_html} exists. Please build the frontend first."
+        )
+
+    if not index_html.is_file():
+        raise RuntimeError(
+            f"Expected compiled frontend at {index_html}, but it was not found."
+        )
+
+    return web_app_dist
+
+
+def build_wheel(repo_root: Path, destination_dir: Path) -> Path:
+    """Builds a PEP-517 compliant wheel for packages/server."""
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    server_dir = repo_root / "packages" / "server"
+
+    # Try uv build first if available
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        try:
+            print("[*] Building server wheel using uv build...")
+            subprocess.run(
+                [uv_bin, "build", "--wheel", "--out-dir", str(destination_dir)],
+                cwd=server_dir,
+                check=True,
+            )
+            wheels = list(destination_dir.glob("server-*.whl"))
+            if wheels:
+                return wheels[0]
+        except Exception as e:
+            print(
+                f"[!] uv build returned error ({e}), falling back to internal packager..."
+            )
+
+    # Fallback: assemble pure-python wheel directly using zipfile
+    print("[*] Assembling pure-python wheel for server...")
+    wheel_name = "server-0.1.0-py3-none-any.whl"
+    wheel_path = destination_dir / wheel_name
+
+    src_server = server_dir / "src" / "server"
+    with zipfile.ZipFile(wheel_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        # Add server package files
+        for root, _, files in os.walk(src_server):
+            for file in files:
+                if file.endswith((".pyc", ".pyo")) or "__pycache__" in root:
+                    continue
+                file_path = Path(root) / file
+                rel_path = file_path.relative_to(server_dir / "src")
+                zf.write(file_path, str(rel_path).replace("\\", "/"))
+
+        # Add dist-info metadata
+        dist_info = "server-0.1.0.dist-info"
+        zf.writestr(
+            f"{dist_info}/METADATA",
+            "Metadata-Version: 2.1\n"
+            "Name: server\n"
+            "Version: 0.1.0\n"
+            "Summary: Tester application server\n"
+            "Requires-Python: >=3.12\n",
+        )
+        zf.writestr(
+            f"{dist_info}/WHEEL",
+            "Wheel-Version: 1.0\n"
+            "Generator: tester-build (0.1.0)\n"
+            "Root-Is-Purelib: true\n"
+            "Tag: py3-none-any\n",
+        )
+        zf.writestr(
+            f"{dist_info}/entry_points.txt",
+            "[console_scripts]\ntester = server.cli:main\nbuild = server.build:main\n",
+        )
+
+    return wheel_path
+
+
+def export_requirements(repo_root: Path, destination_path: Path) -> None:
+    """Exports production requirements list."""
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        try:
+            subprocess.run(
+                [uv_bin, "export", "--frozen", "--no-dev", "-o", str(destination_path)],
+                cwd=repo_root,
+                check=True,
+            )
+            return
+        except Exception:
+            pass
+
+    # Read dependencies directly from packages/server/pyproject.toml
+    pyproject = repo_root / "packages" / "server" / "pyproject.toml"
+    deps: list[str] = []
+    if pyproject.is_file():
+        content = pyproject.read_text(encoding="utf-8")
+        in_deps = False
+        for line in content.splitlines():
+            line_s = line.strip()
+            if line_s.startswith("dependencies = ["):
+                in_deps = True
+                continue
+            if in_deps:
+                if line_s.startswith("]"):
+                    break
+                dep = line_s.strip('", ')
+                if dep:
+                    deps.append(dep)
+
+    if not deps:
+        deps = [
+            "anyio>=4.0",
+            "apsw>=3.50",
+            "argon2-cffi>=25.1",
+            "asyncssh>=2.21",
+            "blake3>=1.0",
+            "cryptography>=45",
+            "granian[reload]>=2.5",
+            "httpcore>=1.0",
+            "keyring>=25.6",
+            "litestar>=2.17",
+            "msgspec>=0.19",
+            "platformdirs>=4.3",
+            "psutil>=7.0",
+            "pyotp>=2.9",
+            "segno>=1.6",
+            "uuid-utils>=0.11",
+        ]
+
+    destination_path.write_text("\n".join(deps) + "\n", encoding="utf-8")
+
+
+def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
+    """Copies relocatable standalone Python distribution into target."""
+    runtime_target_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Look for uv cached standalone python
+    appdata_uv = Path(os.environ.get("APPDATA", "")) / "uv" / "python"
+    raw_candidates = list(appdata_uv.glob("cpython-3.13*-windows-x86_64-none"))
+    if not raw_candidates:
+        raw_candidates = list(appdata_uv.glob("cpython-3.12*-windows-x86_64-none"))
+
+    candidates: list[Path] = []
+    for c in raw_candidates:
+        resolved = c.resolve()
+        if (resolved / "python.exe").is_file():
+            candidates.append(resolved)
+        elif (c / "python.exe").is_file():
+            candidates.append(c)
+
+    if candidates:
+        source_python = candidates[0]
+        print(f"[*] Bundling relocatable Python runtime from: {source_python}")
+        shutil.copytree(
+            source_python,
+            runtime_target_dir,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(
+                "tcl", "include", "Doc", "*.pdb", "__pycache__"
+            ),
+        )
+        # Ensure server package is also copied into site-packages
+        site_packages = runtime_target_dir / "Lib" / "site-packages"
+        site_packages.mkdir(parents=True, exist_ok=True)
+        src_server = repo_root / "packages" / "server" / "src" / "server"
+        shutil.copytree(src_server, site_packages / "server", dirs_exist_ok=True)
+
+        # Copy dependencies from current venv if present (excluding heavy dev tools & server editable files)
+        curr_venv_site = repo_root / ".venv" / "Lib" / "site-packages"
+        if curr_venv_site.is_dir():
+            print("[*] Pre-bundling production site-packages into portable runtime...")
+            dev_excludes = {
+                "pyright",
+                "pytest",
+                "_pytest",
+                "ruff",
+                "faker",
+                "mypy",
+                "pluggy",
+                "iniconfig",
+                "server",
+                "pip",
+                "setuptools",
+                "wheel",
+            }
+            for item in curr_venv_site.iterdir():
+                name_lower = item.name.lower()
+                if name_lower.startswith(("~", "__pycache__")):
+                    continue
+                if any(
+                    name_lower == ex
+                    or name_lower.startswith(f"{ex}-")
+                    or name_lower.startswith(f"{ex}_")
+                    for ex in dev_excludes
+                ):
+                    continue
+                dest = site_packages / item.name
+                try:
+                    if item.is_dir():
+                        shutil.copytree(item, dest, dirs_exist_ok=True)
+                    elif item.is_file() and not dest.exists():
+                        shutil.copy2(item, dest)
+                except Exception:
+                    pass
+        return True
+
+    # 2. Fallback: Copy current venv directly
+    curr_venv = repo_root / ".venv"
+    if curr_venv.is_dir() and (curr_venv / "Scripts" / "python.exe").is_file():
+        print(f"[*] Bundling active virtualenv as portable runtime from: {curr_venv}")
+        shutil.copytree(curr_venv, runtime_target_dir, dirs_exist_ok=True)
+        site_packages = runtime_target_dir / "Lib" / "site-packages"
+        src_server = repo_root / "packages" / "server" / "src" / "server"
+        shutil.copytree(src_server, site_packages / "server", dirs_exist_ok=True)
+        return True
+
+    return False
+
+
+def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
+    """Produces a native Windows PE binary executable (tester.exe) and batch launcher (tester.cmd)
+
+    into target_dir so operators can run '.\\tester.exe serve' or '.\\tester' directly.
+    """
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_exe = target_dir / "tester.exe"
+    target_cmd = target_dir / "tester.cmd"
+
+    # 1. Generate tester.cmd batch launcher wrapper
+    cmd_content = (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        'set "ROOT_DIR=%~dp0"\r\n'
+        'if exist "%ROOT_DIR%app\\runtime\\python.exe" (\r\n'
+        '    set "PY_EXE=%ROOT_DIR%app\\runtime\\python.exe"\r\n'
+        ') else if exist "%ROOT_DIR%runtime\\python.exe" (\r\n'
+        '    set "PY_EXE=%ROOT_DIR%runtime\\python.exe"\r\n'
+        ') else if exist "%ROOT_DIR%.venv\\Scripts\\python.exe" (\r\n'
+        '    set "PY_EXE=%ROOT_DIR%.venv\\Scripts\\python.exe"\r\n'
+        ") else (\r\n"
+        '    set "PY_EXE=python.exe"\r\n'
+        ")\r\n"
+        'if exist "%ROOT_DIR%app\\dist" (\r\n'
+        '    if "%TESTER_STATIC_DIR%"=="" set "TESTER_STATIC_DIR=%ROOT_DIR%app\\dist"\r\n'
+        ")\r\n"
+        '"%PY_EXE%" -m server.cli %*\r\n'
+    )
+    target_cmd.write_text(cmd_content, encoding="utf-8")
+
+    # 2. Look for pre-compiled binary in repo cache or compile with Go
+    launcher_src = (
+        repo_root
+        / "packages"
+        / "server"
+        / "src"
+        / "server"
+        / "launcher"
+        / "launcher.go"
+    )
+    precompiled_bin = repo_root / "packages" / "server" / "bin" / "tester.exe"
+
+    go_bin = shutil.which("go") or shutil.which("go.exe")
+    if not go_bin:
+        for p in (
+            Path(os.environ.get("GOPATH", "")) / "bin" / "go.exe",
+            Path(r"C:\Program Files\Go\bin\go.exe"),
+        ):
+            if p.is_file():
+                go_bin = str(p)
+                break
+
+    if go_bin and launcher_src.is_file():
+        try:
+            print("[*] Compiling native Windows PE executable (tester.exe) via Go...")
+            gocache = repo_root / ".gocache"
+            gotmp = repo_root / ".gotmp"
+            gocache.mkdir(parents=True, exist_ok=True)
+            gotmp.mkdir(parents=True, exist_ok=True)
+
+            env = dict(os.environ)
+            env["GOCACHE"] = str(gocache)
+            env["GOTMPDIR"] = str(gotmp)
+
+            res = subprocess.run(
+                [
+                    go_bin,
+                    "build",
+                    "-ldflags=-s -w",
+                    "-o",
+                    str(target_exe),
+                    str(launcher_src),
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            if res.returncode == 0 and target_exe.is_file():
+                try:
+                    precompiled_bin.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(target_exe, precompiled_bin)
+                except Exception:
+                    pass
+                print(
+                    f"[OK] Native PE binary compiled: {target_exe.name} ({format_size(target_exe.stat().st_size)})"
+                )
+                return target_exe
+            else:
+                print(f"[!] Go build note: {res.stderr.strip()}")
+        except Exception as e:
+            print(f"[!] Could not compile launcher via Go ({e})")
+
+    # 3. Fallback to pre-compiled binary if available
+    if precompiled_bin.is_file():
+        print(
+            f"[*] Copying pre-compiled native Windows PE executable: {precompiled_bin.name}"
+        )
+        shutil.copy2(precompiled_bin, target_exe)
+        return target_exe
+
+    return target_cmd
+
+
+def build_standalone_executable(
+    repo_root: Path, target_dir: Path, skip_frontend: bool = False
+) -> Path:
+    """Compiles the complete application into a single standalone tester.exe binary."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    frontend_dist = build_frontend(repo_root, skip_if_exists=skip_frontend)
+
+    # Entrypoint script
+    entry_point = repo_root / "packages" / "server" / "src" / "server" / "__main__.py"
+    migrations_dir = (
+        repo_root / "packages" / "server" / "src" / "server" / "database" / "migrations"
+    )
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onefile",
+        "--name=tester",
+        f"--distpath={target_dir}",
+        f"--workpath={repo_root / 'build' / 'pyinstaller'}",
+        f"--specpath={repo_root / 'build' / 'spec'}",
+        f"--add-data={frontend_dist};web/app/dist",
+        f"--add-data={migrations_dir};server/database/migrations",
+        "--collect-all=litestar",
+        "--collect-all=granian",
+        "--collect-all=apsw",
+        "--collect-all=cryptography",
+        "--collect-all=argon2",
+        "--collect-all=segno",
+        "--hidden-import=msgspec",
+        "--hidden-import=server.cli",
+        "--hidden-import=server.app",
+        "--hidden-import=anyio._backends._asyncio",
+        str(entry_point),
+    ]
+
+    print("[*] Compiling single-file binary tester.exe via PyInstaller...")
+    print(f"[*] Command: {' '.join(str(c) for c in cmd)}")
+    subprocess.run(cmd, cwd=repo_root, check=True)
+
+    exe_path = target_dir / ("tester.exe" if sys.platform == "win32" else "tester")
+    if not exe_path.is_file():
+        raise RuntimeError(
+            f"PyInstaller finished but expected executable not found at {exe_path}"
+        )
+
+    print(
+        f"[OK] Standalone binary compiled successfully: {exe_path} ({format_size(exe_path.stat().st_size)})"
+    )
+    return exe_path
+
+
+def generate_windows_direct(ctx: BuildContext, target_dir: Path) -> None:
+    """Builds Windows-Direct (Zero Caddy, Zero NSSM) target."""
+    app_dir = target_dir / "app"
+    scripts_dir = target_dir / "scripts"
+    config_dir = target_dir / "config"
+
+    app_dir.mkdir(parents=True, exist_ok=True)
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    config_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Copy Frontend
+    frontend_dist = build_frontend(ctx.repo_root, ctx.skip_frontend)
+    shutil.copytree(frontend_dist, app_dir / "dist", dirs_exist_ok=True)
+
+    # 2. Build / Place Native Windows PE Launcher (tester.exe) & Batch script (tester.cmd)
+    build_windows_launcher(ctx.repo_root, target_dir)
+
+    # 3. Package Backend according to Format
+    if ctx.format == "wheel":
+        wheel_dir = app_dir / "wheel"
+        build_wheel(ctx.repo_root, wheel_dir)
+        export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
+    elif ctx.format == "portable":
+        copy_portable_runtime(ctx.repo_root, app_dir / "runtime")
+    elif ctx.format == "standalone":
+        # Compile true single-file standalone tester.exe binary
+        build_standalone_executable(
+            ctx.repo_root, target_dir, skip_frontend=ctx.skip_frontend
+        )
+
+    # 3. Generate scripts
+    # install-task.ps1
+    python_exec_block = (
+        '    $pythonExe = "$InstallDir\\app\\runtime\\python.exe"\n'
+        if ctx.format in ("portable", "standalone")
+        else (
+            "    # Create virtual environment using system Python\n"
+            "    $systemPython = (Get-Command python.exe -ErrorAction SilentlyContinue).Source\n"
+            '    if (-not $systemPython) { throw "Python 3.12+ not found in system PATH." }\n'
+            '    Write-Host "[*] Creating virtual environment at $InstallDir\\.venv..." -ForegroundColor Cyan\n'
+            '    & $systemPython -m venv "$InstallDir\\.venv"\n'
+            '    $pythonExe = "$InstallDir\\.venv\\Scripts\\python.exe"\n'
+            '    Write-Host "[*] Installing Tester Server wheel..." -ForegroundColor Cyan\n'
+            "    & $pythonExe -m pip install --upgrade pip\n"
+            '    & $pythonExe -m pip install (Get-Item "$InstallDir\\app\\wheel\\server-*.whl").FullName\n'
+        )
+    )
+
+    install_ps1 = f"""# Tester Automated Windows Task Scheduler Installer
+# Target: windows-direct (Zero-Proxy Standalone) | Format: {ctx.format}
+[CmdletBinding()]
+param(
+    [string]$InstallDir = "C:\\TesterApp",
+    [string]$DataDir    = "C:\\TesterData",
+    [Alias("Host")]
+    [string]$BindHost   = "0.0.0.0",
+    [int]$Port          = {ctx.port},
+    [string]$TaskName   = "TesterServer"
+)
+
+$ErrorActionPreference = "Stop"
+
+# Ensure Administrator privileges
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {{
+    Write-Error "This script must be executed in an elevated PowerShell session (Run as Administrator)."
+    exit 1
+}}
+
+Write-Host "==========================================================" -ForegroundColor Green
+Write-Host "  Installing Tester Server (windows-direct / {ctx.format})" -ForegroundColor Green
+Write-Host "==========================================================" -ForegroundColor Green
+
+# 1. Create directories
+Write-Host "[1/6] Creating deployment directories..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path "$DataDir\\workbooks" -Force | Out-Null
+New-Item -ItemType Directory -Path "$DataDir\\logs" -Force | Out-Null
+
+# 2. Copy application files
+Write-Host "[2/6] Copying application assets to $InstallDir..." -ForegroundColor Cyan
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$sourceRoot = Split-Path -Parent $scriptDir
+Copy-Item "$sourceRoot\\app" "$InstallDir\\app" -Recurse -Force
+Copy-Item "$sourceRoot\\config" "$InstallDir\\config" -Recurse -Force
+if (Test-Path "$sourceRoot\\tester.exe") {{ Copy-Item "$sourceRoot\\tester.exe" "$InstallDir\\tester.exe" -Force }}
+if (Test-Path "$sourceRoot\\tester.cmd") {{ Copy-Item "$sourceRoot\\tester.cmd" "$InstallDir\\tester.cmd" -Force }}
+
+# 3. Setup Python runtime
+Write-Host "[3/6] Configuring Python runtime..." -ForegroundColor Cyan
+{python_exec_block}
+
+# 4. Generate encryption data-key
+Write-Host "[4/6] Checking encryption data-key..." -ForegroundColor Cyan
+$keyPath = "$DataDir\\data-key"
+if (-not (Test-Path $keyPath)) {{
+    $bytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    [System.IO.File]::WriteAllBytes($keyPath, $bytes)
+    Write-Host "  -> Generated 32-byte secret data-key at $keyPath" -ForegroundColor Green
+}} else {{
+    Write-Host "  -> Existing data-key found at $keyPath" -ForegroundColor Gray
+}}
+
+# 5. Copy configuration template if not present
+Write-Host "[5/6] Checking tester.toml configuration..." -ForegroundColor Cyan
+$configPath = "$DataDir\\tester.toml"
+if (-not (Test-Path $configPath)) {{
+    Copy-Item "$InstallDir\\config\\tester.toml.template" $configPath
+    Write-Host "  -> Created default configuration at $configPath" -ForegroundColor Green
+}} else {{
+    Write-Host "  -> Existing configuration found at $configPath" -ForegroundColor Gray
+}}
+
+# 6. Configure Windows Defender Firewall rule
+Write-Host "[6/6] Configuring Windows Defender Firewall for TCP Port $Port..." -ForegroundColor Cyan
+$ruleName = "Tester Standalone Web Server (Port $Port)"
+Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Out-Null
+New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow | Out-Null
+
+# 7. Create runner script
+$runnerScript = "$InstallDir\\run-server.ps1"
+@"
+`$env:TESTER_DATA_DIR = "$DataDir"
+`$env:TESTER_DATA_KEY_FILE = "$keyPath"
+`$env:TESTER_STATIC_DIR = "$InstallDir\\app\\dist"
+`$env:PYTHONUNBUFFERED = "1"
+Set-Location "$InstallDir"
+if (Test-Path "$InstallDir\\tester.exe") {{
+    & "$InstallDir\\tester.exe" --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+}} else {{
+    & "$pythonExe" -m server.cli --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+}}
+"@ | Set-Content -Path $runnerScript -Encoding UTF8
+
+# Also create helper setup-admin.ps1 in InstallDir
+$adminScript = "$InstallDir\\setup-admin.ps1"
+@"
+`$env:TESTER_DATA_DIR = "$DataDir"
+`$env:TESTER_DATA_KEY_FILE = "$keyPath"
+if (Test-Path "$InstallDir\\tester.exe") {{
+    & "$InstallDir\\tester.exe" setup --dir "$DataDir"
+}} else {{
+    & "$pythonExe" -m server.cli setup --dir "$DataDir"
+}}
+Write-Host "``nOpen your browser to: http://localhost:$Port/setup" -ForegroundColor Green
+"@ | Set-Content -Path $adminScript -Encoding UTF8
+
+# 8. Register Windows Task Scheduler Task
+Write-Host "[*] Registering persistent Windows Task Scheduler task '$TaskName'..." -ForegroundColor Cyan
+Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+
+$action = New-ScheduledTaskAction `
+    -Execute "powershell.exe" `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runnerScript`""
+
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable `
+    -RestartCount 3 `
+    -RestartInterval (New-TimeSpan -Minutes 1) `
+    -ExecutionTimeLimit (New-TimeSpan -Days 0)
+
+Register-ScheduledTask -TaskName $TaskName `
+    -Action $action `
+    -Trigger $trigger `
+    -Principal $principal `
+    -Settings $settings `
+    -Description "Tester Standalone Web & MCP Application Server" `
+    -Force | Out-Null
+
+Start-ScheduledTask -TaskName $TaskName
+Start-Sleep -Seconds 2
+
+Write-Host "`nSUCCESS! Tester Server is running 24/7 on port $Port." -ForegroundColor Green
+Write-Host "URL: http://localhost:$Port or http://$($env:COMPUTERNAME):$Port" -ForegroundColor Green
+Write-Host "Next step: Run setup-admin to generate your First Administrator setup link:" -ForegroundColor Yellow
+Write-Host "  & `"$adminScript`"" -ForegroundColor Cyan
+Write-Host "  (or: .\\scripts\\setup-admin.ps1 -InstallDir `"$InstallDir`" -DataDir `"$DataDir`")" -ForegroundColor Gray
+"""
+    (scripts_dir / "install-task.ps1").write_text(install_ps1, encoding="utf-8")
+
+    # uninstall-task.ps1
+    uninstall_ps1 = f"""# Tester Uninstaller for Windows Task Scheduler
+param(
+    [string]$TaskName = "TesterServer",
+    [int]$Port = {ctx.port}
+)
+Write-Host "Stopping and removing scheduled task '$TaskName'..." -ForegroundColor Yellow
+Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+
+$ruleName = "Tester Standalone Web Server (Port $Port)"
+Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
+Write-Host "Tester scheduled task and firewall rule removed." -ForegroundColor Green
+"""
+    (scripts_dir / "uninstall-task.ps1").write_text(uninstall_ps1, encoding="utf-8")
+
+    # run-server.ps1
+    run_server_ps1 = f"""# Tester Direct Runner
+param(
+    [string]$DataDir = "C:\\TesterData",
+    [Alias("Host")]
+    [string]$BindHost = "0.0.0.0",
+    [int]$Port       = {ctx.port}
+)
+$env:TESTER_DATA_DIR = $DataDir
+$env:TESTER_DATA_KEY_FILE = "$DataDir\\data-key"
+$env:TESTER_STATIC_DIR = (Join-Path (Split-Path -Parent $PSScriptRoot) "app\\dist")
+$env:PYTHONUNBUFFERED = "1"
+$logFile = "$DataDir\\logs\\server.log"
+
+$root = Split-Path -Parent $PSScriptRoot
+$testerExe = Join-Path $root "tester.exe"
+if (Test-Path $testerExe) {{
+    & $testerExe --dir $DataDir --host $BindHost --port $Port *>> $logFile
+}} else {{
+    $pythonExe = Join-Path $root "app\\runtime\\python.exe"
+    if (-not (Test-Path $pythonExe)) {{
+        $pythonExe = "C:\\TesterApp\\.venv\\Scripts\\python.exe"
+    }}
+    & $pythonExe -m server.cli --dir $DataDir --host $BindHost --port $Port *>> $logFile
+}}
+"""
+    (scripts_dir / "run-server.ps1").write_text(run_server_ps1, encoding="utf-8")
+
+    # setup-firewall.ps1
+    firewall_ps1 = f"""# Open port {ctx.port} in Windows Defender Firewall
+New-NetFirewallRule -DisplayName "Tester Standalone Web Server (Port {ctx.port})" `
+    -Direction Inbound -LocalPort {ctx.port} -Protocol TCP -Action Allow
+"""
+    (scripts_dir / "setup-firewall.ps1").write_text(firewall_ps1, encoding="utf-8")
+
+    # generate-key.ps1
+    gen_key_ps1 = """# Generate 32-byte secret encryption key
+param([string]$KeyPath = "C:\\TesterData\\data-key")
+$bytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+[System.IO.File]::WriteAllBytes($KeyPath, $bytes)
+Write-Host "Generated secret data-key at $KeyPath" -ForegroundColor Green
+"""
+    (scripts_dir / "generate-key.ps1").write_text(gen_key_ps1, encoding="utf-8")
+
+    # setup-admin.ps1
+    admin_ps1 = f"""# Generate Initial Setup Token for Administrator Onboarding
+param(
+    [string]$InstallDir = "C:\\TesterApp",
+    [string]$DataDir    = "C:\\TesterData",
+    [int]$Port          = {ctx.port}
+)
+
+$scriptDir = $PSScriptRoot
+$localRoot = Split-Path -Parent $scriptDir
+
+# If default InstallDir doesn't exist, check localRoot (if running from distribution folder)
+if (-not (Test-Path "$InstallDir\\tester.exe") -and -not (Test-Path "$InstallDir\\app\\runtime\\python.exe") -and -not (Test-Path "$InstallDir\\.venv\\Scripts\\python.exe")) {{
+    if (Test-Path "$localRoot\\tester.exe" -or (Test-Path "$localRoot\\app\\runtime\\python.exe")) {{
+        $InstallDir = $localRoot
+    }}
+}}
+
+$env:TESTER_DATA_DIR = $DataDir
+$env:TESTER_DATA_KEY_FILE = "$DataDir\\data-key"
+
+$testerExe = "$InstallDir\\tester.exe"
+$pythonExe = "$InstallDir\\app\\runtime\\python.exe"
+if (-not (Test-Path $pythonExe)) {{
+    $pythonExe = "$InstallDir\\.venv\\Scripts\\python.exe"
+}}
+
+if (Test-Path $testerExe) {{
+    & $testerExe setup --dir $DataDir
+}} elseif (Test-Path $pythonExe) {{
+    & $pythonExe -m server.cli setup --dir $DataDir
+}} else {{
+    Write-Error "Could not find tester.exe or python.exe in '$InstallDir'."
+    Write-Host "If you installed Tester to a custom folder, please pass -InstallDir and -DataDir, for example:" -ForegroundColor Yellow
+    Write-Host "  .\\setup-admin.ps1 -InstallDir `"<YourInstallDir>`" -DataDir `"<YourDataDir>`"" -ForegroundColor Cyan
+    exit 1
+}}
+
+Write-Host "`nOpen your browser to: http://localhost:$Port/setup" -ForegroundColor Green
+"""
+    (scripts_dir / "setup-admin.ps1").write_text(admin_ps1, encoding="utf-8")
+
+    # backup-database.ps1
+    backup_ps1 = """# Automated SQLite Hot-Backup Script
+param(
+    [string]$DataDir   = "C:\\TesterData",
+    [string]$BackupDir = "D:\\TesterBackups"
+)
+$timestamp = Get-Date -Format "yyyy-MM-dd_HHmm"
+$dest = "$BackupDir\\$timestamp"
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+
+Write-Host "Backing up database to $dest..." -ForegroundColor Cyan
+& sqlite3.exe "$DataDir\\tester.sqlite3" ".backup '$dest\\tester.sqlite3'"
+Copy-Item "$DataDir\\data-key" "$dest\\data-key"
+Copy-Item "$DataDir\\tester.toml" "$dest\\tester.toml"
+if (Test-Path "$DataDir\\workbooks") {
+    Copy-Item "$DataDir\\workbooks" "$dest\\workbooks" -Recurse
+}
+Write-Host "Backup completed successfully." -ForegroundColor Green
+"""
+    (scripts_dir / "backup-database.ps1").write_text(backup_ps1, encoding="utf-8")
+
+    # config/tester.toml.template
+    toml_template = f"""# ===================================================================
+# Tester Direct Standalone Production Configuration
+# ===================================================================
+host = "0.0.0.0"
+port = {ctx.port}
+origin = "http://localhost:{ctx.port}"
+allowed_origins = [
+    "http://localhost:{ctx.port}",
+    "http://127.0.0.1:{ctx.port}",
+    "http://{ctx.host}:{ctx.port}"
+]
+cookie_secure = false
+dev_mode = false
+totp_mode = "all"
+
+[argon2]
+time_cost = 2
+memory_cost_kib = 19456
+parallelism = 1
+"""
+    (config_dir / "tester.toml.template").write_text(toml_template, encoding="utf-8")
+
+
+def generate_windows_proxy(ctx: BuildContext, target_dir: Path) -> None:
+    """Builds Windows-Proxy (NSSM + Caddy / IIS) target."""
+    app_dir = target_dir / "app"
+    scripts_dir = target_dir / "scripts"
+    config_dir = target_dir / "config"
+
+    app_dir.mkdir(parents=True, exist_ok=True)
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    config_dir.mkdir(parents=True, exist_ok=True)
+
+    frontend_dist = build_frontend(ctx.repo_root, ctx.skip_frontend)
+    shutil.copytree(frontend_dist, app_dir / "dist", dirs_exist_ok=True)
+
+    # Build / Place Native Windows PE Launcher (tester.exe) & Batch script (tester.cmd)
+    build_windows_launcher(ctx.repo_root, target_dir)
+
+    wheel_dir = app_dir / "wheel"
+    build_wheel(ctx.repo_root, wheel_dir)
+    export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
+
+    # Caddyfile
+    caddyfile = """tester.example.com {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+    }
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle /mcp* {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        root * C:\\TesterApp\\app\\dist
+        try_files {path} /index.html
+        file_server
+    }
+}
+"""
+    (scripts_dir / "Caddyfile").write_text(caddyfile, encoding="utf-8")
+
+    # web.config for IIS
+    web_config = """<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <system.webServer>
+    <rewrite>
+      <rules>
+        <rule name="API" stopProcessing="true">
+          <match url="^api/(.*)" />
+          <action type="Rewrite" url="http://127.0.0.1:8787/api/{R:1}" />
+        </rule>
+        <rule name="MCP" stopProcessing="true">
+          <match url="^mcp(.*)" />
+          <action type="Rewrite" url="http://127.0.0.1:8787/mcp{R:1}" />
+        </rule>
+        <rule name="SPA" stopProcessing="true">
+          <match url=".*" />
+          <conditions logicalGrouping="MatchAll">
+            <add input="{REQUEST_FILENAME}" matchType="IsFile" negate="true" />
+            <add input="{REQUEST_FILENAME}" matchType="IsDirectory" negate="true" />
+          </conditions>
+          <action type="Rewrite" url="/index.html" />
+        </rule>
+      </rules>
+    </rewrite>
+    <webSocket enabled="true" />
+  </system.webServer>
+</configuration>
+"""
+    (scripts_dir / "web.config").write_text(web_config, encoding="utf-8")
+
+    # install-service.ps1
+    install_service = """# NSSM Windows Service Installer
+param([string]$AppDir = "C:\\TesterApp", [string]$DataDir = "C:\\TesterData")
+if (Test-Path "$AppDir\\tester.exe") {
+    nssm install TesterService "$AppDir\\tester.exe" "serve --port 8787"
+} else {
+    $pythonExe = "$AppDir\\.venv\\Scripts\\python.exe"
+    nssm install TesterService $pythonExe "-m server.cli serve --port 8787"
+}
+nssm set TesterService AppDirectory $AppDir
+nssm set TesterService AppEnvironmentExtra "TESTER_DATA_DIR=$DataDir" "TESTER_DATA_KEY_FILE=$DataDir\\data-key" "PYTHONUNBUFFERED=1"
+nssm set TesterService Start SERVICE_AUTO_START
+nssm start TesterService
+Write-Host "TesterService installed and started with NSSM." -ForegroundColor Green
+"""
+    (scripts_dir / "install-service.ps1").write_text(install_service, encoding="utf-8")
+
+    # config/tester.toml.template
+    toml_template = """host = "127.0.0.1"
+port = 8787
+origin = "https://tester.example.com"
+allowed_origins = ["https://tester.example.com"]
+cookie_secure = true
+dev_mode = false
+totp_mode = "all"
+"""
+    (config_dir / "tester.toml.template").write_text(toml_template, encoding="utf-8")
+
+
+def generate_linux_systemd(ctx: BuildContext, target_dir: Path) -> None:
+    """Builds Linux Bare-Metal VM (systemd + Nginx) target."""
+    app_dir = target_dir / "app"
+    scripts_dir = target_dir / "scripts"
+    config_dir = target_dir / "config"
+
+    app_dir.mkdir(parents=True, exist_ok=True)
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    config_dir.mkdir(parents=True, exist_ok=True)
+
+    frontend_dist = build_frontend(ctx.repo_root, ctx.skip_frontend)
+    shutil.copytree(frontend_dist, app_dir / "dist", dirs_exist_ok=True)
+
+    wheel_dir = app_dir / "wheel"
+    build_wheel(ctx.repo_root, wheel_dir)
+    export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
+
+    # tester.service
+    service = """[Unit]
+Description=Tester Application Server
+After=network.target
+
+[Service]
+Type=simple
+User=tester
+Group=tester
+WorkingDirectory=/opt/tester
+Environment=TESTER_DATA_DIR=/var/lib/tester/data
+Environment=TESTER_DATA_KEY_FILE=/var/lib/tester/data-key
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/tester/.venv/bin/python -m server.cli serve --port 8787
+Restart=always
+RestartSec=3s
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+"""
+    (scripts_dir / "tester.service").write_text(service, encoding="utf-8")
+
+    # nginx.conf
+    nginx = """server {
+    listen 80;
+    server_name tester.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name tester.example.com;
+
+    ssl_certificate /etc/letsencrypt/live/tester.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/tester.example.com/privkey.pem;
+
+    root /opt/tester/app/dist;
+    index index.html;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8787/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /mcp {
+        proxy_pass http://127.0.0.1:8787/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+"""
+    (scripts_dir / "nginx.conf").write_text(nginx, encoding="utf-8")
+
+    # install.sh
+    install_sh = """#!/usr/bin/env bash
+set -euo pipefail
+
+echo "Installing Tester on Linux Systemd..."
+sudo useradd -r -s /bin/false -d /var/lib/tester tester || true
+sudo mkdir -p /opt/tester /var/lib/tester/data
+sudo chown -R tester:tester /var/lib/tester
+
+python3 -m venv /opt/tester/.venv
+/opt/tester/.venv/bin/pip install --upgrade pip
+/opt/tester/.venv/bin/pip install /opt/tester/app/wheel/server-*.whl
+
+sudo cp scripts/tester.service /etc/systemd/system/tester.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now tester.service
+echo "Tester service started."
+"""
+    (scripts_dir / "install.sh").write_text(install_sh, encoding="utf-8")
+
+    # config/tester.toml.template
+    toml_template = """host = "127.0.0.1"
+port = 8787
+origin = "https://tester.example.com"
+allowed_origins = ["https://tester.example.com"]
+cookie_secure = true
+dev_mode = false
+totp_mode = "all"
+"""
+    (config_dir / "tester.toml.template").write_text(toml_template, encoding="utf-8")
+
+
+def generate_docker(ctx: BuildContext, target_dir: Path) -> None:
+    """Builds Docker target."""
+    app_dir = target_dir / "app"
+    scripts_dir = target_dir / "scripts"
+    config_dir = target_dir / "config"
+
+    app_dir.mkdir(parents=True, exist_ok=True)
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    config_dir.mkdir(parents=True, exist_ok=True)
+
+    frontend_dist = build_frontend(ctx.repo_root, ctx.skip_frontend)
+    shutil.copytree(frontend_dist, app_dir / "dist", dirs_exist_ok=True)
+
+    wheel_dir = app_dir / "wheel"
+    build_wheel(ctx.repo_root, wheel_dir)
+    export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
+
+    # Dockerfile
+    dockerfile = """FROM python:3.13-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 \\
+    PYTHONDONTWRITEBYTECODE=1 \\
+    TESTER_DATA_DIR=/var/lib/tester/data \\
+    TESTER_DATA_KEY_FILE=/var/lib/tester/data-key \\
+    TESTER_STATIC_DIR=/var/www/tester
+
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    curl \\
+    openssh-client \\
+    ca-certificates \\
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --create-home --home-dir /home/tester --uid 1000 tester \\
+    && mkdir -p /var/lib/tester/data /var/www/tester \\
+    && chown -R tester:tester /var/lib/tester /var/www/tester
+
+COPY app/dist /var/www/tester
+COPY app/wheel /tmp/wheel
+
+RUN pip install --no-cache-dir /tmp/wheel/server-*.whl && rm -rf /tmp/wheel
+
+USER tester
+EXPOSE 8787
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \\
+  CMD curl -f http://127.0.0.1:8787/api/health || exit 1
+
+ENTRYPOINT ["tester", "serve", "--host", "0.0.0.0", "--port", "8787"]
+"""
+    (scripts_dir / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+
+    # docker-compose.yml
+    compose = """version: "3.8"
+
+services:
+  tester:
+    build:
+      context: .
+      dockerfile: scripts/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - tester-data:/var/lib/tester
+
+volumes:
+  tester-data:
+"""
+    (scripts_dir / "docker-compose.yml").write_text(compose, encoding="utf-8")
+
+    # config/tester.toml.template
+    toml_template = """host = "0.0.0.0"
+port = 8787
+origin = "http://localhost:8787"
+allowed_origins = ["http://localhost:8787"]
+cookie_secure = false
+dev_mode = false
+totp_mode = "all"
+"""
+    (config_dir / "tester.toml.template").write_text(toml_template, encoding="utf-8")
+
+
+def generate_target_readme(
+    target_dir: Path,
+    target: TargetType,
+    format: FormatType,
+    build_duration: float,
+    package_size_bytes: int,
+    port: int,
+) -> None:
+    """Generates an exhaustive, high-clarity README.md inside the target folder."""
+    size_str = format_size(package_size_bytes)
+    duration_str = f"{build_duration:.2f}s"
+
+    target_descriptions = {
+        "windows-direct": (
+            "Zero-dependency Standalone Windows Server deployment. The backend directly serves "
+            "both the Vite SPA frontend and API/MCP WebSocket streams on port 8787 without needing "
+            "Caddy, Nginx, or NSSM. Background supervision is handled natively by Windows Task Scheduler."
+        ),
+        "windows-proxy": (
+            "Enterprise Windows Server multi-tier deployment using NSSM as a Windows Service "
+            "and Caddy or IIS as a reverse proxy for automated HTTPS and custom corporate domain routing."
+        ),
+        "linux-systemd": (
+            "Production bare-metal Linux (Ubuntu/Debian/RHEL) deployment using systemd daemon "
+            "supervision and Nginx reverse proxy with TLS termination."
+        ),
+        "docker": (
+            "OCI containerized deployment using Docker and Docker Compose with isolated storage volumes."
+        ),
+    }
+
+    server_requirements = {
+        (
+            "windows-direct",
+            "wheel",
+        ): "Windows Server 2016+ / Windows 10/11 Pro, Python 3.12+ installed, PowerShell 5.1+",
+        (
+            "windows-direct",
+            "portable",
+        ): "Windows Server 2016+ / Windows 10/11 Pro, PowerShell 5.1+ (NO Python required, runtime is bundled!)",
+        (
+            "windows-direct",
+            "standalone",
+        ): "Windows Server 2016+ / Windows 10/11 Pro, PowerShell 5.1+ (NO Python required!)",
+        (
+            "windows-proxy",
+            "wheel",
+        ): "Windows Server, Python 3.12+, NSSM, Caddy or IIS + ARR",
+        (
+            "linux-systemd",
+            "wheel",
+        ): "Linux (Ubuntu 22.04+, Debian 12+, RHEL 9+), Python 3.12+, systemd, Nginx",
+        (
+            "docker",
+            "wheel",
+        ): "Linux / Windows / macOS with Docker Engine 24+ & Docker Compose v2",
+    }
+
+    req_str = server_requirements.get(
+        (target, format),
+        "Standard OS with PowerShell 5.1+ or Bash",
+    )
+
+    use_case = {
+        "windows-direct": "Internal corporate intranets, air-gapped lab servers, secure networks, and developer infrastructure where 3rd-party binaries (NSSM, Caddy) are restricted or unwanted.",
+        "windows-proxy": "Enterprise Windows networks requiring public HTTPS certificates, corporate active directory DNS names, or IIS compliance.",
+        "linux-systemd": "Dedicated Linux cloud instances (AWS EC2, Azure VMs, Hetzner, DigitalOcean) with automated Let's Encrypt certificates.",
+        "docker": "Cloud-native microservice deployments, Kubernetes, Docker Swarm, or local container testing.",
+    }.get(target, "General server deployment")
+
+    # Pre-compute code snippets
+    if target == "windows-direct":
+        install_cmd = (
+            "# Execute 1-click installer:\nSet-Location .\\scripts\n.\\install-task.ps1"
+        )
+        admin_cmd = "# On Windows Server:\n.\\scripts\\setup-admin.ps1"
+    elif target == "windows-proxy":
+        install_cmd = "# Run NSSM service installer:\n.\\scripts\\install-service.ps1"
+        admin_cmd = "# On Windows Server:\n.\\scripts\\setup-admin.ps1"
+    elif target == "linux-systemd":
+        install_cmd = "# Run Linux systemd installer:\nsudo bash scripts/install.sh"
+        admin_cmd = "# On Linux:\n/opt/tester/.venv/bin/python -m server.cli setup"
+    else:
+        install_cmd = "# Run with Docker Compose:\ndocker compose -f scripts/docker-compose.yml up -d"
+        admin_cmd = (
+            "docker compose -f scripts/docker-compose.yml exec tester tester setup"
+        )
+
+    shell_lang = "powershell" if "windows" in target else "bash"
+    shell_title = (
+        "#### On Windows Server (PowerShell as Administrator):"
+        if "windows" in target
+        else "#### On Linux / Docker:"
+    )
+    app_pkg_folder = "wheel/" if format == "wheel" else "runtime/"
+    app_pkg_desc = (
+        "Pre-built wheel and requirements"
+        if format == "wheel"
+        else "Bundled portable Python runtime"
+    )
+
+    exe_layout_lines = (
+        "├── tester.exe                <── Native Windows PE Binary Launcher (Direct CLI & double-click)\n"
+        "├── tester.cmd                <── Windows Command Prompt / Batch Launcher Wrapper\n"
+        if "windows" in target
+        else ""
+    )
+
+    if "windows" in target:
+        run_steps = f"""### Step 2: Run Application
+
+#### Option A: Direct Foreground Execution (Terminal or Double-Click)
+```powershell
+# Run with default data directory:
+.\\tester.exe serve
+
+# Or run with a custom data directory and host:
+.\\tester.exe serve --dir "E:\\NFT\\MyTesterData" --host 0.0.0.0 --port {port}
+```
+
+#### Option B: Automated 1-Click Background Service
+Open PowerShell as **Administrator**:
+
+```powershell
+# Option 1: Default installation (C:\\TesterApp and C:\\TesterData):
+Set-Location .\\scripts
+.\\install-task.ps1
+
+# Option 2: Custom installation paths and network binding:
+Set-Location .\\scripts
+.\\install-task.ps1 -InstallDir "E:\\NFT\\TesterApp" -DataDir "E:\\NFT\\MyTesterData" -Host "0.0.0.0" -Port {port}
+```
+
+**Parameters supported by `install-task.ps1`:**
+- `-InstallDir <path>`: Directory where application assets and binaries are deployed (default: `C:\\TesterApp`).
+- `-DataDir <path>`: Directory where SQLite database (`tester.sqlite3`), encryption keys (`data-key`), logs, and configuration (`tester.toml`) live (default: `C:\\TesterData`).
+- `-Host <ip>` (or `-BindHost`): Network interface to listen on (default: `0.0.0.0` for all LAN/WAN interfaces).
+- `-Port <int>`: TCP inbound port (default: `{port}`).
+- `-TaskName <string>`: Windows Scheduled Task name (default: `TesterServer`).
+
+The installer script will automatically:
+1. Copy application files and runtime to your specified `-InstallDir`.
+2. Generate the 32-byte secret encryption key (`data-key`) in `-DataDir`.
+3. Deploy `tester.toml` default configuration into `-DataDir`.
+4. Open the TCP port in Windows Defender Firewall.
+5. Create a pre-configured `run-server.ps1` and `setup-admin.ps1` in your `-InstallDir`.
+6. Register and immediately start the background Windows Scheduled Task running 24/7.
+
+---
+
+### Step 3: First-Time Administrator Onboarding
+Generate your one-time administrator enrollment token:
+
+```powershell
+# If installed to default C:\\TesterApp:
+.\\scripts\\setup-admin.ps1
+
+# If installed to custom directories:
+.\\scripts\\setup-admin.ps1 -InstallDir "E:\\NFT\\TesterApp" -DataDir "E:\\NFT\\MyTesterData"
+
+# Or run the pre-configured script created inside your install directory:
+& "E:\\NFT\\TesterApp\\setup-admin.ps1"
+
+# Or directly via binary:
+cd E:\\NFT\\TesterApp
+.\\tester.exe setup --dir "E:\\NFT\\MyTesterData"
+```"""
+        day2_table = """## 4. Disabling or Configuring Two-Factor Authentication (TOTP / MFA)
+
+By default, Tester enforces mandatory authenticator app enrollment (TOTP) for all accounts. You can customize or disable TOTP if running in private/air-gapped lab environments:
+
+### 1. Edit `tester.toml`
+Open `tester.toml` inside your data directory (`<DataDir>\\tester.toml`):
+
+```toml
+# Choose one of:
+# "all"   - Mandatory TOTP for every user (default)
+# "admin" - Mandatory TOTP only for platform administrators; members use password only
+# "off"   - TOTP completely disabled for everyone
+totp_mode = "off"
+```
+
+### 2. Restart the Server (Mandatory!)
+> [!IMPORTANT]
+> Configuration in `tester.toml` is read into memory once during process startup. If you modify `totp_mode` (or any other config in `tester.toml`), **you must restart the server** for changes to take effect:
+
+```powershell
+# In Administrator PowerShell:
+Restart-ScheduledTask -TaskName "TesterServer"
+
+# Or stop and start:
+Stop-ScheduledTask -TaskName "TesterServer"
+Start-ScheduledTask -TaskName "TesterServer"
+```
+
+---
+
+## 5. Day-2 Operations & Lifecycle Management
+
+| Action | Command |
+| :--- | :--- |
+| **Direct Foreground Run** | `.\\tester.exe serve --dir "<DataDir>"` |
+| **System Diagnostics** | `.\\tester.exe doctor --dir "<DataDir>"` |
+| **Check Port Status** | `.\\tester.exe port check` |
+| **Generate Admin Token** | `.\\tester.exe setup --dir "<DataDir>"` |
+| **Reset User Password** | `.\\tester.exe reset-password --dir "<DataDir>"` |
+| **Check Task Status** | `Get-ScheduledTask -TaskName "TesterServer"` |
+| **Start Service** | `Start-ScheduledTask -TaskName "TesterServer"` |
+| **Stop Service** | `Stop-ScheduledTask -TaskName "TesterServer"` |
+| **Restart Service** | `Restart-ScheduledTask -TaskName "TesterServer"` |
+| **Live Logs** | `Get-Content -Path "<DataDir>\\logs\\server.log" -Tail 50 -Wait` |
+| **Online Hot-Backup** | `.\\scripts\\backup-database.ps1 -DataDir "<DataDir>" -BackupDir "D:\\TesterBackups"` |
+| **Uninstall Service** | `.\\scripts\\uninstall-task.ps1` |"""
+    else:
+        run_steps = f"""### Step 2: Run Automated Installation
+
+{shell_title}
+```{shell_lang}
+{install_cmd}
+```
+
+The script will automatically:
+1. Verify / setup the Python runtime.
+2. Generate the 32-byte secret encryption key (`data-key`).
+3. Deploy `tester.toml` configuration.
+4. Open the TCP port in the OS firewall.
+5. Register and start the background daemon / service.
+
+### Step 3: First-Time Administrator Onboarding
+Generate your one-time administrator enrollment token:
+
+```{shell_lang}
+{admin_cmd}
+```"""
+        day2_table = """| Action | Command |
+| :--- | :--- |
+| **Check Status** | `sudo systemctl status tester` (or `docker compose ps`) |
+| **Start Service** | `sudo systemctl start tester` |
+| **Stop Service** | `sudo systemctl stop tester` |
+| **Restart Service** | `sudo systemctl restart tester` |
+| **Live Logs** | `journalctl -u tester -f` |
+| **Uninstall** | `sudo bash scripts/uninstall.sh` |"""
+
+    readme_content = f"""# Tester Deployment Distribution Package
+
+* **Target Type**: `{target}`
+* **Packaging Format**: `{format}`
+* **Build Timestamp**: `{time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())}`
+
+---
+
+## 1. Distribution Metadata & Specifications
+
+| Specification | Value | Notes |
+| :--- | :--- | :--- |
+| **Deployment Target** | **`{target}`** | {target_descriptions.get(target, "")} |
+| **Packaging Format** | **`{format}`** | Mode: `{format}` |
+| **Server Requirements** | **{req_str}** | Verified prerequisites |
+| **Actual Package Size** | **{size_str}** | Full bundled distribution size |
+| **Build Duration** | **{duration_str}** | End-to-end compilation & packaging time |
+| **Default Port** | **`{port}`** | TCP inbound |
+| **Primary Use Case** | **{use_case}** | Recommended operational environment |
+
+---
+
+## 2. Package Directory Layout
+
+```
+.
+{exe_layout_lines}├── app/
+│   ├── dist/                 <── Pre-compiled Vite SPA frontend (HTML/JS/CSS)
+│   └── {app_pkg_folder:<22} <── {app_pkg_desc}
+├── config/
+│   └── tester.toml.template  <── Production configuration template
+├── scripts/                  <── Automated installation & management scripts
+└── README.md                 <── This deployment guide
+```
+
+---
+
+## 3. Quick-Start Deployment Guide
+
+### Step 1: Copy Distribution to Target Server
+Transfer this entire directory to your target server (e.g. `C:\\TesterApp` on Windows or `/opt/tester` on Linux).
+
+{run_steps}
+
+Navigate your web browser to:
+```
+http://<server-host>:{port}/setup?token=tst_st_...
+```
+Follow the on-screen steps to create the platform administrator account and enroll your TOTP authenticator.
+
+---
+
+## 4. Day-2 Operations & Lifecycle Management
+
+{day2_table}
+
+---
+
+*Generated by Tester Cargo-style Build Engine (`server.build`).*
+"""
+    (target_dir / "README.md").write_text(readme_content, encoding="utf-8")
+
+
+def zip_directory(source_dir: Path, zip_dest: Path) -> Path:
+    """Compresses a directory into a zip archive."""
+    print(f"[*] Compressing {source_dir.name} into {zip_dest.name}...")
+    with zipfile.ZipFile(zip_dest, "w", zipfile.ZIP_DEFLATED) as zf:
+        for root, _, files in os.walk(source_dir):
+            for file in files:
+                file_path = Path(root) / file
+                rel_path = file_path.relative_to(source_dir)
+                zf.write(file_path, str(rel_path))
+    return zip_dest
+
+
+def build_single_target(
+    ctx: BuildContext, target: TargetType
+) -> tuple[Path, float, int]:
+    t0 = time.perf_counter()
+    target_out = ctx.out_dir / target
+    if target_out.exists():
+        shutil.rmtree(target_out)
+    target_out.mkdir(parents=True, exist_ok=True)
+
+    print("\n========================================================")
+    print(f"  Building Target: [{target}] | Format: [{ctx.format}]")
+    print("========================================================")
+
+    if target == "windows-direct":
+        generate_windows_direct(ctx, target_out)
+    elif target == "windows-proxy":
+        generate_windows_proxy(ctx, target_out)
+    elif target == "linux-systemd":
+        generate_linux_systemd(ctx, target_out)
+    elif target == "docker":
+        generate_docker(ctx, target_out)
+    else:
+        raise ValueError(f"Unknown target: {target}")
+
+    # Compute metrics
+    duration = time.perf_counter() - t0
+    pkg_size = get_dir_size_bytes(target_out)
+
+    # Write target README with metadata table
+    generate_target_readme(
+        target_dir=target_out,
+        target=target,
+        format=ctx.format,
+        build_duration=duration,
+        package_size_bytes=pkg_size,
+        port=ctx.port,
+    )
+
+    # Re-calculate size to include the generated README
+    pkg_size = get_dir_size_bytes(target_out)
+
+    # Zip if requested
+    if ctx.zip_output:
+        zip_path = ctx.out_dir / f"tester-{target}-{ctx.format}-0.1.0.zip"
+        zip_directory(target_out, zip_path)
+
+    print(
+        f"[OK] Finished target [{target}] in {format_duration(duration)} (Size: {format_bytes(pkg_size)})"
+    )
+    print(f"    Output directory: {target_out}")
+    return target_out, duration, pkg_size
+
+
+def run_build(
+    target: TargetType = "windows-direct",
+    format: FormatType = "wheel",
+    release: bool = True,
+    skip_frontend: bool = False,
+    zip_output: bool = False,
+    out_dir: Path | None = None,
+    port: int = 8787,
+    host: str = "0.0.0.0",
+    origin: str = "http://localhost:8787",
+) -> int:
+    repo_root = get_repo_root()
+    base_out = out_dir or (repo_root / "target" / "release")
+    base_out.mkdir(parents=True, exist_ok=True)
+
+    ctx = BuildContext(
+        repo_root=repo_root,
+        out_dir=base_out,
+        target=target,
+        format=format,
+        release=release,
+        skip_frontend=skip_frontend,
+        zip_output=zip_output,
+        port=port,
+        host=host,
+        origin=origin,
+    )
+
+    t_start = time.perf_counter()
+    targets_to_build: list[TargetType] = (
+        ["windows-direct", "windows-proxy", "linux-systemd", "docker"]
+        if target == "all"
+        else [target]
+    )
+
+    results: list[tuple[TargetType, float, int]] = []
+    for tgt in targets_to_build:
+        _, dur, sz = build_single_target(ctx, tgt)
+        results.append((tgt, dur, sz))
+
+    total_duration = time.perf_counter() - t_start
+
+    print("\n========================================================")
+    print("  BUILD SUMMARY")
+    print("========================================================")
+    for tgt, dur, sz in results:
+        print(
+            f"  * {tgt:<18} [{ctx.format:<9}] : {format_bytes(sz):>10} ({format_duration(dur)})"
+        )
+    print(f"Total build time: {format_duration(total_duration)}")
+    print(f"Artifacts located at: {base_out}\n")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="build",
+        description="Tester Cargo-style Build & Release Packaging Orchestrator",
+    )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        default=True,
+        help="Build optimized production release artifacts (default: True)",
+    )
+    parser.add_argument(
+        "--target",
+        choices=VALID_TARGETS,
+        default="windows-direct" if sys.platform == "win32" else "linux-systemd",
+        help="Target deployment platform (default: windows-direct on Windows, linux-systemd on Linux)",
+    )
+    parser.add_argument(
+        "--format",
+        choices=VALID_FORMATS,
+        default="wheel",
+        help="Packaging format: wheel (venv installer), portable (bundled Python), standalone (default: wheel)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="Output directory (default: target/release/)",
+    )
+    parser.add_argument(
+        "--skip-frontend",
+        action="store_true",
+        help="Skip recompiling frontend SPA if web/app/dist already exists",
+    )
+    parser.add_argument(
+        "--zip",
+        action="store_true",
+        help="Automatically compress each built target into a .zip archive",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8787,
+        help="Default TCP port for server configuration and scripts (default: 8787)",
+    )
+    parser.add_argument(
+        "--host",
+        type=str,
+        default="0.0.0.0",
+        help="Network interface to bind to (default: 0.0.0.0)",
+    )
+    parser.add_argument(
+        "--origin",
+        type=str,
+        default="http://localhost:8787",
+        help="Primary HTTP origin for web client CSRF/CORS (default: http://localhost:8787)",
+    )
+
+    args = parser.parse_args(argv)
+    return run_build(
+        target=args.target,
+        format=args.format,
+        release=args.release,
+        skip_frontend=args.skip_frontend,
+        zip_output=args.zip,
+        out_dir=args.out_dir,
+        port=args.port,
+        host=args.host,
+        origin=args.origin,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

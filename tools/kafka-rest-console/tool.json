@@ -1,0 +1,224 @@
+{
+  "$schema": "https://tester.dev/schemas/tool-manifest.v1.json",
+  "id": "kafka-rest-console",
+  "version": "1.0.0",
+  "name": "Kafka Console",
+  "description": "Browse topics, peek at messages and produce records through a Kafka REST Proxy.",
+  "icon": "radio",
+  "gridColSpan": 3,
+  "gridRowSpan": 3,
+  "defaultLaunchMode": "modal",
+  "layout": {
+    "id": "root",
+    "type": "container",
+    "containerType": "split",
+    "props": {
+      "direction": "horizontal",
+      "ratio": [
+        35,
+        65
+      ]
+    },
+    "children": [
+      {
+        "id": "left",
+        "type": "container",
+        "containerType": "stack",
+        "props": {
+          "direction": "vertical",
+          "gap": 12
+        },
+        "children": [
+          {
+            "id": "w_topics_btn",
+            "type": "widget",
+            "widgetId": "core.connector.action-button",
+            "title": "Load topics",
+            "config": {
+              "action": "list_topics",
+              "showResult": false
+            },
+            "outputBindings": {
+              "onResult": "$state.topics"
+            }
+          },
+          {
+            "id": "w_topics",
+            "type": "widget",
+            "widgetId": "core.connector.data-table",
+            "title": "Topics",
+            "config": {
+              "path": "topics"
+            },
+            "inputBindings": {
+              "rows": "$state.topics"
+            },
+            "outputBindings": {
+              "onSelectRow": "$state.topic"
+            }
+          }
+        ]
+      },
+      {
+        "id": "right",
+        "type": "container",
+        "containerType": "tabs",
+        "props": {
+          "defaultTab": "w_peek_stack"
+        },
+        "children": [
+          {
+            "id": "w_peek_stack",
+            "type": "container",
+            "containerType": "stack",
+            "props": {
+              "direction": "vertical",
+              "gap": 12
+            },
+            "children": [
+              {
+                "id": "w_peek",
+                "type": "widget",
+                "widgetId": "core.connector.action-button",
+                "title": "Peek messages",
+                "config": {
+                  "action": "peek",
+                  "showResult": false
+                },
+                "inputBindings": {
+                  "parameters.topic": "$state.topic.name"
+                },
+                "outputBindings": {
+                  "onResult": "$state.messages"
+                }
+              },
+              {
+                "id": "w_messages",
+                "type": "widget",
+                "widgetId": "core.connector.data-table",
+                "title": "Messages",
+                "config": {
+                  "path": "messages"
+                },
+                "inputBindings": {
+                  "rows": "$state.messages"
+                }
+              }
+            ]
+          },
+          {
+            "id": "w_produce",
+            "type": "widget",
+            "widgetId": "core.connector.action-button",
+            "title": "Produce",
+            "config": {
+              "action": "produce"
+            },
+            "inputBindings": {
+              "parameters.topic": "$state.topic.name"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "variables": {
+    "rest_proxy_url": {
+      "type": "string",
+      "defaultValue": "http://kafka-rest:8082",
+      "description": "Kafka REST Proxy base URL (Confluent v2 API)."
+    },
+    "username": {
+      "type": "string",
+      "description": "Basic auth user, if the proxy needs one."
+    },
+    "password": {
+      "type": "secret",
+      "description": "Basic auth password."
+    },
+    "tunnel_target_id": {
+      "type": "string",
+      "description": "Optional tunnel target ID to route through (from Tunnels)."
+    },
+    "tls_verify": {
+      "type": "boolean",
+      "defaultValue": true,
+      "description": "Verify the server's TLS certificate."
+    }
+  },
+  "backendScript": {
+    "runtime": "python",
+    "code": "\"\"\"Kafka topics, peek and produce through a Confluent-compatible REST Proxy (v2 API).\"\"\"\n\ndef _base(ctx):\n    base = str(ctx.inputs.get(\"rest_proxy_url\") or \"\").rstrip(\"/\")\n    if not base:\n        raise ValueError(\"Set the rest_proxy_url variable first.\")\n    return base\n\n\nasync def _request(ctx, method, path, params=None, body=None, content_type=None):\n    args = {\n        \"method\": method,\n        \"url\": _base(ctx) + path,\n        \"params\": [\n            {\"key\": k, \"value\": str(v)}\n            for k, v in (params or {}).items()\n            if v not in (None, \"\")\n        ],\n        \"timeoutSeconds\": 30,\n        \"tlsVerify\": bool(ctx.inputs.get(\"tls_verify\", True)),\n    }\n    headers = []\n    if content_type:\n        headers.append({\"name\": \"Content-Type\", \"value\": content_type})\n    user = ctx.inputs.get(\"username\")\n    if user:\n        args[\"auth\"] = {\"type\": \"basic\", \"username\": user, \"password\": ctx.inputs.get(\"password\") or \"\"}\n    if headers:\n        args[\"headers\"] = headers\n    if body is not None:\n        args[\"bodyType\"] = \"raw\"\n        args[\"bodyContent\"] = body if isinstance(body, str) else json.dumps(body)\n    tunnel = ctx.inputs.get(\"tunnel_target_id\")\n    if tunnel:\n        args[\"tunnelTargetId\"] = tunnel\n    res = (await tools.send_api_client_request(**args))[\"response\"]\n    if res[\"status\"] == 0:\n        raise RuntimeError(res.get(\"error_message\") or \"The server could not be reached.\")\n    if res[\"status\"] >= 400:\n        raise RuntimeError(f\"{method} {path} returned {res['status']}: {res['body'][:500]}\")\n    return res[\"body\"]\n\n\nV2 = \"application/vnd.kafka.v2+json\"\nJSON_V2 = \"application/vnd.kafka.json.v2+json\"\n\n\nasync def list_topics(ctx):\n    topics = json.loads(await _request(ctx, \"GET\", \"/topics\"))\n    return {\"topics\": [{\"name\": t} for t in sorted(topics) if not t.startswith(\"_\")]}\n\n\nasync def peek(ctx):\n    topic = ctx.inputs.get(\"topic\")\n    if isinstance(topic, dict):\n        topic = topic.get(\"name\")\n    if not topic:\n        raise ValueError(\"Pick a topic first.\")\n    limit = max(1, min(int(ctx.inputs.get(\"limit\") or 20), 500))\n    group = f\"tester-peek-{ctx.inputs.get('group_suffix') or 'console'}\"\n    created = json.loads(await _request(\n        ctx, \"POST\", f\"/consumers/{group}\",\n        body={\"format\": \"json\", \"auto.offset.reset\": \"earliest\", \"auto.commit.enable\": \"false\"},\n        content_type=V2,\n    ))\n    base = f\"/consumers/{group}/instances/{created['instance_id']}\"\n    try:\n        await _request(ctx, \"POST\", base + \"/subscription\", body={\"topics\": [topic]}, content_type=V2)\n        records = []\n        for _ in range(3):\n            batch = json.loads(await _request(ctx, \"GET\", base + \"/records\", params={\"max_bytes\": 1000000}))\n            records.extend(batch)\n            if len(records) >= limit:\n                break\n        return {\n            \"topic\": topic,\n            \"messages\": [\n                {\"partition\": r.get(\"partition\"), \"offset\": r.get(\"offset\"), \"key\": r.get(\"key\"), \"value\": r.get(\"value\")}\n                for r in records[:limit]\n            ],\n        }\n    finally:\n        await _request(ctx, \"DELETE\", base, content_type=V2)\n\n\nasync def produce(ctx):\n    topic = ctx.inputs.get(\"topic\")\n    if isinstance(topic, dict):\n        topic = topic.get(\"name\")\n    value = ctx.inputs.get(\"value\")\n    if not topic or value in (None, \"\"):\n        raise ValueError(\"Both topic and value are required.\")\n    if isinstance(value, str):\n        try:\n            value = json.loads(value)\n        except ValueError:\n            pass\n    record = {\"value\": value}\n    if ctx.inputs.get(\"key\"):\n        record[\"key\"] = ctx.inputs.get(\"key\")\n    result = json.loads(await _request(\n        ctx, \"POST\", f\"/topics/{topic}\", body={\"records\": [record]}, content_type=JSON_V2,\n    ))\n    return {\"topic\": topic, \"offsets\": result.get(\"offsets\", [])}\n\n\nasync def run(ctx):\n    return await list_topics(ctx)\n",
+    "timeoutSeconds": 60,
+    "scopes": [
+      "api.client"
+    ],
+    "actions": [
+      {
+        "name": "list_topics",
+        "title": "List topics",
+        "description": "List Kafka topics visible through the configured REST Proxy.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "mcp": true
+      },
+      {
+        "name": "peek",
+        "title": "Peek messages",
+        "description": "Read up to `limit` messages from the start of a topic without committing offsets.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "topic": {
+              "type": "string",
+              "description": "Topic name."
+            },
+            "limit": {
+              "type": "integer",
+              "default": 20,
+              "description": "Messages to return (1-500)."
+            }
+          },
+          "required": [
+            "topic"
+          ],
+          "additionalProperties": false
+        },
+        "mcp": true
+      },
+      {
+        "name": "produce",
+        "title": "Produce record",
+        "description": "Send one JSON record to a topic.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "topic": {
+              "type": "string",
+              "description": "Topic name."
+            },
+            "key": {
+              "type": "string",
+              "description": "Optional record key."
+            },
+            "value": {
+              "type": "string",
+              "description": "Record value; JSON text is sent as JSON."
+            }
+          },
+          "required": [
+            "topic",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        "readOnly": false,
+        "destructive": true,
+        "mcp": true
+      }
+    ]
+  }
+}

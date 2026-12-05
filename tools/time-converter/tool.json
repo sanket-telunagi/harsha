@@ -1,0 +1,56 @@
+{
+  "$schema": "https://tester.dev/schemas/tool-manifest.v1.json",
+  "id": "time-converter",
+  "version": "1.0.0",
+  "name": "Timezone Converter",
+  "description": "Multi-timezone conversion workbench with DST computation, relative day shifts, and world hub matrix.",
+  "icon": "clock",
+  "gridColSpan": 3,
+  "gridRowSpan": 2,
+  "defaultLaunchMode": "glance",
+  "layout": {
+    "id": "root_stack",
+    "type": "container",
+    "containerType": "stack",
+    "props": {
+      "direction": "vertical",
+      "gap": 16
+    },
+    "children": [
+      {
+        "id": "w_time_conv",
+        "type": "widget",
+        "widgetId": "core.time-converter",
+        "title": "Timezone Converter",
+        "config": {
+          "defaultSourceZone": "UTC",
+          "defaultTargetZone": "Asia/Kolkata",
+          "default24Hour": false,
+          "showWorldClock": true
+        }
+      }
+    ]
+  },
+  "variables": {
+    "source_timezone": {
+      "type": "string",
+      "defaultValue": "UTC",
+      "description": "Source timezone name (e.g., UTC, America/New_York)"
+    },
+    "target_timezone": {
+      "type": "string",
+      "defaultValue": "Asia/Kolkata",
+      "description": "Target timezone name (e.g., Asia/Kolkata, Europe/London)"
+    },
+    "is_24hour": {
+      "type": "boolean",
+      "defaultValue": false,
+      "description": "Whether to format time using 24-hour military clock"
+    }
+  },
+  "backendScript": {
+    "runtime": "python",
+    "code": "from datetime import datetime\nfrom zoneinfo import ZoneInfo\n\nasync def run(ctx):\n    \"\"\"Sandboxed server-side timezone conversion routine.\"\"\"\n    src_tz = ctx.inputs.get(\"source_timezone\", \"UTC\")\n    tgt_tz = ctx.inputs.get(\"target_timezone\", \"Asia/Kolkata\")\n    base_iso = ctx.inputs.get(\"base_time\")\n    \n    if base_iso:\n        dt = datetime.fromisoformat(base_iso)\n    else:\n        dt = datetime.now(ZoneInfo(src_tz))\n        \n    converted = dt.astimezone(ZoneInfo(tgt_tz))\n    return {\n        \"source_timezone\": src_tz,\n        \"target_timezone\": tgt_tz,\n        \"formatted\": converted.strftime(\"%Y-%m-%d %H:%M:%S %Z\"),\n        \"iso\": converted.isoformat(),\n        \"offset\": converted.strftime(\"%z\"),\n        \"epoch\": int(converted.timestamp())\n    }\n",
+    "timeoutSeconds": 10
+  }
+}

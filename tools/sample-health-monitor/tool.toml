@@ -1,0 +1,49 @@
+# In-Tree Tool Manifest (conforming to docs/features/tools.md)
+[tool]
+id = "sample-health-monitor"
+name = "System & API Health Monitor"
+version = "1.0.0"
+description = "Composite workbench tool querying service health, database metrics, and endpoint status."
+icon = "activity"
+
+[capabilities]
+storage = "private"      # Isolated encrypted SQLite storage
+network = ["https://*"] # Allowed proxy egress endpoints
+database = ["query"]    # Database read query permissions
+system = []             # Sandboxed Python runtime without raw OS execution
+
+[[widgets.card]]
+id = "cpu-sparkline"
+title = "CPU Utilization"
+type = "monitoring"
+widget_id = "core.metric-sparkline"
+config = { metricKey = "cpu", timeWindow = "5m" }
+
+[[widgets.card]]
+id = "memory-sparkline"
+title = "Memory Usage"
+type = "monitoring"
+widget_id = "core.metric-sparkline"
+config = { metricKey = "memory", timeWindow = "5m" }
+
+[[widgets.panel]]
+id = "http-health-probe"
+title = "Service Health Probe"
+type = "api"
+widget_id = "core.http-requester"
+config = { method = "GET", url = "https://api.example.com/healthz" }
+
+[[widgets.panel]]
+id = "db-status-query"
+title = "Database Status Query"
+type = "database"
+widget_id = "core.sql-runner"
+config = { query = "SELECT 1 AS service_ok, 'healthy' AS status;" }
+
+[backend]
+runtime = "python"
+timeout_seconds = 15.0
+
+[ui]
+container_type = "split"
+ratio = [35, 65]

@@ -1,0 +1,201 @@
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+from litestar.connection import ASGIConnection
+from litestar.handlers.base import BaseRouteHandler
+from litestar.types import HTTPScope
+
+from server.auth.actor import Actor, PendingSession
+from server.config import Settings
+from server.errors import TesterError
+
+
+def _request_actor(
+    connection: ASGIConnection[Any, Any, Any, Any],
+) -> Actor | PendingSession | None:
+    return connection.scope["state"].get("actor")
+
+
+def is_origin_allowed(origin: str | None, settings: Settings) -> bool:
+    if not origin:
+        return False
+    if origin == settings.origin or origin in settings.allowed_origins:
+        return True
+
+    if settings.dev_mode:
+        parsed = urlsplit(origin)
+        if parsed.scheme in ("http", "https"):
+            hostname = parsed.hostname
+            if (
+                hostname in ("127.0.0.1", "localhost", "::1")
+                or settings.host == "0.0.0.0"
+            ):
+                return True
+
+    return False
+
+
+def web_client_guard(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    auth_header = connection.headers.get("authorization")
+    if auth_header and auth_header.strip().lower().startswith("bearer "):
+        return
+
+    method = cast(HTTPScope, connection.scope)["method"]
+    if method in ("POST", "PUT", "PATCH", "DELETE"):
+        if connection.headers.get("x-tester-client") != "web":
+            raise TesterError("auth.forbidden", "Missing web client header.", 403)
+
+        content_type = connection.headers.get("content-type", "")
+        media_type = content_type.partition(";")[0].strip().lower()
+        if media_type != "application/json":
+            raise TesterError(
+                "auth.invalid_request",
+                "Requests must use application/json.",
+                415,
+            )
+
+        settings: Settings = connection.app.state.settings
+        origin = connection.headers.get("origin")
+        if not is_origin_allowed(origin, settings):
+            raise TesterError("auth.forbidden", "Request origin is not allowed.", 403)
+
+
+def dev_mode_guard(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    settings: Settings = connection.app.state.settings
+    if not settings.dev_mode:
+        raise TesterError(
+            "auth.forbidden",
+            "This endpoint is available only in development mode.",
+            403,
+        )
+
+
+def loopback_guard(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    client_host = connection.client[0] if connection.client else ""
+    if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise TesterError(
+            "setup.loopback_only", "Setup is allowed only from loopback.", 403
+        )
+
+    host = connection.headers.get("host", "")
+    hostname = urlsplit(f"//{host}").hostname
+    if hostname not in ("127.0.0.1", "::1", "localhost", "testserver.local"):
+        raise TesterError(
+            "setup.loopback_only",
+            "Setup requires a loopback Host header.",
+            403,
+        )
+
+
+def require_actor(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    actor = _request_actor(connection)
+    if not isinstance(actor, Actor):
+        raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+
+
+def require_team_context(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    actor = _request_actor(connection)
+    if not isinstance(actor, Actor):
+        raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+    if actor.team_id is None:
+        raise TesterError(
+            "auth.no_team",
+            "Select a team before continuing.",
+            409,
+        )
+
+
+def require_platform_admin(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    actor = _request_actor(connection)
+    if not isinstance(actor, Actor):
+        raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+    if actor.platform_role != "admin":
+        raise TesterError(
+            "auth.forbidden",
+            "Platform administrator access is required.",
+            403,
+        )
+
+
+def require_team_owner(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    actor = _request_actor(connection)
+    if not isinstance(actor, Actor):
+        raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+    if actor.team_role != "owner":
+        raise TesterError("auth.forbidden", "Team owner role is required.", 403)
+
+
+def require_team_editor_or_above(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    actor = _request_actor(connection)
+    if not isinstance(actor, Actor):
+        raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+    if actor.team_role not in ("owner", "editor"):
+        raise TesterError(
+            "auth.forbidden", "Team editor or owner role is required.", 403
+        )
+
+
+def require_session_actor(
+    connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+) -> None:
+    actor = _request_actor(connection)
+    if not isinstance(actor, Actor):
+        raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+    if actor.credential != "session":
+        raise TesterError(
+            "auth.forbidden",
+            "A browser session is required for token management.",
+            403,
+        )
+
+
+def require_scope(scope: str):
+    def guard(
+        connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+    ) -> None:
+        actor = _request_actor(connection)
+        if not isinstance(actor, Actor):
+            raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+        if scope not in actor.scopes:
+            raise TesterError("auth.forbidden", "Required scope is missing.", 403)
+
+    return guard
+
+
+def require_session_stage(expected_stage: str):
+    def guard(
+        connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+    ) -> None:
+        pending = _request_actor(connection)
+        if expected_stage == "full":
+            if not isinstance(pending, Actor):
+                raise TesterError(
+                    "auth.wrong_stage", f"Requires stage {expected_stage}.", 409
+                )
+        elif isinstance(pending, PendingSession):
+            if pending.stage != expected_stage:
+                raise TesterError(
+                    "auth.wrong_stage", f"Requires stage {expected_stage}.", 409
+                )
+        else:
+            raise TesterError(
+                "auth.wrong_stage", f"Requires stage {expected_stage}.", 409
+            )
+
+    return guard

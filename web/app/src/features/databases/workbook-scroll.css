@@ -1,0 +1,47 @@
+/* Native scrollbars are hidden; OverlayScrollArea draws its own thumbs on top of content. */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Thin native scrollbars for small lists that do not use OverlayScrollArea. */
+.scrollbar-minimal {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-primary) 22%, transparent) transparent;
+}
+
+.scrollbar-minimal::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-minimal::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-minimal::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+  border-radius: 999px;
+}
+
+/* Opaque selection tints so sticky cells never show content underneath. */
+.wb-selected {
+  background-color: color-mix(in srgb, var(--color-primary) 7%, var(--color-canvas));
+}
+
+.wb-selected-strong {
+  background-color: color-mix(in srgb, var(--color-primary) 13%, var(--color-canvas));
+}
+
+.wb-mark {
+  border-radius: 2px;
+  background-color: #fde68a;
+  color: inherit;
+}
+
+html.dark .wb-mark {
+  background-color: #854d0e;
+}

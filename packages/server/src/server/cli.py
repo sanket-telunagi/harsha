@@ -1,0 +1,448 @@
+import argparse
+import os
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+import uuid_utils
+
+_src_dir = str(Path(__file__).resolve().parent.parent)
+if _src_dir not in sys.path:
+    sys.path.insert(0, _src_dir)
+
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8787
+
+
+def serve(
+    host: str | None = None, port: int | None = None, reload: bool = False
+) -> None:
+    from granian.constants import Interfaces
+    from granian.server import Server
+
+    from server.config import load_settings
+
+    settings = load_settings()
+    bind_host = host or settings.host or HOST
+    bind_port = port if port is not None else (settings.port or DEFAULT_PORT)
+
+    Server(
+        "server.app:app",
+        address=bind_host,
+        port=bind_port,
+        interface=Interfaces.ASGI,
+        reload=reload,
+        reload_paths=[Path(__file__).resolve().parent] if reload else None,
+    ).serve()
+
+
+def doctor() -> int:
+    from server.database.connection import open_connection
+    from server.database.migrate import run_migrations
+    from server.paths import get_data_dir, get_db_path, get_log_dir
+    from server.security.keys import get_or_create_data_key
+
+    data_dir = get_data_dir()
+    db_path = get_db_path()
+    log_dir = get_log_dir()
+
+    print(f"Data directory: {data_dir} (exists: {data_dir.exists()})")
+    print(f"Database path:  {db_path} (exists: {db_path.exists()})")
+    print(f"Logs directory: {log_dir} (exists: {log_dir.exists()})")
+
+    healthy = True
+    try:
+        key = get_or_create_data_key()
+        print(f"Data key:       Loaded successfully ({len(key)} bytes)")
+    except Exception as e:
+        print(f"Data key:       Error: {e}")
+        healthy = False
+
+    conn = None
+    try:
+        conn = open_connection(db_path)
+        run_migrations(conn)
+        print("Database:       Connected, SQLite WAL active, migrations applied.")
+    except Exception as e:
+        print(f"Database:       Error: {e}")
+        healthy = False
+    finally:
+        if conn is not None:
+            conn.close()
+
+    return 0 if healthy else 1
+
+
+def setup_cmd(reset: bool = False) -> None:
+    from server.database.connection import open_connection
+    from server.database.migrate import run_migrations
+    from server.paths import get_db_path
+    from server.security.tokens import generate_setup_token, hash_token
+
+    conn = open_connection(get_db_path())
+    run_migrations(conn)
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT initialized_at FROM installation WHERE id = 1")
+    row = cursor.fetchone()
+    if row and row[0] is not None and not reset:
+        print("Error: Setup is already complete. tester setup is refused.")
+        conn.close()
+        return
+
+    now = int(time.time() * 1000)
+    raw_token = generate_setup_token()
+    token_h = hash_token(raw_token)
+    token_id = str(uuid_utils.uuid7())
+    exp = now + 3600 * 1000
+    with conn:
+        if reset:
+            cursor.execute("UPDATE installation SET initialized_at = NULL WHERE id = 1")
+            cursor.execute(
+                "DELETE FROM users WHERE platform_role = 'admin' AND status = 'setup'"
+            )
+            cursor.execute(
+                "UPDATE setup_tokens SET revoked_at = ? WHERE revoked_at IS NULL",
+                (now,),
+            )
+            cursor.execute(
+                "UPDATE sessions SET revoked_at = ? WHERE stage = 'setup' AND revoked_at IS NULL",
+                (now,),
+            )
+            print("Setup reset complete.")
+
+        cursor.execute(
+            "UPDATE setup_tokens SET revoked_at = ? WHERE revoked_at IS NULL", (now,)
+        )
+        cursor.execute(
+            "INSERT INTO setup_tokens (id, token_hash, created_at, expires_at, consumed_at, revoked_at) VALUES (?, ?, ?, ?, NULL, NULL)",
+            (token_id, token_h, now, exp),
+        )
+
+    print("\n=======================================================")
+    print("Tester setup token generated (valid for 1 hour):")
+    print(f"  {raw_token}")
+    print("=======================================================\n")
+    conn.close()
+
+
+def reset_password_cmd(email: str) -> None:
+    from server.config import load_settings
+    from server.database.connection import open_connection
+    from server.database.migrate import run_migrations
+    from server.paths import get_db_path
+    from server.security.tokens import generate_reset_token, hash_token
+
+    conn = open_connection(get_db_path())
+    run_migrations(conn)
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT id, status FROM users WHERE email = ? COLLATE NOCASE", (email.strip(),)
+    )
+    row = cursor.fetchone()
+    if not row or row[1] != "active":
+        print(f"Error: User {email} not found or not active.")
+        conn.close()
+        return
+
+    user_id = row[0]
+    now = int(time.time() * 1000)
+    raw_token = generate_reset_token()
+    token_h = hash_token(raw_token)
+    token_id = str(uuid_utils.uuid7())
+    exp = now + 30 * 60 * 1000
+
+    with conn:
+        cursor.execute(
+            "UPDATE password_reset_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
+            (now, user_id),
+        )
+        cursor.execute(
+            "INSERT INTO password_reset_tokens (id, user_id, token_hash, issued_by, created_at, expires_at, consumed_at) VALUES (?, ?, ?, 'cli', ?, ?, NULL)",
+            (token_id, user_id, token_h, now, exp),
+        )
+
+    settings = load_settings()
+    link = f"{settings.origin}/reset-password/new#token={raw_token}"
+    print(f"\nPassword reset link for {email} (expires in 30 minutes):")
+    print(f"  {link}\n")
+    conn.close()
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="tester")
+    parser.add_argument(
+        "--dir",
+        type=str,
+        default=None,
+        help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
+    )
+    parser.add_argument(
+        "--host",
+        type=str,
+        default=None,
+        help="Host address to bind to (e.g. 0.0.0.0 or 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Port to bind to (default: 8787)",
+    )
+    parser.add_argument(
+        "--reload",
+        action="store_true",
+        help="Enable auto-reload on code changes",
+    )
+    commands = parser.add_subparsers(dest="command", required=False)
+
+    dev_command = commands.add_parser("dev", help="Run the API and web app together")
+    dev_command.add_argument("--api-port", type=int, default=DEFAULT_PORT)
+    dev_command.add_argument(
+        "--host",
+        type=str,
+        default=None,
+        help="Host address to bind to (e.g. 0.0.0.0 or 127.0.0.1)",
+    )
+    dev_command.add_argument(
+        "--dir",
+        type=str,
+        default=None,
+        help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
+    )
+    dev_command.add_argument("--no-reload", action="store_true")
+    dev_command.add_argument(
+        "--reset",
+        action="store_true",
+        help="Reset local data, re-run migrations, and start fresh with a new setup token.",
+    )
+    dev_command.add_argument(
+        "--totp",
+        choices=["all", "admin", "off", "enabled", "disabled", "admin-only"],
+        default=None,
+        help="Control authenticator app OTP mode: 'all' (default), 'admin' (admin-only), or 'off' (disabled).",
+    )
+
+    serve_command = commands.add_parser("serve", help="Run the local server")
+    serve_command.add_argument(
+        "--host",
+        type=str,
+        default=None,
+        help="Host address to bind to (e.g. 0.0.0.0 or 127.0.0.1)",
+    )
+    serve_command.add_argument(
+        "--dir",
+        type=str,
+        default=None,
+        help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
+    )
+    serve_command.add_argument("--port", type=int, default=None)
+    serve_command.add_argument("--reload", action="store_true")
+    serve_command.add_argument(
+        "--totp",
+        choices=["all", "admin", "off", "enabled", "disabled", "admin-only"],
+        default=None,
+        help="Control authenticator app OTP mode: 'all' (default), 'admin' (admin-only), or 'off' (disabled).",
+    )
+
+    doctor_command = commands.add_parser(
+        "doctor", help="Check database, keyring, paths, and migrations"
+    )
+    doctor_command.add_argument(
+        "--dir",
+        type=str,
+        default=None,
+        help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
+    )
+
+    setup_parser = commands.add_parser("setup", help="Generate single-use setup token")
+    setup_parser.add_argument(
+        "--dir",
+        type=str,
+        default=None,
+        help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
+    )
+    setup_parser.add_argument(
+        "--reset", action="store_true", help="Reset unfinished setup and generate token"
+    )
+
+    reset_pw_parser = commands.add_parser(
+        "reset-password", help="Generate single-use password reset link"
+    )
+    reset_pw_parser.add_argument(
+        "--dir",
+        type=str,
+        default=None,
+        help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
+    )
+    reset_pw_parser.add_argument("email", type=str, help="Email of the active user")
+
+    build_parser = commands.add_parser(
+        "build", help="Tester Cargo-style Build & Release Packaging Orchestrator"
+    )
+    build_parser.add_argument(
+        "--release",
+        action="store_true",
+        default=True,
+        help="Build optimized production release artifacts",
+    )
+    build_parser.add_argument(
+        "--target",
+        choices=["windows-direct", "windows-proxy", "linux-systemd", "docker", "all"],
+        default="windows-direct" if sys.platform == "win32" else "linux-systemd",
+        help="Target deployment platform",
+    )
+    build_parser.add_argument(
+        "--format",
+        choices=["wheel", "portable", "standalone"],
+        default="wheel",
+        help="Packaging format: wheel, portable, standalone",
+    )
+    build_parser.add_argument(
+        "--out-dir", type=Path, default=None, help="Output directory"
+    )
+    build_parser.add_argument(
+        "--skip-frontend", action="store_true", help="Skip recompiling frontend SPA"
+    )
+    build_parser.add_argument(
+        "--zip",
+        action="store_true",
+        help="Automatically compress target into .zip archive",
+    )
+    build_parser.add_argument(
+        "--port",
+        type=int,
+        default=8787,
+        help="Default TCP port for server configuration",
+    )
+    build_parser.add_argument(
+        "--host", type=str, default="0.0.0.0", help="Network interface to bind to"
+    )
+    build_parser.add_argument(
+        "--origin",
+        type=str,
+        default="http://localhost:8787",
+        help="Primary HTTP origin",
+    )
+
+    tools_parser = commands.add_parser(
+        "tools", help="Validate tool packages (tool.json)"
+    )
+    tools_commands = tools_parser.add_subparsers(dest="tools_command", required=True)
+    validate_parser = tools_commands.add_parser(
+        "validate", help="Validate tool.json files, or every <dir>/*/tool.json"
+    )
+    validate_parser.add_argument("paths", nargs="+", type=Path)
+    schema_parser = tools_commands.add_parser(
+        "schema", help="Print the tool.json JSON Schema"
+    )
+    schema_parser.add_argument("--out", type=Path, default=None, help="Write to a file")
+
+    args = parser.parse_args(argv)
+    if args.command == "tools":
+        raise SystemExit(tools_cmd(args))
+    data_dir = getattr(args, "dir", None)
+    if data_dir:
+        os.environ["TESTER_DATA_DIR"] = str(Path(data_dir).resolve())
+
+    if args.command == "build":
+        from server.build import run_build
+
+        raise SystemExit(
+            run_build(
+                target=args.target,
+                format=args.format,
+                release=args.release,
+                skip_frontend=args.skip_frontend,
+                zip_output=args.zip,
+                out_dir=args.out_dir,
+                port=args.port,
+                host=args.host,
+                origin=args.origin,
+            )
+        )
+    if args.command == "dev":
+        from server.dev import run
+
+        raise SystemExit(
+            run(
+                api_port=args.api_port,
+                host=getattr(args, "host", None),
+                data_dir=data_dir,
+                reload=not args.no_reload,
+                reset=args.reset,
+                totp=args.totp,
+            )
+        )
+    if args.command is None or args.command == "serve":
+        totp = getattr(args, "totp", None)
+        if totp is not None:
+            from server.config import normalize_totp_mode
+
+            os.environ["TESTER_TOTP_MODE"] = normalize_totp_mode(totp)
+        serve(
+            host=getattr(args, "host", None),
+            port=getattr(args, "port", None),
+            reload=getattr(args, "reload", False),
+        )
+    elif args.command == "doctor":
+        raise SystemExit(doctor())
+    elif args.command == "setup":
+        setup_cmd(reset=args.reset)
+    elif args.command == "reset-password":
+        reset_password_cmd(args.email)
+
+
+def tools_cmd(args: argparse.Namespace) -> int:
+    import json
+
+    from server.custom_tools.packages import (
+        MANIFEST_FILE,
+        load_manifest,
+        manifest_schema,
+    )
+    from server.errors import TesterError
+
+    if args.tools_command == "schema":
+        text = json.dumps(manifest_schema(), indent=2)
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(text + "\n", encoding="utf-8")
+        else:
+            print(text)
+        return 0
+
+    files: list[Path] = []
+    for path in args.paths:
+        if path.is_dir():
+            direct = path / MANIFEST_FILE
+            files.extend(
+                [direct]
+                if direct.is_file()
+                else sorted(path.glob(f"*/{MANIFEST_FILE}"))
+            )
+        else:
+            files.append(path)
+    if not files:
+        print("No tool.json files found.", file=sys.stderr)
+        return 1
+
+    failed = 0
+    for file in files:
+        try:
+            manifest = load_manifest(file)
+        except TesterError as exc:
+            failed += 1
+            print(f"FAIL {file}: {exc.message}")
+            for field, problem in exc.fields.items():
+                print(f"     {field}: {problem}")
+            continue
+        print(f"ok   {file}: {manifest.id}@{manifest.version}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    main()

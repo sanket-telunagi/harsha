@@ -1,0 +1,77 @@
+{
+  "$schema": "https://tester.dev/schemas/tool-manifest.v1.json",
+  "id": "team-mailer",
+  "version": "1.0.0",
+  "name": "Team Mailer",
+  "description": "Send a plain-text email to members of your team.",
+  "icon": "mail",
+  "gridColSpan": 2,
+  "gridRowSpan": 2,
+  "defaultLaunchMode": "glance",
+  "layout": {
+    "id": "root",
+    "type": "container",
+    "containerType": "stack",
+    "props": {
+      "direction": "vertical",
+      "gap": 12
+    },
+    "children": [
+      {
+        "id": "w_send",
+        "type": "widget",
+        "widgetId": "core.connector.action-button",
+        "title": "Send email",
+        "config": {
+          "action": "send"
+        }
+      }
+    ]
+  },
+  "variables": {
+    "subject_prefix": {
+      "type": "string",
+      "defaultValue": "[tester]",
+      "description": "Text put in front of every subject."
+    }
+  },
+  "backendScript": {
+    "runtime": "python",
+    "code": "\"\"\"Email teammates through the platform mail server.\"\"\"\n\n\ndef _recipients(value):\n    if isinstance(value, str):\n        value = [part.strip() for part in value.replace(\";\", \",\").split(\",\")]\n    return [v for v in (value or []) if v]\n\n\nasync def send(ctx):\n    to = _recipients(ctx.inputs.get(\"to\"))\n    subject = str(ctx.inputs.get(\"subject\") or \"\").strip()\n    body = str(ctx.inputs.get(\"body\") or \"\")\n    if not to or not subject:\n        raise ValueError(\"Recipients and a subject are required.\")\n    prefix = ctx.inputs.get(\"subject_prefix\")\n    if prefix:\n        subject = f\"{prefix} {subject}\"\n    return await tools.send_mail(to=to, subject=subject, body=body)\n\n\nasync def run(ctx):\n    return await send(ctx)\n",
+    "timeoutSeconds": 30,
+    "scopes": [
+      "mail.send"
+    ],
+    "actions": [
+      {
+        "name": "send",
+        "title": "Send email",
+        "description": "Email one or more members of your team. Recipients outside the team are rejected.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "to": {
+              "type": "string",
+              "description": "Comma-separated teammate email addresses."
+            },
+            "subject": {
+              "type": "string",
+              "description": "Subject line."
+            },
+            "body": {
+              "type": "string",
+              "description": "Plain-text body."
+            }
+          },
+          "required": [
+            "to",
+            "subject"
+          ],
+          "additionalProperties": false
+        },
+        "readOnly": false,
+        "mcp": true
+      }
+    ]
+  }
+}

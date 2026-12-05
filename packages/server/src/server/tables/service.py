@@ -1,0 +1,969 @@
+"""Concurrent Table persistence, dynamic record capture, and pluggable exporters."""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import json
+import re
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+import apsw
+import uuid_utils
+
+from server.auth.actor import Actor
+from server.authz import (
+    can_admin_shared,
+    can_read_shared,
+    can_write_shared,
+    resolve_visibility,
+)
+from server.database.connection import open_connection
+from server.database.writer import DatabaseWriter
+from server.errors import TesterError
+from server.paths import get_db_path
+from server.tables.schemas import (
+    CaptureRecordsRequest,
+    CaptureRecordsResponse,
+    ColumnType,
+    ExportTableRequest,
+    ExportTableResponse,
+    TableColumnSpec,
+    TableRowSpec,
+    UpsertTableRequest,
+    UserTableSpec,
+)
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?")
+_NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9]+")
+
+ExporterFn = Callable[
+    [UserTableSpec, list[TableColumnSpec], list[TableRowSpec], ExportTableRequest],
+    ExportTableResponse,
+]
+
+
+def _utc_iso() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _slug_col_id(name: str, existing_ids: set[str]) -> str:
+    base = "col_" + (_NON_IDENT_RE.sub("_", name.strip().lower()).strip("_") or "field")
+    candidate = base
+    suffix = 2
+    while candidate in existing_ids:
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _safe_sql_ident(name: str) -> str:
+    cleaned = (
+        _NON_IDENT_RE.sub("_", name.strip().lower()).strip("_") or "exported_table"
+    )
+    if cleaned[0].isdigit():
+        cleaned = f"t_{cleaned}"
+    return cleaned
+
+
+def infer_column_type(value: Any) -> ColumnType:
+    """Infer a table column type from a captured sample value."""
+    if isinstance(value, bool):
+        return "checkbox"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, list):
+        if value and all(isinstance(v, str) for v in value):
+            return "multiSelect"
+        return "json"
+    if isinstance(value, dict):
+        return "json"
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith(("http://", "https://")):
+            return "url"
+        if _ISO_DATE_RE.match(stripped):
+            return "date"
+    return "text"
+
+
+def _normalize_cell_value(value: Any, col_type: ColumnType) -> Any:
+    if value is None:
+        return None
+    if col_type == "checkbox":
+        return bool(value)
+    if col_type in ("number", "rating", "progress") and not isinstance(
+        value, (int, float)
+    ):
+        try:
+            return float(value) if "." in str(value) else int(value)
+        except (ValueError, TypeError):
+            return str(value)
+    if col_type == "json" and isinstance(value, str):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    return value
+
+
+def _serialize_scalar(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def _export_csv(
+    table: UserTableSpec,
+    cols: list[TableColumnSpec],
+    rows: list[TableRowSpec],
+    req: ExportTableRequest,
+) -> ExportTableResponse:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    headers = [c.name for c in cols]
+    if req.include_source:
+        headers.extend(["_source", "_created_at", "_updated_at"])
+    writer.writerow(headers)
+    for r in rows:
+        line = [_serialize_scalar(r.cells.get(c.id)) for c in cols]
+        if req.include_source:
+            line.extend(
+                [json.dumps(r.source, ensure_ascii=False), r.created_at, r.updated_at]
+            )
+        writer.writerow(line)
+    slug = _safe_sql_ident(table.name)
+    return ExportTableResponse(
+        filename=f"{slug}.csv",
+        mime_type="text/csv;charset=utf-8",
+        content=buf.getvalue(),
+        row_count=len(rows),
+    )
+
+
+def _row_to_named_dict(
+    cols: list[TableColumnSpec],
+    row: TableRowSpec,
+    include_source: bool,
+) -> dict[str, Any]:
+    obj: dict[str, Any] = {c.name: row.cells.get(c.id) for c in cols}
+    if include_source:
+        obj["_id"] = row.id
+        obj["_source"] = row.source
+        obj["_created_at"] = row.created_at
+        obj["_updated_at"] = row.updated_at
+    return obj
+
+
+def _export_json(
+    table: UserTableSpec,
+    cols: list[TableColumnSpec],
+    rows: list[TableRowSpec],
+    req: ExportTableRequest,
+) -> ExportTableResponse:
+    payload = [_row_to_named_dict(cols, r, req.include_source) for r in rows]
+    slug = _safe_sql_ident(table.name)
+    return ExportTableResponse(
+        filename=f"{slug}.json",
+        mime_type="application/json;charset=utf-8",
+        content=json.dumps(payload, indent=2, ensure_ascii=False),
+        row_count=len(rows),
+    )
+
+
+def _export_ndjson(
+    table: UserTableSpec,
+    cols: list[TableColumnSpec],
+    rows: list[TableRowSpec],
+    req: ExportTableRequest,
+) -> ExportTableResponse:
+    lines = [
+        json.dumps(_row_to_named_dict(cols, r, req.include_source), ensure_ascii=False)
+        for r in rows
+    ]
+    slug = _safe_sql_ident(table.name)
+    return ExportTableResponse(
+        filename=f"{slug}.ndjson",
+        mime_type="application/x-ndjson;charset=utf-8",
+        content="\n".join(lines),
+        row_count=len(rows),
+    )
+
+
+def _sql_literal(val: Any) -> str:
+    if val is None:
+        return "NULL"
+    if isinstance(val, bool):
+        return "1" if val else "0"
+    if isinstance(val, (int, float)):
+        return str(val)
+    text = _serialize_scalar(val).replace("'", "''")
+    return f"'{text}'"
+
+
+def _export_sql(
+    table: UserTableSpec,
+    cols: list[TableColumnSpec],
+    rows: list[TableRowSpec],
+    req: ExportTableRequest,
+) -> ExportTableResponse:
+    target = _safe_sql_ident(req.sql_table_name or table.name)
+    col_idents = [_safe_sql_ident(c.name) for c in cols]
+    col_list = ", ".join(col_idents)
+    stmts: list[str] = []
+    for r in rows:
+        vals = ", ".join(_sql_literal(r.cells.get(c.id)) for c in cols)
+        stmts.append(f"INSERT INTO {target} ({col_list}) VALUES ({vals});")
+    return ExportTableResponse(
+        filename=f"{target}.sql",
+        mime_type="application/sql;charset=utf-8",
+        content="\n".join(stmts),
+        row_count=len(rows),
+    )
+
+
+def _export_markdown(
+    table: UserTableSpec,
+    cols: list[TableColumnSpec],
+    rows: list[TableRowSpec],
+    req: ExportTableRequest,
+) -> ExportTableResponse:
+    headers = [c.name.replace("|", "\\|") for c in cols]
+    if req.include_source:
+        headers.append("Source")
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for r in rows:
+        cells = [
+            _serialize_scalar(r.cells.get(c.id)).replace("|", "\\|").replace("\n", " ")
+            for c in cols
+        ]
+        if req.include_source:
+            cells.append(
+                str(r.source.get("request_name") or r.source.get("source") or "")
+            )
+        lines.append("| " + " | ".join(cells) + " |")
+    slug = _safe_sql_ident(table.name)
+    return ExportTableResponse(
+        filename=f"{slug}.md",
+        mime_type="text/markdown;charset=utf-8",
+        content="\n".join(lines),
+        row_count=len(rows),
+    )
+
+
+EXPORTERS: dict[str, ExporterFn] = {
+    "csv": _export_csv,
+    "json": _export_json,
+    "ndjson": _export_ndjson,
+    "sql": _export_sql,
+    "markdown": _export_markdown,
+}
+
+
+def register_exporter(format_name: str, exporter: ExporterFn) -> None:
+    """Register a custom export format handler for `/api/tables/{id}/export`."""
+    EXPORTERS[format_name.strip().lower()] = exporter
+
+
+class TableService:
+    """Concurrent storage, schema evolution, upsert capture, and export for Tables."""
+
+    def __init__(self, writer: DatabaseWriter) -> None:
+        self.writer = writer
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def _lock_for(self, key: str) -> asyncio.Lock:
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[key] = lock
+        return lock
+
+    @staticmethod
+    def _conn() -> apsw.Connection:
+        return open_connection(get_db_path())
+
+    @staticmethod
+    def _row_to_spec(row: dict[str, Any], rows: list[TableRowSpec]) -> UserTableSpec:
+        raw_cols = json.loads(row["columns_json"] or "[]")
+        cols = [
+            TableColumnSpec(
+                id=str(c["id"]),
+                name=str(c["name"]),
+                type=c.get("type", "text"),
+                width=c.get("width"),
+                options=list(c.get("options") or []),
+                config=dict(c.get("config") or {}),
+            )
+            for c in raw_cols
+        ]
+        views = json.loads(row["views_json"] or "[]")
+        metadata = json.loads(row["metadata_json"] or "{}")
+        return UserTableSpec(
+            id=row["id"],
+            owner_user_id=row["owner_user_id"],
+            team_id=row.get("team_id"),
+            visibility=row.get("visibility") or "private",
+            team_access=row.get("team_access") or "none",
+            name=row["name"],
+            description=row["description"],
+            primary_key_column=row["primary_key_column"],
+            schema_mode=row["schema_mode"] or "auto_evolve",
+            columns=cols,
+            rows=rows,
+            views=views,
+            active_view_id=row["active_view_id"] or "view_default",
+            metadata=metadata,
+            created_at=int(row["created_at"]),
+            updated_at=int(row["updated_at"]),
+        )
+
+    @staticmethod
+    def _load_table_rows(conn: apsw.Connection, table_id: str) -> list[TableRowSpec]:
+        cur = conn.execute(
+            "SELECT id, cells_json, source_json, notes, created_at, updated_at "
+            "FROM user_table_rows WHERE table_id = ? ORDER BY rowid ASC",
+            (table_id,),
+        )
+        out: list[TableRowSpec] = []
+        for r_id, cells_raw, source_raw, notes, created_at, updated_at in cur:
+            out.append(
+                TableRowSpec(
+                    id=str(r_id),
+                    cells=json.loads(cells_raw or "{}"),
+                    source=json.loads(source_raw or "{}"),
+                    notes=str(notes or ""),
+                    created_at=str(created_at),
+                    updated_at=str(updated_at),
+                )
+            )
+        return out
+
+    _TABLE_COLS: tuple[str, ...] = (
+        "id",
+        "owner_user_id",
+        "team_id",
+        "visibility",
+        "team_access",
+        "name",
+        "description",
+        "primary_key_column",
+        "schema_mode",
+        "columns_json",
+        "views_json",
+        "active_view_id",
+        "metadata_json",
+        "created_at",
+        "updated_at",
+    )
+    _TABLE_SELECT = f"SELECT {', '.join(_TABLE_COLS)} FROM user_tables"
+
+    def list_tables(self, actor: Actor) -> list[UserTableSpec]:
+        conn = self._conn()
+        try:
+            if actor.team_id:
+                cur = conn.execute(
+                    f"{self._TABLE_SELECT} WHERE owner_user_id = ? "
+                    "OR (visibility = 'team' AND team_id = ? AND team_access IN ('read', 'write')) "
+                    "OR visibility = 'public' ORDER BY updated_at DESC",
+                    (actor.user_id, actor.team_id),
+                )
+            else:
+                cur = conn.execute(
+                    f"{self._TABLE_SELECT} WHERE owner_user_id = ? OR visibility = 'public' "
+                    "ORDER BY updated_at DESC",
+                    (actor.user_id,),
+                )
+            rows = [dict(zip(self._TABLE_COLS, r, strict=True)) for r in cur]
+            return [
+                self._row_to_spec(r, self._load_table_rows(conn, r["id"])) for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def get_table(self, actor: Actor, table_ref: str) -> UserTableSpec:
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                f"{self._TABLE_SELECT} WHERE id = ? OR LOWER(name) = LOWER(?)",
+                (table_ref, table_ref),
+            )
+            candidates = [dict(zip(self._TABLE_COLS, r, strict=True)) for r in cur]
+            accessible = [
+                r
+                for r in candidates
+                if can_read_shared(
+                    actor,
+                    r["owner_user_id"],
+                    r.get("visibility") or "private",
+                    r.get("team_id"),
+                    r.get("team_access") or "none",
+                )
+            ]
+            if not accessible:
+                raise TesterError(
+                    "table.not_found", f"Table '{table_ref}' not found.", 404
+                )
+            # Prefer user's own table if multiple names match (e.g. own vs public/team)
+            row = next(
+                (r for r in accessible if r["owner_user_id"] == actor.user_id),
+                accessible[0],
+            )
+            return self._row_to_spec(row, self._load_table_rows(conn, row["id"]))
+        finally:
+            conn.close()
+
+    async def upsert_table(
+        self, actor: Actor, req: UpsertTableRequest
+    ) -> UserTableSpec:
+        name = req.name.strip()
+        if not name:
+            raise TesterError("table.invalid_name", "Table name cannot be empty.", 400)
+
+        now_ms = int(time.time() * 1000)
+        table_id = (req.id or f"tbl_{uuid_utils.uuid7()}").strip()
+        vis, team_id, team_access = resolve_visibility(
+            actor, req.visibility, req.team_access
+        )
+
+        def _write(conn: apsw.Connection) -> UserTableSpec:
+            existing = conn.execute(
+                "SELECT id, owner_user_id, team_id, visibility, team_access, created_at "
+                "FROM user_tables WHERE id = ?",
+                (table_id,),
+            ).fetchone()
+            if existing is not None:
+                ex_owner, ex_team, ex_vis, ex_access = (
+                    existing[1],
+                    existing[2],
+                    existing[3] or "private",
+                    existing[4] or "none",
+                )
+                if not can_write_shared(actor, ex_owner, ex_vis, ex_team, ex_access):
+                    raise TesterError(
+                        "table.forbidden",
+                        "You do not have write access to this table.",
+                        403,
+                    )
+                if (
+                    (req.visibility is not None and vis != ex_vis)
+                    or (req.team_access is not None and team_access != ex_access)
+                ) and not can_admin_shared(actor, ex_owner, ex_vis, ex_team):
+                    raise TesterError(
+                        "table.forbidden",
+                        "Only the table owner can change visibility settings.",
+                        403,
+                    )
+                eff_vis = vis if req.visibility is not None else ex_vis
+                eff_team = team_id if req.visibility is not None else ex_team
+                eff_access = (
+                    team_access
+                    if (req.visibility is not None or req.team_access is not None)
+                    else ex_access
+                )
+                eff_owner = ex_owner
+                created_at = int(existing[5])
+            else:
+                eff_vis, eff_team, eff_access = vis, team_id, team_access
+                eff_owner = actor.user_id
+                created_at = now_ms
+
+            cols_payload = [
+                {
+                    "id": c.id,
+                    "name": c.name,
+                    "type": c.type,
+                    **({"width": c.width} if c.width is not None else {}),
+                    **({"options": c.options} if c.options else {}),
+                    **({"config": c.config} if c.config else {}),
+                }
+                for c in req.columns
+            ]
+            views_payload = req.views or [
+                {
+                    "id": req.active_view_id or "view_default",
+                    "name": "All Records",
+                    "filters": [],
+                    "sorts": [],
+                    "hiddenColumnIds": [],
+                }
+            ]
+
+            conn.execute(
+                """
+                INSERT INTO user_tables (
+                    id, owner_user_id, team_id, visibility, team_access, name, description,
+                    primary_key_column, schema_mode, columns_json, views_json, active_view_id,
+                    metadata_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    team_id = excluded.team_id,
+                    visibility = excluded.visibility,
+                    team_access = excluded.team_access,
+                    name = excluded.name,
+                    description = excluded.description,
+                    primary_key_column = excluded.primary_key_column,
+                    schema_mode = excluded.schema_mode,
+                    columns_json = excluded.columns_json,
+                    views_json = excluded.views_json,
+                    active_view_id = excluded.active_view_id,
+                    metadata_json = excluded.metadata_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    table_id,
+                    eff_owner,
+                    eff_team,
+                    eff_vis,
+                    eff_access,
+                    name,
+                    req.description,
+                    req.primary_key_column,
+                    req.schema_mode,
+                    json.dumps(cols_payload, ensure_ascii=False),
+                    json.dumps(views_payload, ensure_ascii=False),
+                    req.active_view_id or "view_default",
+                    json.dumps(req.metadata, ensure_ascii=False),
+                    created_at,
+                    now_ms,
+                ),
+            )
+
+            # Sync full row snapshot when supplied by workspace editor
+            conn.execute("DELETE FROM user_table_rows WHERE table_id = ?", (table_id,))
+            pk_col = req.primary_key_column
+            for r in req.rows:
+                row_key = None
+                if pk_col and pk_col in r.cells and r.cells[pk_col] not in (None, ""):
+                    row_key = str(r.cells[pk_col])
+                conn.execute(
+                    """
+                    INSERT INTO user_table_rows (id, table_id, row_key, cells_json, source_json, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        r.id,
+                        table_id,
+                        row_key,
+                        json.dumps(r.cells, ensure_ascii=False),
+                        json.dumps(r.source, ensure_ascii=False),
+                        r.notes,
+                        r.created_at,
+                        r.updated_at,
+                    ),
+                )
+
+            return self._row_to_spec(
+                {
+                    "id": table_id,
+                    "owner_user_id": eff_owner,
+                    "team_id": eff_team,
+                    "visibility": eff_vis,
+                    "team_access": eff_access,
+                    "name": name,
+                    "description": req.description,
+                    "primary_key_column": req.primary_key_column,
+                    "schema_mode": req.schema_mode,
+                    "columns_json": json.dumps(cols_payload),
+                    "views_json": json.dumps(views_payload),
+                    "active_view_id": req.active_view_id or "view_default",
+                    "metadata_json": json.dumps(req.metadata),
+                    "created_at": created_at,
+                    "updated_at": now_ms,
+                },
+                req.rows,
+            )
+
+        async with self._lock_for(f"{table_id}"):
+            return await self.writer.execute_write(_write)
+
+    async def update_row(
+        self,
+        actor: Actor,
+        table_ref: str,
+        row_id: str,
+        *,
+        cells: dict[str, Any],
+        notes: str | None = None,
+    ) -> TableRowSpec:
+        table = self.get_table(actor, table_ref)
+        if not can_write_shared(
+            actor,
+            table.owner_user_id,
+            table.visibility,
+            table.team_id,
+            table.team_access,
+        ):
+            raise TesterError(
+                "table.forbidden",
+                "You do not have write access to this table.",
+                403,
+            )
+        if not cells and notes is None:
+            raise TesterError(
+                "table.empty_update",
+                "Provide at least one cell or a notes value to update.",
+                400,
+            )
+
+        columns_by_key = {
+            key: column
+            for column in table.columns
+            for key in (column.id, column.name.casefold())
+        }
+        normalized_cells: dict[str, Any] = {}
+        for key, value in cells.items():
+            column = columns_by_key.get(key) or columns_by_key.get(key.casefold())
+            if column is None:
+                raise TesterError(
+                    "table.unknown_column",
+                    f"Column '{key}' does not exist in table '{table.name}'.",
+                    400,
+                )
+            normalized_cells[column.id] = _normalize_cell_value(value, column.type)
+
+        now = _utc_iso()
+        now_ms = int(time.time() * 1000)
+
+        def _write(conn: apsw.Connection) -> None:
+            row = conn.execute(
+                "SELECT cells_json FROM user_table_rows WHERE table_id = ? AND id = ?",
+                (table.id, row_id),
+            ).fetchone()
+            if row is None:
+                raise TesterError("table.row_not_found", "Table row not found.", 404)
+
+            updated_cells = json.loads(row[0] or "{}")
+            updated_cells.update(normalized_cells)
+            primary_key = table.primary_key_column
+            key_value = updated_cells.get(primary_key) if primary_key else None
+            row_key = str(key_value) if key_value not in (None, "") else None
+            conn.execute(
+                """
+                UPDATE user_table_rows
+                SET row_key = ?, cells_json = ?, notes = COALESCE(?, notes), updated_at = ?
+                WHERE table_id = ? AND id = ?
+                """,
+                (
+                    row_key,
+                    json.dumps(updated_cells, ensure_ascii=False),
+                    notes,
+                    now,
+                    table.id,
+                    row_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE user_tables SET updated_at = ? WHERE id = ?",
+                (now_ms, table.id),
+            )
+
+        await self.writer.execute_write(_write)
+        updated_table = self.get_table(actor, table.id)
+        updated_row = next(
+            (row for row in updated_table.rows if row.id == row_id), None
+        )
+        if updated_row is None:
+            raise TesterError("table.row_not_found", "Table row not found.", 404)
+        return updated_row
+
+    async def capture_records(
+        self, actor: Actor, req: CaptureRecordsRequest
+    ) -> CaptureRecordsResponse:
+        """Atomically append or upsert captured records into a Table, evolving columns safely."""
+        target = req.table.strip()
+        if not target:
+            raise TesterError(
+                "table.invalid_name", "Target table name or ID is required.", 400
+            )
+        if not req.records:
+            raise TesterError(
+                "table.empty_records", "At least one record must be provided.", 400
+            )
+
+        lock_key = f"{target.lower()}"
+        async with self._lock_for(lock_key):
+            now_ms = int(time.time() * 1000)
+            now_iso = _utc_iso()
+
+            def _write(conn: apsw.Connection) -> CaptureRecordsResponse:
+                cur = conn.execute(
+                    f"{self._TABLE_SELECT} WHERE id = ? OR LOWER(name) = LOWER(?)",
+                    (target, target),
+                )
+                candidates = [dict(zip(self._TABLE_COLS, r, strict=True)) for r in cur]
+                # Prefer own table; otherwise any accessible team/public table
+                row = next(
+                    (r for r in candidates if r["owner_user_id"] == actor.user_id), None
+                )
+                if row is None:
+                    row = next(
+                        (
+                            r
+                            for r in candidates
+                            if can_read_shared(
+                                actor,
+                                r["owner_user_id"],
+                                r.get("visibility") or "private",
+                                r.get("team_id"),
+                                r.get("team_access") or "none",
+                            )
+                        ),
+                        None,
+                    )
+                if row is not None and not can_write_shared(
+                    actor,
+                    row["owner_user_id"],
+                    row.get("visibility") or "private",
+                    row.get("team_id"),
+                    row.get("team_access") or "none",
+                ):
+                    raise TesterError(
+                        "table.forbidden",
+                        "You do not have write permission to capture into this table.",
+                        403,
+                    )
+
+                if row is None:
+                    if not req.create_if_missing:
+                        raise TesterError(
+                            "table.not_found", f"Table '{target}' not found.", 404
+                        )
+                    table_id = f"tbl_{uuid_utils.uuid7()}"
+                    table_name = target
+                    cols: list[dict[str, Any]] = []
+                    primary_key_col: str | None = None
+                    schema_mode = "auto_evolve"
+                    views = [
+                        {
+                            "id": "view_default",
+                            "name": "All Records",
+                            "filters": [],
+                            "sorts": [],
+                            "hiddenColumnIds": [],
+                        }
+                    ]
+                    conn.execute(
+                        """
+                        INSERT INTO user_tables (
+                            id, owner_user_id, name, description, primary_key_column, schema_mode,
+                            columns_json, views_json, active_view_id, metadata_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, '', ?, ?, '[]', ?, 'view_default', '{}', ?, ?)
+                        """,
+                        (
+                            table_id,
+                            actor.user_id,
+                            table_name,
+                            req.upsert_by,
+                            schema_mode,
+                            json.dumps(views),
+                            now_ms,
+                            now_ms,
+                        ),
+                    )
+                else:
+                    table_id = row["id"]
+                    table_name = row["name"]
+                    cols = json.loads(row["columns_json"] or "[]")
+                    primary_key_col = row["primary_key_column"]
+                    schema_mode = row["schema_mode"] or "auto_evolve"
+
+                existing_ids = {c["id"] for c in cols}
+                by_id = {c["id"]: c for c in cols}
+                by_name = {c["name"].strip().lower(): c for c in cols}
+                added_columns: list[str] = []
+
+                upsert_field = req.upsert_by or primary_key_col
+
+                def _resolve_col(key: str, sample_val: Any) -> dict[str, Any] | None:
+                    col = by_id.get(key) or by_name.get(key.strip().lower())
+                    if col is not None:
+                        return col
+                    if not req.auto_add_columns or schema_mode == "strict":
+                        return None
+                    new_col = {
+                        "id": _slug_col_id(key, existing_ids),
+                        "name": key,
+                        "type": infer_column_type(sample_val),
+                        "width": 180,
+                    }
+                    existing_ids.add(new_col["id"])
+                    by_id[new_col["id"]] = new_col
+                    by_name[key.strip().lower()] = new_col
+                    cols.append(new_col)
+                    added_columns.append(key)
+                    return new_col
+
+                # Ensure columns exist for every field across batch
+                for rec in req.records:
+                    for key, val in rec.items():
+                        _resolve_col(str(key), val)
+
+                # Resolve upsert key column id if specified
+                upsert_col_id: str | None = None
+                if upsert_field:
+                    resolved = by_id.get(upsert_field) or by_name.get(
+                        upsert_field.strip().lower()
+                    )
+                    if resolved:
+                        upsert_col_id = resolved["id"]
+
+                inserted = 0
+                updated = 0
+                touched_row_ids: list[str] = []
+
+                for rec in req.records:
+                    cells: dict[str, Any] = {}
+                    for raw_key, raw_val in rec.items():
+                        col = _resolve_col(str(raw_key), raw_val)
+                        if col is None:
+                            continue
+                        cells[col["id"]] = _normalize_cell_value(
+                            raw_val, col.get("type", "text")
+                        )
+
+                    row_key: str | None = None
+                    if (
+                        upsert_col_id
+                        and upsert_col_id in cells
+                        and cells[upsert_col_id] not in (None, "")
+                    ):
+                        row_key = str(cells[upsert_col_id])
+
+                    existing_row: dict[str, Any] | None = None
+                    if row_key is not None:
+                        existing_raw = conn.execute(
+                            "SELECT id, cells_json, source_json, notes FROM user_table_rows "
+                            "WHERE table_id = ? AND row_key = ?",
+                            (table_id, row_key),
+                        ).fetchone()
+                        if existing_raw is not None:
+                            existing_row = {
+                                "id": existing_raw[0],
+                                "cells_json": existing_raw[1],
+                                "source_json": existing_raw[2],
+                                "notes": existing_raw[3],
+                            }
+
+                    if existing_row is not None:
+                        row_id = existing_row["id"]
+                        merged_cells = json.loads(existing_row["cells_json"] or "{}")
+                        merged_cells.update(cells)
+                        merged_source = json.loads(existing_row["source_json"] or "{}")
+                        merged_source.update(req.source)
+                        merged_notes = req.notes or existing_row["notes"]
+                        conn.execute(
+                            """
+                            UPDATE user_table_rows
+                            SET cells_json = ?, source_json = ?, notes = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                json.dumps(merged_cells, ensure_ascii=False),
+                                json.dumps(merged_source, ensure_ascii=False),
+                                merged_notes,
+                                now_iso,
+                                row_id,
+                            ),
+                        )
+                        updated += 1
+                    else:
+                        row_id = f"row_{uuid_utils.uuid7()}"
+                        conn.execute(
+                            """
+                            INSERT INTO user_table_rows (
+                                id, table_id, row_key, cells_json, source_json, notes, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                row_id,
+                                table_id,
+                                row_key,
+                                json.dumps(cells, ensure_ascii=False),
+                                json.dumps(req.source, ensure_ascii=False),
+                                req.notes,
+                                now_iso,
+                                now_iso,
+                            ),
+                        )
+                        inserted += 1
+                    touched_row_ids.append(row_id)
+
+                conn.execute(
+                    "UPDATE user_tables SET columns_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(cols, ensure_ascii=False), now_ms, table_id),
+                )
+                count_row = conn.execute(
+                    "SELECT COUNT(*) FROM user_table_rows WHERE table_id = ?",
+                    (table_id,),
+                ).fetchone()
+                total_rows = int(count_row[0]) if count_row else inserted
+
+                return CaptureRecordsResponse(
+                    table_id=table_id,
+                    table_name=table_name,
+                    inserted=inserted,
+                    updated=updated,
+                    total_rows=total_rows,
+                    added_columns=added_columns,
+                    row_ids=touched_row_ids,
+                )
+
+            return await self.writer.execute_write(_write)
+
+    async def delete_table(self, actor: Actor, table_id: str) -> None:
+        def _del(conn: apsw.Connection) -> None:
+            row = conn.execute(
+                "SELECT owner_user_id, visibility, team_id FROM user_tables WHERE id = ?",
+                (table_id,),
+            ).fetchone()
+            if row is None:
+                return
+            if not can_admin_shared(actor, row[0], row[1] or "private", row[2]):
+                raise TesterError(
+                    "table.forbidden",
+                    "Only the table owner can delete this table.",
+                    403,
+                )
+            conn.execute("DELETE FROM user_tables WHERE id = ?", (table_id,))
+
+        await self.writer.execute_write(_del)
+
+    def export_table(
+        self, actor: Actor, table_ref: str, req: ExportTableRequest
+    ) -> ExportTableResponse:
+        fmt = req.format.strip().lower()
+        exporter = EXPORTERS.get(fmt)
+        if exporter is None:
+            supported = ", ".join(sorted(EXPORTERS))
+            raise TesterError(
+                "table.unsupported_export",
+                f"Unsupported export format '{req.format}'. Supported: {supported}",
+                400,
+            )
+
+        table = self.get_table(actor, table_ref)
+        cols = table.columns
+        if req.column_ids:
+            wanted = set(req.column_ids)
+            col_map = {c.id: c for c in table.columns}
+            cols = [col_map[cid] for cid in req.column_ids if cid in col_map] or [
+                c for c in table.columns if c.id in wanted
+            ]
+        rows = table.rows
+        if req.row_ids:
+            wanted_rows = set(req.row_ids)
+            rows = [r for r in table.rows if r.id in wanted_rows]
+
+        return exporter(table, cols, rows, req)

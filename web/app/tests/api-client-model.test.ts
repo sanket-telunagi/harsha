@@ -1,0 +1,233 @@
+import { describe, expect, it } from "bun:test";
+import {
+  bulkTextToRows,
+  mergeParams,
+  newDraft,
+  parseCurl,
+  parseFormRows,
+  parseQuery,
+  rowsToBulkText,
+  serializeFormRows,
+  toSnippet,
+  unresolvedVariables,
+  urlWithParams,
+} from "../src/features/api-client/model";
+
+describe("query params", () => {
+  it("round-trips the URL without re-encoding values or variables", () => {
+    const url = "https://{{host}}/v1/items?q=a%20b&tag={{tag}}&flag#top";
+    const params = parseQuery(url);
+    expect(params).toEqual([
+      { key: "q", value: "a%20b", enabled: true },
+      { key: "tag", value: "{{tag}}", enabled: true },
+      { key: "flag", value: "", enabled: true },
+    ]);
+    expect(urlWithParams(url, params)).toBe(url);
+  });
+
+  it("keeps disabled params out of the URL but in the table", () => {
+    const merged = mergeParams("https://x.test/a?b=1", [
+      { key: "off", value: "2", enabled: false },
+    ]);
+    expect(merged.map((p) => p.key)).toEqual(["b", "off"]);
+    expect(urlWithParams("https://x.test/a?b=1", merged)).toBe("https://x.test/a?b=1");
+  });
+
+  it("converts rows to bulk edit text and parses bulk edit text back to rows", () => {
+    const rows = [
+      { key: "page", value: "2", enabled: true, description: null },
+      { key: "filter", value: "active", enabled: false, description: "only active items" },
+      { key: "limit", value: "50", enabled: true, description: null },
+      { key: "flag", value: "", enabled: true, description: null },
+    ];
+
+    const bulk = rowsToBulkText(rows);
+    expect(bulk).toBe("page:2\n//filter:active // only active items\nlimit:50\nflag:");
+
+    const parsed = bulkTextToRows(bulk);
+    expect(parsed).toEqual([
+      { key: "page", value: "2", enabled: true, description: null },
+      { key: "filter", value: "active", enabled: false, description: "only active items" },
+      { key: "limit", value: "50", enabled: true, description: null },
+      { key: "flag", value: "", enabled: true, description: null },
+    ]);
+  });
+
+  it("parses query parameters with spaces and colons in value", () => {
+    const text = "redirect_url: https://example.com/oauth?code=123\n// debug: true\nkey_only";
+    const parsed = bulkTextToRows(text);
+    expect(parsed).toEqual([
+      {
+        key: "redirect_url",
+        value: "https://example.com/oauth?code=123",
+        enabled: true,
+        description: null,
+      },
+      { key: "debug", value: "true", enabled: false, description: null },
+      { key: "key_only", value: "", enabled: true, description: null },
+    ]);
+  });
+});
+
+describe("parseCurl", () => {
+  it("imports method, headers, bearer auth, JSON body and flags", () => {
+    const tab = parseCurl(
+      `curl -X PATCH 'https://api.test/v1/users/7?expand=1' \\\n  -H 'Authorization: Bearer abc.def' \\\n  -H "Content-Type: application/json" \\\n  --data-raw '{"name":"Ada"}' -k -L`,
+    );
+    expect(tab?.method).toBe("PATCH");
+    expect(tab?.url).toBe("https://api.test/v1/users/7?expand=1");
+    expect(tab?.data?.auth).toEqual({ type: "bearer", token: "abc.def" });
+    expect(tab?.data?.headers).toEqual([
+      { name: "Content-Type", value: "application/json", enabled: true },
+    ]);
+    expect(tab?.data?.body_type).toBe("json");
+    expect(tab?.data?.body_content).toBe('{"name":"Ada"}');
+    expect(tab?.data?.tls_verify).toBe(false);
+    expect(tab?.data?.params).toEqual([{ key: "expand", value: "1", enabled: true }]);
+  });
+
+  it("defaults to POST with a form body when data looks urlencoded", () => {
+    const tab = parseCurl("curl https://x.test/login -d user=ada -d pw=s3cret -u ada:pw");
+    expect(tab?.method).toBe("POST");
+    expect(tab?.data?.body_type).toBe("x-www-form-urlencoded");
+    expect(parseFormRows(tab?.data?.body_content ?? null)).toEqual([
+      { key: "user", value: "ada", enabled: true },
+      { key: "pw", value: "s3cret", enabled: true },
+    ]);
+    expect(tab?.data?.auth).toEqual({ type: "basic", username: "ada", password: "pw" });
+  });
+
+  it("parses --data-raw @- <<EOF heredocs, <<'EOF', and ANSI-C strings", () => {
+    const heredocCurl = [
+      "curl -X POST https://api.test/graphql \\",
+      "  -H 'Content-Type: application/json' \\",
+      "  --data-raw @- <<EOF",
+      "{",
+      '  "query": "{ viewer { id } }"',
+      "}",
+      "EOF",
+    ].join("\n");
+    const tab = parseCurl(heredocCurl);
+    expect(tab?.method).toBe("POST");
+    expect(tab?.url).toBe("https://api.test/graphql");
+    expect(tab?.data?.body_type).toBe("json");
+    expect(tab?.data?.body_content).toBe('{\n  "query": "{ viewer { id } }"\n}');
+
+    const quotedHeredoc = [
+      "curl https://api.test/items -d @- <<'END_BODY'",
+      "hello=world&foo=bar",
+      "END_BODY",
+    ].join("\n");
+    const tab2 = parseCurl(quotedHeredoc);
+    expect(tab2?.method).toBe("POST");
+    expect(tab2?.data?.body_type).toBe("x-www-form-urlencoded");
+    expect(parseFormRows(tab2?.data?.body_content ?? null)).toEqual([
+      { key: "hello", value: "world", enabled: true },
+      { key: "foo", value: "bar", enabled: true },
+    ]);
+
+    const ansiCCurl = "curl 'https://api.test/ansi' -H 'Content-Type: application/json' --data-raw $" + "'{\\n  \"msg\": \"hi\\nthere\"\\n}'";
+    const tab3 = parseCurl(ansiCCurl);
+    expect(tab3?.data?.body_type).toBe("json");
+    expect(tab3?.data?.body_content).toBe('{\n  "msg": "hi\nthere"\n}');
+  });
+
+  it("rejects text that is not a curl command", () => {
+    expect(parseCurl("wget https://x.test")).toBeNull();
+    expect(parseCurl("curl -H 'A: b'")).toBeNull();
+  });
+});
+
+describe("form rows", () => {
+  it("serialises to the JSON row list the server expects", () => {
+    const rows = [
+      { key: "a", value: "1", enabled: true },
+      { key: "b", value: "2", enabled: false },
+    ];
+    expect(parseFormRows(serializeFormRows(rows))).toEqual(rows);
+  });
+});
+
+describe("toSnippet", () => {
+  it("renders a curl command with auth and body", () => {
+    const tab = newDraft({
+      method: "POST",
+      url: "https://x.test/items",
+      data: {
+        ...newDraft().data,
+        auth: { type: "bearer", token: "{{token}}" },
+        body_type: "json",
+        body_content: '{"it\'s":1}',
+      },
+    });
+    const curl = toSnippet(tab, "curl");
+    expect(curl).toContain("curl -X POST 'https://x.test/items'");
+    expect(curl).toContain("-H 'Authorization: Bearer {{token}}'");
+    expect(curl).toContain("-H 'Content-Type: application/json'");
+    expect(curl).toContain(`--data-raw '{"it'\\''s":1}'`);
+  });
+
+  it("adds api keys to the query when configured", () => {
+    const tab = newDraft({
+      url: "https://x.test/a",
+      data: {
+        ...newDraft().data,
+        auth: { type: "api_key", key: "k", value: "v", add_to: "query" },
+      },
+    });
+    expect(toSnippet(tab, "fetch")).toContain('fetch("https://x.test/a?k=v"');
+  });
+});
+
+describe("unresolvedVariables", () => {
+  it("ignores dynamic and known variables", () => {
+    const missing = unresolvedVariables(
+      ["{{base}}/x?t={{$timestamp}}&u={{ user }}", "{{token}}"],
+      new Set(["base"]),
+    );
+    expect(missing).toEqual(["user", "token"]);
+  });
+});
+
+describe("scripts", () => {
+  it("initializes empty draft with null scripts", () => {
+    const draft = newDraft();
+    expect(draft.data.pre_request_script).toBeNull();
+    expect(draft.data.post_request_script).toBeNull();
+  });
+
+  it("retains pre and post request scripts when specified", () => {
+    const draft = newDraft({
+      data: {
+        ...newDraft().data,
+        pre_request_script: 'pm.environment.set("token", "123");',
+        post_request_script: 'pm.test("Status 200", () => { pm.response.to.have.status(200); });',
+      },
+    });
+    expect(draft.data.pre_request_script).toBe('pm.environment.set("token", "123");');
+    expect(draft.data.post_request_script).toBe(
+      'pm.test("Status 200", () => { pm.response.to.have.status(200); });',
+    );
+  });
+
+  it("calculates reordered sequence array correctly", () => {
+    const list = [
+      { id: "req_1", sort_order: 0 },
+      { id: "req_2", sort_order: 1 },
+      { id: "req_3", sort_order: 2 },
+    ];
+    // Move req_3 before req_1
+    const currentList = list.filter((r) => r.id !== "req_3");
+    const targetIndex = currentList.findIndex((r) => r.id === "req_1");
+    const updated = [
+      ...currentList.slice(0, targetIndex),
+      { id: "req_3", sort_order: 0 },
+      ...currentList.slice(targetIndex),
+    ].map((r, idx) => ({ ...r, sort_order: idx }));
+
+    expect(updated.map((r) => r.id)).toEqual(["req_3", "req_1", "req_2"]);
+    expect(updated[0]?.sort_order).toBe(0);
+    expect(updated[1]?.sort_order).toBe(1);
+    expect(updated[2]?.sort_order).toBe(2);
+  });
+});

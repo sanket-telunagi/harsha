@@ -1,0 +1,77 @@
+import { fileURLToPath, URL } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig, type Plugin } from "vite";
+
+// Keep in sync with SANDBOX_WORKER_CSP in packages/server/src/server/app.py.
+const SANDBOX_WORKER_CSP = "default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'none'";
+
+function sandboxWorkerCsp(): Plugin {
+  return {
+    name: "tester-sandbox-worker-csp",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.includes("script-sandbox.worker")) {
+          res.setHeader("Content-Security-Policy", SANDBOX_WORKER_CSP);
+        }
+        next();
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [react(), tailwindcss(), sandboxWorkerCsp()],
+  define: {
+    __VUE_OPTIONS_API__: "true",
+    __VUE_PROD_DEVTOOLS__: "false",
+    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
+  },
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      "monaco-editor/esm": fileURLToPath(
+        new URL("./node_modules/monaco-editor/esm", import.meta.url),
+      ),
+    },
+    dedupe: ["react", "react-dom", "react-aria-components"],
+  },
+  server: {
+    host: "127.0.0.1",
+    port: 5173,
+    strictPort: false,
+    // Pre-transform the app shell so React dep URLs are ready before the browser requests them.
+    warmup: {
+      clientFiles: ["./index.html", "./src/main.tsx"],
+    },
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:8787",
+        ws: true,
+      },
+      "/mcp": "http://127.0.0.1:8787",
+    },
+  },
+  // ── Self-hosted WASM asset handling ──
+  // Ensure DuckDB .wasm binaries and .worker.js files are treated as static
+  // assets by Vite rather than being bundled/inlined. The `?url` import suffix
+  // in engine-duckdb.ts triggers Vite's asset pipeline to emit these files.
+  assetsInclude: ["**/*.wasm"],
+  worker: {
+    format: "es",
+  },
+  optimizeDeps: {
+    // Fewer surprise re-bundles → fewer "504 Outdated Optimize Dep" errors after restarts.
+    holdUntilCrawlEnd: true,
+    include: [
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react/jsx-dev-runtime",
+      "react-aria-components",
+    ],
+    // Exclude DuckDB-WASM and SQLite-WASM from dependency pre-bundling since they contain
+    // WASM binaries and Web Worker scripts that must be loaded separately.
+    exclude: ["@duckdb/duckdb-wasm", "@sqlite.org/sqlite-wasm"],
+  },
+});

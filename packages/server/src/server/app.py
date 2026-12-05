@@ -1,0 +1,765 @@
+import html
+import logging
+import os
+from pathlib import Path
+from typing import Any, cast
+
+import msgspec
+import uuid_utils
+from litestar import Litestar, Request, Response, get
+from litestar.enums import ScopeType
+from litestar.exceptions import HTTPException
+from litestar.middleware.base import ASGIMiddleware
+from litestar.static_files import create_static_files_router
+from litestar.types import ASGIApp, Receive, Scope, Send
+
+from server import __version__
+from server.ai.routes import ai_handlers
+from server.ai.service import AIService
+from server.ai.vault import AIKeyVault
+from server.api_client.routes import api_client_handlers
+from server.api_client.service import ApiClientService
+from server.api_studio.history import HistoryService
+from server.api_studio.routes import workspace_handlers
+from server.api_studio.service import WorkspaceService
+from server.auth.actor import Actor
+from server.auth.repository import (
+    get_session_by_hash,
+    resolve_actor_from_access_token,
+    resolve_actor_from_session,
+    update_access_token_last_used,
+    update_session_last_seen,
+)
+from server.auth.routes import auth_handlers
+from server.auth.service import AuthService
+from server.config import load_settings
+from server.connections.routes import connection_handlers
+from server.connections.service import ConnectionService
+from server.custom_tools.repository import CustomToolRepository
+from server.custom_tools.service import CustomToolsService
+from server.custom_tools.vault import CustomToolVault
+from server.database.connection import open_connection
+from server.database.writer import DatabaseWriter
+from server.datasets.routes import dataset_handlers
+from server.datasets.service import DatasetService
+from server.errors import ApiErrorDetail, ApiErrorEnvelope, TesterError
+from server.k8s_flags import K8sFlagsService, k8s_flags_handlers
+from server.loadtest.routes import loadtest_handlers
+from server.loadtest.service import LoadTestService
+from server.mcp.routes import mcp_endpoint
+from server.notebooks.routes import notebook_handlers
+from server.notebooks.service import NotebookService
+from server.paths import get_data_dir, get_db_path
+from server.proxy.routes import proxy_handlers
+from server.proxy.service import ProxyService
+from server.scheduler.routes import scheduler_handlers
+from server.scheduler.service import SchedulerService
+from server.security.keys import get_or_create_data_key
+from server.security.tokens import hash_token
+from server.sequences.routes import sequence_handlers
+from server.sequences.service import SequenceService
+from server.sync_events import SyncEventHub, resource_for_mutation
+from server.sync_routes import sync_handlers
+from server.tables.routes import table_handlers
+from server.tables.service import TableService
+from server.tunnels.leases import TunnelManager
+from server.tunnels.lock import SupervisorLock
+from server.tunnels.routes import tunnel_handlers
+from server.tunnels.service import TunnelService
+from server.tunnels.vault import TunnelVault
+from server.web.custom_tools import custom_tools_handlers
+from server.workbook.routes import workbook_handlers
+
+logger = logging.getLogger(__name__)
+
+
+class Health(msgspec.Struct, frozen=True):
+    status: str
+    version: str
+
+
+@get("/api/health", sync_to_thread=False)
+def health() -> Health:
+    return Health(status="ok", version=__version__)
+
+
+class RequestIdAndAuthMiddleware(ASGIMiddleware):
+    scopes = (ScopeType.HTTP,)
+
+    async def handle(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        next_app: ASGIApp,
+    ) -> None:
+        req_id = str(uuid_utils.uuid7())
+        state = scope["state"]
+        state["request_id"] = req_id
+
+        headers = dict(scope["headers"])
+        auth_header_raw = headers.get(b"authorization")
+        auth_header = auth_header_raw.decode("latin1") if auth_header_raw else None
+
+        cookie_raw = headers.get(b"cookie")
+        cookies: dict[str, str] = {}
+        if cookie_raw:
+            for pair in cookie_raw.decode("latin1").split(";"):
+                if "=" in pair:
+                    k, v = pair.strip().split("=", 1)
+                    cookies[k] = v
+        session_token = cookies.get("tester_session")
+
+        conn = open_connection(get_db_path())
+        session_data = None
+        is_access_token = False
+        app: Litestar = scope["app"]
+        try:
+            actor_or_pending = None
+            if auth_header:
+                scheme, _, secret = auth_header.partition(" ")
+                if scheme.lower() == "bearer" and secret.startswith("tst_at_"):
+                    token_h = hash_token(secret)
+                    actor_or_pending = resolve_actor_from_access_token(conn, token_h)
+                    is_access_token = True
+                elif scheme.lower() == "bearer" and secret.startswith("tst_nb_"):
+                    nb_svc = getattr(app.state, "notebooks", None)
+                    if isinstance(nb_svc, NotebookService):
+                        actor_or_pending = nb_svc.resolve_kernel_token(secret)
+                    if actor_or_pending is None:
+                        raise TesterError(
+                            "auth.invalid_credentials",
+                            "Notebook session token is invalid or expired.",
+                            401,
+                        )
+                else:
+                    raise TesterError(
+                        "auth.invalid_credentials", "Invalid bearer token.", 401
+                    )
+            elif session_token:
+                token_h = hash_token(session_token)
+                session_data = get_session_by_hash(conn, token_h)
+                if session_data:
+                    actor_or_pending = resolve_actor_from_session(conn, session_data)
+
+            state["actor"] = actor_or_pending
+        finally:
+            conn.close()
+
+        writer: DatabaseWriter = app.state.db_writer
+        if is_access_token and isinstance(actor_or_pending, Actor):
+            await writer.execute_write(
+                lambda write_conn: update_access_token_last_used(
+                    write_conn, actor_or_pending.credential_id
+                )
+            )
+        elif session_token and session_data:
+            await writer.execute_write(
+                lambda write_conn: update_session_last_seen(
+                    write_conn,
+                    session_data["id"],
+                    session_data["last_seen_at"],
+                )
+            )
+
+        response_status: int | None = None
+
+        async def capture_send(message: Any) -> None:
+            nonlocal response_status
+            if message["type"] == "http.response.start":
+                response_status = message["status"]
+            await send(message)
+
+        await next_app(scope, receive, capture_send)
+        if (
+            response_status is not None
+            and response_status < 400
+            and scope.get("method") in {"POST", "PUT", "PATCH", "DELETE"}
+            and isinstance(actor_or_pending, Actor)
+        ):
+            resource = resource_for_mutation(scope.get("path", ""))
+            if resource:
+                hub = getattr(app.state, "sync_events", None)
+                if isinstance(hub, SyncEventHub):
+                    client_id = headers.get(b"x-tester-sync-client", b"").decode(
+                        "ascii", errors="ignore"
+                    )
+                    hub.publish(
+                        actor_or_pending.user_id,
+                        None if resource == "datasets" else actor_or_pending.team_id,
+                        client_id,
+                        resource,
+                    )
+
+
+SANDBOX_WORKER_CSP = (
+    b"default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'none'"
+)
+
+
+class SandboxWorkerCspMiddleware(ASGIMiddleware):
+    """Lock down the API Studio script worker: no network, no nested workers.
+
+    A dedicated worker takes its policy from its own script response, so the
+    header goes on the built `script-sandbox.worker-*.js` asset.
+    """
+
+    scopes = (ScopeType.HTTP,)
+
+    async def handle(
+        self, scope: Scope, receive: Receive, send: Send, next_app: ASGIApp
+    ) -> None:
+        name = str(scope["path"]).rsplit("/", 1)[-1]
+        if not (name.startswith("script-sandbox.worker") and name.endswith(".js")):
+            await next_app(scope, receive, send)
+            return
+
+        async def send_with_csp(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.append((b"content-security-policy", SANDBOX_WORKER_CSP))
+                headers.append((b"x-content-type-options", b"nosniff"))
+                await send(cast(Any, {**message, "headers": headers}))
+                return
+            await send(message)
+
+        await next_app(scope, receive, send_with_csp)
+
+
+def _is_api_or_mcp_path(path: str) -> bool:
+    return (
+        path == "/api"
+        or path.startswith("/api/")
+        or path == "/mcp"
+        or path.startswith("/mcp/")
+    )
+
+
+def _render_error_html(
+    status_code: int,
+    code: str,
+    title: str,
+    message: str,
+    path: str,
+    request_id: str,
+) -> bytes:
+    escaped_title = html.escape(title)
+    escaped_code = html.escape(code)
+    escaped_message = html.escape(message)
+    escaped_path = html.escape(path)
+    escaped_req_id = html.escape(request_id)
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{escaped_title} · Harsha</title>
+  <style>
+    :root {{
+      --bg: #09090b;
+      --card-bg: #18181b;
+      --border: #27272a;
+      --text: #fafafa;
+      --text-muted: #a1a1aa;
+      --accent: #ef4444;
+      --btn-bg: #27272a;
+      --btn-hover: #3f3f46;
+      --btn-text: #fafafa;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }}
+    .card {{
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 520px;
+      width: 100%;
+      padding: 32px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }}
+    .icon-wrap {{
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: rgba(239, 68, 68, 0.12);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 20px;
+      font-size: 22px;
+      font-weight: bold;
+    }}
+    .badge {{
+      display: inline-block;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: #27272a;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      margin-bottom: 12px;
+    }}
+    h1 {{
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--text);
+    }}
+    p {{
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-muted);
+      margin-bottom: 24px;
+    }}
+    .meta-box {{
+      background: #09090b;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 24px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+      word-break: break-all;
+    }}
+    .meta-box div {{ margin-bottom: 4px; }}
+    .meta-box div:last-child {{ margin-bottom: 0; }}
+    .meta-label {{ color: #71717a; }}
+    .actions {{
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }}
+    .btn {{
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--btn-text);
+    }}
+    .btn:hover {{
+      background: var(--btn-hover);
+    }}
+    .btn-primary {{
+      background: #fafafa;
+      color: #09090b;
+      border-color: #fafafa;
+    }}
+    .btn-primary:hover {{
+      background: #e4e4e7;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon-wrap">!</div>
+    <div class="badge">{status_code} · {escaped_code}</div>
+    <h1>{escaped_title}</h1>
+    <p>{escaped_message}</p>
+    <div class="meta-box">
+      <div><span class="meta-label">Path:</span> {escaped_path}</div>
+      <div><span class="meta-label">Request ID:</span> {escaped_req_id}</div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" onclick="window.location.reload()">Reload page</button>
+      <a class="btn" href="/">Return to home</a>
+      <a class="btn" href="/sign-in">Sign in</a>
+    </div>
+  </div>
+</body>
+</html>"""
+    return doc.encode("utf-8")
+
+
+def tester_exception_handler(
+    request: Request[Any, Any, Any], exc: Exception
+) -> Response[Any]:
+    req_id = getattr(request.state, "request_id", str(uuid_utils.uuid7()))
+    path = request.url.path
+    accept = request.headers.get("accept", "")
+    is_api = _is_api_or_mcp_path(path)
+    last_segment = path.rsplit("/", 1)[-1]
+    has_file_ext = "." in last_segment
+    is_html_request = request.method == "GET" and (
+        "text/html" in accept or not has_file_ext
+    )
+
+    if isinstance(exc, BaseExceptionGroup):
+        for sub in exc.exceptions:
+            if isinstance(sub, (TesterError, HTTPException)):
+                exc = sub
+                break
+        else:
+            if len(exc.exceptions) == 1 and isinstance(exc.exceptions[0], Exception):
+                exc = exc.exceptions[0]
+            elif any(isinstance(sub, ValueError) for sub in exc.exceptions):
+                val_err = next(
+                    sub for sub in exc.exceptions if isinstance(sub, ValueError)
+                )
+                exc = TesterError("server.invalid_request", str(val_err), 400)
+
+    if isinstance(exc, TesterError):
+        if is_html_request and not is_api:
+            return Response(
+                content=_render_error_html(
+                    status_code=exc.status_code,
+                    code=exc.code,
+                    title="Request Error",
+                    message=exc.message,
+                    path=path,
+                    request_id=req_id,
+                ),
+                media_type="text/html",
+                status_code=exc.status_code,
+            )
+        envelope = ApiErrorEnvelope(
+            error=ApiErrorDetail(
+                code=exc.code,
+                message=exc.message,
+                request_id=req_id,
+                fields=exc.fields,
+            )
+        )
+        return Response(envelope, status_code=exc.status_code)
+
+    if isinstance(exc, HTTPException):
+        if (
+            exc.status_code == 404
+            and request.method == "GET"
+            and not is_api
+            and ("text/html" in accept or not has_file_ext)
+        ):
+            static_dir = _resolve_static_dir()
+            if static_dir is not None:
+                index_file = static_dir / "index.html"
+                if index_file.is_file():
+                    return Response(
+                        content=index_file.read_bytes(),
+                        media_type="text/html",
+                        status_code=200,
+                    )
+            settings = getattr(request.app.state, "settings", None)
+            if (
+                settings
+                and getattr(settings, "dev_mode", False)
+                and getattr(settings, "origin", None)
+            ):
+                return Response(
+                    content=None,
+                    status_code=307,
+                    headers={"location": f"{settings.origin.rstrip('/')}{path}"},
+                )
+
+        message = (
+            "Request body is too large."
+            if exc.status_code == 413
+            else str(exc.detail or "Request could not be processed.")
+        )
+        title = "Request Error"
+        if exc.status_code == 404:
+            code = "server.not_found"
+            title = "Page Not Found"
+        elif exc.status_code == 405:
+            code = "server.method_not_allowed"
+            title = "Method Not Allowed"
+        elif exc.status_code == 413:
+            code = "server.payload_too_large"
+            title = "Payload Too Large"
+        elif exc.status_code == 415:
+            code = "server.unsupported_media_type"
+            title = "Unsupported Media Type"
+        elif 400 <= exc.status_code < 500:
+            code = "server.invalid_request"
+            title = "Invalid Request"
+        else:
+            code = "server.request_error"
+            title = "Server Error"
+
+        if is_html_request and not is_api:
+            return Response(
+                content=_render_error_html(
+                    status_code=exc.status_code,
+                    code=code,
+                    title=title,
+                    message=message,
+                    path=path,
+                    request_id=req_id,
+                ),
+                media_type="text/html",
+                status_code=exc.status_code,
+            )
+
+        envelope = ApiErrorEnvelope(
+            error=ApiErrorDetail(
+                code=code,
+                message=message,
+                request_id=req_id,
+            )
+        )
+        return Response(envelope, status_code=exc.status_code)
+
+    logger.exception("Unhandled server exception: %s", exc)
+    if is_html_request and not is_api:
+        return Response(
+            content=_render_error_html(
+                status_code=500,
+                code="server.internal_error",
+                title="Application Error",
+                message="An unexpected server error occurred.",
+                path=path,
+                request_id=req_id,
+            ),
+            media_type="text/html",
+            status_code=500,
+        )
+
+    envelope = ApiErrorEnvelope(
+        error=ApiErrorDetail(
+            code="server.internal_error",
+            message="An internal error occurred.",
+            request_id=req_id,
+        )
+    )
+    return Response(envelope, status_code=500)
+
+
+async def on_startup(app: Litestar) -> None:
+    settings = load_settings()
+    writer = DatabaseWriter(get_db_path())
+    await writer.start()
+    app.state.settings = settings
+    app.state.db_writer = writer
+    app.state.auth_service = AuthService(writer, settings)
+
+    data_key = get_or_create_data_key()
+    connections = ConnectionService(
+        writer,
+        TunnelVault(data_key, "workbook connection secret encryption"),
+        lambda: _tunnel_service(app),
+    )
+    app.state.connections = connections
+    sealed = await connections.seal_plaintext()
+    if sealed:
+        logger.info(
+            "Encrypted %d connection configs and scripts saved in plaintext", sealed
+        )
+    workspaces = WorkspaceService(
+        writer, TunnelVault(data_key, "api studio workspace encryption")
+    )
+    history = HistoryService(
+        writer, TunnelVault(data_key, "api studio history encryption"), workspaces
+    )
+    app.state.api_workspaces = workspaces
+    app.state.api_history = history
+    app.state.proxy = ProxyService(
+        writer,
+        settings,
+        tunnels=lambda: _tunnel_manager(app),
+        recorder=history.record,
+    )
+    app.state.k8s_flags = K8sFlagsService(
+        writer,
+        settings,
+        tunnels=lambda: _tunnel_manager(app),
+    )
+    sequences = SequenceService(writer)
+    app.state.sequences = sequences
+    tables = TableService(writer)
+    app.state.tables = tables
+    api_client = ApiClientService(
+        writer,
+        TunnelVault(data_key, "api client vault encryption"),
+        proxy_service=app.state.proxy,
+        sequence_service=sequences,
+    )
+    app.state.api_client = api_client
+
+    lock = SupervisorLock(get_data_dir() / "tunnels.lock")
+    if lock.acquire():
+        vault = TunnelVault(data_key)
+        manager = TunnelManager(writer, vault)
+        app.state.tunnel_lock = lock
+        app.state.tunnel_manager = manager
+        app.state.tunnels = TunnelService(writer, settings, manager, vault)
+        await manager.start()
+    else:
+        logger.error(
+            "Another Tester process holds the tunnel supervisor lock; tunnels are disabled "
+            "in this process. Run the server with a single worker."
+        )
+
+    loadtest = LoadTestService(
+        writer,
+        TunnelVault(data_key, "load test runner encryption"),
+        lambda: _tunnel_manager(app),
+    )
+    app.state.loadtest = loadtest
+    if isinstance(getattr(app.state, "tunnel_lock", None), SupervisorLock):
+        await loadtest.start()
+
+    app.state.datasets = DatasetService(writer)
+
+    custom_tool_vault = CustomToolVault(data_key)
+    custom_tool_repo = CustomToolRepository(writer, vault=custom_tool_vault)
+    custom_tools = CustomToolsService(writer, custom_tool_repo, custom_tool_vault)
+    custom_tools.app_state = app.state
+    app.state.custom_tools = custom_tools
+    app.state.ai = AIService(writer, AIKeyVault(data_key), app.state, get_data_dir())
+
+    notebooks = NotebookService(writer)
+    app.state.notebooks = notebooks
+    notebooks.start()
+
+    scheduler = SchedulerService(
+        writer,
+        TunnelVault(data_key, "scheduler configuration encryption"),
+        connections_getter=lambda: getattr(app.state, "connections", None),
+        custom_tools_getter=lambda: getattr(app.state, "custom_tools", None),
+        tunnels_getter=lambda: _tunnel_service(app),
+        loadtest_getter=lambda: getattr(app.state, "loadtest", None),
+        notebooks_getter=lambda: getattr(app.state, "notebooks", None),
+        api_url_getter=lambda: f"http://127.0.0.1:{settings.port}",
+    )
+    app.state.scheduler = scheduler
+    await scheduler.start()
+
+
+def _tunnel_service(app: Litestar) -> TunnelService | None:
+    service = getattr(app.state, "tunnels", None)
+    return service if isinstance(service, TunnelService) else None
+
+
+def _tunnel_manager(app: Litestar) -> TunnelManager | None:
+    manager = getattr(app.state, "tunnel_manager", None)
+    return manager if isinstance(manager, TunnelManager) else None
+
+
+async def on_shutdown(app: Litestar) -> None:
+    scheduler = getattr(app.state, "scheduler", None)
+    if isinstance(scheduler, SchedulerService):
+        await scheduler.close()
+    notebooks = getattr(app.state, "notebooks", None)
+    if isinstance(notebooks, NotebookService):
+        await notebooks.close()
+    loadtest = getattr(app.state, "loadtest", None)
+    if isinstance(loadtest, LoadTestService):
+        await loadtest.close()
+    connections = getattr(app.state, "connections", None)
+    if isinstance(connections, ConnectionService):
+        await connections.close()
+    proxy = getattr(app.state, "proxy", None)
+    if isinstance(proxy, ProxyService):
+        await proxy.close()
+    k8s_flags = getattr(app.state, "k8s_flags", None)
+    if isinstance(k8s_flags, K8sFlagsService):
+        await k8s_flags.close()
+    api_client = getattr(app.state, "api_client", None)
+    if isinstance(api_client, ApiClientService):
+        await api_client.close()
+    custom_tools = getattr(app.state, "custom_tools", None)
+    if isinstance(custom_tools, CustomToolsService):
+        await custom_tools.close()
+    ai = getattr(app.state, "ai", None)
+    if isinstance(ai, AIService):
+        await ai.close()
+    manager = getattr(app.state, "tunnel_manager", None)
+    if isinstance(manager, TunnelManager):
+        await manager.stop()
+    lock = getattr(app.state, "tunnel_lock", None)
+    if isinstance(lock, SupervisorLock):
+        lock.release()
+    writer = getattr(app.state, "db_writer", None)
+    if isinstance(writer, DatabaseWriter):
+        await writer.stop()
+
+
+def _resolve_static_dir() -> Path | None:
+    override = os.environ.get("TESTER_STATIC_DIR")
+    if override:
+        path = Path(override)
+        if path.is_dir() and (path / "index.html").is_file():
+            return path
+    from server.paths import get_bundle_dir
+
+    bundle_dist = get_bundle_dir() / "web" / "app" / "dist"
+    if bundle_dist.is_dir() and (bundle_dist / "index.html").is_file():
+        return bundle_dist
+    repo_root = Path(__file__).resolve().parents[4]
+    repo_dist = repo_root / "web" / "app" / "dist"
+    if repo_dist.is_dir() and (repo_dist / "index.html").is_file():
+        return repo_dist
+    cwd_dist = Path.cwd() / "web" / "app" / "dist"
+    if cwd_dist.is_dir() and (cwd_dist / "index.html").is_file():
+        return cwd_dist
+    data_dist = get_data_dir() / "dist"
+    if data_dist.is_dir() and (data_dist / "index.html").is_file():
+        return data_dist
+    return None
+
+
+def create_app() -> Litestar:
+    handlers: list[Any] = [
+        health,
+        mcp_endpoint,
+        *auth_handlers,
+        *workbook_handlers,
+        *connection_handlers,
+        *tunnel_handlers,
+        *proxy_handlers,
+        *k8s_flags_handlers,
+        *workspace_handlers,
+        *loadtest_handlers,
+        *api_client_handlers,
+        *custom_tools_handlers,
+        *scheduler_handlers,
+        *notebook_handlers,
+        *ai_handlers,
+        *sequence_handlers,
+        *table_handlers,
+        *dataset_handlers,
+        *sync_handlers,
+    ]
+    static_dir = _resolve_static_dir()
+    if static_dir is not None:
+        handlers.append(
+            create_static_files_router(
+                path="/",
+                directories=[static_dir],
+                html_mode=True,
+            )
+        )
+
+    app = Litestar(
+        route_handlers=handlers,
+        middleware=[SandboxWorkerCspMiddleware(), RequestIdAndAuthMiddleware()],
+        exception_handlers={
+            TesterError: tester_exception_handler,
+            Exception: tester_exception_handler,
+        },
+        on_startup=[on_startup],
+        on_shutdown=[on_shutdown],
+        request_max_body_size=8 * 1024,
+    )
+    app.state.sync_events = SyncEventHub()
+    return app
+
+
+app = create_app()

@@ -1,0 +1,847 @@
+import type { ScriptOutput } from "../api-studio/scripts/types";
+import type {
+  AuthConfig,
+  BodyType,
+  ExecuteResponse,
+  HeaderItem,
+  HttpMethod,
+  KeyValue,
+  RequestData,
+  RequestDetail,
+} from "./api";
+import { HTTP_METHODS } from "./api";
+
+export interface DraftTab {
+  key: string;
+  requestId: string | null;
+  collectionId: string | null;
+  folder: string | null;
+  sortOrder: number;
+  name: string;
+  method: HttpMethod;
+  url: string;
+  data: RequestData;
+  dirty: boolean;
+}
+
+export interface TabRuntime {
+  sending: boolean;
+  response: ExecuteResponse | null;
+  error: string | null;
+  preScriptResult?: ScriptOutput | null;
+  postScriptResult?: ScriptOutput | null;
+}
+
+export const METHOD_COLORS: Record<HttpMethod, string> = {
+  GET: "text-[#047857]",
+  POST: "text-[#1d4ed8]",
+  PUT: "text-[#b45309]",
+  PATCH: "text-[#6d28d9]",
+  DELETE: "text-[#B42318]",
+  HEAD: "text-[#0369a1]",
+  OPTIONS: "text-secondary",
+};
+
+export const BODY_TYPES: { value: BodyType; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "json", label: "JSON" },
+  { value: "x-www-form-urlencoded", label: "URL encoded" },
+  { value: "form-data", label: "Form data" },
+  { value: "raw", label: "Raw text" },
+  { value: "binary", label: "Binary file" },
+];
+
+export function emptyData(): RequestData {
+  return {
+    headers: [],
+    params: [],
+    auth: { type: "inherit" },
+    body_type: "none",
+    body_content: null,
+    timeout_seconds: 30,
+    follow_redirects: true,
+    tls_verify: true,
+    tunnel_target_id: null,
+    tunnel_id: null,
+    pre_request_script: null,
+    post_request_script: null,
+  };
+}
+
+let seq = 0;
+export function newKey(): string {
+  seq += 1;
+  return `t${Date.now().toString(36)}${seq}`;
+}
+
+export function newDraft(partial: Partial<DraftTab> = {}): DraftTab {
+  return {
+    key: newKey(),
+    requestId: null,
+    collectionId: null,
+    folder: null,
+    sortOrder: 0,
+    name: "Untitled request",
+    method: "GET",
+    url: "",
+    data: emptyData(),
+    dirty: false,
+    ...partial,
+  };
+}
+
+/** Saved params keep only disabled rows; enabled params live in the URL query string. */
+export function draftFromDetail(detail: RequestDetail): DraftTab {
+  const { summary, data } = detail;
+  const merged = mergeParams(summary.url, data.params);
+  return newDraft({
+    requestId: summary.id,
+    collectionId: summary.collection_id,
+    folder: summary.folder,
+    sortOrder: summary.sort_order,
+    name: summary.name,
+    method: summary.method,
+    url: summary.url,
+    data: { ...emptyData(), ...data, params: merged },
+  });
+}
+
+export function dataForSave(tab: DraftTab): RequestData {
+  return { ...tab.data, params: tab.data.params.filter((p) => !p.enabled && p.key) };
+}
+
+// --- URL <-> query params, kept textual so {{variables}} and encodings survive untouched ---
+
+function splitUrl(url: string): { base: string; query: string; hash: string } {
+  const hashAt = url.indexOf("#");
+  const hash = hashAt >= 0 ? url.slice(hashAt) : "";
+  const rest = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const q = rest.indexOf("?");
+  return q >= 0
+    ? { base: rest.slice(0, q), query: rest.slice(q + 1), hash }
+    : { base: rest, query: "", hash };
+}
+
+export function parseQuery(url: string): KeyValue[] {
+  const { query } = splitUrl(url);
+  if (!query) return [];
+  return query
+    .split("&")
+    .filter(Boolean)
+    .map((pair) => {
+      const eq = pair.indexOf("=");
+      return eq >= 0
+        ? { key: pair.slice(0, eq), value: pair.slice(eq + 1), enabled: true }
+        : { key: pair, value: "", enabled: true };
+    });
+}
+
+export function mergeParams(url: string, stored: KeyValue[]): KeyValue[] {
+  const parsed = parseQuery(url);
+  const storedMap = new Map(stored.map((s) => [s.key, s]));
+  const merged: KeyValue[] = parsed.map((p) => {
+    const existing = storedMap.get(p.key);
+    return {
+      key: p.key,
+      value: p.value,
+      enabled: existing ? existing.enabled : true,
+      description: existing?.description ?? null,
+    };
+  });
+  // append disabled ones that are not in parsed query
+  for (const s of stored) {
+    if (!s.enabled && !parsed.some((p) => p.key === s.key)) {
+      merged.push(s);
+    }
+  }
+  return merged;
+}
+
+export function urlWithParams(url: string, params: KeyValue[]): string {
+  const { base, hash } = splitUrl(url);
+  const query = params
+    .filter((p) => p.enabled && p.key)
+    .map((p) => (p.value === "" ? p.key : `${p.key}=${p.value}`))
+    .join("&");
+  return `${base}${query ? `?${query}` : ""}${hash}`;
+}
+
+export function rowsToBulkText(rows: KeyValue[]): string {
+  return rows
+    .filter((r) => r.key || r.value)
+    .map((r) => {
+      const prefix = r.enabled ? "" : "//";
+      const desc = r.description ? ` // ${r.description}` : "";
+      return `${prefix}${r.key}:${r.value}${desc}`;
+    })
+    .join("\n");
+}
+
+export function bulkTextToRows(text: string): KeyValue[] {
+  if (!text.trim()) return [];
+  const lines = text.split(/\r?\n/);
+  const rows: KeyValue[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    let line = trimmed;
+    let enabled = true;
+
+    // Disabled lines prefixed with //
+    if (line.startsWith("//")) {
+      enabled = false;
+      line = line.slice(2).trim();
+    }
+
+    // Check for inline description: "key:value // description" (require leading space to avoid matching http:// or https://)
+    let description: string | null = null;
+    const descIndex = line.indexOf(" //");
+    if (descIndex >= 0) {
+      description = line.slice(descIndex + 3).trim();
+      line = line.slice(0, descIndex).trim();
+    }
+
+    const colonIndex = line.indexOf(":");
+    const eqIndex = line.indexOf("=");
+
+    if (colonIndex >= 0) {
+      const key = line.slice(0, colonIndex).trim();
+      const value = line.slice(colonIndex + 1).trim();
+      rows.push({
+        key,
+        value,
+        enabled,
+        description,
+      });
+    } else if (eqIndex >= 0) {
+      const key = line.slice(0, eqIndex).trim();
+      const value = line.slice(eqIndex + 1).trim();
+      rows.push({
+        key,
+        value,
+        enabled,
+        description,
+      });
+    } else {
+      rows.push({
+        key: line,
+        value: "",
+        enabled,
+        description,
+      });
+    }
+  }
+
+  return rows;
+}
+
+// --- form bodies are a JSON list of key/value rows on the wire ---
+
+export function parseFormRows(content: string | null): KeyValue[] {
+  if (!content) return [];
+  try {
+    const rows = JSON.parse(content) as unknown;
+    if (Array.isArray(rows)) {
+      return rows.map((r) => {
+        const row = r as Partial<KeyValue>;
+        return {
+          key: String(row.key ?? ""),
+          value: String(row.value ?? ""),
+          enabled: row.enabled !== false,
+        };
+      });
+    }
+  } catch {
+    // legacy raw form text
+  }
+  return content
+    .split("&")
+    .filter(Boolean)
+    .map((pair) => {
+      const [k = "", v = ""] = pair.split("=");
+      return { key: k, value: v, enabled: true };
+    });
+}
+
+export function serializeFormRows(rows: KeyValue[]): string {
+  return JSON.stringify(rows.map(({ key, value, enabled }) => ({ key, value, enabled })));
+}
+
+// --- cURL import ---
+
+function decodeAnsiC(body: string): string {
+  return body.replace(/\\([nrtbfv\\'"?]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})/g, (_, esc: string) => {
+    switch (esc[0]) {
+      case "n": return "\n";
+      case "r": return "\r";
+      case "t": return "\t";
+      case "b": return "\b";
+      case "f": return "\f";
+      case "v": return "\v";
+      case "x": return String.fromCharCode(parseInt(esc.slice(1), 16));
+      case "u": return String.fromCharCode(parseInt(esc.slice(1), 16));
+      default: return esc;
+    }
+  });
+}
+
+/** Extracts a POSIX heredoc (e.g. `<<EOF ... EOF`, `<<'EOF'`, `<<-EOF`) from a cURL snippet. */
+function extractHeredoc(raw: string): { command: string; stdin: string | null } {
+  const normalized = raw.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  let quote: '"' | "'" | null = null;
+  let delim: string | null = null;
+  let stripTabs = false;
+  let heredocLineIdx = -1;
+  let cmdPrefix = "";
+  let cmdSuffix = "";
+
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]!;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i]!;
+      if (quote) {
+        if (c === quote) quote = null;
+        else if (c === "\\" && quote === '"' && i + 1 < line.length) i++;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === "\\" && i + 1 < line.length) {
+        i++;
+      } else if (c === "<" && line[i + 1] === "<" && line[i + 2] !== "<") {
+        const rest = line.slice(i + 2);
+        const match = rest.match(/^(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_.-]*)\2(\s|$)/);
+        if (match) {
+          stripTabs = match[1] === "-";
+          delim = match[3]!;
+          heredocLineIdx = li;
+          cmdPrefix = line.slice(0, i);
+          cmdSuffix = rest.slice(match[0].length - (match[4] === " " || match[4] === "\t" ? 1 : 0));
+          break;
+        }
+      }
+    }
+    if (heredocLineIdx !== -1) break;
+  }
+
+  if (heredocLineIdx === -1 || delim === null) {
+    return { command: normalized, stdin: null };
+  }
+
+  const bodyLines: string[] = [];
+  let endLineIdx = lines.length;
+  for (let li = heredocLineIdx + 1; li < lines.length; li++) {
+    const line = lines[li]!;
+    const trimmed = stripTabs ? line.replace(/^\t+/, "") : line;
+    if (trimmed === delim) {
+      endLineIdx = li + 1;
+      break;
+    }
+    bodyLines.push(trimmed);
+  }
+
+  const rebuiltLines = [
+    ...lines.slice(0, heredocLineIdx),
+    (cmdPrefix + " " + cmdSuffix).trimEnd(),
+    ...lines.slice(endLineIdx),
+  ];
+
+  return {
+    command: rebuiltLines.join("\n"),
+    stdin: bodyLines.join("\n"),
+  };
+}
+
+function shellWords(input: string): string[] {
+  const words: string[] = [];
+  let cur = "";
+  let quote: '"' | "'" | "ansi" | null = null;
+  let has = false;
+  const text = input.replace(/\\\r?\n/g, " ").replace(/\^\r?\n/g, " ");
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote === "ansi") {
+      if (c === "'") {
+        cur = decodeAnsiC(cur);
+        quote = null;
+      } else if (c === "\\" && i + 1 < text.length) {
+        cur += c + text[++i];
+      } else {
+        cur += c;
+      }
+      continue;
+    }
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === "\\" && quote === '"' && i + 1 < text.length) cur += text[++i];
+      else cur += c;
+      continue;
+    }
+    if (c === "$" && text[i + 1] === "'") {
+      quote = "ansi";
+      has = true;
+      i++;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      has = true;
+    } else if (c === "\\" && i + 1 < text.length) {
+      cur += text[++i];
+      has = true;
+    } else if (/\s/.test(c)) {
+      if (has || cur) words.push(cur);
+      cur = "";
+      has = false;
+    } else {
+      cur += c;
+    }
+  }
+  if (has || cur) words.push(cur);
+  return words;
+}
+
+export function looksLikeCurl(text: string): boolean {
+  return /^\s*curl(\.exe)?\s/i.test(text);
+}
+
+const VALUE_LONG_FLAGS = new Set([
+  "--request",
+  "--header",
+  "--data",
+  "--data-raw",
+  "--data-binary",
+  "--data-ascii",
+  "--data-urlencode",
+  "--json",
+  "--form",
+  "--user",
+  "--url",
+  "--user-agent",
+  "--cookie",
+  "--referer",
+  "--output",
+  "--max-time",
+  "--connect-timeout",
+  "--write-out",
+]);
+
+function expandLongFlagEquals(rawWords: string[]): string[] {
+  const out: string[] = [];
+  for (const w of rawWords) {
+    if (w.startsWith("--")) {
+      const eq = w.indexOf("=");
+      if (eq > 2) {
+        const flag = w.slice(0, eq);
+        if (VALUE_LONG_FLAGS.has(flag)) {
+          out.push(flag, w.slice(eq + 1));
+          continue;
+        }
+      }
+    }
+    out.push(w);
+  }
+  return out;
+}
+
+export function parseCurl(text: string): Partial<DraftTab> | null {
+  const { command, stdin } = extractHeredoc(text.trim());
+  const words = expandLongFlagEquals(shellWords(command));
+  if (!words.length || !/^curl(\.exe)?$/i.test(words[0]!)) return null;
+
+  let hereString: string | null = null;
+  const filteredWords: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === "<<<" && i + 1 < words.length) {
+      hereString = words[++i]!;
+    } else if (w.startsWith("<<<") && w.length > 3) {
+      hereString = w.slice(3);
+    } else {
+      filteredWords.push(w);
+    }
+  }
+
+  const effectiveStdin = stdin ?? hereString;
+
+  let method: string | null = null;
+  let url = "";
+  const headers: HeaderItem[] = [];
+  const data: string[] = [];
+  const form: KeyValue[] = [];
+  const auth: AuthConfig = { type: "inherit" };
+  let tlsVerify = true;
+  let follow = false;
+  let urlencoded = false;
+  let usedStdin = false;
+
+  const resolveDataArg = (arg: string) => {
+    if ((arg === "@-" || arg === "-") && effectiveStdin !== null) {
+      usedStdin = true;
+      return effectiveStdin;
+    }
+    return arg;
+  };
+
+  for (let i = 1; i < filteredWords.length; i++) {
+    const w = filteredWords[i]!;
+    const next = () => filteredWords[++i] ?? "";
+    if (w === "-X" || w === "--request") method = next().toUpperCase();
+    else if (w === "-H" || w === "--header") {
+      const h = next();
+      const colon = h.indexOf(":");
+      if (colon > 0)
+        headers.push({
+          name: h.slice(0, colon).trim(),
+          value: h.slice(colon + 1).trim(),
+          enabled: true,
+        });
+    } else if (
+      ["-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--json"].includes(w)
+    ) {
+      data.push(resolveDataArg(next()));
+      if (w === "--json")
+        headers.push({ name: "Content-Type", value: "application/json", enabled: true });
+    } else if (w === "--data-urlencode") {
+      data.push(resolveDataArg(next()));
+      urlencoded = true;
+    } else if (w === "-F" || w === "--form") {
+      const f = next();
+      const eq = f.indexOf("=");
+      form.push({
+        key: eq >= 0 ? f.slice(0, eq) : f,
+        value: eq >= 0 ? f.slice(eq + 1) : "",
+        enabled: true,
+      });
+    } else if (w === "-u" || w === "--user") {
+      const [u = "", ...p] = next().split(":");
+      Object.assign(auth, { type: "basic", username: u, password: p.join(":") });
+    } else if (w === "-k" || w === "--insecure") tlsVerify = false;
+    else if (w === "-L" || w === "--location") follow = true;
+    else if (w === "--url") url = next();
+    else if (w === "-A" || w === "--user-agent")
+      headers.push({ name: "User-Agent", value: next(), enabled: true });
+    else if (w === "-b" || w === "--cookie")
+      headers.push({ name: "Cookie", value: next(), enabled: true });
+    else if (w === "-e" || w === "--referer")
+      headers.push({ name: "Referer", value: next(), enabled: true });
+    else if (
+      ["-o", "--output", "-m", "--max-time", "--connect-timeout", "-w", "--write-out"].includes(w)
+    )
+      next();
+    else if (!w.startsWith("-") && !url) url = w;
+  }
+  if (!url) return null;
+
+  if (!usedStdin && effectiveStdin !== null && data.length === 0 && form.length === 0) {
+    data.push(effectiveStdin);
+  }
+
+  const base = emptyData();
+  const ctype =
+    headers.find((h) => h.name.toLowerCase() === "content-type")?.value.toLowerCase() ?? "";
+  let bodyType: BodyType = "none";
+  let bodyContent: string | null = null;
+  if (form.length) {
+    bodyType = "form-data";
+    bodyContent = serializeFormRows(form);
+  } else if (data.length) {
+    const joined = data.join("&");
+    if (
+      urlencoded ||
+      ctype.includes("x-www-form-urlencoded") ||
+      (!ctype && /^[^{[\s][^=\s]*=/.test(joined))
+    ) {
+      bodyType = "x-www-form-urlencoded";
+      bodyContent = serializeFormRows(parseFormRows(joined));
+    } else {
+      const trimmed = joined.trim();
+      const isJson = ctype.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+      bodyType = isJson ? "json" : "raw";
+      bodyContent = joined;
+    }
+  }
+  const bearer = headers.find(
+    (h) => h.name.toLowerCase() === "authorization" && /^bearer\s/i.test(h.value),
+  );
+  const keptHeaders = bearer ? headers.filter((h) => h !== bearer) : headers;
+  if (bearer)
+    Object.assign(auth, { type: "bearer", token: bearer.value.replace(/^bearer\s+/i, "") });
+
+  const resolvedMethod = (method ?? (data.length || form.length ? "POST" : "GET")) as HttpMethod;
+  return {
+    method: HTTP_METHODS.includes(resolvedMethod) ? resolvedMethod : "GET",
+    url,
+    data: {
+      ...base,
+      headers: keptHeaders,
+      params: parseQuery(url),
+      auth,
+      body_type: bodyType,
+      body_content: bodyContent,
+      tls_verify: tlsVerify,
+      follow_redirects: follow || base.follow_redirects,
+    },
+  };
+}
+
+// --- code export ---
+
+function sq(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+function effectiveHeaders(tab: DraftTab): HeaderItem[] {
+  const headers = tab.data.headers.filter((h) => h.enabled && h.name);
+  const auth = tab.data.auth;
+  if (auth.type === "bearer" && auth.token)
+    headers.push({ name: "Authorization", value: `Bearer ${auth.token}`, enabled: true });
+  if (auth.type === "basic") {
+    const raw = `${auth.username ?? ""}:${auth.password ?? ""}`;
+    headers.push({
+      name: "Authorization",
+      value: `Basic ${btoa(unescape(encodeURIComponent(raw)))}`,
+      enabled: true,
+    });
+  }
+  if (auth.type === "api_key" && auth.key && auth.add_to !== "query") {
+    headers.push({ name: auth.key, value: auth.value ?? "", enabled: true });
+  }
+  const has = (n: string) => headers.some((h) => h.name.toLowerCase() === n);
+  if (tab.data.body_type === "json" && !has("content-type"))
+    headers.push({ name: "Content-Type", value: "application/json", enabled: true });
+  if (tab.data.body_type === "x-www-form-urlencoded" && !has("content-type")) {
+    headers.push({
+      name: "Content-Type",
+      value: "application/x-www-form-urlencoded",
+      enabled: true,
+    });
+  }
+  return headers;
+}
+
+function effectiveUrl(tab: DraftTab): string {
+  const auth = tab.data.auth;
+  if (auth.type === "api_key" && auth.add_to === "query" && auth.key) {
+    return urlWithParams(tab.url, [
+      ...parseQuery(tab.url),
+      { key: auth.key, value: auth.value ?? "", enabled: true },
+    ]);
+  }
+  return tab.url;
+}
+
+function textBody(tab: DraftTab): string | null {
+  const { body_type, body_content } = tab.data;
+  if (body_type === "json" || body_type === "raw") return body_content || null;
+  if (body_type === "x-www-form-urlencoded") {
+    const rows = parseFormRows(body_content).filter((r) => r.enabled && r.key);
+    return rows.length
+      ? rows.map((r) => `${encodeURIComponent(r.key)}=${encodeURIComponent(r.value)}`).join("&")
+      : null;
+  }
+  return null;
+}
+
+export type SnippetLang = "curl" | "fetch" | "python" | "httpie";
+
+export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
+  const url = effectiveUrl(tab);
+  const headers = effectiveHeaders(tab);
+  const body = textBody(tab);
+  const formRows =
+    tab.data.body_type === "form-data"
+      ? parseFormRows(tab.data.body_content).filter((r) => r.enabled && r.key)
+      : [];
+
+  if (lang === "curl") {
+    const parts = [`curl -X ${tab.method} ${sq(url)}`];
+    for (const h of headers) parts.push(`-H ${sq(`${h.name}: ${h.value}`)}`);
+    if (body) parts.push(`--data-raw ${sq(body)}`);
+    for (const r of formRows) parts.push(`-F ${sq(`${r.key}=${r.value}`)}`);
+    if (!tab.data.tls_verify) parts.push("--insecure");
+    if (tab.data.follow_redirects) parts.push("--location");
+    return parts.join(" \\\n  ");
+  }
+  if (lang === "fetch") {
+    const lines = [
+      `const response = await fetch(${JSON.stringify(url)}, {`,
+      `  method: ${JSON.stringify(tab.method)},`,
+    ];
+    if (headers.length) {
+      lines.push("  headers: {");
+      for (const h of headers)
+        lines.push(`    ${JSON.stringify(h.name)}: ${JSON.stringify(h.value)},`);
+      lines.push("  },");
+    }
+    if (body) lines.push(`  body: ${JSON.stringify(body)},`);
+    if (formRows.length) lines.push("  body: form,");
+    lines.push("});", "const data = await response.text();");
+    if (formRows.length) {
+      lines.unshift(
+        "const form = new FormData();",
+        ...formRows.map(
+          (r) => `form.append(${JSON.stringify(r.key)}, ${JSON.stringify(r.value)});`,
+        ),
+        "",
+      );
+    }
+    return lines.join("\n");
+  }
+  if (lang === "python") {
+    const lines = [
+      "import requests",
+      "",
+      `response = requests.request(`,
+      `    ${JSON.stringify(tab.method)},`,
+      `    ${JSON.stringify(url)},`,
+    ];
+    if (headers.length) {
+      lines.push("    headers={");
+      for (const h of headers)
+        lines.push(`        ${JSON.stringify(h.name)}: ${JSON.stringify(h.value)},`);
+      lines.push("    },");
+    }
+    if (body) lines.push(`    data=${JSON.stringify(body)},`);
+    if (formRows.length)
+      lines.push(
+        `    files={${formRows.map((r) => `${JSON.stringify(r.key)}: (None, ${JSON.stringify(r.value)})`).join(", ")}},`,
+      );
+    if (!tab.data.tls_verify) lines.push("    verify=False,");
+    lines.push(
+      `    allow_redirects=${tab.data.follow_redirects ? "True" : "False"},`,
+      `    timeout=${tab.data.timeout_seconds},`,
+      ")",
+      "print(response.status_code, response.text)",
+    );
+    return lines.join("\n");
+  }
+  const parts = [
+    `http ${tab.data.tls_verify ? "" : "--verify=no "}${tab.data.follow_redirects ? "--follow " : ""}${tab.method} ${sq(url)}`,
+  ];
+  for (const h of headers) parts.push(sq(`${h.name}:${h.value}`));
+  if (body) return `printf %s ${sq(body)} | ${parts.join(" ")}`;
+  return parts.join(" \\\n  ");
+}
+
+// --- display helpers ---
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatDuration(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
+}
+
+export function statusVariant(status: number): "good" | "info" | "warn" | "bad" {
+  if (status >= 200 && status < 300) return "good";
+  if (status >= 300 && status < 400) return "info";
+  if (status >= 400 && status < 500) return "warn";
+  return "bad";
+}
+
+export function relativeTime(ms: number): string {
+  const diff = Date.now() - ms;
+  if (diff < 60_000) return "just now";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+export function contentTypeOf(headers: { name: string; value: string }[]): string {
+  return headers.find((h) => h.name.toLowerCase() === "content-type")?.value.toLowerCase() ?? "";
+}
+
+export function languageFor(contentType: string, body: string): string {
+  if (contentType.includes("json")) return "json";
+  if (contentType.includes("html")) return "html";
+  if (contentType.includes("xml")) return "xml";
+  if (contentType.includes("javascript")) return "javascript";
+  if (contentType.includes("css")) return "css";
+  if (contentType.includes("yaml")) return "yaml";
+  const head = body.trimStart().slice(0, 1);
+  if (head === "{" || head === "[") return "json";
+  if (head === "<") return "html";
+  return "plaintext";
+}
+
+const VAR_RE = /\{\{\s*(\$?[A-Za-z0-9_.-]+)\s*\}\}/g;
+
+/** Generated by the server at send time, so they always resolve. */
+export const DYNAMIC_VARIABLES: Record<string, string> = {
+  $guid: "A random UUID",
+  $timestamp: "Current Unix time in seconds",
+  $isoTimestamp: "Current time as ISO 8601",
+  $randomInt: "Random integer from 0 to 1000",
+};
+
+export type TextToken =
+  | { kind: "text"; text: string }
+  | { kind: "variable"; text: string; name: string; start: number; end: number };
+
+/** Splits text into plain runs and `{{name}}` tokens, keeping offsets for hit-testing. */
+export function variableTokens(text: string): TextToken[] {
+  const out: TextToken[] = [];
+  let last = 0;
+  for (const m of text.matchAll(VAR_RE)) {
+    const start = m.index!;
+    if (start > last) out.push({ kind: "text", text: text.slice(last, start) });
+    out.push({ kind: "variable", text: m[0], name: m[1]!, start, end: start + m[0].length });
+    last = start + m[0].length;
+  }
+  if (last < text.length) out.push({ kind: "text", text: text.slice(last) });
+  return out;
+}
+
+/** Applies script changes (`null` unsets) to a variable list, keeping order and flags. */
+export function applyVariableChanges<T extends { key: string; value: string }>(
+  rows: T[],
+  changes: Record<string, string | null>,
+  create: (key: string, value: string) => T,
+): T[] {
+  const remaining = new Map(Object.entries(changes));
+  const out: T[] = [];
+  for (const row of rows) {
+    if (!remaining.has(row.key)) {
+      out.push(row);
+      continue;
+    }
+    const value = remaining.get(row.key)!;
+    remaining.delete(row.key);
+    if (value !== null) out.push({ ...row, value });
+  }
+  for (const [key, value] of remaining) if (value !== null) out.push(create(key, value));
+  return out;
+}
+
+/** Applies pre-request script query changes (`null` removes) to a URL. */
+export function applyQueryChanges(url: string, changes: Record<string, string | null>): string {
+  const keys = Object.keys(changes);
+  if (!keys.length) return url;
+  const enc = (s: string) => encodeURIComponent(s).replace(/%7B/gi, "{").replace(/%7D/gi, "}");
+  const params = parseQuery(url).filter((p) => !(p.key in changes) || changes[p.key] !== null);
+  for (const key of keys) {
+    const value = changes[key];
+    if (value === null || value === undefined) continue;
+    const existing = params.find((p) => p.key === key || p.key === enc(key));
+    if (existing) existing.value = enc(value);
+    else params.push({ key: enc(key), value: enc(value), enabled: true });
+  }
+  return urlWithParams(url, params);
+}
+
+export function unresolvedVariables(texts: string[], known: Set<string>): string[] {
+  const missing = new Set<string>();
+  for (const text of texts) {
+    if (!text?.includes("{{")) continue;
+    for (const m of text.matchAll(VAR_RE)) {
+      const name = m[1]!;
+      if (!name.startsWith("$") && !known.has(name)) missing.add(name);
+    }
+  }
+  return [...missing];
+}

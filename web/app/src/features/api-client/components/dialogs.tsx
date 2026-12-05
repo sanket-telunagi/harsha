@@ -1,0 +1,1362 @@
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Globe, Loader2,
+  Lock, Plus, Terminal, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input, Label, Textarea } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { ApiError } from "../../../api/client";
+import { HTTP_METHODS, type HttpMethod } from "../api";
+import { METHOD_COLORS, emptyData, parseCurl } from "../model";
+import {
+  type AuthConfig,
+  apiClient,
+  type CollectionDetail,
+  type CollectionSummary,
+  type EnvironmentDetail,
+  type EnvironmentSummary,
+  type EnvironmentVariable,
+  type RequestData,
+  type TeamAccess,
+} from "../api";
+import { mergeVariables } from "../environment-import";
+import { type DraftTab, type SnippetLang, toSnippet } from "../model";
+import { CodeEditor } from "./code-editor";
+import { EnvironmentImportDialog } from "./environment-import-dialog";
+import { KvSection } from "./kv-section";
+import { type KvRow, KvTable } from "./kv-table";
+import { AuthEditor } from "./request-editor";
+
+export function errorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    const field = Object.values(err.fields)[0];
+    return field ?? err.message;
+  }
+  return err instanceof Error ? err.message : "Something went wrong.";
+}
+
+function FooterError({ error }: { error: string | null }) {
+  return error ? <span className="mr-auto text-caption text-[#B42318]">{error}</span> : null;
+}
+
+// --- generic prompt / confirm ---
+
+export interface PromptState {
+  title: string;
+  label: string;
+  initial: string;
+  confirm: string;
+  onSubmit: (value: string) => Promise<void>;
+}
+
+export function PromptDialog({
+  state,
+  onClose,
+}: {
+  state: PromptState | null;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setValue(state?.initial ?? "");
+    setError(null);
+  }, [state]);
+
+  const submit = async () => {
+    if (!state || !value.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await state.onSubmit(value.trim());
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent widthClass="max-w-[420px]">
+        <DialogHeader>
+          <DialogTitle>{state?.title}</DialogTitle>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4 pt-12"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <Label htmlFor="prompt-value">{state?.label}</Label>
+          <Input
+            id="prompt-value"
+            autoFocus
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            maxLength={200}
+          />
+          <DialogFooter>
+            <FooterError error={error} />
+            <Button variant="outline" size="sm" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={busy || !value.trim()}>
+              {busy && <Loader2 className="animate-spin" />}
+              {state?.confirm}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export interface ConfirmState {
+  title: string;
+  message: string;
+  confirm: string;
+  onConfirm: () => Promise<void>;
+}
+
+export function ConfirmDialog({
+  state,
+  onClose,
+}: {
+  state: ConfirmState | null;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setError(null), [state]);
+  const run = async () => {
+    if (!state) return;
+    setBusy(true);
+    try {
+      await state.onConfirm();
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent widthClass="max-w-[420px]" className="p-20">
+        <div className="flex items-start gap-14">
+          <div className="flex size-36 shrink-0 items-center justify-center rounded-xl border border-rose-200/80 bg-rose-50 text-rose-500 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-400">
+            <AlertTriangle className="size-18" strokeWidth={1.75} />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-6 pt-2">
+            <DialogTitle className="text-[14px] font-semibold text-primary leading-snug pr-20">
+              {state?.title}
+            </DialogTitle>
+            <DialogDescription className="text-[12px] text-secondary leading-relaxed">
+              {state?.message}
+            </DialogDescription>
+          </div>
+        </div>
+        <div className="mt-18 flex items-center justify-end gap-8 border-t border-line/60 pt-14">
+          <FooterError error={error} />
+          <Button
+            variant="outline"
+            onClick={onClose}
+            className="h-32 rounded-lg border-line/80 bg-subtle/40 px-14 text-[12px] font-medium text-primary hover:bg-subtle"
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            disabled={busy}
+            onClick={() => void run()}
+            className="group/del gap-6 active:scale-[0.97]"
+          >
+            {busy ? (
+              <Loader2 className="size-13 animate-spin" />
+            ) : (
+              <Trash2 className="size-13 transition-transform duration-200 group-hover/del:-translate-y-0.5 group-hover/del:-rotate-12" />
+            )}
+            <span>{state?.confirm}</span>
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// --- save request as ---
+
+
+export type NewRequestKind = "http" | "graphql" | "grpc" | "websocket" | "curl";
+
+const REQUEST_KINDS: {
+  value: NewRequestKind;
+  label: string;
+  color: string;
+  ring: string;
+  bg: string;
+}[] = [
+  {
+    value: "http",
+    label: "HTTP",
+    color: "text-emerald-600 dark:text-emerald-400",
+    ring: "border-emerald-500/40 bg-emerald-500/10",
+    bg: "bg-emerald-500",
+  },
+  {
+    value: "graphql",
+    label: "GraphQL",
+    color: "text-pink-600 dark:text-pink-400",
+    ring: "border-pink-500/40 bg-pink-500/10",
+    bg: "bg-pink-500",
+  },
+  {
+    value: "grpc",
+    label: "gRPC",
+    color: "text-sky-600 dark:text-sky-400",
+    ring: "border-sky-500/40 bg-sky-500/10",
+    bg: "bg-sky-500",
+  },
+  {
+    value: "websocket",
+    label: "WebSocket",
+    color: "text-amber-600 dark:text-amber-400",
+    ring: "border-amber-500/40 bg-amber-500/10",
+    bg: "bg-amber-500",
+  },
+  {
+    value: "curl",
+    label: "From cURL",
+    color: "text-violet-600 dark:text-violet-400",
+    ring: "border-violet-500/40 bg-violet-500/10",
+    bg: "bg-violet-500",
+  },
+];
+
+export interface CreateRequestDialogProps {
+  open: boolean;
+  collectionId: string;
+  folderId: string | null;
+  collections: CollectionSummary[];
+  details: Record<string, CollectionDetail | undefined>;
+  loadDetail: (id: string) => void;
+  onClose: () => void;
+  onCreate: (input: {
+    name: string;
+    method: HttpMethod;
+    url: string;
+    collectionId: string;
+    folder: string | null;
+    data?: RequestData;
+  }) => Promise<void>;
+}
+
+export function CreateRequestDialog({
+  open,
+  collectionId: initialCollectionId,
+  folderId: initialFolderId,
+  collections,
+  details,
+  loadDetail,
+  onClose,
+  onCreate,
+}: CreateRequestDialogProps) {
+  const writable = useMemo(() => collections.filter((c) => c.access !== "read"), [collections]);
+  const [kind, setKind] = useState<NewRequestKind>("http");
+  const [name, setName] = useState("");
+  const [method, setMethod] = useState<HttpMethod>("GET");
+  const [url, setUrl] = useState("");
+  const [curlText, setCurlText] = useState("");
+  const [showOptions, setShowOptions] = useState(false);
+  const [collectionId, setCollectionId] = useState(initialCollectionId || writable[0]?.id || "");
+  const [folder, setFolder] = useState<string>(initialFolderId || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setKind("http");
+      setName("");
+      setMethod("GET");
+      setUrl("");
+      setCurlText("");
+      setShowOptions(false);
+      setCollectionId(initialCollectionId || writable[0]?.id || "");
+      setFolder(initialFolderId || "");
+      setError(null);
+    }
+  }, [open, initialCollectionId, initialFolderId, writable]);
+
+  useEffect(() => {
+    if (collectionId && !details[collectionId]) loadDetail(collectionId);
+  }, [collectionId, details, loadDetail]);
+
+  const parsedCurl = useMemo(() => {
+    if (kind !== "curl" || !curlText.trim()) return null;
+    return parseCurl(curlText);
+  }, [kind, curlText]);
+
+  const folders = details[collectionId]?.content.folders ?? [];
+
+  const submit = async () => {
+    if (!collectionId) return;
+    setError(null);
+
+    if (kind === "curl") {
+      const parsed = parseCurl(curlText);
+      if (!parsed) {
+        setError("Enter a valid cURL command (e.g. curl https://api.example.com)");
+        return;
+      }
+      setBusy(true);
+      try {
+        await onCreate({
+          name: name.trim() || parsed.url || "Imported cURL",
+          method: parsed.method ?? "GET",
+          url: parsed.url ?? "",
+          collectionId,
+          folder: folder || null,
+          data: parsed.data,
+        });
+        onClose();
+      } catch (err) {
+        setError(errorText(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    const finalMethod: HttpMethod = kind === "graphql" ? "POST" : method;
+    setBusy(true);
+    try {
+      await onCreate({
+        name: name.trim() || "New Request",
+        method: finalMethod,
+        url: url.trim(),
+        collectionId,
+        folder: folder || null,
+      });
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent widthClass={kind === "curl" ? "max-w-[600px]" : "max-w-[520px]"}>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-8 text-[15px] font-semibold">
+            <span>New Request</span>
+          </DialogTitle>
+          <DialogDescription className="text-caption text-secondary">
+            Choose a request type, name, and endpoint.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form
+          className="flex flex-col gap-14 pt-6"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          {/* Type Selector (Bruno / Postman style with full colors) */}
+          <div className="flex flex-col gap-6">
+            <Label className="text-[12px] font-semibold text-primary">Type</Label>
+            <RadioGroup
+              value={kind}
+              onValueChange={(v) => {
+                const next = v as NewRequestKind;
+                setKind(next);
+                if (next === "graphql" && method === "GET") setMethod("POST");
+                setError(null);
+              }}
+              className="grid grid-cols-3 gap-8"
+            >
+              {REQUEST_KINDS.map((item) => {
+                const active = kind === item.value;
+                return (
+                  <label
+                    key={item.value}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-8 rounded-lg border px-10 py-7 text-[12px] font-medium transition-all select-none",
+                      active
+                        ? cn(item.ring, item.color, "font-semibold shadow-2xs")
+                        : "border-line bg-canvas text-secondary hover:bg-subtle/60 hover:text-primary",
+                    )}
+                  >
+                    <RadioGroupItem value={item.value} className="shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </label>
+                );
+              })}
+            </RadioGroup>
+          </div>
+
+          {/* Request Name */}
+          <div className="flex flex-col gap-4">
+            <Label htmlFor="req-name" className="text-[12px] font-semibold text-primary">
+              Request Name
+            </Label>
+            <Input
+              id="req-name"
+              autoFocus
+              value={name}
+              placeholder={kind === "curl" ? "Optional (defaults to URL)" : "Request Name"}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={200}
+              className="h-38 text-[14px]"
+            />
+          </div>
+
+          {/* URL or cURL Editor */}
+          {kind === "curl" ? (
+            <div className="flex flex-col gap-6">
+              <div className="flex items-center justify-between">
+                <Label className="flex items-center gap-6 text-[12px] font-semibold text-primary">
+                  <Terminal className="size-13 text-violet-500" />
+                  <span>cURL Command</span>
+                </Label>
+                {parsedCurl && (
+                  <Badge
+                    variant="secondary"
+                    className={cn(
+                      "font-mono text-[10.5px] font-semibold",
+                      METHOD_COLORS[parsedCurl.method ?? "GET"],
+                    )}
+                  >
+                    {parsedCurl.method ?? "GET"} · {parsedCurl.url}
+                  </Badge>
+                )}
+              </div>
+              <div className="h-[180px] w-full overflow-hidden rounded-lg border border-line bg-canvas shadow-2xs focus-within:border-line-focus">
+                <CodeEditor
+                  value={curlText}
+                  language="shell"
+                  onChange={setCurlText}
+                  ariaLabel="cURL command"
+                  wordWrap
+                  lineNumbers
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <Label htmlFor="req-url" className="text-[12px] font-semibold text-primary">
+                URL
+              </Label>
+              <div className="flex items-center overflow-hidden rounded-lg border border-line bg-field focus-within:border-line-focus focus-within:ring-2 focus-within:ring-line-focus/20">
+                <Select value={method} onValueChange={(m) => setMethod(m as HttpMethod)}>
+                  <SelectTrigger
+                    className={cn(
+                      "h-34 w-100 shrink-0 rounded-none border-0 border-r border-line bg-transparent px-10 font-mono text-[12px] font-semibold shadow-none focus:ring-0",
+                      METHOD_COLORS[method],
+                    )}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="w-120 font-mono">
+                    {HTTP_METHODS.map((m) => (
+                      <SelectItem
+                        key={m}
+                        value={m}
+                        className={cn("text-[12px] font-semibold", METHOD_COLORS[m])}
+                      >
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  id="req-url"
+                  value={url}
+                  placeholder={
+                    kind === "websocket"
+                      ? "wss://echo.websocket.org"
+                      : kind === "grpc"
+                        ? "grpc://localhost:50051"
+                        : "Request URL"
+                  }
+                  onChange={(e) => setUrl(e.target.value)}
+                  className="h-34 flex-1 border-0 bg-transparent px-10 text-[12px] shadow-none focus-visible:ring-0"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible Options (Collection & Folder) */}
+          {showOptions && (
+            <div className="grid grid-cols-2 gap-10 rounded-lg border border-line/70 bg-subtle/30 p-10 animate-in fade-in-0 duration-150">
+              <div className="flex flex-col gap-4">
+                <Label className="text-[11px] font-medium text-secondary">Collection</Label>
+                <Select
+                  value={collectionId}
+                  onValueChange={(id) => {
+                    setCollectionId(id);
+                    setFolder("");
+                  }}
+                >
+                  <SelectTrigger className="h-30 bg-canvas text-[12px]">
+                    <SelectValue placeholder="Select collection" />
+                  </SelectTrigger>
+                  <SelectContent className="max-w-[360px]">
+                    {writable.map((c) => (
+                      <SelectItem key={c.id} value={c.id} className="text-[12px]">
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-4">
+                <Label className="text-[11px] font-medium text-secondary">Folder</Label>
+                <Select
+                  value={folder || "__root"}
+                  onValueChange={(v) => setFolder(v === "__root" ? "" : v)}
+                >
+                  <SelectTrigger className="h-30 bg-canvas text-[12px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-w-[360px]">
+                    <SelectItem value="__root" className="text-[12px]">
+                      Root (no folder)
+                    </SelectItem>
+                    {folders.map((f) => (
+                      <SelectItem key={f.id} value={f.id} className="text-[12px]">
+                        {f.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="flex items-center justify-between pt-4 sm:justify-between">
+            <button
+              type="button"
+              onClick={() => setShowOptions((v) => !v)}
+              className="inline-flex items-center gap-4 text-[12px] font-medium text-action hover:opacity-80 cursor-pointer"
+            >
+              <span>Options</span>
+              {showOptions ? <ChevronUp className="size-13" /> : <ChevronDown className="size-13" />}
+            </button>
+
+            <div className="flex items-center gap-8">
+              <FooterError error={error} />
+              <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={busy || !collectionId || (kind === "curl" && !curlText.trim())}
+                className="bg-action text-white hover:bg-action/90"
+              >
+                {busy && <Loader2 className="animate-spin" />}
+                Create
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function SaveRequestDialog({
+  tab,
+  collections,
+  details,
+  loadDetail,
+  onClose,
+  onSave,
+}: {
+  tab: DraftTab | null;
+  collections: CollectionSummary[];
+  details: Record<string, CollectionDetail | undefined>;
+  loadDetail: (id: string) => void;
+  onClose: () => void;
+  onSave: (input: { name: string; collectionId: string; folder: string | null }) => Promise<void>;
+}) {
+  const writable = useMemo(() => collections.filter((c) => c.access !== "read"), [collections]);
+  const [name, setName] = useState("");
+  const [collectionId, setCollectionId] = useState("");
+  const [folder, setFolder] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!tab) return;
+    setName(tab.name);
+    setCollectionId(tab.collectionId ?? writable[0]?.id ?? "");
+    setFolder(tab.folder ?? "");
+    setError(null);
+  }, [tab, writable]);
+
+  useEffect(() => {
+    if (collectionId && !details[collectionId]) loadDetail(collectionId);
+  }, [collectionId, details, loadDetail]);
+
+  const folders = details[collectionId]?.content.folders ?? [];
+
+  const submit = async () => {
+    if (!name.trim() || !collectionId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave({ name: name.trim(), collectionId, folder: folder || null });
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={tab !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent widthClass="max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle>Save request</DialogTitle>
+          <DialogDescription>
+            Saved requests are encrypted at rest and shared with the collection.
+          </DialogDescription>
+        </DialogHeader>
+        {writable.length === 0 ? (
+          <p className="pt-12 text-caption text-secondary">
+            Create a collection first, then save requests into it.
+          </p>
+        ) : (
+          <form
+            className="flex flex-col gap-12 pt-12"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <div className="flex flex-col gap-4">
+              <Label htmlFor="save-name">Name</Label>
+              <Input
+                id="save-name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={200}
+              />
+            </div>
+            <div className="flex gap-10">
+              <div className="flex flex-1 flex-col gap-4">
+                <Label>Collection</Label>
+                <Select
+                  value={collectionId}
+                  onValueChange={(v) => {
+                    setCollectionId(v);
+                    setFolder("");
+                  }}
+                >
+                  <SelectTrigger className="h-32 text-caption">
+                    <SelectValue placeholder="Choose a collection" />
+                  </SelectTrigger>
+                  <SelectContent className="max-w-[360px]">
+                    {writable.map((c) => (
+                      <SelectItem key={c.id} value={c.id} className="text-caption">
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-1 flex-col gap-4">
+                <Label>Folder</Label>
+                <Select
+                  value={folder || "__root"}
+                  onValueChange={(v) => setFolder(v === "__root" ? "" : v)}
+                >
+                  <SelectTrigger className="h-32 text-caption">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-w-[360px]">
+                    <SelectItem value="__root" className="text-caption">
+                      No folder
+                    </SelectItem>
+                    {folders.map((f) => (
+                      <SelectItem key={f.id} value={f.id} className="text-caption">
+                        {f.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter>
+              <FooterError error={error} />
+              <Button variant="outline" size="sm" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={busy || !name.trim() || !collectionId}>
+                {busy && <Loader2 className="animate-spin" />}
+                Save
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// --- sharing select ---
+
+function SharingSelect({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: TeamAccess;
+  onChange: (v: TeamAccess) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as TeamAccess)}>
+      <SelectTrigger className="h-36 w-[190px] text-caption font-medium" disabled={disabled}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end" className="w-[190px]">
+        <SelectItem value="none" className="text-caption">
+          Only me
+        </SelectItem>
+        <SelectItem value="read" className="text-caption">
+          Team can view
+        </SelectItem>
+        <SelectItem value="write" className="text-caption">
+          Team can edit
+        </SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+// --- collection settings ---
+
+export function CollectionSettingsDialog({
+  detail,
+  onClose,
+  onSaved,
+}: {
+  detail: CollectionDetail | null;
+  onClose: () => void;
+  onSaved: (detail: CollectionDetail) => void;
+}) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [sharing, setSharing] = useState<TeamAccess>("none");
+  const [variables, setVariables] = useState<KvRow[]>([]);
+  const [headers, setHeaders] = useState<KvRow[]>([]);
+  const [auth, setAuth] = useState<AuthConfig>({ type: "none" });
+  const [section, setSection] = useState("general");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!detail) return;
+    setName(detail.summary.name);
+    setDescription(detail.summary.description ?? "");
+    setSharing(detail.summary.team_access);
+    setVariables(
+      detail.content.variables.map((v) => ({ key: v.key, value: v.value, enabled: v.enabled })),
+    );
+    setHeaders(
+      detail.content.headers.map((h) => ({ key: h.name, value: h.value, enabled: h.enabled })),
+    );
+    setAuth(detail.content.auth.type === "inherit" ? { type: "none" } : detail.content.auth);
+    setSection("general");
+    setError(null);
+  }, [detail]);
+
+  const readOnly = detail?.summary.access === "read";
+
+  const save = async () => {
+    if (!detail) return;
+    setBusy(true);
+    setError(null);
+    try {
+      let next = detail;
+      if (!readOnly) {
+        next = await apiClient.updateCollection(detail.summary.id, {
+          name: name.trim(),
+          description: description.trim() || null,
+          revision: detail.summary.revision,
+          content: {
+            ...detail.content,
+            auth,
+            variables: variables
+              .filter((v) => v.key)
+              .map((v) => ({ key: v.key, value: v.value, enabled: v.enabled })),
+            headers: headers
+              .filter((h) => h.key)
+              .map((h) => ({ name: h.key, value: h.value, enabled: h.enabled })),
+          },
+        });
+      }
+      if (detail.summary.can_manage && sharing !== detail.summary.team_access) {
+        const summary = await apiClient.shareCollection(detail.summary.id, sharing);
+        next = { ...next, summary };
+      }
+      onSaved(next);
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.status === 409
+          ? "Someone else changed this collection. Close and reopen to get the latest version."
+          : errorText(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={detail !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent widthClass="max-w-[720px]" className="h-[min(640px,calc(100vh-64px))]">
+        <DialogHeader>
+          <DialogTitle>Collection settings</DialogTitle>
+          <DialogDescription>
+            Variables, headers and auth here apply to every request in the collection.
+            {detail && ` Owned by ${detail.summary.owner.full_name}.`}
+          </DialogDescription>
+        </DialogHeader>
+        <Tabs
+          value={section}
+          onValueChange={setSection}
+          variant="line"
+          className="min-h-0 flex-1 flex flex-col"
+        >
+          <TabsList className="shrink-0">
+            <TabsTrigger value="general">General</TabsTrigger>
+            <TabsTrigger value="variables">Variables</TabsTrigger>
+            <TabsTrigger value="headers">Headers</TabsTrigger>
+            <TabsTrigger value="auth">Auth</TabsTrigger>
+          </TabsList>
+          <TabsContent
+            value="general"
+            className="flex min-h-0 flex-1 flex-col gap-12 overflow-y-auto overflow-x-hidden scrollbar-minimal pt-12"
+          >
+            <div className="flex flex-col gap-4">
+              <Label htmlFor="col-name">Name</Label>
+              <Input
+                id="col-name"
+                value={name}
+                readOnly={readOnly}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={120}
+              />
+            </div>
+            <div className="flex flex-col gap-4">
+              <Label htmlFor="col-desc">Description</Label>
+              <Textarea
+                id="col-desc"
+                rows={3}
+                value={description}
+                readOnly={readOnly}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-4">
+              <Label>Sharing</Label>
+              <SharingSelect
+                value={sharing}
+                onChange={setSharing}
+                disabled={!detail?.summary.can_manage}
+              />
+              {!detail?.summary.can_manage && (
+                <span className="text-caption text-secondary">
+                  Only the owner or a team owner can change sharing.
+                </span>
+              )}
+            </div>
+          </TabsContent>
+          <TabsContent
+            value="variables"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal"
+          >
+            <KvSection
+              title="Collection Variables"
+              rows={variables}
+              onChange={setVariables}
+              keyPlaceholder="Variable"
+              valuePlaceholder="Value"
+              allowDescription={false}
+              readOnly={readOnly}
+              hint="Environment variables take precedence over collection variables with the same name."
+              className="border rounded-control border-line bg-canvas overflow-hidden min-w-0 w-full"
+            />
+          </TabsContent>
+          <TabsContent
+            value="headers"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal"
+          >
+            <KvSection
+              title="Collection Headers"
+              rows={headers}
+              onChange={setHeaders}
+              keyPlaceholder="Header"
+              valuePlaceholder="Value"
+              allowDescription={false}
+              readOnly={readOnly}
+              hint="These headers are automatically added to every request in this collection."
+              className="border rounded-control border-line bg-canvas overflow-hidden min-w-0 w-full"
+            />
+          </TabsContent>
+          <TabsContent
+            value="auth"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal"
+          >
+            <AuthEditor
+              auth={auth}
+              onChange={setAuth}
+              inCollection
+              allowInherit={false}
+              readOnly={readOnly}
+            />
+            <p className="mt-10 text-caption text-secondary">
+              Requests set to “Inherit from collection” use this.
+            </p>
+          </TabsContent>
+        </Tabs>
+        <DialogFooter>
+          <FooterError error={error} />
+          <Button variant="outline" size="sm" onClick={onClose}>
+            {readOnly && !detail?.summary.can_manage ? "Close" : "Cancel"}
+          </Button>
+          {(!readOnly || detail?.summary.can_manage) && (
+            <Button size="sm" disabled={busy || !name.trim()} onClick={() => void save()}>
+              {busy && <Loader2 className="animate-spin" />}
+              Save
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// --- environments ---
+
+export function EnvironmentsDialog({
+  open,
+  environments,
+  initialId,
+  onClose,
+  onChanged,
+}: {
+  open: boolean;
+  environments: EnvironmentSummary[];
+  initialId: string | null;
+  onClose: () => void;
+  onChanged: (created?: EnvironmentSummary, deletedId?: string) => void;
+}) {
+  const [selected, setSelected] = useState<string | "new" | null>(null);
+  const [detail, setDetail] = useState<EnvironmentDetail | null>(null);
+  const [name, setName] = useState("");
+  const [rows, setRows] = useState<KvRow[]>([]);
+  const [sharing, setSharing] = useState<TeamAccess>("none");
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) setSelected(initialId ?? environments[0]?.id ?? "new");
+    wasOpen.current = open;
+  }, [open, initialId, environments]);
+
+  useEffect(() => {
+    setError(null);
+    setConfirmDelete(false);
+    if (!selected) return;
+    if (selected === "new") {
+      setDetail(null);
+      setName("New environment");
+      setRows([]);
+      setSharing("none");
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    apiClient
+      .getEnvironment(selected)
+      .then((d) => {
+        if (cancelled) return;
+        setDetail(d);
+        setName(d.summary.name);
+        setSharing(d.summary.team_access);
+        setRows(
+          d.variables.map((v) => ({
+            key: v.key,
+            value: v.value,
+            enabled: v.enabled,
+            secret: v.secret,
+          })),
+        );
+      })
+      .catch((err: unknown) => !cancelled && setError(errorText(err)))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
+  const readOnly = detail?.summary.access === "read";
+  const variables = (): EnvironmentVariable[] =>
+    rows
+      .filter((r) => r.key)
+      .map((r) => ({ key: r.key, value: r.value, enabled: r.enabled, secret: r.secret ?? false }));
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (selected === "new") {
+        const created = await apiClient.createEnvironment({
+          name: name.trim(),
+          variables: variables(),
+        });
+        let summary = created.summary;
+        if (sharing !== "none")
+          summary = await apiClient.shareEnvironment(created.summary.id, sharing);
+        onChanged(summary);
+        setSelected(created.summary.id);
+        return;
+      }
+      if (!detail) return;
+      let next: EnvironmentDetail;
+      if (readOnly) {
+        next = await apiClient.saveEnvironmentSecrets(
+          detail.summary.id,
+          rows.filter((r) => r.secret).map((r) => ({ key: r.key, value: r.value })),
+        );
+      } else {
+        next = await apiClient.updateEnvironment(detail.summary.id, {
+          name: name.trim(),
+          variables: variables(),
+        });
+      }
+      if (detail.summary.can_manage && sharing !== detail.summary.team_access) {
+        next = { ...next, summary: await apiClient.shareEnvironment(detail.summary.id, sharing) };
+      }
+      setDetail(next);
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      await apiClient.deleteEnvironment(detail.summary.id);
+      onChanged(undefined, detail.summary.id);
+      setSelected(environments.find((e) => e.id !== detail.summary.id)?.id ?? "new");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        widthClass="max-w-[840px]"
+        className="h-[min(620px,calc(100vh-64px))] p-0 overflow-hidden"
+      >
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex w-[220px] shrink-0 flex-col border-r border-line bg-subtle/30">
+            <div className="flex items-center justify-between border-b border-line px-14 py-12">
+              <span className="text-body font-semibold text-primary">Environments</span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setImportOpen(true)}
+                  title="Import environments"
+                  aria-label="Import environments"
+                  className="text-secondary hover:text-primary transition-colors"
+                >
+                  <Upload className="size-14" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setSelected("new")}
+                  title="New environment"
+                  aria-label="New environment"
+                  className="text-secondary hover:text-primary transition-colors"
+                >
+                  <Plus className="size-14" />
+                </Button>
+              </div>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-8 scrollbar-minimal">
+              {environments.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  onClick={() => setSelected(e.id)}
+                  className={cn(
+                    "flex items-center gap-6 rounded-control px-10 py-7 text-left text-caption transition-colors cursor-pointer",
+                    selected === e.id
+                      ? "bg-canvas font-medium text-primary shadow-xs border border-line/60"
+                      : "text-secondary hover:bg-canvas/60 hover:text-primary",
+                  )}
+                >
+                  <span className="truncate">{e.name}</span>
+                  <span className="ml-auto text-caption tabular-nums text-secondary/60">
+                    {e.variable_count}
+                  </span>
+                </button>
+              ))}
+              {selected === "new" && (
+                <div className="rounded-control bg-canvas px-10 py-7 text-caption font-medium text-primary shadow-xs border border-line/60">
+                  New environment
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex min-w-0 flex-1 flex-col p-24 overflow-hidden">
+            <DialogHeader className="pr-24 pb-14">
+              <DialogTitle>
+                {selected === "new"
+                  ? "Create environment"
+                  : (detail?.summary.name ?? "Environment")}
+              </DialogTitle>
+              <DialogDescription>
+                Secret values are encrypted per person: teammates see the variable but set their own
+                value.
+              </DialogDescription>
+            </DialogHeader>
+            {loading ? (
+              <div className="flex flex-1 items-center justify-center">
+                <Loader2 className="size-16 animate-spin text-secondary" />
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col gap-16 overflow-y-auto overflow-x-hidden pt-16 pr-2 scrollbar-minimal">
+                <div className="flex items-end gap-12 shrink-0">
+                  <div className="flex min-w-0 flex-1 flex-col gap-6">
+                    <Label htmlFor="env-name">Name</Label>
+                    <Input
+                      id="env-name"
+                      value={name}
+                      readOnly={readOnly}
+                      onChange={(e) => setName(e.target.value)}
+                      maxLength={80}
+                      className="h-36"
+                    />
+                  </div>
+                  <div className="flex shrink-0 flex-col gap-6">
+                    <Label>Sharing</Label>
+                    <SharingSelect
+                      value={sharing}
+                      onChange={setSharing}
+                      disabled={selected !== "new" && !detail?.summary.can_manage}
+                    />
+                  </div>
+                </div>
+                {readOnly && (
+                  <Badge variant="info" className="self-start">
+                    View only · you can still set your own values for secret variables
+                  </Badge>
+                )}
+                <KvSection
+                  title="Environment Variables"
+                  rows={rows}
+                  onChange={setRows}
+                  keyPlaceholder="Variable"
+                  valuePlaceholder="Value"
+                  allowSecret
+                  allowDescription={false}
+                  readOnly={readOnly}
+                  secretValuesOnly={readOnly}
+                  headerRight={
+                    !readOnly ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() =>
+                          setRows((prev) => [
+                            ...prev,
+                            { key: "", value: "", enabled: true, secret: true },
+                          ])
+                        }
+                        className="h-24 gap-4 px-8 text-[11px] font-medium text-primary hover:bg-subtle"
+                        title="Add a new encrypted secret variable"
+                      >
+                        <Lock className="size-11 text-[#b45309] dark:text-amber-400" />
+                        <span>Add Secret</span>
+                      </Button>
+                    ) : null
+                  }
+                  className="border rounded-control border-line bg-canvas overflow-hidden min-w-0 w-full shrink-0"
+                />
+              </div>
+            )}
+            <DialogFooter className="pt-16 mt-16">
+              <FooterError error={error} />
+              {detail?.summary.can_manage && selected !== "new" && (
+                <Button
+                  variant={confirmDelete ? "destructive" : "ghost"}
+                  size="sm"
+                  className="mr-auto"
+                  disabled={busy}
+                  onClick={() => (confirmDelete ? void remove() : setConfirmDelete(true))}
+                >
+                  <Trash2 className="size-14" />
+                  {confirmDelete ? "Confirm delete" : "Delete"}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={onClose}>
+                Close
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy || loading || !name.trim()}
+                onClick={() => void save()}
+              >
+                {busy && <Loader2 className="size-14 animate-spin mr-6" />}
+                {selected === "new" ? "Create" : "Save"}
+              </Button>
+            </DialogFooter>
+          </div>
+        </div>
+      </DialogContent>
+      <EnvironmentImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        mergeTarget={
+          selected && !loading
+            ? {
+                name:
+                  selected === "new" ? name || "New environment" : (detail?.summary.name ?? name),
+                readOnly,
+              }
+            : null
+        }
+        onMerge={(incoming) => {
+          setRows((prev) =>
+            mergeVariables(
+              prev
+                .filter((r) => r.key)
+                .map((r) => ({
+                  key: r.key,
+                  value: r.value,
+                  enabled: r.enabled,
+                  secret: r.secret ?? false,
+                })),
+              incoming,
+            ),
+          );
+          setError(null);
+        }}
+        onCreated={(created) => {
+          onChanged();
+          if (created[0]) setSelected(created[0].id);
+        }}
+      />
+    </Dialog>
+  );
+}
+
+// --- code export ---
+
+const LANGS: { value: SnippetLang; label: string; language: string }[] = [
+  { value: "curl", label: "cURL", language: "shell" },
+  { value: "fetch", label: "JavaScript", language: "javascript" },
+  { value: "python", label: "Python", language: "python" },
+  { value: "httpie", label: "HTTPie", language: "shell" },
+];
+
+export function CodeDialog({ tab, onClose }: { tab: DraftTab | null; onClose: () => void }) {
+  const [lang, setLang] = useState<SnippetLang>("curl");
+  const [copied, setCopied] = useState(false);
+  const code = useMemo(() => (tab ? toSnippet(tab, lang) : ""), [tab, lang]);
+  const copy = async () => {
+    await navigator.clipboard.writeText(code);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+  return (
+    <Dialog open={tab !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        widthClass="max-w-[720px]"
+        className="h-[min(520px,calc(100vh-64px))] flex flex-col min-h-0"
+      >
+        <DialogHeader>
+          <DialogTitle>Generate code</DialogTitle>
+          <DialogDescription>
+            Variables stay as <code className="font-mono">{"{{name}}"}</code> placeholders;
+            collection headers and auth aren't included.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex items-center justify-between pt-12">
+          <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
+            <TabsList className="h-28">
+              {LANGS.map((l) => (
+                <TabsTrigger key={l.value} value={l.value} className="py-3 text-caption">
+                  {l.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          <Button variant="outline" size="sm" onClick={() => void copy()}>
+            {copied ? <Check className="text-emerald-500" /> : <Copy />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+        </div>
+        <div className="mt-10 min-h-0 flex-1 overflow-hidden rounded-control border border-line">
+          <CodeEditor
+            value={code}
+            language={LANGS.find((l) => l.value === lang)!.language}
+            readOnly
+            ariaLabel="Generated code"
+            lineNumbers={false}
+          />
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
