@@ -97,17 +97,3 @@ bun run typecheck
 bun run check                   # Biome; `bun run format` applies fixes
 bun run build
 ```
-
-## Documents
-
-- [Architecture](docs/ARCHITECTURE.md): technology choices and the reasons for them
-- [Implementation plan](docs/IMPLEMENTATION_PLAN.md): phases and exit criteria
-- [Design system](docs/design-system.md): tokens, components, and the review of the boards and mockups
-- [Tables & Generated Datasets proposal](docs/features/table_workspace.md): Notion-style tables, script/test output datasets, access-control considerations, and grid-library research
-- [Step 1: project setup, design system, and login](docs/building/login.md)
-- [Authentication and access flows](docs/building/auth-flows.md)
-- [MCP access](docs/building/mcp.md)
-- [Onboarding and team access requests](docs/building/onboarding.md)
-- [Marimo Reactive Notebooks Integration](docs/building/marimo-notebooks.md): notebook storage, MS-style sharing & RBAC, `tester.connections` SDK, and scheduled execution
-- [Marimo Reactive Notebooks Research](docs/references/marimo_integration.md): architecture, feasibility, Anywidget bridging, and multi-hop tunnel connection integration
-- [Universal Scheduler & Cron Engine](docs/references/scheduler_and_crons.md): engine evaluation, SQLite WAL lease queue, cross-subsystem adapters, and visual schedule management

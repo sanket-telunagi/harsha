@@ -1,0 +1,249 @@
+import asyncio
+import time
+from pathlib import Path
+
+import pytest
+from litestar.testing import TestClient
+
+from server.app import create_app
+from server.auth.actor import Actor
+from server.auth.service import AuthService
+from server.config import Settings, load_settings
+from server.database.connection import open_connection
+from server.database.writer import DatabaseWriter
+from server.errors import TesterError as DomainError
+from server.paths import get_db_path
+from server.security.tokens import hash_token
+
+WEB_HEADERS = {
+    "origin": "http://127.0.0.1:5173",
+    "x-tester-client": "web",
+}
+
+
+def test_web_mutations_require_client_header_origin_and_json() -> None:
+    body = {"email": "ada@example.com", "password": "not-a-real-password"}
+
+    with TestClient(app=create_app()) as client:
+        missing_client = client.post("/api/auth/sign-in", json=body)
+        missing_origin = client.post(
+            "/api/auth/sign-in",
+            json=body,
+            headers={"x-tester-client": "web"},
+        )
+        wrong_content_type = client.post(
+            "/api/auth/sign-in",
+            content="not json",
+            headers={**WEB_HEADERS, "content-type": "text/plain"},
+        )
+        accepted_by_guard = client.post(
+            "/api/auth/sign-in",
+            json=body,
+            headers=WEB_HEADERS,
+        )
+
+    assert missing_client.status_code == 403
+    assert missing_origin.status_code == 403
+    assert wrong_content_type.status_code == 415
+    assert accepted_by_guard.status_code == 401
+
+
+def test_request_body_is_limited_to_eight_kib() -> None:
+    with TestClient(app=create_app()) as client:
+        response = client.post(
+            "/api/auth/sign-in",
+            content=b'{"padding":"' + b"x" * (9 * 1024) + b'"}',
+            headers={**WEB_HEADERS, "content-type": "application/json"},
+        )
+
+    assert response.status_code == 413
+
+
+def _seed_access_token(
+    secret: str, scopes: str, session_secret: str | None = None
+) -> None:
+    now = int(time.time() * 1000)
+    conn = open_connection(get_db_path())
+    try:
+        with conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO users (
+                    id, email, full_name, platform_role, status, created_at, updated_at
+                ) VALUES ('user-1', 'ada@example.com', 'Ada', 'admin', 'active', ?, ?)
+                """,
+                (now, now),
+            )
+            cursor.execute(
+                """
+                INSERT INTO teams (
+                    id, name, description, status, created_by, created_at
+                ) VALUES ('team-1', 'Platform', '', 'active', 'user-1', ?)
+                """,
+                (now,),
+            )
+            cursor.execute(
+                """
+                INSERT INTO team_members (
+                    team_id, user_id, role, status, created_at
+                ) VALUES ('team-1', 'user-1', 'owner', 'active', ?)
+                """,
+                (now,),
+            )
+            cursor.execute(
+                """
+                INSERT INTO access_tokens (
+                    id, user_id, team_id, name, token_hash, token_prefix,
+                    scopes, created_at, expires_at, revoked_at
+                ) VALUES (
+                    'token-1', 'user-1', 'team-1', 'Test token', ?, ?,
+                    ?, ?, ?, NULL
+                )
+                """,
+                (
+                    hash_token(secret),
+                    secret[:12],
+                    scopes,
+                    now,
+                    now + 60_000,
+                ),
+            )
+            if session_secret:
+                cursor.execute(
+                    """
+                    INSERT INTO sessions (
+                        id, token_hash, stage, user_id, team_id, mfa_failures,
+                        created_at, last_seen_at, expires_at
+                    ) VALUES (
+                        'session-1', ?, 'full', 'user-1', 'team-1', 0, ?, ?, ?
+                    )
+                    """,
+                    (
+                        hash_token(session_secret),
+                        now,
+                        now,
+                        now + 60_000,
+                    ),
+                )
+    finally:
+        conn.close()
+
+
+def test_bearer_cannot_manage_tokens_and_scopes_are_enforced() -> None:
+    secret = "tst_at_test-secret-with-enough-entropy"
+
+    with TestClient(app=create_app()) as client:
+        _seed_access_token(secret, "mcp.discover")
+        bearer = {"authorization": f"Bearer {secret}"}
+
+        me_without_scope = client.get("/api/auth/me", headers=bearer)
+        list_tokens = client.get("/api/access-tokens", headers=bearer)
+        revoke_token = client.post(
+            "/api/access-tokens/token-1/revoke",
+            headers=bearer,
+        )
+
+    assert me_without_scope.status_code == 403
+    assert list_tokens.status_code == 403
+    assert revoke_token.status_code == 403
+
+
+def test_invalid_bearer_never_falls_back_to_valid_cookie() -> None:
+    token_secret = "tst_at_valid-access-token-secret"
+    session_secret = "valid-browser-session-secret"
+
+    with TestClient(app=create_app()) as client:
+        _seed_access_token(token_secret, "auth.me", session_secret)
+        response = client.get(
+            "/api/auth/me",
+            headers={
+                "authorization": "Bearer tst_at_invalid",
+                "cookie": f"tester_session={session_secret}",
+            },
+        )
+
+    assert response.status_code == 401
+
+
+def test_auth_me_scope_allows_bearer_request() -> None:
+    secret = "tst_at_token-with-auth-me-scope"
+
+    with TestClient(app=create_app()) as client:
+        _seed_access_token(secret, "auth.me")
+        response = client.get(
+            "/api/auth/me",
+            headers={"authorization": f"Bearer {secret}"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["credential"] == "access_token"
+
+
+def test_unknown_access_token_scope_is_rejected(tmp_path: Path) -> None:
+    actor = Actor(
+        user_id="user-1",
+        email="ada@example.com",
+        full_name="Ada",
+        platform_role="admin",
+        team_id="team-1",
+        team_role="owner",
+        credential="session",
+        credential_id="session-1",
+        scopes=frozenset({"auth.me"}),
+    )
+    service = AuthService(DatabaseWriter(tmp_path / "unused.sqlite3"), Settings())
+
+    with pytest.raises(DomainError) as error:
+        asyncio.run(
+            service.create_access_token(
+                actor,
+                "Cursor",
+                ["unknown.scope"],
+                30,
+                "request-1",
+            )
+        )
+
+    assert error.value.code == "auth.invalid_request"
+
+
+def test_default_config_path_is_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "settings"
+    data_dir.mkdir()
+    monkeypatch.setenv("TESTER_DATA_DIR", str(data_dir))
+    (data_dir / "tester.toml").write_text(
+        'origin = "http://127.0.0.1:9000"\n',
+        encoding="utf-8",
+    )
+    assert load_settings().origin == "http://127.0.0.1:9000"
+
+
+def test_dev_mode_loopback_origins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TESTER_DEV_MODE", "1")
+    body = {"email": "ada@example.com", "password": "not-a-real-password"}
+
+    with TestClient(app=create_app()) as client:
+        # Loopback origins are accepted in dev mode (passes origin guard, fails auth with 401)
+        for origin in (
+            "http://localhost:5173",
+            "http://localhost:4170",
+            "http://127.0.0.1:4170",
+        ):
+            res = client.post(
+                "/api/auth/sign-in",
+                json=body,
+                headers={"x-tester-client": "web", "origin": origin},
+            )
+            assert res.status_code == 401
+
+        # Non-loopback untrusted origin is rejected with 403
+        bad_origin = client.post(
+            "/api/auth/sign-in",
+            json=body,
+            headers={"x-tester-client": "web", "origin": "http://evil.com"},
+        )
+        assert bad_origin.status_code == 403
+        assert bad_origin.json()["error"]["code"] == "auth.forbidden"

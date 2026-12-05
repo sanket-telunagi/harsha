@@ -51,4 +51,9 @@ docs/
 skills-lock.json
 TEST_INFRA.md 
 TEST_READY.md 
+.taste-skill
 
+# ignore files 
+.agentignore
+.aiderignore
+.cursorignore
