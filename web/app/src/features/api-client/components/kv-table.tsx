@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { TABLE_CELL_CLASS, TABLE_HEADER_CELL_CLASS, TABLE_ROW_CLASS } from "./panel-chrome";
 import { VariableInput } from "./variables";
 
 export interface KvRow {
@@ -137,9 +138,7 @@ export function KvTable({
     <div
       className={cn(
         "w-full min-w-0 overflow-x-hidden",
-        bare
-          ? "overflow-hidden border-y border-line"
-          : "overflow-hidden rounded-control border border-line",
+        bare ? "overflow-hidden" : "overflow-hidden rounded-control border border-line",
       )}
     >
       {!hideHeader && (
@@ -150,14 +149,12 @@ export function KvTable({
           )}
         >
           <span className="border-r border-line" />
-          <span className="flex min-w-0 items-center truncate px-10 py-6 text-[12px]">
-            {keyPlaceholder}
-          </span>
-          <span className="flex min-w-0 items-center truncate border-l border-line px-10 py-6 text-[12px]">
+          <span className={cn(TABLE_HEADER_CELL_CLASS, "truncate")}>{keyPlaceholder}</span>
+          <span className={cn(TABLE_HEADER_CELL_CLASS, "truncate border-l border-line")}>
             {valuePlaceholder}
           </span>
           {allowDescription && (
-            <span className="flex min-w-0 items-center truncate border-l border-line px-10 py-6 text-[12px]">
+            <span className={cn(TABLE_HEADER_CELL_CLASS, "truncate border-l border-line")}>
               {descriptionPlaceholder}
             </span>
           )}
@@ -197,7 +194,7 @@ export function KvTable({
         />
       ))}
       {display.length === 0 && (
-        <div className="px-10 py-8 text-caption text-secondary">Nothing here yet.</div>
+        <div className="px-12 py-8 text-caption text-secondary">Nothing here yet.</div>
       )}
     </div>
   );
@@ -263,7 +260,8 @@ const KvRowView = memo(function KvRowView({
       onDragOver={onDragOver}
       onDrop={onDrop}
       className={cn(
-        "group grid min-h-28 h-28 w-full min-w-0 items-stretch border-b border-line last:border-b-0 bg-canvas",
+        "group grid min-h-28 w-full min-w-0 items-stretch bg-canvas",
+        TABLE_ROW_CLASS,
         cols,
         isDragOver && "shadow-[inset_0_2px_0_0_var(--color-line-focus)]",
         isDragging && "opacity-40",
@@ -350,7 +348,7 @@ const KvRowView = memo(function KvRowView({
       )}
       {allowSecret && (
         <div className="flex h-full items-center justify-center border-l border-line">
-          {(
+          {
             <button
               type="button"
               disabled={keyLocked}
@@ -374,7 +372,7 @@ const KvRowView = memo(function KvRowView({
                 <LockOpen className="size-13 transition-transform group-hover/secret:scale-105" />
               )}
             </button>
-          )}
+          }
         </div>
       )}
       <div className="flex h-full items-center justify-center border-l border-line">

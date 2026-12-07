@@ -20,6 +20,7 @@ import {
   type TimelineEntry,
 } from "../model";
 import { MarimoJsonViewer } from "./marimo-json-viewer";
+import { PANEL_TAB_CLASS, SECTION_BAR_CLASS, TAB_INDICATOR_CLASS } from "./panel-chrome";
 
 export interface ResponseTimelineProps {
   entries: TimelineEntry[];
@@ -28,8 +29,7 @@ export interface ResponseTimelineProps {
 
 type TimelineDetailTab = "request" | "response" | "network";
 
-const SUBTAB_CLASS =
-  "relative inline-flex h-full shrink-0 cursor-pointer select-none items-center whitespace-nowrap px-2 font-sans text-[12px] font-medium leading-none text-secondary outline-none transition-colors hover:text-primary data-[selected]:font-semibold data-[selected]:text-primary";
+const SUBTAB_CLASS = PANEL_TAB_CLASS;
 
 function safeParseUrl(rawUrl: string): { host: string; port: string; protocol: string } | null {
   try {
@@ -164,7 +164,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
       onOpenChange={setOpen}
       className="border-b border-line/70 bg-canvas last:border-b-0"
     >
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-8 px-12 py-8 text-left transition-colors hover:bg-subtle/35">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-8 border-b border-line/70 px-12 py-8 text-left transition-colors hover:bg-subtle/35">
         <span className="inline-flex size-14 shrink-0 items-center justify-center text-secondary">
           {open ? <ChevronDown className="size-13" /> : <ChevronRight className="size-13" />}
         </span>
@@ -218,7 +218,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
           className="flex flex-col"
         >
           <div className="mb-10 flex items-center justify-between border-b border-line/70">
-            <UiSdkTabsList className="relative flex h-28 items-center gap-16">
+            <UiSdkTabsList className="relative flex h-28 items-center gap-12">
               <UiSdkTabsTab value="request" className={SUBTAB_CLASS}>
                 Request
               </UiSdkTabsTab>
@@ -228,7 +228,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
               <UiSdkTabsTab value="network" className={SUBTAB_CLASS}>
                 Network
               </UiSdkTabsTab>
-              <UiSdkTabsIndicator />
+              <UiSdkTabsIndicator className={TAB_INDICATOR_CLASS} />
             </UiSdkTabsList>
 
             {detailTab === "network" && (
@@ -421,7 +421,7 @@ export const ResponseTimeline = memo(function ResponseTimeline({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas">
-      <div className="flex h-28 shrink-0 items-center justify-between border-b border-line/70 bg-subtle/20 px-12">
+      <div className={SECTION_BAR_CLASS}>
         <span className="text-caption font-medium text-secondary">
           {entries.length} recorded {entries.length === 1 ? "execution" : "executions"}
         </span>

@@ -59,6 +59,15 @@ import {
 
 import { CodeEditor } from "./code-editor";
 import { MarimoJsonViewer } from "./marimo-json-viewer";
+import {
+  PANEL_TAB_BAR_CLASS,
+  PANEL_TAB_CLASS,
+  SEGMENT_TAB_CLASS,
+  TAB_INDICATOR_CLASS,
+  TABLE_CELL_CLASS,
+  TABLE_HEADER_CELL_CLASS,
+  TABLE_ROW_CLASS,
+} from "./panel-chrome";
 import { ResponseTimeline } from "./response-timeline";
 import { SaveToTableDialog } from "./save-to-table-dialog";
 
@@ -79,11 +88,7 @@ type BodyMode = "pretty" | "source" | "raw";
 type BodyFormat = "json" | "html" | "xml" | "javascript" | "raw" | "hex" | "base64";
 type Section = "body" | "headers" | "cookies" | "timeline" | "tests" | "console";
 
-const SECTION_TAB_CLASS =
-  "relative inline-flex h-full shrink-0 cursor-pointer select-none items-center gap-5 whitespace-nowrap px-2 font-sans text-body font-medium leading-none tracking-tight text-secondary outline-none transition-colors duration-150 hover:text-primary data-[selected]:font-semibold data-[selected]:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
-
-const SEGMENT_TAB_CLASS =
-  "relative z-10 inline-flex h-full shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-[4px] px-8 font-sans text-[11px] font-medium leading-none text-secondary outline-none transition-colors duration-150 hover:text-primary data-[selected]:font-semibold data-[selected]:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
+const SECTION_TAB_CLASS = PANEL_TAB_CLASS;
 
 function toHexDump(text: string, isBinary: boolean, base64Str: string): string {
   let bytes: Uint8Array;
@@ -508,7 +513,7 @@ function ResponseBody({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
-      <div className="flex h-32 shrink-0 items-center gap-10 border-b border-line bg-subtle/25 px-10 overflow-x-auto no-scrollbar text-caption">
+      <div className="flex h-32 shrink-0 items-center gap-10 border-b border-line bg-canvas px-10 overflow-x-auto no-scrollbar text-caption">
         {runtime?.error ? (
           <Badge variant="bad" className="font-mono text-[10.5px]">
             {response?.error_code ?? "FAILED"}
@@ -547,19 +552,6 @@ function ResponseBody({
         )}
         {sending && <Loader2 className="size-13 shrink-0 animate-spin text-secondary" />}
         <div className="flex-1 min-w-8" />
-
-        {section === "timeline" && timeline.length > 0 && onClearTimeline && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={onClearTimeline}
-            className="h-22 gap-4 px-8 text-[11px] leading-none text-secondary hover:text-[#B42318]"
-          >
-            <Eraser className="size-11" />
-            <span>Clear Timeline</span>
-          </Button>
-        )}
 
         {response && !failed && (
           <div className="flex shrink-0 items-center gap-2">
@@ -720,7 +712,7 @@ function ResponseBody({
         }}
         className="min-h-0 flex-auto overflow-hidden flex flex-col"
       >
-        <div className="relative z-20 flex h-32 shrink-0 items-center justify-between gap-10 border-b border-line px-10 overflow-visible">
+        <div className={cn(PANEL_TAB_BAR_CLASS, "h-28 relative z-20 overflow-visible")}>
           <TabsList
             aria-label="Response sections"
             className="relative flex h-full w-auto shrink-0 items-center gap-12 overflow-x-auto no-scrollbar"
@@ -777,7 +769,7 @@ function ResponseBody({
                 )}
               </TabsTab>
             )}
-            <TabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
+            <TabsIndicator className={TAB_INDICATOR_CLASS} />
           </TabsList>
 
           {section === "headers" && responseHeaders.length > 0 && (
@@ -1072,24 +1064,26 @@ function ResponseBody({
 
           <TabsPanel value="cookies" className="min-h-0 h-full overflow-auto">
             {cookies.length === 0 ? (
-              <div className="p-12 text-caption text-secondary">The response set no cookies.</div>
+              <div className="px-12 py-8 text-caption text-secondary">
+                The response set no cookies.
+              </div>
             ) : (
               <table className="w-full table-fixed border-collapse text-body">
                 <thead className="sticky top-0 bg-subtle text-left text-caption uppercase text-secondary">
                   <tr>
-                    <th className="w-[22%] px-16 py-8 font-semibold">Name</th>
-                    <th className="w-[40%] px-16 py-8 font-semibold">Value</th>
-                    <th className="px-16 py-8 font-semibold">Attributes</th>
+                    <th className={cn(TABLE_HEADER_CELL_CLASS, "w-[22%] font-semibold")}>Name</th>
+                    <th className={cn(TABLE_HEADER_CELL_CLASS, "w-[40%] font-semibold")}>Value</th>
+                    <th className={cn(TABLE_HEADER_CELL_CLASS, "font-semibold")}>Attributes</th>
                   </tr>
                 </thead>
                 <tbody>
                   {cookies.map((c, i) => (
-                    <tr key={i} className="border-b border-line align-top">
-                      <td className="break-all px-16 py-10 font-mono font-medium text-primary">
+                    <tr key={i} className={cn(TABLE_ROW_CLASS, "align-middle")}>
+                      <td className={cn(TABLE_CELL_CLASS, "font-mono font-medium text-primary")}>
                         {c.name}
                       </td>
-                      <td className="break-all px-16 py-10 font-mono text-primary">{c.value}</td>
-                      <td className="break-all px-16 py-10 font-mono text-secondary">
+                      <td className={cn(TABLE_CELL_CLASS, "font-mono text-primary")}>{c.value}</td>
+                      <td className={cn(TABLE_CELL_CLASS, "font-mono text-secondary")}>
                         {c.attributes}
                       </td>
                     </tr>
@@ -1382,7 +1376,8 @@ function Meta({ icon, text }: { icon: React.ReactNode; text: string }) {
 
 export function PairTable({ rows, empty }: { rows: [string, string][]; empty: string }) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-  if (rows.length === 0) return <div className="p-12 text-caption text-secondary">{empty}</div>;
+  if (rows.length === 0)
+    return <div className="px-12 py-8 text-caption text-secondary">{empty}</div>;
 
   const copyRow = async (idx: number, k: string, v: string) => {
     await navigator.clipboard.writeText(`${k}: ${v}`);
@@ -1399,13 +1394,13 @@ export function PairTable({ rows, empty }: { rows: [string, string][]; empty: st
           return (
             <tr
               key={`${k}-${i}`}
-              className="group border-b border-line/60 align-top hover:bg-subtle/40 transition-colors"
+              className="group h-28 border-b border-line/60 align-middle hover:bg-subtle/40 transition-colors"
             >
-              <td className="w-[32%] break-all px-10 py-5 font-mono text-[11.5px] font-medium text-primary select-text">
+              <td className="w-[32%] break-all px-10 font-mono text-[11.5px] font-medium text-primary select-text">
                 {k}
               </td>
-              <td className="px-10 py-5 font-mono text-[11.5px] text-secondary select-text group-hover:text-primary transition-colors">
-                <div className="flex items-start gap-6">
+              <td className="px-10 font-mono text-[11.5px] text-secondary select-text group-hover:text-primary transition-colors">
+                <div className="flex items-center gap-6">
                   <span className="break-all">{v}</span>
                   <Button
                     type="button"

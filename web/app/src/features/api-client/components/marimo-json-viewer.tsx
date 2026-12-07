@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
+import { SECTION_BAR_CLASS } from "./panel-chrome";
 
 export interface MarimoJsonViewerProps {
   data: unknown;
@@ -437,7 +438,7 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
   return (
     <div className={cn("flex h-full min-h-0 flex-col bg-canvas", className)}>
       {!compact && (
-        <div className="flex h-28 shrink-0 items-center justify-between gap-8 border-b border-line/70 bg-subtle/20 px-10">
+        <div className={cn(SECTION_BAR_CLASS, "px-10")}>
           <div className="flex min-w-0 flex-1 items-center gap-6">
             <Search className="size-12 shrink-0 text-secondary" />
             <input

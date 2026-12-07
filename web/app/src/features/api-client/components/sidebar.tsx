@@ -172,7 +172,7 @@ export const Sidebar = memo(function Sidebar({
   );
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden border-l border-line bg-canvas">
+    <div className="flex h-full min-h-0 overflow-hidden bg-canvas">
       <nav
         aria-label="API Client views"
         className="flex w-40 shrink-0 flex-col items-center gap-4 border-r border-line bg-subtle/30 py-8"

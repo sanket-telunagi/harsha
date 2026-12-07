@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { bulkTextToRows, rowsToBulkText } from "../model";
 import { type KvRow, KvTable } from "./kv-table";
+import { SECTION_BAR_CLASS } from "./panel-chrome";
 
 export interface KvSectionProps {
   title: string;
@@ -118,7 +119,7 @@ export function KvSection({
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-col shrink-0 overflow-hidden", className)}>
       {/* Toolbar header */}
-      <div className="flex shrink-0 items-center justify-between gap-8 border-b border-line bg-canvas px-12 py-7">
+      <div className={SECTION_BAR_CLASS}>
         <div className="flex items-center gap-8 min-w-0">
           <span className="text-[13px] font-semibold text-primary">{title}</span>
           {rows.length > 0 && (

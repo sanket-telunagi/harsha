@@ -695,7 +695,7 @@ export function CollectionRunnerDialog({
                 <UiSdkTabsList className="relative flex items-center gap-8">
                   <UiSdkTabsTab
                     value="runs"
-                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary"
+                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold"
                   >
                     <span>Runs</span>
                     {runner.results.length > 0 && (
@@ -706,7 +706,7 @@ export function CollectionRunnerDialog({
                   </UiSdkTabsTab>
                   <UiSdkTabsTab
                     value="console"
-                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary"
+                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold"
                   >
                     <span>Console</span>
                     {consoleCount > 0 && (
@@ -715,7 +715,7 @@ export function CollectionRunnerDialog({
                   </UiSdkTabsTab>
                   <UiSdkTabsTab
                     value="variables"
-                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary"
+                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold"
                   >
                     <span>Variables</span>
                     {varChangesCount > 0 && (

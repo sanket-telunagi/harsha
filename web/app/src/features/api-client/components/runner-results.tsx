@@ -97,7 +97,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 const INSPECTOR_TAB_CLASS =
-  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-6 text-[10.5px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary whitespace-nowrap";
+  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-6 text-[10.5px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold whitespace-nowrap";
 
 export function RunnerResultInspector({
   item,

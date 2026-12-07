@@ -120,6 +120,17 @@ import {
 import { CodeEditor } from "./code-editor";
 import { KvSection } from "./kv-section";
 import { type KvRow, KvTable } from "./kv-table";
+import {
+  PANEL_ACCESSORY_TAB_CLASS,
+  PANEL_SCRIPT_TAB_CLASS,
+  PANEL_TAB_BAR_CLASS,
+  PANEL_TAB_CLASS,
+  SECTION_BAR_CLASS,
+  SUBTOOLBAR_CLASS,
+  TAB_INDICATOR_CLASS,
+  TABLE_CELL_CLASS,
+  TABLE_ROW_CLASS,
+} from "./panel-chrome";
 import { ScriptEditorPanel } from "./script-editor-panel";
 import { VariableInput } from "./variables";
 
@@ -281,18 +292,18 @@ export const RequestSendBar = memo(function RequestSendBar({
   return (
     <div className="w-full shrink-0 bg-canvas">
       {/* Unified Single-Line Request Send & URL Bar */}
-      <div className="@container/toolbar relative z-10 flex w-full min-w-0 shrink-0 flex-nowrap items-center gap-8 border-b border-line/70 bg-canvas px-12 py-10">
+      <div className="@container/toolbar relative z-10 flex w-full min-w-0 shrink-0 flex-nowrap items-center gap-6 border-b border-line bg-canvas px-10 py-6">
         {/* Method + URL + Quick Inline Utilities */}
         <div
           ref={setUrlBarEl}
-          className="relative z-10 flex h-40 min-w-0 flex-1 items-center rounded-lg border border-line/80 bg-field shadow-2xs transition-colors hover:border-line focus-within:border-line-focus focus-within:ring-1 focus-within:ring-line-focus/25"
+          className="relative z-10 flex h-36 min-w-0 flex-1 items-center rounded-md border border-line bg-field transition-colors focus-within:border-line-focus"
         >
           <UiSdkSelect value={tab.method} onValueChange={(m) => patch({ method: m as HttpMethod })}>
             <UiSdkSelectTrigger
               variant="flush"
               aria-label="HTTP Method"
               className={cn(
-                "h-full w-auto min-w-[78px] shrink-0 gap-4 rounded-l-[7px] border-r border-line/70 px-10 font-mono text-[12px] font-semibold leading-none hover:bg-subtle/60",
+                "h-full w-auto min-w-[74px] shrink-0 gap-4 rounded-l-[5px] border-r border-line px-10 font-mono text-[12px] font-semibold leading-none hover:bg-subtle/60",
                 METHOD_COLORS[tab.method],
               )}
             >
@@ -542,7 +553,7 @@ export const RequestSendBar = memo(function RequestSendBar({
             </UiSdkAutocompleteContent>
           </UiSdkAutocomplete>
 
-          <div className="flex h-full shrink-0 items-center border-l border-line/60 px-4">
+          <div className="flex h-full shrink-0 items-center border-l border-line px-4">
             <UiSdkTooltip delay={380}>
               <UiSdkTooltipTrigger
                 render={
@@ -566,13 +577,13 @@ export const RequestSendBar = memo(function RequestSendBar({
         {/* Route selector + Save + Send strip (always single-line; collapses labels to icons on narrow viewports) */}
         <div className="flex shrink-0 items-center gap-6">
           {/* Network Route / Tunnel / Proxy Selector */}
-          <div className="flex h-40 min-w-0 max-w-180 items-center rounded-lg border border-line/80 bg-canvas shadow-2xs transition-colors hover:border-line">
+          <div className="flex h-36 min-w-0 max-w-160 items-center rounded-md border border-line bg-canvas transition-colors">
             <UiSdkSelect value={route} onValueChange={setRoute}>
               <UiSdkSelectTrigger
                 variant="flush"
                 aria-label="Network routing"
                 className={cn(
-                  "h-full w-auto max-w-180 gap-5 rounded-lg px-10 text-[12px] font-medium leading-none hover:bg-subtle/60",
+                  "h-full w-auto max-w-160 gap-5 rounded-md px-10 text-[12px] font-medium leading-none hover:bg-subtle/60",
                   route === "direct" ? "text-secondary" : "font-semibold text-primary",
                 )}
               >
@@ -658,7 +669,7 @@ export const RequestSendBar = memo(function RequestSendBar({
 
           <div className="flex shrink-0 items-center gap-6">
             <UiSdkMenu>
-              <div className="inline-flex h-40 shrink-0 items-center overflow-hidden rounded-lg border border-line/80 bg-canvas text-primary shadow-2xs transition-colors hover:border-line">
+              <div className="inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas text-primary transition-colors">
                 <Button
                   type="button"
                   variant="ghost"
@@ -673,7 +684,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                 <UiSdkMenuTrigger
                   disabled={!canSave}
                   aria-label="Save options"
-                  className="inline-flex h-full w-26 shrink-0 items-center justify-center border-l border-line/70 text-secondary transition-colors hover:bg-subtle/70 hover:text-primary disabled:pointer-events-none disabled:opacity-50"
+                  className="inline-flex h-full w-24 shrink-0 items-center justify-center border-l border-line text-secondary transition-colors hover:bg-subtle/70 hover:text-primary disabled:pointer-events-none disabled:opacity-50"
                 >
                   <ChevronDown className="size-13" />
                 </UiSdkMenuTrigger>
@@ -702,14 +713,14 @@ export const RequestSendBar = memo(function RequestSendBar({
                 variant="secondary"
                 onClick={onCancel}
                 aria-label="Cancel request"
-                className="h-40 shrink-0 gap-6 rounded-lg px-12 text-[12px] font-medium leading-none @[760px]/toolbar:min-w-92"
+                className="h-36 shrink-0 gap-6 rounded-md px-12 text-[12px] font-medium leading-none @[760px]/toolbar:min-w-88"
               >
                 <Square className="size-12 fill-current" />
                 <span className="hidden leading-none @[760px]/toolbar:inline">Cancel</span>
               </Button>
             ) : (
               <UiSdkMenu>
-                <div className="btn-gloss-primary inline-flex h-40 shrink-0 items-center overflow-hidden rounded-lg text-on-action shadow-xs">
+                <div className="btn-gloss-primary inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md text-on-action">
                   <Button
                     type="button"
                     variant="default"
@@ -719,14 +730,14 @@ export const RequestSendBar = memo(function RequestSendBar({
                       onSend();
                     }}
                     disabled={!tab.url.trim()}
-                    className="h-full justify-center gap-6 rounded-none bg-transparent px-12 text-[12px] font-medium leading-none shadow-none hover:bg-black/10 @[760px]/toolbar:min-w-68"
+                    className="h-full justify-center gap-6 rounded-none bg-transparent px-12 text-[12px] font-medium leading-none shadow-none hover:bg-black/10 @[760px]/toolbar:min-w-64"
                   >
                     <Send className="size-14 @[760px]/toolbar:hidden" />
                     <span className="hidden leading-none @[760px]/toolbar:inline">Send</span>
                   </Button>
                   <UiSdkMenuTrigger
                     aria-label="Send options"
-                    className="inline-flex h-full w-26 shrink-0 items-center justify-center border-l border-white/20 text-on-action/90 transition-colors hover:bg-black/10 hover:text-on-action"
+                    className="inline-flex h-full w-24 shrink-0 items-center justify-center border-l border-white/20 text-on-action/90 transition-colors hover:bg-black/10 hover:text-on-action"
                   >
                     <ChevronDown className="size-13" />
                   </UiSdkMenuTrigger>
@@ -888,67 +899,43 @@ export const RequestEditor = memo(function RequestEditor({
         onValueChange={(v) => setSection(v as EditorTab)}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        <div className="flex h-40 min-w-0 shrink-0 items-center justify-between gap-12 overflow-hidden border-b border-line px-12">
-          <TabsList className="relative flex h-full w-auto min-w-0 shrink flex-nowrap whitespace-nowrap items-center gap-12 sm:gap-16 overflow-x-auto overflow-y-hidden no-scrollbar">
-            <TabsTab
-              value="params"
-              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+        <div className={PANEL_TAB_BAR_CLASS}>
+          <TabsList className="relative flex h-full w-auto min-w-0 shrink flex-nowrap whitespace-nowrap items-center gap-12 overflow-x-auto overflow-y-hidden no-scrollbar">
+            <TabsTab value="params" className={PANEL_TAB_CLASS}>
               Parameters {enabledParams > 0 && <Count n={enabledParams} />}
             </TabsTab>
-            <TabsTab
-              value="body"
-              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+            <TabsTab value="body" className={PANEL_TAB_CLASS}>
               Body {data.body_type !== "none" && <span className="size-8 rounded-full bg-action" />}
             </TabsTab>
-            <TabsTab
-              value="headers"
-              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+            <TabsTab value="headers" className={PANEL_TAB_CLASS}>
               Headers {enabledHeaders > 0 && <Count n={enabledHeaders} />}
             </TabsTab>
-            <TabsTab
-              value="auth"
-              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+            <TabsTab value="auth" className={PANEL_TAB_CLASS}>
               Authorization{" "}
               {data.auth.type !== "none" && data.auth.type !== "inherit" && (
                 <span className="size-8 rounded-full bg-action" />
               )}
             </TabsTab>
-            <TabsTab
-              value="pre-request"
-              className="inline-flex h-full items-center gap-6 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+            <TabsTab value="pre-request" className={PANEL_SCRIPT_TAB_CLASS}>
               Pre-request Script
               {Boolean(data.pre_request_script?.trim()) && (
                 <span className="size-6 rounded-full bg-indigo-500 dark:bg-indigo-400 shrink-0" />
               )}
             </TabsTab>
-            <TabsTab
-              value="post-request"
-              className="inline-flex h-full items-center gap-6 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+            <TabsTab value="post-request" className={PANEL_SCRIPT_TAB_CLASS}>
               Post-request Script
               {Boolean(data.post_request_script?.trim()) && (
                 <span className="size-6 rounded-full bg-indigo-500 dark:bg-indigo-400 shrink-0" />
               )}
             </TabsTab>
-            <TabsTab
-              value="settings"
-              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+            <TabsTab value="settings" className={PANEL_TAB_CLASS}>
               Settings
             </TabsTab>
-            <TabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
+            <TabsIndicator className={TAB_INDICATOR_CLASS} />
           </TabsList>
 
           <TabsList className="relative flex h-full w-auto shrink-0 items-center overflow-hidden no-scrollbar">
-            <TabsTab
-              value="variables"
-              className="inline-flex h-full items-center gap-4 text-body font-medium text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
-            >
+            <TabsTab value="variables" className={PANEL_ACCESSORY_TAB_CLASS}>
               Variables
               {missingVariables.length > 0 && (
                 <span
@@ -957,162 +944,169 @@ export const RequestEditor = memo(function RequestEditor({
                 />
               )}
             </TabsTab>
-            <TabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
+            <TabsIndicator className={TAB_INDICATOR_CLASS} />
           </TabsList>
         </div>
 
-        <TabsContent
-          value="params"
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-width:thin]"
-        >
-          <KvSection
-            title="Query Parameters"
-            className="w-full"
-            rows={paramRows}
-            onChange={setParams}
-            keyPlaceholder="Key"
-            valuePlaceholder="Value"
-            descriptionPlaceholder="Description"
-            allowDescription
-            helpUrl="https://en.wikipedia.org/wiki/Query_string"
-            hint={
-              <span>
-                Enabled parameters live in the URL. Use{" "}
-                <code className="rounded bg-amber-500/10 px-5 py-1 font-mono text-caption font-medium text-amber-600 dark:text-amber-400">
-                  {"{{name}}"}
-                </code>{" "}
-                for variables.
-              </span>
-            }
-          />
+        <div data-slot="stack">
+          <TabsContent
+            value="params"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-width:thin]"
+          >
+            <KvSection
+              title="Query Parameters"
+              className="w-full"
+              rows={paramRows}
+              onChange={setParams}
+              keyPlaceholder="Key"
+              valuePlaceholder="Value"
+              descriptionPlaceholder="Description"
+              allowDescription
+              helpUrl="https://en.wikipedia.org/wiki/Query_string"
+              hint={
+                <span>
+                  Enabled parameters live in the URL. Use{" "}
+                  <code className="rounded bg-amber-500/10 px-5 py-1 font-mono text-caption font-medium text-amber-600 dark:text-amber-400">
+                    {"{{name}}"}
+                  </code>{" "}
+                  for variables.
+                </span>
+              }
+            />
 
-          {pathVariables.length > 0 && (
-            <div className="flex flex-col border-t border-line w-full">
-              <div className="flex shrink-0 items-center justify-between gap-8 border-b border-line bg-canvas px-12 py-7">
-                <span className="text-[13px] font-semibold text-secondary">Path Variables</span>
-              </div>
-              <div className="min-w-0 w-full">
-                <table className="w-full table-fixed border-collapse text-body">
-                  <thead className="border-b border-line bg-subtle/20 text-left text-caption uppercase text-secondary">
-                    <tr>
-                      <th className="w-[34%] px-12 py-6 text-[12px] font-semibold">Parameter</th>
-                      <th className="px-12 py-6 text-[12px] font-semibold">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pathVariables.map((name) => (
-                      <tr key={name} className="border-b border-line last:border-b-0 h-32">
-                        <td className="break-all px-12 py-6 font-mono text-[13px] font-medium text-primary">
-                          :{name}
-                        </td>
-                        <td className="px-12 py-6 text-caption text-secondary">
-                          Parsed from URL path
-                        </td>
+            {pathVariables.length > 0 && (
+              <div className="flex flex-col border-t border-line w-full">
+                <div className={cn(SECTION_BAR_CLASS, "justify-between")}>
+                  <span className="text-[13px] font-semibold text-secondary">Path Variables</span>
+                </div>
+                <div className="min-w-0 w-full">
+                  <table className="w-full table-fixed border-collapse text-body">
+                    <thead className="border-b border-line bg-subtle/20 text-left text-caption uppercase text-secondary">
+                      <tr>
+                        <th className="w-[34%] px-10 py-8 text-[12px] font-semibold">Parameter</th>
+                        <th className="px-10 py-8 text-[12px] font-semibold">Value</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {pathVariables.map((name) => (
+                        <tr key={name} className={TABLE_ROW_CLASS}>
+                          <td
+                            className={cn(
+                              TABLE_CELL_CLASS,
+                              "font-mono text-[13px] font-medium text-primary",
+                            )}
+                          >
+                            :{name}
+                          </td>
+                          <td className="break-all px-10 py-5 text-caption text-secondary">
+                            Parsed from URL path
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          )}
-        </TabsContent>
+            )}
+          </TabsContent>
 
-        <TabsContent
-          value="headers"
-          className="mt-0 min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]"
-        >
-          <KvSection
-            title="Headers"
-            className="w-full"
-            rows={headerRows}
-            onChange={(rows) =>
-              patchData({
-                headers: rows.map((r) => ({
-                  name: r.key,
-                  value: r.value,
-                  enabled: r.enabled,
-                  description: r.description ?? null,
-                })),
-              })
-            }
-            keyPlaceholder="Header"
-            valuePlaceholder="Value"
-            descriptionPlaceholder="Description"
-            allowDescription
-            helpUrl="https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers"
-          />
+          <TabsContent
+            value="headers"
+            className="mt-0 min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]"
+          >
+            <KvSection
+              title="Headers"
+              className="w-full"
+              rows={headerRows}
+              onChange={(rows) =>
+                patchData({
+                  headers: rows.map((r) => ({
+                    name: r.key,
+                    value: r.value,
+                    enabled: r.enabled,
+                    description: r.description ?? null,
+                  })),
+                })
+              }
+              keyPlaceholder="Header"
+              valuePlaceholder="Value"
+              descriptionPlaceholder="Description"
+              allowDescription
+              helpUrl="https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers"
+            />
 
-          <p className="shrink-0 border-t border-line px-16 py-8 text-caption text-secondary">
-            Collection headers are added automatically; a header here with the same name overrides
-            them.
-          </p>
-        </TabsContent>
+            <p className="shrink-0 border-t border-line px-12 py-8 text-caption text-secondary">
+              Collection headers are added automatically; a header here with the same name overrides
+              them.
+            </p>
+          </TabsContent>
 
-        <TabsContent value="body" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <BodyEditor
-            data={data}
-            onChange={patchData}
-            onSend={onSend}
-            onSave={onSave}
-            method={tab.method}
-          />
-        </TabsContent>
+          <TabsContent value="body" className="mt-0 flex min-h-0 flex-1 flex-col">
+            <BodyEditor
+              data={data}
+              onChange={patchData}
+              onSend={onSend}
+              onSave={onSave}
+              method={tab.method}
+            />
+          </TabsContent>
 
-        <TabsContent value="auth" className="mt-0 min-h-0 flex-1 overflow-auto p-10">
-          <AuthEditor
-            auth={data.auth}
-            onChange={(auth) => patchData({ auth })}
-            inCollection={tab.collectionId !== null}
-          />
-        </TabsContent>
+          <TabsContent value="auth" className="mt-0 min-h-0 flex-1 overflow-auto p-10">
+            <AuthEditor
+              auth={data.auth}
+              onChange={(auth) => patchData({ auth })}
+              inCollection={tab.collectionId !== null}
+            />
+          </TabsContent>
 
-        <TabsContent
-          value="pre-request"
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-        >
-          <ScriptEditorPanel
-            type="pre-request"
-            value={data.pre_request_script ?? ""}
-            onChange={(val) => patchData({ pre_request_script: val })}
-            onSend={onSend}
-            onSave={onSave}
-          />
-        </TabsContent>
+          <TabsContent
+            value="pre-request"
+            className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <ScriptEditorPanel
+              type="pre-request"
+              value={data.pre_request_script ?? ""}
+              onChange={(val) => patchData({ pre_request_script: val })}
+              onSend={onSend}
+              onSave={onSave}
+            />
+          </TabsContent>
 
-        <TabsContent
-          value="post-request"
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-        >
-          <ScriptEditorPanel
-            type="post-request"
-            value={data.post_request_script ?? ""}
-            onChange={(val) => patchData({ post_request_script: val })}
-            onSend={onSend}
-            onSave={onSave}
-          />
-        </TabsContent>
+          <TabsContent
+            value="post-request"
+            className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <ScriptEditorPanel
+              type="post-request"
+              value={data.post_request_script ?? ""}
+              onChange={(val) => patchData({ post_request_script: val })}
+              onSend={onSend}
+              onSave={onSave}
+            />
+          </TabsContent>
 
-        <TabsContent
-          value="variables"
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-        >
-          <VariablesEditor
-            environments={environments}
-            activeEnvId={activeEnvId}
-            activeEnvironment={activeEnvironment}
-            sessionVars={sessionVars}
-            activeCollection={activeCollection}
-            missingVariables={missingVariables}
-            onSelectEnvironment={onSelectEnvironment}
-            onUpdateEnvironmentVariables={onUpdateEnvironmentVariables}
-            onUpdateCollectionVariables={onUpdateCollectionVariables}
-            onOpenManageEnvironments={onOpenVariables}
-          />
-        </TabsContent>
+          <TabsContent
+            value="variables"
+            className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <VariablesEditor
+              environments={environments}
+              activeEnvId={activeEnvId}
+              activeEnvironment={activeEnvironment}
+              sessionVars={sessionVars}
+              activeCollection={activeCollection}
+              missingVariables={missingVariables}
+              onSelectEnvironment={onSelectEnvironment}
+              onUpdateEnvironmentVariables={onUpdateEnvironmentVariables}
+              onUpdateCollectionVariables={onUpdateCollectionVariables}
+              onOpenManageEnvironments={onOpenVariables}
+            />
+          </TabsContent>
 
-        <TabsContent value="settings" className="mt-0 min-h-0 flex-1 overflow-auto p-10">
-          <SettingsEditor data={data} onChange={patchData} tunnelOptions={tunnelOptions} />
-        </TabsContent>
+          <TabsContent value="settings" className="mt-0 min-h-0 flex-1 overflow-auto p-10">
+            <SettingsEditor data={data} onChange={patchData} tunnelOptions={tunnelOptions} />
+          </TabsContent>
+        </div>
       </Tabs>
     </div>
   );
@@ -1231,14 +1225,14 @@ function VariablesEditor({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
       {/* Top Environment Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-12 border-b border-line bg-canvas px-16 py-8">
+      <div className={SECTION_BAR_CLASS}>
         <div className="flex items-center gap-10">
           <span className="text-label-small font-medium text-secondary">Active Environment:</span>
           <Select
             value={activeEnvId ?? "none"}
             onValueChange={(v) => onSelectEnvironment?.(v === "none" ? null : v)}
           >
-            <SelectTrigger className="h-28 w-180 border-line bg-canvas text-caption">
+            <SelectTrigger className="h-24 w-180 border-line bg-canvas text-caption">
               <SelectValue placeholder="No environment" />
             </SelectTrigger>
             <SelectContent>
@@ -1257,7 +1251,7 @@ function VariablesEditor({
             variant="outline"
             size="sm"
             onClick={onOpenManageEnvironments}
-            className="h-28 text-caption gap-6"
+            className="h-24 text-caption gap-6"
           >
             <Variable className="size-12 text-secondary" />
             Manage Environments
@@ -1267,7 +1261,7 @@ function VariablesEditor({
 
       {/* Unresolved Variables Banner */}
       {missingVariables.length > 0 && (
-        <div className="border-b border-line bg-[#f59e0b]/10 px-16 py-8 text-caption text-[#92400e] dark:text-[#fbbf24]">
+        <div className="border-b border-line bg-[#f59e0b]/10 px-12 py-8 text-caption text-[#92400e] dark:text-[#fbbf24]">
           <div className="flex items-center justify-between gap-8 flex-wrap">
             <div className="flex items-center gap-6">
               <span className="font-semibold">Unresolved variables in this request:</span>
@@ -1365,7 +1359,7 @@ function VariablesEditor({
       {/* Session / Script-created Variables Section */}
       {sessionVars && Object.keys(sessionVars).length > 0 && (
         <div className="shrink-0 w-full min-w-0 border-t border-line">
-          <div className="flex items-center justify-between border-b border-line bg-subtle/25 px-16 py-6">
+          <div className="flex shrink-0 items-center justify-between border-b border-line bg-subtle/25 px-12 py-6">
             <span className="text-[12px] font-semibold text-primary">
               Session / Script Variables ({Object.keys(sessionVars).length})
             </span>
@@ -1655,73 +1649,89 @@ function BodyEditor({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-10 border-b border-line bg-canvas px-10 py-6 text-caption">
+      <div className={SUBTOOLBAR_CLASS}>
         <span className="font-medium text-secondary text-[11.5px]">Content Type</span>
 
-        <Select
+        <UiSdkSelect
           value={activeOption.value}
           onValueChange={(val) => {
             const match = CONTENT_TYPES.find((c) => c.value === val);
             if (match) setContentType(match);
           }}
         >
-          <SelectTrigger className="h-26 w-auto min-w-[170px] border-line bg-canvas px-8 font-mono text-[11.5px] hover:bg-subtle/40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="w-230 font-sans text-caption">
-            <SelectItem value="none" className="font-sans text-[12px]">
+          <UiSdkSelectTrigger className="h-24 w-auto min-w-[160px] rounded-md border-line bg-canvas px-8 font-mono text-[11px] hover:bg-subtle/40">
+            <UiSdkSelectValue />
+          </UiSdkSelectTrigger>
+          <UiSdkSelectContent className="w-220 font-sans text-caption">
+            <UiSdkSelectItem
+              value="none"
+              label="None (no body)"
+              className="font-sans text-[11.5px]"
+            >
               None (no body)
-            </SelectItem>
-            <SelectSeparator />
+            </UiSdkSelectItem>
+            <UiSdkSelectSeparator />
 
-            <SelectGroup>
-              <SelectLabel className="text-eyebrow uppercase font-bold text-secondary px-8 py-4">
-                Raw
-              </SelectLabel>
+            <UiSdkSelectGroup>
+              <UiSdkSelectGroupLabel>Raw</UiSdkSelectGroupLabel>
               {rawGroup.map((c) => (
-                <SelectItem key={c.value} value={c.value} className="font-mono text-[11.5px]">
+                <UiSdkSelectItem
+                  key={c.value}
+                  value={c.value}
+                  label={c.label}
+                  className="font-mono text-[11px]"
+                >
                   {c.label}
-                </SelectItem>
+                </UiSdkSelectItem>
               ))}
-            </SelectGroup>
-            <SelectSeparator />
+            </UiSdkSelectGroup>
+            <UiSdkSelectSeparator />
 
-            <SelectGroup>
-              <SelectLabel className="text-eyebrow uppercase font-bold text-secondary px-8 py-4">
-                Structured
-              </SelectLabel>
+            <UiSdkSelectGroup>
+              <UiSdkSelectGroupLabel>Structured</UiSdkSelectGroupLabel>
               {structuredGroup.map((c) => (
-                <SelectItem key={c.value} value={c.value} className="font-mono text-[11.5px]">
+                <UiSdkSelectItem
+                  key={c.value}
+                  value={c.value}
+                  label={c.label}
+                  className="font-mono text-[11px]"
+                >
                   {c.label}
-                </SelectItem>
+                </UiSdkSelectItem>
               ))}
-            </SelectGroup>
-            <SelectSeparator />
+            </UiSdkSelectGroup>
+            <UiSdkSelectSeparator />
 
-            <SelectGroup>
-              <SelectLabel className="text-eyebrow uppercase font-bold text-secondary px-8 py-4">
-                Binary
-              </SelectLabel>
+            <UiSdkSelectGroup>
+              <UiSdkSelectGroupLabel>Binary</UiSdkSelectGroupLabel>
               {binaryGroup.map((c) => (
-                <SelectItem key={c.value} value={c.value} className="font-mono text-[11.5px]">
+                <UiSdkSelectItem
+                  key={c.value}
+                  value={c.value}
+                  label={c.label}
+                  className="font-mono text-[11px]"
+                >
                   {c.label}
-                </SelectItem>
+                </UiSdkSelectItem>
               ))}
-            </SelectGroup>
-            <SelectSeparator />
+            </UiSdkSelectGroup>
+            <UiSdkSelectSeparator />
 
-            <SelectGroup>
-              <SelectLabel className="text-eyebrow uppercase font-bold text-secondary px-8 py-4">
-                Others
-              </SelectLabel>
+            <UiSdkSelectGroup>
+              <UiSdkSelectGroupLabel>Others</UiSdkSelectGroupLabel>
               {othersGroup.map((c) => (
-                <SelectItem key={c.value} value={c.value} className="font-mono text-[11.5px]">
+                <UiSdkSelectItem
+                  key={c.value}
+                  value={c.value}
+                  label={c.label}
+                  className="font-mono text-[11px]"
+                >
                   {c.label}
-                </SelectItem>
+                </UiSdkSelectItem>
               ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+            </UiSdkSelectGroup>
+          </UiSdkSelectContent>
+        </UiSdkSelect>
 
         <Button
           variant="outline"

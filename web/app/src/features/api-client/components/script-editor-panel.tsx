@@ -5,6 +5,7 @@ import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { CodeEditor } from "./code-editor";
+import { SECTION_BAR_CLASS } from "./panel-chrome";
 
 export interface ScriptSnippet {
   label: string;
@@ -154,7 +155,7 @@ export const ScriptEditorPanel = memo(function ScriptEditorPanel({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       {/* Toolbar Header */}
-      <div className="flex shrink-0 items-center justify-between gap-8 border-b border-line bg-canvas px-12 py-7">
+      <div className={SECTION_BAR_CLASS}>
         <div className="flex items-center gap-8 min-w-0">
           <span className="text-[13px] font-semibold text-primary">{title}</span>
         </div>
