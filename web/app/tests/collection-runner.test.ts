@@ -8,6 +8,8 @@ import type {
 } from "../src/features/api-client/api";
 import {
   type CollectionRunResult,
+  getFailureSummary,
+  parseIterationData,
   runCollection,
   summarizeCollectionResults,
 } from "../src/features/api-client/components/collection-runner";
@@ -328,10 +330,13 @@ describe("collection runner", () => {
         status: 200,
         statusText: "OK",
         durationMs: 10,
+        attempt: 1,
         passedTests: 1,
         totalTests: 1,
         tests: [{ name: "ok", passed: true }],
+        logs: [],
         responseBody: "",
+        responseSizeBytes: 0,
         error: null,
       },
       {
@@ -342,10 +347,13 @@ describe("collection runner", () => {
         status: 500,
         statusText: "Internal Server Error",
         durationMs: 30,
+        attempt: 1,
         passedTests: 0,
         totalTests: 1,
         tests: [{ name: "ok", passed: false }],
+        logs: [],
         responseBody: "",
+        responseSizeBytes: 0,
         error: null,
       },
       {
@@ -356,10 +364,13 @@ describe("collection runner", () => {
         status: null,
         statusText: "Error",
         durationMs: 20,
+        attempt: 1,
         passedTests: 0,
         totalTests: 0,
         tests: [],
+        logs: [],
         responseBody: "",
+        responseSizeBytes: 0,
         error: "Network down",
       },
     ];
@@ -370,10 +381,507 @@ describe("collection runner", () => {
       passed: 1,
       failed: 2,
       averageDurationMs: 20,
+      p50DurationMs: 20,
+      p95DurationMs: 30,
       requests: [
         { requestId: "first", total: 2, passed: 1, failed: 1, averageDurationMs: 20 },
         { requestId: "second", total: 1, passed: 0, failed: 1, averageDurationMs: 20 },
       ],
     });
+  });
+
+  it("runs requests concurrently in parallel-requests mode even with 1 iteration", async () => {
+    const items = [
+      request("r1", "Req 1"),
+      request("r2", "Req 2"),
+      request("r3", "Req 3"),
+      request("r4", "Req 4"),
+    ];
+    let active = 0;
+    let maxActive = 0;
+    let loadCount = 0;
+
+    const results = await runCollection({
+      collection: { ...collection, requests: items },
+      requests: items,
+      iterations: 2,
+      mode: "parallel-requests",
+      parallel: true,
+      parallelConcurrency: 4,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async (id) => {
+        loadCount += 1;
+        return requestDetail(items.find((r) => r.id === id)!);
+      },
+      send: async (input) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        active -= 1;
+        return response(input.url);
+      },
+      runScript: async () => ({
+        ok: true,
+        error: null,
+        logs: [],
+        tests: [],
+        variables: {},
+        variableScopes: {},
+        headers: {},
+        query: {},
+        durationMs: 1,
+      }),
+      capture: async () => {},
+    });
+
+    expect(results).toHaveLength(8);
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(4);
+    expect(loadCount).toBe(4);
+  });
+
+  it("retries failed requests and commits variables when keepVariableValues is enabled", async () => {
+    const item = request("retry-req", "Retry Me");
+    const detail = requestDetail(item);
+    detail.data.pre_request_script = null;
+    detail.data.post_request_script = 'pw.env.set("token", "abc123");';
+
+    let attempts = 0;
+    let committed: Record<string, string> | null = null;
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [item] },
+      requests: [item],
+      iterations: 1,
+      mode: "parallel-requests",
+      parallel: true,
+      parallelConcurrency: 2,
+      retries: 2,
+      retryDelayMs: 5,
+      keepVariableValues: true,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => detail,
+      send: async (input) => {
+        attempts += 1;
+        if (attempts < 2) {
+          throw new Error("Transient failure");
+        }
+        return response(input.url);
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+      onVariablesCommit: (vars) => {
+        committed = vars;
+      },
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0]?.attempt).toBe(2);
+    expect(results[0]?.status).toBe(200);
+    expect(committed).toEqual({ token: "abc123" });
+  });
+
+  it("parses CSV and JSON iteration data files and injects per-iteration variables", async () => {
+    const csvRows = parseIterationData('userId,role\n"101","admin"\n"202","editor"', "users.csv");
+    expect(csvRows).toEqual([
+      { userId: "101", role: "admin" },
+      { userId: "202", role: "editor" },
+    ]);
+
+    const jsonRows = parseIterationData('[{"userId":303,"role":"viewer"}]', "users.json");
+    expect(jsonRows).toEqual([{ userId: "303", role: "viewer" }]);
+
+    const item = request("user-req", "User Req");
+    const detail = requestDetail(item);
+    detail.summary = { ...detail.summary, url: "https://example.test/users/{{userId}}" };
+    detail.data.pre_request_script =
+      'pw.variables.set("resolvedUser", pw.variables.get("userId") + ":" + pw.variables.get("role"));';
+    detail.data.post_request_script = null;
+
+    const capturedVars: string[] = [];
+    const results = await runCollection({
+      collection: { ...collection, requests: [item] },
+      requests: [item],
+      iterations: 2,
+      mode: "parallel-requests",
+      parallel: true,
+      parallelConcurrency: 2,
+      iterationData: csvRows,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => detail,
+      send: async (input) => {
+        capturedVars.push(input.variables.resolvedUser ?? "");
+        return response(input.url);
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+
+    expect(results).toHaveLength(2);
+    expect(capturedVars.sort()).toEqual(["101:admin", "202:editor"]);
+  });
+
+  it("aborts remaining queue work when stopOnError triggers in parallel-requests mode", async () => {
+    const items = [
+      request("f1", "First"),
+      request("f2", "Second"),
+      request("f3", "Third"),
+      request("f4", "Fourth"),
+    ];
+    let executed = 0;
+
+    const results = await runCollection({
+      collection: { ...collection, requests: items },
+      requests: items,
+      iterations: 3,
+      mode: "parallel-requests",
+      parallel: true,
+      parallelConcurrency: 2,
+      stopOnError: true,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async (id) => requestDetail(items.find((r) => r.id === id)!),
+      send: async (input) => {
+        executed += 1;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { ...response(input.url), status: 500, status_text: "Fail" };
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+
+    expect(results.length).toBeLessThan(12);
+    expect(executed).toBeLessThan(12);
+  });
+
+  it("applies per-API retries and individual delays alongside global defaults and captures timing & snapshots", async () => {
+    const reqA = request("api-a", "API A");
+    const reqB = request("api-b", "API B");
+    let attemptsA = 0;
+    let attemptsB = 0;
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [reqA, reqB] },
+      requests: [reqA, reqB],
+      iterations: 1,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 15,
+      retries: 0,
+      retryDelayMs: 5,
+      requestOverrides: {
+        "api-a": { delayMs: 20, retries: 2 },
+        "api-b": { delayMs: 0 },
+      },
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async (id) => {
+        const d = requestDetail(id === "api-a" ? reqA : reqB);
+        d.data.pre_request_script = null;
+        d.data.post_request_script = null;
+        d.data.headers = [{ name: "x-test", value: "yes", enabled: true }];
+        d.data.body_type = "json";
+        d.data.body_content = '{"ping":true}';
+        return d;
+      },
+      send: async (input) => {
+        if (input.request_id === "api-a") {
+          attemptsA += 1;
+          if (attemptsA < 3) {
+            return { ...response(input.url), status: 429, status_text: "Too Many Requests" };
+          }
+          return response(input.url);
+        }
+        attemptsB += 1;
+        return response(input.url);
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+
+    expect(results).toHaveLength(2);
+    const resA = results.find((r) => r.request.id === "api-a")!;
+    const resB = results.find((r) => r.request.id === "api-b")!;
+
+    expect(resA.attempt).toBe(3);
+    expect(resA.attempts).toHaveLength(3);
+    expect(resA.status).toBe(200);
+    expect(resA.timing?.delayMs).toBe(20);
+    expect(resA.requestSnapshot).toMatchObject({
+      method: "GET",
+      url: "https://example.test/api-a",
+      bodyType: "json",
+      body: '{"ping":true}',
+    });
+    expect(resA.responseHeaders).toEqual([{ name: "content-type", value: "application/json" }]);
+
+    expect(attemptsB).toBe(1);
+    expect(resB.attempt).toBe(1);
+    expect(resB.timing?.delayMs).toBe(0);
+    expect(resB.timing?.startedAtOffsetMs).toBeGreaterThanOrEqual(20);
+  });
+
+  it("tracks variables created, updated, unset, used, and phase-tagged console logs", async () => {
+    const item = request("vars-req", "Vars & Console");
+    const detail = requestDetail(item);
+    detail.summary = { ...detail.summary, url: "https://example.test/users/{{userId}}" };
+    detail.data.headers = [{ name: "x-token", value: "{{collectionVar}}", enabled: true }];
+    detail.data.pre_request_script = [
+      'console.log("starting pre");',
+      'pw.variables.set("requestNonce", "n-1");',
+      'pw.env.set("collectionVar", "overridden");',
+    ].join("\n");
+    detail.data.post_request_script = [
+      'console.warn("checking post");',
+      'pw.env.set("authToken", "tok-999");',
+    ].join("\n");
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [item] },
+      requests: [item],
+      iterations: 1,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: { userId: "42" },
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => detail,
+      send: async (input) => response(input.url),
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+
+    expect(results).toHaveLength(1);
+    const res = results[0]!;
+    expect(res.variables?.used).toEqual(["userId", "collectionVar"]);
+    expect(res.variables?.resolved).toMatchObject({
+      userId: "42",
+      collectionVar: "overridden",
+      requestNonce: "n-1",
+      authToken: "tok-999",
+    });
+    expect(res.variables?.changes).toEqual([
+      {
+        key: "requestNonce",
+        action: "created",
+        phase: "pre-request",
+        scope: "local",
+        previousValue: null,
+        value: "n-1",
+      },
+      {
+        key: "collectionVar",
+        action: "updated",
+        phase: "pre-request",
+        scope: "environment",
+        previousValue: "collection",
+        value: "overridden",
+      },
+      {
+        key: "authToken",
+        action: "created",
+        phase: "post-response",
+        scope: "environment",
+        previousValue: null,
+        value: "tok-999",
+      },
+    ]);
+    expect(res.consoleLogs).toEqual([
+      { phase: "pre-request", level: "log", message: "starting pre" },
+      { phase: "post-response", level: "warn", message: "checking post" },
+    ]);
+  });
+
+  it("stops only the failing iteration with stopIterationOnError while other iterations finish", async () => {
+    const step1 = request("create-order", "Create Order");
+    const step2 = request("get-order", "Get Order");
+    const executedStep2Iterations: number[] = [];
+    const seenPairs: Array<{ iter: number; orderId: string }> = [];
+    let counter = 0;
+
+    const d1 = requestDetail(step1);
+    d1.data.pre_request_script = null;
+    d1.data.post_request_script = 'pw.env.set("orderId", pw.response.json().orderId);';
+
+    const d2 = requestDetail(step2);
+    d2.data.pre_request_script = null;
+    d2.data.post_request_script = null;
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [step1, step2] },
+      requests: [step1, step2],
+      iterations: 4,
+      mode: "parallel-iterations",
+      parallel: true,
+      parallelConcurrency: 4,
+      stopOnError: false,
+      stopIterationOnError: true,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async (id) => (id === "create-order" ? d1 : d2),
+      send: async (input) => {
+        if (input.request_id === "create-order") {
+          const seq = ++counter;
+          // Stagger timings so parallel iterations interleave
+          await new Promise((r) => setTimeout(r, (5 - seq) * 5));
+          if (seq === 2) {
+            return {
+              ...response(input.url),
+              status: 409,
+              status_text: "Conflict",
+              body: '{"error":"Duplicate order sequence"}',
+            };
+          }
+          return {
+            ...response(input.url),
+            body: JSON.stringify({ orderId: `ORD-${seq}` }),
+          };
+        }
+        seenPairs.push({
+          iter: 0,
+          orderId: input.variables.orderId ?? "missing",
+        });
+        return response(input.url);
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+
+    // Iteration #2 failed on step 1 -> skipped step 2, so 4*2 - 1 = 7 total results
+    expect(results).toHaveLength(7);
+    const step2Results = results.filter((r) => r.request.id === "get-order");
+    expect(step2Results).toHaveLength(3);
+    for (const r of step2Results) {
+      executedStep2Iterations.push(r.iteration);
+    }
+    // Every executed iteration got a distinct non-interfering orderId
+    expect(new Set(seenPairs.map((p) => p.orderId)).size).toBe(3);
+
+    const failedResult = results.find((r) => r.status === 409)!;
+    expect(getFailureSummary(failedResult)).toBe("HTTP 409 Conflict — Duplicate order sequence");
+  });
+
+  it("enforces global and per-request delays across single-request and multi-iteration runs", async () => {
+    const req1 = request("d1", "First");
+    const req2 = request("d2", "Second");
+    const detail1 = requestDetail(req1);
+    const detail2 = requestDetail(req2);
+    detail1.data.pre_request_script = null;
+    detail1.data.post_request_script = null;
+    detail2.data.pre_request_script = null;
+    detail2.data.post_request_script = null;
+
+    // 1. Single request, 3 sequential iterations, global delayMs = 35ms -> delays before iter 2 and 3 (>= 60ms)
+    const t0 = performance.now();
+    await runCollection({
+      collection: { ...collection, requests: [req1] },
+      requests: [req1],
+      iterations: 3,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 35,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => detail1,
+      send: async (input) => response(input.url),
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+    const elapsedSingleSeq = performance.now() - t0;
+    expect(elapsedSingleSeq).toBeGreaterThanOrEqual(55);
+
+    // 2. Per-request override delayMs on step 2 (45ms) with global delayMs = 0
+    const timestamps: Record<string, number> = {};
+    const t1 = performance.now();
+    await runCollection({
+      collection: { ...collection, requests: [req1, req2] },
+      requests: [req1, req2],
+      iterations: 1,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 0,
+      requestOverrides: {
+        [req2.id]: { delayMs: 45 },
+      },
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async (id) => (id === req1.id ? detail1 : detail2),
+      send: async (input) => {
+        timestamps[input.request_id ?? ""] = performance.now() - t1;
+        return response(input.url);
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+    expect((timestamps[req2.id] ?? 0) - (timestamps[req1.id] ?? 0)).toBeGreaterThanOrEqual(35);
+  });
+
+  it("extracts diagnostic error summaries for transport errors and assertions", async () => {
+    const req = request("err-req", "Error Endpoint");
+    const d = requestDetail(req);
+    d.data.pre_request_script = null;
+    d.data.post_request_script = null;
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [req] },
+      requests: [req],
+      iterations: 1,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => d,
+      send: async () => {
+        throw Object.assign(new Error("Sequence exhausted"), {
+          status: 409,
+          code: "sequences.exhausted",
+        });
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0]?.status).toBe(409);
+    expect(getFailureSummary(results[0]!)).toBe(
+      "[HTTP 409 · sequences.exhausted] Sequence exhausted",
+    );
   });
 });

@@ -17,24 +17,36 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useServerChanges } from "@/api/live-sync";
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  UiSdkSelect,
+  UiSdkSelectContent,
+  UiSdkSelectItem,
+  UiSdkSelectTrigger,
+  UiSdkSelectValue,
+} from "@/components/ui-sdk/select";
+import {
+  UiSdkTooltip,
+  UiSdkTooltipContent,
+  UiSdkTooltipTrigger,
+} from "@/components/ui-sdk/tooltip";
 import { type TunnelsResponse, TunnelWizard, tunnelsApi } from "@/features/tunnels";
 import { cn } from "@/lib/utils";
 import { ApiError } from "../../api/client";
-import { FontSettingsButton } from "../../components/font-settings-dialog";
 import { AppLayout } from "../../shell/app-layout";
 import { runScript } from "../api-studio/scripts/run";
 import type { ScriptOutput, ScriptTableWriteOp, VariableScope } from "../api-studio/scripts/types";
@@ -67,7 +79,7 @@ import {
   SaveRequestDialog,
 } from "./components/dialogs";
 import { ImportCollectionsDialog } from "./components/import-dialog";
-import { RequestEditor, type TunnelOption } from "./components/request-editor";
+import { RequestEditor, RequestSendBar, type TunnelOption } from "./components/request-editor";
 import { ResponseViewer } from "./components/response-viewer";
 import { Sidebar, type SidebarActions } from "./components/sidebar";
 import {
@@ -85,6 +97,8 @@ import { generateLoadScript, type LoadScriptTarget } from "./load-generators";
 import {
   applyQueryChanges,
   applyVariableChanges,
+  buildEndpointSuggestions,
+  clearLegacyRecentUrlsCache,
   type DraftTab,
   DYNAMIC_VARIABLES,
   dataForSave,
@@ -94,6 +108,7 @@ import {
   newDraft,
   parseQuery,
   type TabRuntime,
+  type TimelineEntry,
   toSnippet,
   unresolvedVariables,
 } from "./model";
@@ -191,44 +206,27 @@ export function ApiClientScreen() {
   const [tunnelWizardOpen, setTunnelWizardOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Per-user persistent storage for recent API client endpoints
-  const RECENT_URLS_STORAGE_KEY = useMemo(() => {
-    const userId = (details && Object.values(details)[0]?.summary.owner?.id) || "default_user";
-    return `tester_api_client_recent_urls_${userId}`;
-  }, [details]);
+  const historyRef = useRef<HistoryEntry[] | null>(history);
+  historyRef.current = history;
 
-  const recentUrls = useMemo(() => {
-    const set = new Set<string>();
-    try {
-      const stored = localStorage.getItem(RECENT_URLS_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored) as string[];
-        if (Array.isArray(parsed)) {
-          parsed.forEach((u) => set.add(u));
-        }
-      }
-    } catch {
-      // ignore parsing error
+  useEffect(() => {
+    clearLegacyRecentUrlsCache();
+  }, []);
+
+  const endpointSuggestions = useMemo(
+    () => buildEndpointSuggestions(history, details),
+    [history, details],
+  );
+
+  const deleteRecentByUrl = useCallback((url: string) => {
+    const matching = (historyRef.current ?? []).filter((h) => h.url === url);
+    if (matching.length === 0) return;
+    const ids = new Set(matching.map((h) => h.id));
+    setHistory((prev) => prev?.filter((h) => !ids.has(h.id)) ?? prev);
+    for (const id of ids) {
+      void apiClient.deleteHistory(id).catch(() => undefined);
     }
-
-    history?.forEach((h) => {
-      if (h.url) set.add(h.url);
-    });
-    Object.values(details).forEach((d) => {
-      d?.requests.forEach((r) => {
-        if (r.url) set.add(r.url);
-      });
-    });
-    set.add("https://jsonplaceholder.typicode.com/todos/10");
-
-    const arr = Array.from(set);
-    try {
-      localStorage.setItem(RECENT_URLS_STORAGE_KEY, JSON.stringify(arr.slice(0, 50)));
-    } catch {
-      // ignore storage quota
-    }
-    return arr;
-  }, [history, details, RECENT_URLS_STORAGE_KEY]);
+  }, []);
 
   const [prompt, setPrompt] = useState<PromptState | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
@@ -715,6 +713,13 @@ export function ApiClientScreen() {
       aborts.current.get(key)?.abort();
       const controller = new AbortController();
       aborts.current.set(key, controller);
+      const startedAt = Date.now();
+      const routeLabel = tab.data.tunnel_target_id
+        ? `Proxy target (${tab.data.tunnel_target_id})`
+        : tab.data.tunnel_id
+          ? `SSH Tunnel (${tab.data.tunnel_id})`
+          : "Direct (Server egress)";
+
       setRuntime((prev) => ({
         ...prev,
         [key]: {
@@ -723,6 +728,7 @@ export function ApiClientScreen() {
           sending: true,
           preScriptResult: prev[key]?.preScriptResult ?? null,
           postScriptResult: prev[key]?.postScriptResult ?? null,
+          timeline: prev[key]?.timeline ?? [],
         },
       }));
 
@@ -778,9 +784,9 @@ export function ApiClientScreen() {
         > = {};
         const seqCallCounts = new Map<string, number>();
         for (const match of code.matchAll(
-          /\.seq\.next\(\s*['"]([A-Za-z_][A-Za-z0-9_.-]*)['"]\s*\)/g,
+          /\.seq\.next\(\s*(['"`])([A-Za-z_][A-Za-z0-9_.-]*)\1\s*\)/g,
         )) {
-          const seqName = match[1]!;
+          const seqName = match[2]!;
           seqCallCounts.set(seqName, (seqCallCounts.get(seqName) ?? 0) + 1);
         }
         for (const [seqName, count] of seqCallCounts) {
@@ -827,6 +833,7 @@ export function ApiClientScreen() {
               sending: true,
               preScriptResult,
               postScriptResult: prev[key]?.postScriptResult ?? null,
+              timeline: prev[key]?.timeline ?? [],
             },
           }));
           if (Object.keys(preScriptResult.variables).length) {
@@ -939,6 +946,32 @@ export function ApiClientScreen() {
           }
         }
 
+        const tlEntry: TimelineEntry = {
+          id: response.history_id ?? `tl_${startedAt}_${Math.random().toString(36).slice(2, 8)}`,
+          timestamp: Date.now(),
+          method: tab.method,
+          url: tab.url,
+          resolvedUrl: response.url || input.url,
+          requestName: tab.requestId ? tab.name : undefined,
+          routeLabel,
+          tlsVerify: input.tls_verify,
+          followRedirects: input.follow_redirects,
+          timeoutSeconds: input.timeout_seconds,
+          requestHeaders: [...input.headers],
+          requestBody: input.body_content,
+          requestBodyType: input.body_type,
+          status: response.status,
+          statusText: response.status_text || "",
+          durationMs: response.duration_ms,
+          sizeBytes: response.size_bytes,
+          redirected: response.redirected,
+          responseHeaders: response.headers,
+          responseBody: response.body,
+          isBinary: response.is_binary,
+          error: response.error_message ?? null,
+          errorCode: response.error_code ?? null,
+        };
+
         setRuntime((prev) => ({
           ...prev,
           [key]: {
@@ -947,6 +980,7 @@ export function ApiClientScreen() {
             sending: false,
             preScriptResult,
             postScriptResult,
+            timeline: [tlEntry, ...(prev[key]?.timeline ?? [])].slice(0, 50),
           },
         }));
         if (response.history_id) {
@@ -972,10 +1006,36 @@ export function ApiClientScreen() {
               sending: false,
               preScriptResult,
               postScriptResult: null,
+              timeline: prev[key]?.timeline ?? [],
             },
           }));
         } else {
           const msg = errorText(err);
+          const tlErrEntry: TimelineEntry = {
+            id: `tl_${startedAt}_${Math.random().toString(36).slice(2, 8)}`,
+            timestamp: Date.now(),
+            method: tab.method,
+            url: tab.url,
+            resolvedUrl: input.url,
+            requestName: tab.requestId ? tab.name : undefined,
+            routeLabel,
+            tlsVerify: input.tls_verify,
+            followRedirects: input.follow_redirects,
+            timeoutSeconds: input.timeout_seconds,
+            requestHeaders: [...input.headers],
+            requestBody: input.body_content,
+            requestBodyType: input.body_type,
+            status: err instanceof ApiError ? err.status : 0,
+            statusText: err instanceof ApiError ? err.code : "Failed",
+            durationMs: Math.max(0, Date.now() - startedAt),
+            sizeBytes: 0,
+            redirected: false,
+            responseHeaders: [],
+            responseBody: "",
+            isBinary: false,
+            error: msg,
+            errorCode: err instanceof ApiError ? err.code : null,
+          };
           toast.error("Request failed", msg);
           setRuntime((prev) => ({
             ...prev,
@@ -985,6 +1045,7 @@ export function ApiClientScreen() {
               sending: false,
               preScriptResult,
               postScriptResult: null,
+              timeline: [tlErrEntry, ...(prev[key]?.timeline ?? [])].slice(0, 50),
             },
           }));
         }
@@ -1491,6 +1552,7 @@ export function ApiClientScreen() {
           onConfirm: async () => {
             await apiClient.clearHistory();
             setHistory([]);
+            clearLegacyRecentUrlsCache();
           },
         }),
       convertCollectionToLoad: async (summary, target: LoadScriptTarget | "k6-open") => {
@@ -1769,46 +1831,6 @@ export function ApiClientScreen() {
             </span>
           </div>
         }
-        topBarRight={
-          <div className="flex items-center gap-6">
-            <Globe className="size-13 text-secondary" />
-            <Select
-              value={activeEnvId ?? "__none"}
-              onValueChange={(v) => setActiveEnvId(v === "__none" ? null : v)}
-            >
-              <SelectTrigger className="h-26 w-180 text-caption">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end" className="w-220">
-                <SelectItem value="__none" className="text-caption">
-                  No environment
-                </SelectItem>
-                {environments.map((e) => (
-                  <SelectItem key={e.id} value={e.id} className="text-caption">
-                    {e.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button variant="ghost" size="icon" onClick={() => setEnvDialog(true)}>
-                    <Settings2 />
-                  </Button>
-                }
-              />
-              <TooltipContent>
-                <p>Manage environments</p>
-              </TooltipContent>
-            </Tooltip>
-            <FontSettingsButton className="h-28" />
-            <Button variant="outline" size="xs" onClick={() => openTab(newDraft())}>
-              <Plus />
-              New request
-            </Button>
-          </div>
-        }
       >
         <div className="api-client flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-canvas text-body">
           {loadError && (
@@ -1835,9 +1857,29 @@ export function ApiClientScreen() {
                   tabs={tabs}
                   activeKey={activeTab.key}
                   runtime={runtime}
+                  environments={environments}
+                  activeEnvId={activeEnvId}
+                  onSelectEnvironment={setActiveEnvId}
+                  onManageEnvironments={() => setEnvDialog(true)}
                   onSelect={setActiveKey}
                   onClose={closeTab}
                   onNew={() => openTab(newDraft())}
+                />
+                <RequestSendBar
+                  tab={activeTab}
+                  sending={activeRuntime?.sending ?? false}
+                  canSave={canSave}
+                  missingVariables={missingVariables}
+                  tunnelOptions={tunnelOptions}
+                  endpointSuggestions={endpointSuggestions}
+                  onDeleteRecentUrl={deleteRecentByUrl}
+                  onClearHistory={actions.clearHistory}
+                  onOpenTunnelWizard={handleOpenTunnelWizard}
+                  onChange={patchTab}
+                  onSend={onSend}
+                  onCancel={onCancel}
+                  onSave={onSave}
+                  onShowCode={onShowCode}
                 />
                 <ResizablePanelGroup
                   key={responseLayout}
@@ -1853,12 +1895,15 @@ export function ApiClientScreen() {
                   >
                     <RequestEditor
                       key={activeTab.key}
+                      hideSendBar
                       tab={activeTab}
                       sending={activeRuntime?.sending ?? false}
                       canSave={canSave}
                       missingVariables={missingVariables}
                       tunnelOptions={tunnelOptions}
-                      recentUrls={recentUrls}
+                      endpointSuggestions={endpointSuggestions}
+                      onDeleteRecentUrl={deleteRecentByUrl}
+                      onClearHistory={actions.clearHistory}
                       environments={environments}
                       activeEnvId={activeEnvId}
                       activeEnvironment={activeEnvironment}
@@ -1899,8 +1944,25 @@ export function ApiClientScreen() {
                               sending: current?.sending ?? false,
                               preScriptResult: current?.preScriptResult,
                               postScriptResult: current?.postScriptResult,
+                              timeline: current?.timeline ?? [],
                               response: null,
                               error: null,
+                            },
+                          };
+                        });
+                      }}
+                      onClearTimeline={() => {
+                        setRuntime((prev) => {
+                          const current = prev[activeTab.key];
+                          return {
+                            ...prev,
+                            [activeTab.key]: {
+                              sending: current?.sending ?? false,
+                              response: current?.response ?? null,
+                              error: current?.error ?? null,
+                              preScriptResult: current?.preScriptResult,
+                              postScriptResult: current?.postScriptResult,
+                              timeline: [],
                             },
                           };
                         });
@@ -1924,11 +1986,22 @@ export function ApiClientScreen() {
             >
               <Sidebar
                 panelExpanded={sidebarOpen}
+                onExpand={() => {
+                  sidebarRef.current?.expand();
+                  setSidebarOpen(true);
+                }}
                 collections={collections}
                 details={details}
                 expanded={expanded}
                 history={history}
                 activeRequestId={activeTab.requestId}
+                activeCollectionId={activeTab.collectionId}
+                activeEnvironmentId={activeEnvId}
+                sessionVariables={sessionVars}
+                environmentVariables={envVars}
+                onLoadCollectionDetail={async (id) => (await loadDetail(id)) ?? null}
+                onCommitVariables={(vars) => setSessionVars((prev) => ({ ...prev, ...vars }))}
+                onExpandRunner={(col) => setRunnerCollection(col)}
                 actions={actions}
               />
             </ResizablePanel>
@@ -2131,6 +2204,7 @@ export function ApiClientScreen() {
           activeEnvironmentId={activeEnvId}
           variables={sessionVars}
           environmentVariables={envVars}
+          onCommitVariables={(vars) => setSessionVars((prev) => ({ ...prev, ...vars }))}
           onClose={() => setRunnerCollection(null)}
         />
         <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
@@ -2255,6 +2329,10 @@ function TabStrip({
   tabs,
   activeKey,
   runtime,
+  environments,
+  activeEnvId,
+  onSelectEnvironment,
+  onManageEnvironments,
   onSelect,
   onClose,
   onNew,
@@ -2262,13 +2340,31 @@ function TabStrip({
   tabs: DraftTab[];
   activeKey: string;
   runtime: Record<string, TabRuntime>;
+  environments: EnvironmentSummary[];
+  activeEnvId: string | null;
+  onSelectEnvironment: (id: string | null) => void;
+  onManageEnvironments: () => void;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
   onNew: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const wheelTargetRef = useRef<number | null>(null);
+  const wheelRafRef = useRef<number | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
+  const [indicator, setIndicator] = useState<{ left: number; width: number }>({
+    left: 0,
+    width: 0,
+  });
+
+  const envItems = useMemo(
+    () => [
+      { value: "__none", label: "No environment" },
+      ...environments.map((e) => ({ value: e.id, label: e.name })),
+    ],
+    [environments],
+  );
 
   const checkScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -2277,139 +2373,279 @@ function TabStrip({
     setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
   }, []);
 
+  const updateIndicator = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const activeEl = el.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!activeEl) {
+      setIndicator((prev) => (prev.width === 0 ? prev : { left: 0, width: 0 }));
+      return;
+    }
+    const next = { left: activeEl.offsetLeft, width: activeEl.offsetWidth };
+    setIndicator((prev) => (prev.left === next.left && prev.width === next.width ? prev : next));
+  }, []);
+
+  useLayoutEffect(() => {
+    updateIndicator();
+  }, [activeKey, tabs, updateIndicator]);
+
   useEffect(() => {
     checkScroll();
+    updateIndicator();
+    const el = scrollRef.current;
+    const ro =
+      el && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            checkScroll();
+            updateIndicator();
+          })
+        : null;
+    if (el && ro) ro.observe(el);
     window.addEventListener("resize", checkScroll);
-    return () => window.removeEventListener("resize", checkScroll);
-  }, [checkScroll, tabs]);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", checkScroll);
+    };
+  }, [checkScroll, updateIndicator, tabs]);
+
+  useEffect(() => {
+    return () => {
+      if (wheelRafRef.current !== null) cancelAnimationFrame(wheelRafRef.current);
+    };
+  }, []);
 
   // Scroll active tab into view smoothly when activeKey changes
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const activeEl = el.querySelector('[aria-selected="true"]') as HTMLElement | null;
+    const activeEl = el.querySelector<HTMLElement>('[aria-selected="true"]');
     if (activeEl) {
       activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     }
-    setTimeout(checkScroll, 150);
+    const timer = window.setTimeout(checkScroll, 220);
+    return () => window.clearTimeout(timer);
   }, [activeKey, checkScroll]);
 
-  // Support mouse wheel scrolling horizontally across tabs
+  // Smooth interpolated horizontal wheel scrolling across tabs
   const handleWheel = (e: React.WheelEvent) => {
-    if (e.deltaY !== 0 && scrollRef.current) {
-      e.preventDefault();
-      scrollRef.current.scrollLeft += e.deltaY;
+    const el = scrollRef.current;
+    if (!el) return;
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (delta === 0) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (maxScroll === 0) return;
+    e.preventDefault();
+
+    const base = wheelTargetRef.current ?? el.scrollLeft;
+    wheelTargetRef.current = Math.max(0, Math.min(maxScroll, base + delta));
+
+    if (wheelRafRef.current !== null) return;
+    const step = () => {
+      const node = scrollRef.current;
+      const target = wheelTargetRef.current;
+      if (!node || target === null) {
+        wheelRafRef.current = null;
+        return;
+      }
+      const diff = target - node.scrollLeft;
+      if (Math.abs(diff) <= 0.75) {
+        node.scrollLeft = target;
+        wheelTargetRef.current = null;
+        wheelRafRef.current = null;
+        checkScroll();
+        return;
+      }
+      node.scrollLeft += diff * 0.24;
       checkScroll();
-    }
+      wheelRafRef.current = requestAnimationFrame(step);
+    };
+    wheelRafRef.current = requestAnimationFrame(step);
   };
 
   const scrollBy = (offset: number) => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollBy({ left: offset, behavior: "smooth" });
-      setTimeout(checkScroll, 200);
+    const el = scrollRef.current;
+    if (!el) return;
+    wheelTargetRef.current = null;
+    if (wheelRafRef.current !== null) {
+      cancelAnimationFrame(wheelRafRef.current);
+      wheelRafRef.current = null;
     }
+    el.scrollBy({ left: offset, behavior: "smooth" });
+    window.setTimeout(checkScroll, 240);
   };
 
   return (
     <div className="relative flex h-34 shrink-0 items-center border-b border-line bg-subtle/30 overflow-hidden select-none">
-      {canScrollLeft && (
+      <div className="relative flex h-full min-w-0 flex-1 items-stretch overflow-hidden">
         <button
           type="button"
           onClick={() => scrollBy(-180)}
-          className="absolute left-0 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas/90 backdrop-blur-xs text-secondary hover:text-primary border-r border-line shadow-xs"
-          title="Scroll left"
+          aria-hidden={!canScrollLeft}
+          tabIndex={canScrollLeft ? 0 : -1}
+          className={cn(
+            "absolute left-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-start pl-4 bg-gradient-to-r from-canvas via-canvas/95 to-transparent text-secondary transition-all duration-200 ease-out hover:text-primary",
+            canScrollLeft
+              ? "translate-x-0 opacity-100"
+              : "-translate-x-4 pointer-events-none opacity-0",
+          )}
+          title="Scroll tabs left"
         >
           <ChevronLeft className="size-13" />
         </button>
-      )}
 
-      <div
-        ref={scrollRef}
-        onScroll={checkScroll}
-        onWheel={handleWheel}
-        className={cn(
-          "flex h-full min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar",
-          canScrollLeft && "pl-22",
-          canScrollRight && "pr-22",
-        )}
-      >
-        {tabs.map((t) => (
-          <div
-            key={t.key}
-            role="tab"
-            tabIndex={0}
-            aria-selected={t.key === activeKey}
-            onClick={() => onSelect(t.key)}
-            onKeyDown={(e) => e.key === "Enter" && onSelect(t.key)}
-            onAuxClick={(e) => {
-              if (e.button === 1) {
-                e.preventDefault();
-                onClose(t.key);
-              }
-            }}
-            className={cn(
-              "group relative flex max-w-220 min-w-100 shrink-0 cursor-pointer select-none items-center gap-6 border-r border-line px-10 text-caption transition-all duration-150 ease-out",
-              t.key === activeKey
-                ? "bg-canvas text-primary font-medium after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-primary"
-                : "text-secondary hover:bg-canvas/50 hover:text-primary",
-            )}
-            title={t.url || t.name}
-          >
-            <span
-              className={cn(
-                "shrink-0 font-mono text-caption font-semibold",
-                METHOD_COLORS[t.method],
-              )}
-            >
-              {t.method === "DELETE" ? "DEL" : t.method === "OPTIONS" ? "OPT" : t.method}
-            </span>
-            <span className="truncate flex-1 font-sans">{t.name}</span>
-            {runtime[t.key]?.sending && (
-              <span className="size-6 shrink-0 animate-pulse rounded-full bg-action" />
-            )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose(t.key);
+        <div
+          ref={scrollRef}
+          onScroll={checkScroll}
+          onWheel={handleWheel}
+          className="relative flex h-full min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar"
+        >
+          {tabs.map((t) => (
+            <div
+              key={t.key}
+              role="tab"
+              tabIndex={0}
+              aria-selected={t.key === activeKey}
+              onClick={() => onSelect(t.key)}
+              onKeyDown={(e) => e.key === "Enter" && onSelect(t.key)}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  onClose(t.key);
+                }
               }}
-              className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-all duration-150 ease-out"
-              title="Close tab"
-            >
-              {t.dirty && (
-                <span className="absolute size-6 rounded-full bg-secondary group-hover:hidden" />
+              className={cn(
+                "group relative flex max-w-220 min-w-100 shrink-0 cursor-pointer select-none items-center gap-6 border-r border-line px-10 text-caption transition-[background-color,color] duration-200 ease-out",
+                t.key === activeKey
+                  ? "bg-canvas text-primary font-medium"
+                  : "text-secondary hover:bg-canvas/50 hover:text-primary",
               )}
-              <X
+              title={t.url || t.name}
+            >
+              <span
                 className={cn(
-                  "size-12",
-                  t.dirty ? "hidden group-hover:block" : "opacity-0 group-hover:opacity-100",
-                  t.key === activeKey && !t.dirty && "opacity-100",
+                  "shrink-0 font-mono text-caption font-semibold transition-opacity duration-200",
+                  METHOD_COLORS[t.method],
+                  t.key === activeKey ? "opacity-100" : "opacity-80 group-hover:opacity-100",
                 )}
-              />
-            </button>
-          </div>
-        ))}
-      </div>
+              >
+                {t.method === "DELETE" ? "DEL" : t.method === "OPTIONS" ? "OPT" : t.method}
+              </span>
+              <span className="truncate flex-1 font-sans">{t.name}</span>
+              {runtime[t.key]?.sending && (
+                <span className="size-6 shrink-0 animate-pulse rounded-full bg-action" />
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose(t.key);
+                }}
+                className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-all duration-150 ease-out"
+                title="Close tab"
+              >
+                {t.dirty && (
+                  <span className="absolute size-6 rounded-full bg-secondary transition-transform duration-150 group-hover:scale-0" />
+                )}
+                <X
+                  className={cn(
+                    "size-12 transition-all duration-150 ease-out",
+                    t.dirty
+                      ? "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100"
+                      : "opacity-0 group-hover:opacity-100",
+                    t.key === activeKey && !t.dirty && "opacity-100",
+                  )}
+                />
+              </button>
+            </div>
+          ))}
 
-      {canScrollRight && (
+          {/* Sliding active tab indicator */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-0 left-0 z-10 h-[2px] bg-primary transition-[transform,width,opacity] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{
+              transform: `translateX(${indicator.left}px)`,
+              width: indicator.width,
+              opacity: indicator.width > 0 ? 1 : 0,
+            }}
+          />
+        </div>
+
         <button
           type="button"
           onClick={() => scrollBy(180)}
-          className="absolute right-32 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas/90 backdrop-blur-xs text-secondary hover:text-primary border-l border-line shadow-xs"
-          title="Scroll right"
+          aria-hidden={!canScrollRight}
+          tabIndex={canScrollRight ? 0 : -1}
+          className={cn(
+            "absolute right-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-end pr-4 bg-gradient-to-l from-canvas via-canvas/95 to-transparent text-secondary transition-all duration-200 ease-out hover:text-primary",
+            canScrollRight
+              ? "translate-x-0 opacity-100"
+              : "translate-x-4 pointer-events-none opacity-0",
+          )}
+          title="Scroll tabs right"
         >
           <ChevronRight className="size-13" />
         </button>
-      )}
+      </div>
 
-      <button
-        type="button"
-        onClick={onNew}
-        className="flex h-full w-32 shrink-0 items-center justify-center border-l border-line bg-subtle/20 text-secondary hover:bg-canvas hover:text-primary transition-all duration-150 ease-out"
-        title="New tab"
-      >
-        <Plus className="size-13" />
-      </button>
+      <div className="flex h-full shrink-0 items-center bg-subtle/20">
+        <UiSdkSelect
+          value={activeEnvId ?? "__none"}
+          items={envItems}
+          onValueChange={(v) => onSelectEnvironment(v === "__none" ? null : v)}
+        >
+          <UiSdkSelectTrigger
+            variant="flush"
+            aria-label="Active environment"
+            title="Select active environment"
+            className="w-auto max-w-160 border-l border-line px-10 whitespace-nowrap hover:bg-canvas/70 data-[open]:bg-canvas"
+          >
+            <Globe
+              className={cn("size-12 shrink-0", activeEnvId ? "text-[#047857]" : "text-secondary")}
+            />
+            <UiSdkSelectValue
+              placeholder="No environment"
+              className={cn(
+                "whitespace-nowrap text-caption font-medium",
+                activeEnvId ? "text-primary" : "text-secondary",
+              )}
+            />
+          </UiSdkSelectTrigger>
+          <UiSdkSelectContent align="end" side="bottom" sideOffset={6} className="w-220">
+            <UiSdkSelectItem value="__none" label="No environment" className="text-caption">
+              No environment
+            </UiSdkSelectItem>
+            {environments.map((e) => (
+              <UiSdkSelectItem key={e.id} value={e.id} label={e.name} className="text-caption">
+                {e.name}
+              </UiSdkSelectItem>
+            ))}
+          </UiSdkSelectContent>
+        </UiSdkSelect>
+
+        <UiSdkTooltip>
+          <UiSdkTooltipTrigger
+            aria-label="Manage environments"
+            onClick={onManageEnvironments}
+            className="flex h-full w-32 shrink-0 cursor-pointer items-center justify-center border-l border-line/60 text-secondary transition-colors hover:bg-canvas/70 hover:text-primary"
+          >
+            <Settings2 className="size-13" />
+          </UiSdkTooltipTrigger>
+          <UiSdkTooltipContent side="bottom" sideOffset={6}>
+            Manage environments
+          </UiSdkTooltipContent>
+        </UiSdkTooltip>
+
+        <button
+          type="button"
+          onClick={onNew}
+          className="flex h-full w-34 shrink-0 cursor-pointer items-center justify-center border-l border-line text-secondary transition-colors hover:bg-canvas hover:text-primary"
+          title="New tab"
+          aria-label="New tab"
+        >
+          <Plus className="size-13" />
+        </button>
+      </div>
     </div>
   );
 }

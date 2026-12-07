@@ -1,3 +1,4 @@
+import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   AlertCircle,
   AlertTriangle,
@@ -28,25 +29,23 @@ import {
   Terminal,
   WrapText,
 } from "lucide-react";
-import { lazy, memo, Suspense, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
-import {
-  Tabs,
-  TabsIndicator,
-  TabsList,
-  TabsPanel,
-  TabsTab,
-} from "@ui-sdk/react/tabs";
 import { toast } from "@/components/ui/toast";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  UiSdkMenu,
+  UiSdkMenuContent,
+  UiSdkMenuItem,
+  UiSdkMenuTrigger,
+} from "@/components/ui-sdk/menu";
+import {
+  UiSdkTooltip,
+  UiSdkTooltipContent,
+  UiSdkTooltipTrigger,
+} from "@/components/ui-sdk/tooltip";
+import { useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
 import type { ExecuteResponse } from "../api";
 import {
@@ -59,11 +58,9 @@ import {
 } from "../model";
 
 import { CodeEditor } from "./code-editor";
+import { MarimoJsonViewer } from "./marimo-json-viewer";
+import { ResponseTimeline } from "./response-timeline";
 import { SaveToTableDialog } from "./save-to-table-dialog";
-
-const JsonTreeViewer = lazy(() =>
-  import("../../api-studio/json-tree-viewer").then((m) => ({ default: m.JsonTreeViewer })),
-);
 
 /** Above this, pretty-printing and tree parsing are opt-in so large payloads never block typing. */
 const AUTO_FORMAT_LIMIT = 2 * 1024 * 1024;
@@ -78,9 +75,9 @@ function sandboxedHtmlPreview(rawHtml: string): string {
   return `${CSP_META}\n${rawHtml}`;
 }
 
-type BodyMode = "pretty" | "tree" | "raw";
+type BodyMode = "pretty" | "source" | "raw";
 type BodyFormat = "json" | "html" | "xml" | "javascript" | "raw" | "hex" | "base64";
-type Section = "body" | "headers" | "cookies" | "tests" | "console";
+type Section = "body" | "headers" | "cookies" | "timeline" | "tests" | "console";
 
 const SECTION_TAB_CLASS =
   "relative inline-flex h-full shrink-0 cursor-pointer select-none items-center gap-5 whitespace-nowrap px-2 font-sans text-body font-medium leading-none tracking-tight text-secondary outline-none transition-colors duration-150 hover:text-primary data-[selected]:font-semibold data-[selected]:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
@@ -305,13 +302,17 @@ export const ResponseViewer = memo(function ResponseViewer({
   requestName,
   requestMethod,
   onClearResponse,
+  onClearTimeline,
 }: {
   runtime: TabRuntime | undefined;
   requestName?: string;
   requestMethod?: string;
   onClearResponse?: () => void;
+  onClearTimeline?: () => void;
 }) {
   const response = runtime?.response ?? null;
+  const timeline = runtime?.timeline ?? [];
+
   if (runtime?.sending && !response) {
     return (
       <Placeholder>
@@ -320,7 +321,8 @@ export const ResponseViewer = memo(function ResponseViewer({
       </Placeholder>
     );
   }
-  if (runtime?.error) {
+
+  if (runtime?.error && timeline.length === 0) {
     return (
       <ResponseErrorView
         error={runtime.error}
@@ -331,7 +333,8 @@ export const ResponseViewer = memo(function ResponseViewer({
       />
     );
   }
-  if (!response) {
+
+  if (!response && timeline.length === 0) {
     return (
       <Placeholder>
         <Send className="size-18 text-secondary/60" />
@@ -340,15 +343,17 @@ export const ResponseViewer = memo(function ResponseViewer({
       </Placeholder>
     );
   }
+
   return (
     <ResponseBody
-      key={response.history_id ?? response.url}
+      key={response?.history_id ?? response?.url ?? "timeline-only"}
       response={response}
       sending={runtime?.sending ?? false}
       runtime={runtime}
       requestName={requestName}
       requestMethod={requestMethod}
       onClearResponse={onClearResponse}
+      onClearTimeline={onClearTimeline}
     />
   );
 });
@@ -368,15 +373,19 @@ function ResponseBody({
   requestName,
   requestMethod,
   onClearResponse,
+  onClearTimeline,
 }: {
-  response: ExecuteResponse;
+  response: ExecuteResponse | null;
   sending: boolean;
   runtime?: TabRuntime;
   requestName?: string;
   requestMethod?: string;
   onClearResponse?: () => void;
+  onClearTimeline?: () => void;
 }) {
+  const { settings: fontSettings } = useFontSettings();
   const [saveToTableOpen, setSaveToTableOpen] = useState(false);
+  const timeline = runtime?.timeline ?? [];
   const preResult = runtime?.preScriptResult;
   const postResult = runtime?.postScriptResult;
 
@@ -395,19 +404,28 @@ function ResponseBody({
   const hasFailedTests = allTests.some((t) => !t.passed && !t.skipped);
   const hasScripts = Boolean(preResult || postResult);
 
-  const [section, setSection] = useState<Section>("body");
+  const [section, setSection] = useState<Section>(() =>
+    response ? "body" : timeline.length > 0 ? "timeline" : "body",
+  );
   const [wordWrap, setWordWrap] = useState<boolean>(true);
   const [headerFilter, setHeaderFilter] = useState<string>("");
-  const contentType = contentTypeOf(response.headers);
-  const language = languageFor(contentType, response.body);
+  const responseHeaders = response?.headers ?? [];
+  const rawBody = response?.body ?? "";
+  const isBinary = response?.is_binary ?? false;
+  const bodyBase64 = response?.body_base64 ?? "";
+  const sizeBytes = response?.size_bytes ?? 0;
+
+  const contentType = contentTypeOf(responseHeaders);
+  const language = languageFor(contentType, rawBody);
   const isJson = language === "json";
   const isHtml = language === "html";
-  const isImage = response.is_binary && contentType.startsWith("image/");
-  const large = response.size_bytes > AUTO_FORMAT_LIMIT;
+  const isImage = isBinary && contentType.startsWith("image/");
+  const large = sizeBytes > AUTO_FORMAT_LIMIT;
+  const compactEditorFontSize = Math.max(10.5, Math.min(fontSettings.editorFontSize, 12));
 
   const autoFormat = useMemo(
-    () => detectDefaultFormat(contentType, response.body, response.is_binary),
-    [contentType, response.body, response.is_binary],
+    () => detectDefaultFormat(contentType, rawBody, isBinary),
+    [contentType, rawBody, isBinary],
   );
   const [format, setFormat] = useState<BodyFormat>(autoFormat);
   const [previewEnabled, setPreviewEnabled] = useState<boolean>(() => isHtml || isImage);
@@ -418,7 +436,7 @@ function ResponseBody({
     setPreviewEnabled(isHtml || isImage);
   }, [autoFormat, isHtml, isImage]);
 
-  const defaultMode: BodyMode = response.is_binary
+  const defaultMode: BodyMode = isBinary
     ? "raw"
     : autoFormat === "json" && !large
       ? "pretty"
@@ -429,55 +447,55 @@ function ResponseBody({
   const isCurrentJson = format === "json";
 
   const parsed = useMemo(() => {
-    if (!isCurrentJson || (deferredMode !== "pretty" && deferredMode !== "tree")) return undefined;
+    if (!response || !isCurrentJson || (deferredMode !== "pretty" && deferredMode !== "source")) {
+      return undefined;
+    }
     try {
-      return { value: JSON.parse(response.body) as unknown };
+      return { value: JSON.parse(rawBody) as unknown };
     } catch {
       return null;
     }
-  }, [isCurrentJson, deferredMode, response.body]);
+  }, [response, isCurrentJson, deferredMode, rawBody]);
 
   const formattedContent = useMemo(() => {
+    if (!response) return "";
     if (format === "hex") {
-      return toHexDump(response.body, response.is_binary, response.body_base64);
+      return toHexDump(rawBody, isBinary, bodyBase64);
     }
     if (format === "base64") {
-      return response.is_binary
-        ? response.body_base64
-        : btoa(unescape(encodeURIComponent(response.body)));
+      return isBinary ? bodyBase64 : btoa(unescape(encodeURIComponent(rawBody)));
     }
-    if (deferredMode === "pretty") {
-      if (format === "json" && parsed) {
-        return JSON.stringify(parsed.value, null, 2);
-      }
-      return response.body;
+    if ((deferredMode === "pretty" || deferredMode === "source") && format === "json" && parsed) {
+      return JSON.stringify(parsed.value, null, 2);
     }
-    return response.body;
-  }, [format, deferredMode, parsed, response.body, response.is_binary, response.body_base64]);
+    return rawBody;
+  }, [response, format, deferredMode, parsed, rawBody, isBinary, bodyBase64]);
 
   const pretty = formattedContent;
 
   const cookies = useMemo(
     () =>
-      response.headers
+      responseHeaders
         .filter((h) => h.name.toLowerCase() === "set-cookie")
         .map((h) => parseCookie(h.value)),
-    [response.headers],
+    [responseHeaders],
   );
 
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    await navigator.clipboard.writeText(response.is_binary ? response.body_base64 : response.body);
+    if (!response) return;
+    await navigator.clipboard.writeText(isBinary ? bodyBase64 : rawBody);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1200);
   };
 
   const download = () => {
-    const blob = response.is_binary
-      ? new Blob([base64ToBytes(response.body_base64) as unknown as BlobPart], {
+    if (!response) return;
+    const blob = isBinary
+      ? new Blob([base64ToBytes(bodyBase64) as unknown as BlobPart], {
           type: contentType || "application/octet-stream",
         })
-      : new Blob([response.body], { type: contentType || "text/plain" });
+      : new Blob([rawBody], { type: contentType || "text/plain" });
     const href = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = href;
@@ -486,47 +504,74 @@ function ResponseBody({
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
   };
 
-  const failed = response.status === 0;
+  const failed = Boolean(runtime?.error) || response?.status === 0;
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
       <div className="flex h-32 shrink-0 items-center gap-10 border-b border-line bg-subtle/25 px-10 overflow-x-auto no-scrollbar text-caption">
-        {failed ? (
-          <Badge variant="bad">{response.error_code ?? "Failed"}</Badge>
-        ) : (
-          <Badge
-            variant={statusVariant(response.status)}
-            className="!text-[11px] !py-0.5 !px-6 font-mono tabular-nums shrink-0 font-semibold"
-          >
-            {response.status} {response.status_text}
+        {runtime?.error ? (
+          <Badge variant="bad" className="font-mono text-[10.5px]">
+            {response?.error_code ?? "FAILED"}
           </Badge>
+        ) : response ? (
+          failed ? (
+            <Badge variant="bad">{response.error_code ?? "Failed"}</Badge>
+          ) : (
+            <Badge
+              variant={statusVariant(response.status)}
+              className="!text-[11px] !py-0.5 !px-6 font-mono tabular-nums shrink-0 font-semibold"
+            >
+              {response.status} {response.status_text}
+            </Badge>
+          )
+        ) : (
+          <span className="text-[11px] font-medium text-secondary">Response cleared</span>
         )}
-        <div className="flex shrink-0 items-center gap-12">
-          <Meta icon={<Clock className="size-12" />} text={formatDuration(response.duration_ms)} />
-          <Meta icon={<HardDrive className="size-12" />} text={formatBytes(response.size_bytes)} />
-        </div>
-        {response.redirected && (
-          <span
-            className="flex min-w-0 items-center gap-4 text-caption text-secondary"
-            title={response.url}
-          >
+        {response && (
+          <div className="flex shrink-0 items-center gap-12">
+            <Meta
+              icon={<Clock className="size-12" />}
+              text={formatDuration(response.duration_ms)}
+            />
+            <Meta
+              icon={<HardDrive className="size-12" />}
+              text={formatBytes(response.size_bytes)}
+            />
+          </div>
+        )}
+        {response?.redirected && (
+          <span className="flex min-w-0 items-center gap-4 text-caption text-secondary">
             <Shuffle className="size-12 shrink-0" />
             <span className="truncate font-mono">{response.url}</span>
           </span>
         )}
         {sending && <Loader2 className="size-13 shrink-0 animate-spin text-secondary" />}
         <div className="flex-1 min-w-8" />
-        {!failed && (
+
+        {section === "timeline" && timeline.length > 0 && onClearTimeline && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={onClearTimeline}
+            className="h-22 gap-4 px-8 text-[11px] leading-none text-secondary hover:text-[#B42318]"
+          >
+            <Eraser className="size-11" />
+            <span>Clear Timeline</span>
+          </Button>
+        )}
+
+        {response && !failed && (
           <div className="flex shrink-0 items-center gap-2">
-            {/* Wrap Text Toggle */}
-            <Tooltip>
-              <TooltipTrigger
+            <UiSdkTooltip delay={360}>
+              <UiSdkTooltipTrigger
                 render={
                   <button
                     type="button"
                     onClick={() => setWordWrap((w) => !w)}
+                    aria-label={wordWrap ? "Disable word wrap" : "Enable word wrap"}
                     className={cn(
-                      "flex size-24 items-center justify-center rounded-control transition-colors active:scale-90",
+                      "flex size-24 cursor-pointer items-center justify-center rounded-control transition-colors active:scale-90",
                       wordWrap
                         ? "bg-subtle text-action font-semibold shadow-xs"
                         : "text-secondary hover:bg-subtle/60 hover:text-primary",
@@ -536,26 +581,24 @@ function ResponseBody({
                   </button>
                 }
               />
-              <TooltipContent>
-                <p>{wordWrap ? "Disable word wrap" : "Enable word wrap"}</p>
-              </TooltipContent>
-            </Tooltip>
+              <UiSdkTooltipContent side="bottom">
+                {wordWrap ? "Disable word wrap" : "Enable word wrap"}
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
 
-            {/* Filter Toggle */}
-            <Tooltip>
-              <TooltipTrigger
+            <UiSdkTooltip delay={360}>
+              <UiSdkTooltipTrigger
                 render={
                   <button
                     type="button"
                     onClick={() => {
-                      if (section !== "headers") {
-                        setSection("headers");
-                      }
+                      if (section !== "headers") setSection("headers");
                       const next = prompt("Filter headers by name or value:", headerFilter);
                       if (next !== null) setHeaderFilter(next);
                     }}
+                    aria-label="Filter headers"
                     className={cn(
-                      "flex size-24 items-center justify-center rounded-control transition-colors active:scale-90",
+                      "flex size-24 cursor-pointer items-center justify-center rounded-control transition-colors active:scale-90",
                       headerFilter
                         ? "bg-action/10 text-action font-semibold"
                         : "text-secondary hover:bg-subtle/60 hover:text-primary",
@@ -565,77 +608,53 @@ function ResponseBody({
                   </button>
                 }
               />
-              <TooltipContent>
-                <p>
-                  {headerFilter
-                    ? `Filtering headers: "${headerFilter}" (click to edit)`
-                    : "Filter headers"}
-                </p>
-              </TooltipContent>
-            </Tooltip>
+              <UiSdkTooltipContent side="bottom">
+                {headerFilter
+                  ? `Filtering headers: "${headerFilter}" (click to edit)`
+                  : "Filter headers"}
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
 
-            {/* Download Icon */}
-            <Tooltip>
-              <TooltipTrigger
+            <UiSdkTooltip delay={360}>
+              <UiSdkTooltipTrigger
                 render={
                   <button
                     type="button"
                     onClick={download}
-                    className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+                    aria-label="Download response"
+                    className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
                   >
                     <Download className="size-13" />
                   </button>
                 }
               />
-              <TooltipContent>
-                <p>Download response</p>
-              </TooltipContent>
-            </Tooltip>
+              <UiSdkTooltipContent side="bottom">Download response</UiSdkTooltipContent>
+            </UiSdkTooltip>
 
-            {/* Save Icon */}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={download}
-                    className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
-                  >
-                    <Save className="size-13" />
-                  </button>
-                }
-              />
-              <TooltipContent>
-                <p>Save response to file</p>
-              </TooltipContent>
-            </Tooltip>
-
-            {/* Save to Table */}
-            <Tooltip>
-              <TooltipTrigger
+            <UiSdkTooltip delay={360}>
+              <UiSdkTooltipTrigger
                 render={
                   <button
                     type="button"
                     onClick={() => setSaveToTableOpen(true)}
-                    className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+                    aria-label="Save response fields to Table"
+                    className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
                   >
                     <Table2 className="size-13" />
                   </button>
                 }
               />
-              <TooltipContent>
-                <p>Save order ID / details to Table</p>
-              </TooltipContent>
-            </Tooltip>
+              <UiSdkTooltipContent side="bottom">Save response to Table</UiSdkTooltipContent>
+            </UiSdkTooltip>
 
-            {/* Copy Icon */}
-            <Tooltip>
-              <TooltipTrigger
+            <UiSdkTooltip delay={360}>
+              <UiSdkTooltipTrigger
                 render={
                   <button
                     type="button"
                     onClick={() => void copy()}
-                    className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+                    aria-label="Copy response body"
+                    className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
                   >
                     {copied ? (
                       <Check className="size-13 text-emerald-500" />
@@ -645,32 +664,23 @@ function ResponseBody({
                   </button>
                 }
               />
-              <TooltipContent>
-                <p>{copied ? "Copied to clipboard!" : "Copy response body"}</p>
-              </TooltipContent>
-            </Tooltip>
+              <UiSdkTooltipContent side="bottom">
+                {copied ? "Copied to clipboard!" : "Copy response body"}
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
 
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <DropdownMenuTrigger
-                      className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90 cursor-pointer"
-                      title="More options"
-                    >
-                      <MoreHorizontal className="size-13" />
-                    </DropdownMenuTrigger>
-                  }
-                />
-                <TooltipContent>
-                  <p>More response actions</p>
-                </TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-210 text-caption font-sans">
-                <DropdownMenuItem
-                  onClick={() => {
+            <UiSdkMenu>
+              <UiSdkMenuTrigger
+                aria-label="More response actions"
+                className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+              >
+                <MoreHorizontal className="size-13" />
+              </UiSdkMenuTrigger>
+              <UiSdkMenuContent align="end" sideOffset={6} className="w-210 text-caption font-sans">
+                <UiSdkMenuItem
+                  onSelect={() => {
                     try {
-                      const json = JSON.parse(response.body);
+                      const json = JSON.parse(rawBody);
                       const schema = {
                         $schema: "http://json-schema.org/draft-07/schema#",
                         title: "Generated Response Schema",
@@ -682,327 +692,317 @@ function ResponseBody({
                       toast.error("Response body is not valid JSON to generate schema.");
                     }
                   }}
-                  className="gap-8 text-[12px] py-6 cursor-pointer"
                 >
-                  <Network className="size-14 text-secondary shrink-0" />
+                  <Network className="size-14 shrink-0 text-secondary" />
                   <span>Generate Data Schema</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    if (onClearResponse) {
+                </UiSdkMenuItem>
+                {onClearResponse && (
+                  <UiSdkMenuItem
+                    onSelect={() => {
                       onClearResponse();
-                    }
-                    toast.info("Response cleared");
-                  }}
-                  className="flex items-center justify-between gap-8 text-[12px] py-6 cursor-pointer"
-                >
-                  <div className="flex items-center gap-8">
-                    <Eraser className="size-14 text-secondary shrink-0" />
+                      toast.info("Response cleared");
+                    }}
+                  >
+                    <Eraser className="size-14 shrink-0 text-secondary" />
                     <span>Clear Response</span>
-                  </div>
-                  <kbd className="rounded border border-line bg-subtle px-4 py-0.5 font-mono text-[10px] text-secondary">
-                    Ctrl Delete
-                  </kbd>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  </UiSdkMenuItem>
+                )}
+              </UiSdkMenuContent>
+            </UiSdkMenu>
           </div>
         )}
       </div>
 
-      {failed ? (
-        <ResponseErrorView
-          error={response.error_message || response.error_code || "Request failed"}
-          url={response.url}
-          status={response.status}
-          statusText={response.status_text}
-          durationMs={response.duration_ms}
-        />
-      ) : (
-        <Tabs
-          value={section}
-          onValueChange={(v) => {
-            if (v) setSection(v as Section);
-          }}
-          className="min-h-0 flex-auto overflow-hidden flex flex-col"
-        >
-          <div className="relative z-20 flex h-32 shrink-0 items-center justify-between gap-10 border-b border-line px-10 overflow-visible">
-            <TabsList
-              aria-label="Response sections"
-              className="relative flex h-full w-auto shrink-0 items-center gap-12"
-            >
-              <TabsTab value="body" className={SECTION_TAB_CLASS}>
-                Body
-              </TabsTab>
-              <TabsTab value="headers" className={SECTION_TAB_CLASS}>
-                <span>Headers</span>
-                <span className="text-[11px] font-mono text-secondary tabular-nums leading-none">
-                  {response.headers.length}
+      <Tabs
+        value={section}
+        onValueChange={(v) => {
+          if (v) setSection(v as Section);
+        }}
+        className="min-h-0 flex-auto overflow-hidden flex flex-col"
+      >
+        <div className="relative z-20 flex h-32 shrink-0 items-center justify-between gap-10 border-b border-line px-10 overflow-visible">
+          <TabsList
+            aria-label="Response sections"
+            className="relative flex h-full w-auto shrink-0 items-center gap-12 overflow-x-auto no-scrollbar"
+          >
+            <TabsTab value="body" className={SECTION_TAB_CLASS}>
+              Body
+            </TabsTab>
+            <TabsTab value="headers" className={SECTION_TAB_CLASS}>
+              <span>Headers</span>
+              <span className="text-[11px] font-mono text-secondary tabular-nums leading-none">
+                {responseHeaders.length}
+              </span>
+            </TabsTab>
+            <TabsTab value="cookies" className={SECTION_TAB_CLASS}>
+              <span>Cookies</span>
+              <span className="text-[11px] font-mono text-secondary tabular-nums leading-none">
+                {cookies.length}
+              </span>
+            </TabsTab>
+            <TabsTab value="timeline" className={SECTION_TAB_CLASS}>
+              <span>Timeline</span>
+              {timeline.length > 0 && (
+                <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full bg-subtle px-5 text-[10px] font-mono text-secondary tabular-nums leading-none">
+                  {timeline.length}
                 </span>
-              </TabsTab>
-              <TabsTab value="cookies" className={SECTION_TAB_CLASS}>
-                <span>Cookies</span>
-                <span className="text-[11px] font-mono text-secondary tabular-nums leading-none">
-                  {cookies.length}
-                </span>
-              </TabsTab>
-              {hasScripts && (
-                <TabsTab value="tests" className={SECTION_TAB_CLASS}>
-                  <span>Test Results</span>
-                  {totalTests > 0 ? (
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded px-5 py-1 text-caption font-mono font-semibold tabular-nums leading-none",
-                        hasFailedTests
-                          ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30"
-                          : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30",
-                      )}
-                    >
-                      {passedTests}/{totalTests}
-                    </span>
-                  ) : (
-                    <span className="size-6 rounded-full bg-indigo-500" />
-                  )}
-                </TabsTab>
               )}
-              {hasScripts && (
-                <TabsTab value="console" data-tab="console" className={SECTION_TAB_CLASS}>
-                  <span>Console</span>
-                  {allLogs.length > 0 && (
-                    <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full bg-subtle px-5 text-[10px] font-mono text-secondary tabular-nums leading-none">
-                      {allLogs.length}
-                    </span>
-                  )}
-                </TabsTab>
-              )}
-              <TabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
-            </TabsList>
-            {section === "headers" && response.headers.length > 0 && (
-              <div className="inline-flex items-center rounded-md border border-line bg-canvas shadow-2xs">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => {
-                          const obj = Object.fromEntries(response.headers.map((h) => [h.name, h.value]));
-                          void navigator.clipboard.writeText(JSON.stringify(obj, null, 2));
-                          toast.success("Copied all headers as JSON");
-                        }}
-                        className="h-24 gap-4 rounded-none border-r border-line px-8 text-[11px] font-medium text-primary hover:bg-subtle"
-                      >
-                        <Copy className="size-11" />
-                        <span>Copy</span>
-                      </Button>
-                    }
-                  />
-                  <TooltipContent>
-                    <p>Copy all headers as JSON</p>
-                  </TooltipContent>
-                </Tooltip>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    className="flex h-24 w-22 items-center justify-center text-secondary hover:bg-subtle hover:text-primary cursor-pointer"
-                    title="Copy headers in another format"
+            </TabsTab>
+            {hasScripts && (
+              <TabsTab value="tests" className={SECTION_TAB_CLASS}>
+                <span>Tests</span>
+                {totalTests > 0 ? (
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded px-5 py-1 text-caption font-mono font-semibold tabular-nums leading-none",
+                      hasFailedTests
+                        ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30"
+                        : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30",
+                    )}
                   >
-                    <ChevronDown className="size-11" />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-190 text-caption font-sans">
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const obj = Object.fromEntries(response.headers.map((h) => [h.name, h.value]));
-                        void navigator.clipboard.writeText(JSON.stringify(obj, null, 2));
-                        toast.success("Copied headers as JSON");
-                      }}
-                      className="gap-8 text-[12px] py-6 cursor-pointer"
-                    >
-                      <Copy className="size-12 text-secondary" />
-                      <span>Copy as JSON</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const raw = response.headers.map((h) => `${h.name}: ${h.value}`).join("\n");
-                        void navigator.clipboard.writeText(raw);
-                        toast.success("Copied headers as Raw HTTP");
-                      }}
-                      className="gap-8 text-[12px] py-6 cursor-pointer"
-                    >
-                      <Copy className="size-12 text-secondary" />
-                      <span>Copy as Raw HTTP</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const kv = response.headers.map((h) => `${h.name}=${h.value}`).join("\n");
-                        void navigator.clipboard.writeText(kv);
-                        toast.success("Copied headers as Key=Value");
-                      }}
-                      className="gap-8 text-[12px] py-6 cursor-pointer"
-                    >
-                      <Copy className="size-12 text-secondary" />
-                      <span>Copy as Key=Value</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const curlFlags = response.headers
-                          .map((h) => `-H '${h.name}: ${h.value.replace(/'/g, "'\\''")}'`)
-                          .join(" ");
-                        void navigator.clipboard.writeText(curlFlags);
-                        toast.success("Copied headers as cURL -H flags");
-                      }}
-                      className="gap-8 text-[12px] py-6 cursor-pointer"
-                    >
-                      <Terminal className="size-12 text-secondary" />
-                      <span>Copy as cURL (-H)</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+                    {passedTests}/{totalTests}
+                  </span>
+                ) : (
+                  <span className="size-6 rounded-full bg-indigo-500" />
+                )}
+              </TabsTab>
             )}
-            {section === "body" && (
-              <div className="flex h-24 shrink-0 items-center gap-6">
-                {/* Pretty | Tree | Raw segmented toggle using @ui-sdk/react Tabs */}
-                <Tabs
-                  value={previewEnabled && (isHtml || isImage) ? "preview" : mode}
-                  onValueChange={(v) => {
-                    if (!v) return;
-                    if (v === "preview") {
-                      setPreviewEnabled(true);
-                      return;
-                    }
-                    setPreviewEnabled(false);
-                    setMode(v as BodyMode);
+            {hasScripts && (
+              <TabsTab value="console" data-tab="console" className={SECTION_TAB_CLASS}>
+                <span>Console</span>
+                {allLogs.length > 0 && (
+                  <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full bg-subtle px-5 text-[10px] font-mono text-secondary tabular-nums leading-none">
+                    {allLogs.length}
+                  </span>
+                )}
+              </TabsTab>
+            )}
+            <TabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
+          </TabsList>
+
+          {section === "headers" && responseHeaders.length > 0 && (
+            <UiSdkMenu>
+              <div className="inline-flex h-24 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas shadow-2xs">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    const obj = Object.fromEntries(responseHeaders.map((h) => [h.name, h.value]));
+                    void navigator.clipboard.writeText(JSON.stringify(obj, null, 2));
+                    toast.success("Copied all headers as JSON");
+                  }}
+                  className="h-full gap-4 rounded-none border-r border-line px-8 text-[11px] font-medium leading-none text-primary hover:bg-subtle"
+                >
+                  <Copy className="size-11" />
+                  <span>Copy</span>
+                </Button>
+                <UiSdkMenuTrigger
+                  aria-label="Copy headers format"
+                  className="flex h-full w-22 items-center justify-center text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <ChevronDown className="size-11" />
+                </UiSdkMenuTrigger>
+              </div>
+              <UiSdkMenuContent align="end" sideOffset={6} className="w-190 text-caption font-sans">
+                <UiSdkMenuItem
+                  onSelect={() => {
+                    const obj = Object.fromEntries(responseHeaders.map((h) => [h.name, h.value]));
+                    void navigator.clipboard.writeText(JSON.stringify(obj, null, 2));
+                    toast.success("Copied headers as JSON");
                   }}
                 >
-                  <TabsList
-                    aria-label="Response body view"
-                    className="relative inline-flex h-24 shrink-0 items-center rounded-md border border-line/70 bg-subtle/80 p-2"
-                  >
-                    <TabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/70 bg-canvas shadow-2xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
-                    {!response.is_binary && (
-                      <TabsTab value="pretty" className={SEGMENT_TAB_CLASS}>
-                        Pretty
-                      </TabsTab>
-                    )}
-                    {isJson && (
-                      <TabsTab value="tree" className={SEGMENT_TAB_CLASS}>
-                        Tree
-                      </TabsTab>
-                    )}
-                    <TabsTab value="raw" className={SEGMENT_TAB_CLASS}>
-                      Raw
+                  <Copy className="size-12 text-secondary" />
+                  <span>Copy as JSON</span>
+                </UiSdkMenuItem>
+                <UiSdkMenuItem
+                  onSelect={() => {
+                    const raw = responseHeaders.map((h) => `${h.name}: ${h.value}`).join("\n");
+                    void navigator.clipboard.writeText(raw);
+                    toast.success("Copied headers as Raw HTTP");
+                  }}
+                >
+                  <Copy className="size-12 text-secondary" />
+                  <span>Copy as Raw HTTP</span>
+                </UiSdkMenuItem>
+                <UiSdkMenuItem
+                  onSelect={() => {
+                    const kv = responseHeaders.map((h) => `${h.name}=${h.value}`).join("\n");
+                    void navigator.clipboard.writeText(kv);
+                    toast.success("Copied headers as Key=Value");
+                  }}
+                >
+                  <Copy className="size-12 text-secondary" />
+                  <span>Copy as Key=Value</span>
+                </UiSdkMenuItem>
+                <UiSdkMenuItem
+                  onSelect={() => {
+                    const curlFlags = responseHeaders
+                      .map((h) => `-H '${h.name}: ${h.value.replace(/'/g, "'\\''")}'`)
+                      .join(" ");
+                    void navigator.clipboard.writeText(curlFlags);
+                    toast.success("Copied headers as cURL -H flags");
+                  }}
+                >
+                  <Terminal className="size-12 text-secondary" />
+                  <span>Copy as cURL (-H)</span>
+                </UiSdkMenuItem>
+              </UiSdkMenuContent>
+            </UiSdkMenu>
+          )}
+
+          {section === "body" && response && !failed && (
+            <div className="flex h-24 shrink-0 items-center gap-6">
+              {/* Pretty | Source | Raw segmented toggle using @ui-sdk/react Tabs */}
+              <Tabs
+                value={previewEnabled && (isHtml || isImage) ? "preview" : mode}
+                onValueChange={(v) => {
+                  if (!v) return;
+                  if (v === "preview") {
+                    setPreviewEnabled(true);
+                    return;
+                  }
+                  setPreviewEnabled(false);
+                  setMode(v as BodyMode);
+                }}
+              >
+                <TabsList
+                  aria-label="Response body view"
+                  className="relative inline-flex h-24 shrink-0 items-center rounded-md border border-line/70 bg-subtle/80 p-2"
+                >
+                  <TabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/70 bg-canvas shadow-2xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
+                  {!isBinary && (
+                    <TabsTab value="pretty" className={SEGMENT_TAB_CLASS}>
+                      Pretty
                     </TabsTab>
-                    {(isHtml || isImage) && (
-                      <TabsTab value="preview" className={SEGMENT_TAB_CLASS}>
-                        Preview
-                      </TabsTab>
-                    )}
-                  </TabsList>
-                </Tabs>
+                  )}
+                  {isJson && !isBinary && (
+                    <TabsTab value="source" className={SEGMENT_TAB_CLASS}>
+                      Source
+                    </TabsTab>
+                  )}
+                  <TabsTab value="raw" className={SEGMENT_TAB_CLASS}>
+                    Raw
+                  </TabsTab>
+                  {(isHtml || isImage) && (
+                    <TabsTab value="preview" className={SEGMENT_TAB_CLASS}>
+                      Preview
+                    </TabsTab>
+                  )}
+                </TabsList>
+              </Tabs>
 
-                {/* Format Split Button with Preview Toggle */}
-                <div className="inline-flex h-24 shrink-0 items-center rounded-md border border-line bg-canvas shadow-2xs">
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPreviewEnabled(false);
-                            setMode((m) => (m === "pretty" ? "raw" : "pretty"));
-                          }}
-                          className="inline-flex h-24 items-center gap-5 border-r border-line px-8 text-[11px] leading-none font-mono text-primary hover:bg-subtle transition-colors cursor-pointer"
-                        >
-                          <span className="inline-flex items-center text-secondary font-mono text-[11px] leading-none">
-                            {format === "json" && "{ }"}
-                            {format === "html" && "</>"}
-                            {format === "xml" && "<>"}
-                            {format === "javascript" && "JS"}
-                            {format === "raw" && <FileText className="size-12" />}
-                            {format === "hex" && <Binary className="size-12" />}
-                            {format === "base64" && <Code className="size-12" />}
-                          </span>
-                          <span className="font-semibold uppercase text-[11px] leading-none">
-                            {format}
-                          </span>
-                        </button>
-                      }
-                    />
-                    <TooltipContent>
-                      <p>Toggle Pretty / Raw ({format.toUpperCase()})</p>
-                    </TooltipContent>
-                  </Tooltip>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      className="flex h-24 w-22 items-center justify-center text-secondary hover:bg-subtle hover:text-primary transition-colors cursor-pointer"
-                      title="Select response format"
-                    >
-                      <ChevronDown className="size-11" />
-                    </DropdownMenuTrigger>
-
-                  <DropdownMenuContent align="end" className="w-52 p-4 font-sans">
-                    {/* Preview Switch at the top */}
-                    <div className="flex items-center justify-between px-8 py-6 mb-2">
-                      <span className="text-caption font-medium text-primary">Preview</span>
-                      <Switch
-                        checked={previewEnabled}
-                        onCheckedChange={(checked) => setPreviewEnabled(checked)}
-                      />
-                    </div>
-
-                    <div className="h-px bg-line my-2" />
-
-                    {[
-                      { id: "json", label: "JSON", icon: "{ }" },
-                      { id: "html", label: "HTML", icon: "</>" },
-                      { id: "xml", label: "XML", icon: "< >" },
-                      { id: "javascript", label: "JavaScript", icon: "JS" },
-                      { id: "raw", label: "Raw", icon: <FileText className="size-13 shrink-0" /> },
-                      { id: "hex", label: "Hex", icon: <Binary className="size-13 shrink-0" /> },
-                      {
-                        id: "base64",
-                        label: "Base64",
-                        icon: <Code className="size-13 shrink-0" />,
-                      },
-                    ].map((item) => (
-                      <DropdownMenuItem
-                        key={item.id}
-                        onClick={() => setFormat(item.id as BodyFormat)}
-                        className="flex items-center justify-between px-8 py-5 text-caption cursor-pointer rounded hover:bg-subtle"
-                      >
-                        <div className="flex items-center gap-8 min-w-0">
-                          <span className="inline-flex items-center justify-center min-w-22 shrink-0 font-mono text-secondary text-[11px] whitespace-nowrap select-none leading-none">
-                            {item.icon}
-                          </span>
-                          <span
-                            className={cn(
-                              "truncate",
-                              format === item.id ? "font-semibold text-primary" : "text-secondary",
-                            )}
-                          >
-                            {item.label}
-                          </span>
-                        </div>
-                        {format === item.id && (
-                          <Check className="size-13 text-action shrink-0 ml-8" />
-                        )}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                  </DropdownMenu>
+              {/* Format Split Button */}
+              <UiSdkMenu>
+                <div className="inline-flex h-24 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewEnabled(false);
+                      setMode((m) => (m === "pretty" ? "raw" : "pretty"));
+                    }}
+                    className="inline-flex h-24 cursor-pointer items-center gap-5 border-r border-line px-8 font-mono text-[11px] leading-none text-primary transition-colors hover:bg-subtle"
+                  >
+                    <span className="inline-flex items-center font-mono text-[11px] leading-none text-secondary">
+                      {format === "json" && "{ }"}
+                      {format === "html" && "</>"}
+                      {format === "xml" && "<>"}
+                      {format === "javascript" && "JS"}
+                      {format === "raw" && <FileText className="size-12" />}
+                      {format === "hex" && <Binary className="size-12" />}
+                      {format === "base64" && <Code className="size-12" />}
+                    </span>
+                    <span className="font-semibold uppercase text-[11px] leading-none">
+                      {format}
+                    </span>
+                  </button>
+                  <UiSdkMenuTrigger
+                    aria-label="Select response format"
+                    className="flex h-24 w-22 items-center justify-center text-secondary transition-colors hover:bg-subtle hover:text-primary"
+                  >
+                    <ChevronDown className="size-11" />
+                  </UiSdkMenuTrigger>
                 </div>
-              </div>
-            )}
-          </div>
 
-          <div data-slot="stack">
+                <UiSdkMenuContent align="end" sideOffset={6} className="w-52 p-4 font-sans">
+                  <div className="mb-2 flex items-center justify-between px-8 py-6">
+                    <span className="text-caption font-medium text-primary">Preview</span>
+                    <Switch
+                      checked={previewEnabled}
+                      onCheckedChange={(checked) => setPreviewEnabled(checked)}
+                    />
+                  </div>
+                  <div className="my-2 h-px bg-line" />
+                  {[
+                    { id: "json", label: "JSON", icon: "{ }" },
+                    { id: "html", label: "HTML", icon: "</>" },
+                    { id: "xml", label: "XML", icon: "< >" },
+                    { id: "javascript", label: "JavaScript", icon: "JS" },
+                    { id: "raw", label: "Raw", icon: <FileText className="size-13 shrink-0" /> },
+                    { id: "hex", label: "Hex", icon: <Binary className="size-13 shrink-0" /> },
+                    {
+                      id: "base64",
+                      label: "Base64",
+                      icon: <Code className="size-13 shrink-0" />,
+                    },
+                  ].map((item) => (
+                    <UiSdkMenuItem
+                      key={item.id}
+                      onSelect={() => setFormat(item.id as BodyFormat)}
+                      className="flex items-center justify-between px-8 py-5 text-caption"
+                    >
+                      <div className="flex min-w-0 items-center gap-8">
+                        <span className="inline-flex min-w-22 shrink-0 items-center justify-center font-mono text-[11px] leading-none text-secondary whitespace-nowrap select-none">
+                          {item.icon}
+                        </span>
+                        <span
+                          className={cn(
+                            "truncate",
+                            format === item.id ? "font-semibold text-primary" : "text-secondary",
+                          )}
+                        >
+                          {item.label}
+                        </span>
+                      </div>
+                      {format === item.id && (
+                        <Check className="ml-8 size-13 shrink-0 text-action" />
+                      )}
+                    </UiSdkMenuItem>
+                  ))}
+                </UiSdkMenuContent>
+              </UiSdkMenu>
+            </div>
+          )}
+        </div>
+
+        <div data-slot="stack">
           <TabsPanel value="body" className="min-h-0 h-full flex flex-col overflow-hidden">
-            {previewEnabled && isImage ? (
+            {runtime?.error ? (
+              <ResponseErrorView
+                error={runtime.error}
+                url={response?.url}
+                status={response?.status}
+                statusText={response?.status_text}
+                durationMs={response?.duration_ms}
+              />
+            ) : response && failed ? (
+              <ResponseErrorView
+                error={response.error_message || response.error_code || "Request failed"}
+                url={response.url}
+                status={response.status}
+                statusText={response.status_text}
+                durationMs={response.duration_ms}
+              />
+            ) : !response ? (
+              <Placeholder>
+                <Send className="size-16 text-secondary/60" />
+                <span>Send a request to inspect the response body.</span>
+              </Placeholder>
+            ) : previewEnabled && isImage ? (
               <div className="flex h-full items-center justify-center overflow-auto bg-subtle/30 p-12">
                 <img
                   alt="Response preview"
-                  src={`data:${contentType};base64,${response.body_base64}`}
+                  src={`data:${contentType};base64,${bodyBase64}`}
                   className="max-h-full max-w-full object-contain"
                 />
               </div>
@@ -1010,34 +1010,28 @@ function ResponseBody({
               <iframe
                 title="HTML preview"
                 sandbox=""
-                srcDoc={sandboxedHtmlPreview(response.body)}
+                srcDoc={sandboxedHtmlPreview(rawBody)}
                 className="h-full min-h-0 w-full flex-1 border-0 bg-white"
               />
-            ) : deferredMode === "tree" && isCurrentJson && parsed ? (
-              <Suspense fallback={<Placeholder>Loading tree…</Placeholder>}>
-                <div className="h-full min-h-0 flex-1">
-                  <JsonTreeViewer
-                    data={parsed.value}
-                    rawText={response.body}
-                    className="h-full rounded-none border-0"
-                  />
-                </div>
-              </Suspense>
-            ) : response.is_binary && format !== "hex" && format !== "base64" ? (
+            ) : deferredMode === "pretty" && isCurrentJson && parsed ? (
+              <div className="h-full min-h-0 flex-1 overflow-hidden">
+                <MarimoJsonViewer data={parsed.value} className="h-full" />
+              </div>
+            ) : isBinary && format !== "hex" && format !== "base64" ? (
               <Placeholder>
                 <span>
-                  Binary response · {formatBytes(response.size_bytes)} ·{" "}
-                  {contentType || "unknown type"}
+                  Binary response · {formatBytes(sizeBytes)} · {contentType || "unknown type"}
                 </span>
                 <Button variant="outline" size="sm" onClick={download}>
                   <Download />
                   Download
                 </Button>
               </Placeholder>
-            ) : response.body || format === "hex" || format === "base64" ? (
+            ) : rawBody || format === "hex" || format === "base64" ? (
               <div className="h-full min-h-0 w-full flex-1">
                 <CodeEditor
                   value={formattedContent}
+                  fontSize={compactEditorFontSize}
                   language={
                     format === "hex" || deferredMode === "raw"
                       ? "plaintext"
@@ -1062,7 +1056,7 @@ function ResponseBody({
           <TabsPanel value="headers" className="min-h-0 h-full overflow-auto">
             {headerFilter ? (
               <PairTable
-                rows={response.headers
+                rows={responseHeaders
                   .filter(
                     (h) =>
                       h.name.toLowerCase().includes(headerFilter.toLowerCase()) ||
@@ -1072,10 +1066,7 @@ function ResponseBody({
                 empty="No matching headers."
               />
             ) : (
-              <PairTable
-                rows={response.headers.map((h) => [h.name, h.value])}
-                empty="No headers."
-              />
+              <PairTable rows={responseHeaders.map((h) => [h.name, h.value])} empty="No headers." />
             )}
           </TabsPanel>
 
@@ -1108,171 +1099,178 @@ function ResponseBody({
             )}
           </TabsPanel>
 
+          <TabsPanel value="timeline" className="min-h-0 h-full overflow-hidden flex flex-col">
+            <ResponseTimeline entries={timeline} onClearTimeline={onClearTimeline} />
+          </TabsPanel>
+
           {hasScripts && (
-          <TabsPanel value="tests" className="min-h-0 h-full overflow-auto p-16">
-            <div className="flex flex-col gap-12 max-w-720">
-              {/* Script execution errors */}
-              {(preResult?.error || postResult?.error) && (
-                <div className="flex flex-col gap-6 rounded-md border border-rose-500/30 bg-rose-500/10 p-10 text-caption text-rose-600 dark:text-rose-400">
-                  {preResult?.error && (
-                    <div className="font-mono break-all">
-                      <strong>Pre-request script error:</strong> {preResult.error}
-                    </div>
-                  )}
-                  {postResult?.error && (
-                    <div className="font-mono break-all">
-                      <strong>Post-request script error:</strong> {postResult.error}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Summary banner */}
-              <div className="flex items-center justify-between rounded-md border border-line bg-subtle/30 px-12 py-8">
-                <div className="flex items-center gap-8">
-                  {totalTests > 0 ? (
-                    hasFailedTests ? (
-                      <CircleX className="size-16 text-rose-500" />
-                    ) : (
-                      <CircleCheck className="size-16 text-emerald-500" />
-                    )
-                  ) : (
-                    <Terminal className="size-16 text-indigo-500" />
-                  )}
-                  <span className="text-label font-medium text-primary">
-                    {totalTests > 0
-                      ? hasFailedTests
-                        ? `${totalTests - passedTests} of ${totalTests} test(s) failed`
-                        : `All ${totalTests} test(s) passed`
-                      : "Script executed successfully"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-12 text-caption text-secondary">
-                  <span>
-                    Duration:{" "}
-                    <span className="font-mono text-primary">
-                      {formatDuration((preResult?.durationMs ?? 0) + (postResult?.durationMs ?? 0))}
-                    </span>
-                  </span>
-                </div>
-              </div>
-
-              {/* Test assertions */}
-              {allTests.length > 0 && (
-                <div className="flex flex-col divide-y divide-line rounded-md border border-line bg-canvas overflow-hidden">
-                  {allTests.map((test, i) => (
-                    <div key={i} className="flex flex-col gap-4 p-10">
-                      <div className="flex items-center gap-8">
-                        {test.skipped ? (
-                          <CircleSlash className="size-14 shrink-0 text-secondary" />
-                        ) : test.passed ? (
-                          <CircleCheck className="size-14 shrink-0 text-emerald-500" />
-                        ) : (
-                          <CircleX className="size-14 shrink-0 text-rose-500" />
-                        )}
-                        <span className="text-body-small font-medium text-primary">
-                          {test.name}
-                        </span>
-                        <Badge
-                          variant="secondary"
-                          className={cn(
-                            "ml-auto text-caption",
-                            test.passed
-                              ? "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400"
-                              : "text-rose-600 bg-rose-500/10 dark:text-rose-400",
-                          )}
-                        >
-                          {test.passed ? "PASS" : "FAIL"}
-                        </Badge>
+            <TabsPanel value="tests" className="min-h-0 h-full overflow-auto p-16">
+              <div className="flex flex-col gap-12 max-w-720">
+                {/* Script execution errors */}
+                {(preResult?.error || postResult?.error) && (
+                  <div className="flex flex-col gap-6 rounded-md border border-rose-500/30 bg-rose-500/10 p-10 text-caption text-rose-600 dark:text-rose-400">
+                    {preResult?.error && (
+                      <div className="font-mono break-all">
+                        <strong>Pre-request script error:</strong> {preResult.error}
                       </div>
-                      {test.error && (
-                        <div className="ml-22 rounded bg-rose-500/10 p-8 font-mono text-caption text-rose-600 dark:text-rose-400 whitespace-pre-wrap break-all">
-                          {test.error}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Script-modified variables */}
-              {(() => {
-                const entries = [
-                  ...Object.entries(preResult?.variables ?? {}).map(([k, v]) => ({
-                    phase: "pre-request",
-                    key: k,
-                    value: v,
-                    scope: preResult?.variableScopes?.[k] ?? "local",
-                  })),
-                  ...Object.entries(postResult?.variables ?? {}).map(([k, v]) => ({
-                    phase: "post-request",
-                    key: k,
-                    value: v,
-                    scope: postResult?.variableScopes?.[k] ?? "local",
-                  })),
-                ];
-                if (entries.length === 0) return null;
-                return (
-                  <div className="flex flex-col gap-6">
-                    <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
-                      Updated Variables ({entries.length})
-                    </span>
-                    <div className="rounded-md border border-line bg-canvas divide-y divide-line overflow-hidden font-mono text-[11.5px]">
-                      {entries.map((item, idx) => (
-                        <div key={idx} className="flex items-center gap-8 px-10 py-6">
-                          <span className="rounded bg-subtle px-5 py-1 text-[10px] font-semibold uppercase text-secondary">
-                            {item.scope}
-                          </span>
-                          <span className="font-semibold text-primary">{item.key}</span>
-                          <span className="text-secondary">=</span>
-                          <span className="truncate text-secondary">
-                            {item.value === null ? "(unset)" : item.value}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                    )}
+                    {postResult?.error && (
+                      <div className="font-mono break-all">
+                        <strong>Post-request script error:</strong> {postResult.error}
+                      </div>
+                    )}
                   </div>
-                );
-              })()}
+                )}
 
-              {/* Console logs */}
-              {allLogs.length > 0 && <ConsoleLogList logs={allLogs} />}
-
-              {allTests.length === 0 && allLogs.length === 0 && (
-                <div className="p-12 text-caption text-secondary">
-                  Scripts ran with no test assertions or console logs output.
+                {/* Summary banner */}
+                <div className="flex items-center justify-between rounded-md border border-line bg-subtle/30 px-12 py-8">
+                  <div className="flex items-center gap-8">
+                    {totalTests > 0 ? (
+                      hasFailedTests ? (
+                        <CircleX className="size-16 text-rose-500" />
+                      ) : (
+                        <CircleCheck className="size-16 text-emerald-500" />
+                      )
+                    ) : (
+                      <Terminal className="size-16 text-indigo-500" />
+                    )}
+                    <span className="text-label font-medium text-primary">
+                      {totalTests > 0
+                        ? hasFailedTests
+                          ? `${totalTests - passedTests} of ${totalTests} test(s) failed`
+                          : `All ${totalTests} test(s) passed`
+                        : "Script executed successfully"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-12 text-caption text-secondary">
+                    <span>
+                      Duration:{" "}
+                      <span className="font-mono text-primary">
+                        {formatDuration(
+                          (preResult?.durationMs ?? 0) + (postResult?.durationMs ?? 0),
+                        )}
+                      </span>
+                    </span>
+                  </div>
                 </div>
-              )}
-            </div>
-          </TabsPanel>
+
+                {/* Test assertions */}
+                {allTests.length > 0 && (
+                  <div className="flex flex-col divide-y divide-line rounded-md border border-line bg-canvas overflow-hidden">
+                    {allTests.map((test, i) => (
+                      <div key={i} className="flex flex-col gap-4 p-10">
+                        <div className="flex items-center gap-8">
+                          {test.skipped ? (
+                            <CircleSlash className="size-14 shrink-0 text-secondary" />
+                          ) : test.passed ? (
+                            <CircleCheck className="size-14 shrink-0 text-emerald-500" />
+                          ) : (
+                            <CircleX className="size-14 shrink-0 text-rose-500" />
+                          )}
+                          <span className="text-body-small font-medium text-primary">
+                            {test.name}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              "ml-auto text-caption",
+                              test.passed
+                                ? "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400"
+                                : "text-rose-600 bg-rose-500/10 dark:text-rose-400",
+                            )}
+                          >
+                            {test.passed ? "PASS" : "FAIL"}
+                          </Badge>
+                        </div>
+                        {test.error && (
+                          <div className="ml-22 rounded bg-rose-500/10 p-8 font-mono text-caption text-rose-600 dark:text-rose-400 whitespace-pre-wrap break-all">
+                            {test.error}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Script-modified variables */}
+                {(() => {
+                  const entries = [
+                    ...Object.entries(preResult?.variables ?? {}).map(([k, v]) => ({
+                      phase: "pre-request",
+                      key: k,
+                      value: v,
+                      scope: preResult?.variableScopes?.[k] ?? "local",
+                    })),
+                    ...Object.entries(postResult?.variables ?? {}).map(([k, v]) => ({
+                      phase: "post-request",
+                      key: k,
+                      value: v,
+                      scope: postResult?.variableScopes?.[k] ?? "local",
+                    })),
+                  ];
+                  if (entries.length === 0) return null;
+                  return (
+                    <div className="flex flex-col gap-6">
+                      <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
+                        Updated Variables ({entries.length})
+                      </span>
+                      <div className="rounded-md border border-line bg-canvas divide-y divide-line overflow-hidden font-mono text-[11.5px]">
+                        {entries.map((item, idx) => (
+                          <div key={idx} className="flex items-center gap-8 px-10 py-6">
+                            <span className="rounded bg-subtle px-5 py-1 text-[10px] font-semibold uppercase text-secondary">
+                              {item.scope}
+                            </span>
+                            <span className="font-semibold text-primary">{item.key}</span>
+                            <span className="text-secondary">=</span>
+                            <span className="truncate text-secondary">
+                              {item.value === null ? "(unset)" : item.value}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Console logs */}
+                {allLogs.length > 0 && <ConsoleLogList logs={allLogs} />}
+
+                {allTests.length === 0 && allLogs.length === 0 && (
+                  <div className="p-12 text-caption text-secondary">
+                    Scripts ran with no test assertions or console logs output.
+                  </div>
+                )}
+              </div>
+            </TabsPanel>
           )}
 
           {hasScripts && (
-          <TabsPanel value="console" className="min-h-0 h-full overflow-auto p-12">
-            {allLogs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-6 py-32 text-caption text-secondary">
-                <Terminal className="size-16 text-secondary/50" />
-                <span>No console output from pre-request or post-request scripts.</span>
-              </div>
-            ) : (
-              <ConsoleLogList logs={allLogs} />
-            )}
-          </TabsPanel>
+            <TabsPanel value="console" className="min-h-0 h-full overflow-auto p-12">
+              {allLogs.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-6 py-32 text-caption text-secondary">
+                  <Terminal className="size-16 text-secondary/50" />
+                  <span>No console output from pre-request or post-request scripts.</span>
+                </div>
+              ) : (
+                <ConsoleLogList logs={allLogs} />
+              )}
+            </TabsPanel>
           )}
-          </div>
-        </Tabs>
-      )}
+        </div>
+      </Tabs>
 
-      <SaveToTableDialog
-        open={saveToTableOpen}
-        onOpenChange={setSaveToTableOpen}
-        responseBody={response.body}
-        responseStatus={response.status}
-        responseDurationMs={response.duration_ms}
-        responseUrl={response.url}
-        requestName={requestName}
-        requestMethod={requestMethod}
-      />
+      {response && (
+        <SaveToTableDialog
+          open={saveToTableOpen}
+          onOpenChange={setSaveToTableOpen}
+          responseBody={rawBody}
+          responseStatus={response.status}
+          responseDurationMs={response.duration_ms}
+          responseUrl={response.url}
+          requestName={requestName}
+          requestMethod={requestMethod}
+        />
+      )}
     </div>
   );
 }
@@ -1319,7 +1317,11 @@ function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
           onClick={() => void copyAll()}
           className="h-22 gap-4 px-8 text-[11px]"
         >
-          {copiedAll ? <Check className="size-11 text-emerald-500" /> : <Copy className="size-11" />}
+          {copiedAll ? (
+            <Check className="size-11 text-emerald-500" />
+          ) : (
+            <Copy className="size-11" />
+          )}
           <span>{copiedAll ? "Copied" : "Copy all"}</span>
         </Button>
       </div>

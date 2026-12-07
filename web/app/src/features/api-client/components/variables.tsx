@@ -168,6 +168,8 @@ export interface VariableInputProps
   value: string;
   /** Classes for the wrapper; `className` styles the input and must fully describe its box. */
   wrapperClassName?: string;
+  /** Suppress variable hover preview cards (e.g. while an external autocomplete dropdown is open). */
+  suppressHover?: boolean;
 }
 
 /**
@@ -178,7 +180,7 @@ export const VariableInput = React.forwardRef<HTMLInputElement, VariableInputPro
   function VariableInput(props, ref) {
     const resolve = useVariableResolver();
     if (!resolve || (props.type && props.type !== "text")) {
-      const { wrapperClassName, ...rest } = props;
+      const { wrapperClassName, suppressHover: _suppressHover, ...rest } = props;
       return (
         <div className={cn("relative min-w-0", wrapperClassName)}>
           <input ref={ref} {...rest} />
@@ -186,7 +188,7 @@ export const VariableInput = React.forwardRef<HTMLInputElement, VariableInputPro
       );
     }
     return (
-      <HoverCard openDelay={200}>
+      <HoverCard openDelay={260}>
         <HighlightedInput {...props} resolve={resolve} forwardedRef={ref} />
       </HoverCard>
     );
@@ -211,6 +213,7 @@ function HighlightedInput({
   value,
   className,
   wrapperClassName,
+  suppressHover = false,
   resolve,
   forwardedRef,
   onScroll,
@@ -301,8 +304,13 @@ function HighlightedInput({
     };
   }, [sync]);
 
+  React.useEffect(() => {
+    if (suppressHover) close();
+  }, [suppressHover, close]);
+
   const hitTest = (e: React.PointerEvent<HTMLInputElement>) => {
     onPointerMove?.(e);
+    if (suppressHover) return;
     const spans = overlayRef.current?.querySelectorAll<HTMLElement>("[data-var]") ?? [];
     for (const span of spans) {
       const r = span.getBoundingClientRect();

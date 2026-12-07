@@ -151,6 +151,8 @@ export interface ExecuteInput {
   request_id: string | null;
   /** Pre-request script and session values; they take precedence over collection and environment values. */
   variables?: Record<string, string>;
+  /** Keys explicitly unset by scripts so server DB environments do not re-inject them. */
+  unset_variables?: string[];
 }
 
 /** `status` is 0 when no HTTP response arrived; `error_code` and `error_message` explain why. */

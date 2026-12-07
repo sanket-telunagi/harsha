@@ -82,28 +82,33 @@ export function UiSdkSelect({
 }
 
 export interface UiSdkSelectTriggerProps
-  extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "value" | "defaultValue" | "onChange"> {}
+  extends Omit<
+    React.ButtonHTMLAttributes<HTMLButtonElement>,
+    "value" | "defaultValue" | "onChange"
+  > {
+  variant?: "default" | "flush";
+}
 
 export function UiSdkSelectTrigger({
   className,
   children,
   disabled,
+  variant = "default",
   ...props
 }: UiSdkSelectTriggerProps) {
   return (
     <SelectTrigger
       disabled={disabled}
       className={cn(
-        "flex h-32 w-full min-w-0 items-center justify-between gap-8 rounded-md border border-input bg-field px-10 py-6 text-sm text-foreground shadow-xs transition-colors cursor-pointer",
-        "hover:border-line-focus/70 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        "data-[open]:border-ring data-[open]:ring-1 data-[open]:ring-ring",
-        "disabled:cursor-not-allowed disabled:opacity-50",
+        variant === "flush"
+          ? "flex h-full min-w-0 items-center justify-between gap-6 px-10 text-caption text-foreground outline-none transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+          : "flex h-32 w-full min-w-0 items-center justify-between gap-8 rounded-md border border-input bg-field px-10 py-6 text-sm text-foreground shadow-xs transition-colors cursor-pointer hover:border-line-focus/70 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[open]:border-ring data-[open]:ring-1 data-[open]:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}
     >
       {children}
-      <ChevronDown className="size-13 shrink-0 text-muted-foreground transition-transform duration-150 [[data-open]>&]:rotate-180" />
+      <ChevronDown className="size-12 shrink-0 text-secondary transition-transform duration-150 [[data-open]>&]:rotate-180" />
     </SelectTrigger>
   );
 }
@@ -202,10 +207,7 @@ export function UiSdkSelectItem({
   );
 }
 
-export function UiSdkSelectGroup({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
+export function UiSdkSelectGroup({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <SelectGroup className={cn("flex flex-col gap-1", className)} {...props} />;
 }
 
@@ -231,10 +233,7 @@ export function UiSdkSelectSeparator({
   return <SelectSeparator className={cn("my-2 h-px bg-border/80", className)} {...props} />;
 }
 
-export function UiSdkSelectEmpty({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
+export function UiSdkSelectEmpty({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <SelectEmpty
       className={cn("px-10 py-8 text-center text-xs text-muted-foreground", className)}

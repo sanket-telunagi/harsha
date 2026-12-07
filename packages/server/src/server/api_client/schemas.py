@@ -217,6 +217,8 @@ class ExecuteRequestInput(msgspec.Struct, frozen=True, kw_only=True):
     request_id: str | None = None
     # Values set by the pre-request script; they override collection and environment values.
     variables: dict[str, str] = {}
+    # Keys explicitly unset by scripts so DB collection/environment fallbacks don't resurrect them.
+    unset_variables: list[str] = []
 
 
 class ResponseHeader(msgspec.Struct, frozen=True, kw_only=True):

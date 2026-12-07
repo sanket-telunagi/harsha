@@ -1,4 +1,11 @@
 import {
+  Tabs,
+  TabsPanel as TabsContent,
+  TabsIndicator,
+  TabsList,
+  TabsTab,
+} from "@ui-sdk/react/tabs";
+import {
   Check,
   ChevronDown,
   Code2,
@@ -23,18 +30,11 @@ import {
   Target,
   Trash2,
   Variable,
+  X,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { fieldClass, Input, Label } from "@/components/ui/input";
 import {
   Select,
@@ -47,8 +47,43 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsPanel as TabsContent, TabsIndicator, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { toast } from "@/components/ui/toast";
+import {
+  UiSdkAutocomplete,
+  UiSdkAutocompleteClear,
+  UiSdkAutocompleteContent,
+  UiSdkAutocompleteEmpty,
+  UiSdkAutocompleteGroup,
+  UiSdkAutocompleteGroupLabel,
+  UiSdkAutocompleteInput,
+  UiSdkAutocompleteItem,
+  UiSdkAutocompleteItemText,
+  UiSdkAutocompleteList,
+  UiSdkAutocompleteSeparator,
+  UiSdkAutocompleteTrigger,
+} from "@/components/ui-sdk/autocomplete";
+import {
+  UiSdkMenu,
+  UiSdkMenuContent,
+  UiSdkMenuItem,
+  UiSdkMenuSeparator,
+  UiSdkMenuTrigger,
+} from "@/components/ui-sdk/menu";
+import {
+  UiSdkSelect,
+  UiSdkSelectContent,
+  UiSdkSelectGroup,
+  UiSdkSelectGroupLabel,
+  UiSdkSelectItem,
+  UiSdkSelectSeparator,
+  UiSdkSelectTrigger,
+  UiSdkSelectValue,
+} from "@/components/ui-sdk/select";
+import {
+  UiSdkTooltip,
+  UiSdkTooltipContent,
+  UiSdkTooltipTrigger,
+} from "@/components/ui-sdk/tooltip";
 import { cn } from "@/lib/utils";
 import type {
   AuthConfig,
@@ -66,14 +101,19 @@ import { HTTP_METHODS } from "../api";
 import {
   BODY_TYPES,
   type DraftTab,
+  type EndpointSuggestions,
   formatBytes,
+  formatDuration,
   looksLikeCurl,
   METHOD_COLORS,
   mergeParams,
   parseCurl,
   parseFormRows,
   parseQuery,
+  relativeTime,
+  STATUS_TEXT,
   serializeFormRows,
+  statusVariant,
   toSnippet,
   urlWithParams,
 } from "../model";
@@ -107,7 +147,9 @@ export interface RequestEditorProps {
   canSave: boolean;
   missingVariables: string[];
   tunnelOptions: TunnelOption[];
-  recentUrls?: string[];
+  endpointSuggestions?: EndpointSuggestions;
+  onDeleteRecentUrl?: (url: string) => void;
+  onClearHistory?: () => void;
   environments?: EnvironmentSummary[];
   activeEnvId?: string | null;
   activeEnvironment?: EnvironmentDetail | null;
@@ -123,42 +165,49 @@ export interface RequestEditorProps {
   onCancel: () => void;
   onSave: () => void;
   onShowCode: () => void;
+  /** When mounted externally full-width above split panes, omit the inline top bar. */
+  hideSendBar?: boolean;
 }
 
-export const RequestEditor = memo(function RequestEditor({
+export interface RequestSendBarProps {
+  tab: DraftTab;
+  sending: boolean;
+  canSave: boolean;
+  missingVariables: string[];
+  tunnelOptions: TunnelOption[];
+  endpointSuggestions?: EndpointSuggestions;
+  onDeleteRecentUrl?: (url: string) => void;
+  onClearHistory?: () => void;
+  onOpenTunnelWizard?: () => void;
+  onChange: (key: string, patch: Partial<DraftTab>) => void;
+  onSend: () => void;
+  onCancel: () => void;
+  onSave: () => void;
+  onShowCode: () => void;
+}
+
+export const RequestSendBar = memo(function RequestSendBar({
   tab,
   sending,
   canSave,
   missingVariables,
   tunnelOptions,
-  recentUrls,
-  environments,
-  activeEnvId,
-  activeEnvironment,
-  sessionVars,
-  activeCollection,
-  onSelectEnvironment,
-  onUpdateEnvironmentVariables,
-  onUpdateCollectionVariables,
-  onOpenVariables,
+  endpointSuggestions,
+  onDeleteRecentUrl,
+  onClearHistory,
   onOpenTunnelWizard,
   onChange,
   onSend,
   onCancel,
   onSave,
   onShowCode,
-}: RequestEditorProps) {
-  const [section, setSection] = useState<EditorTab>("params");
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1);
+}: RequestSendBarProps) {
+  const [acOpen, setAcOpen] = useState(false);
+  const [filterActive, setFilterActive] = useState(false);
   const [copiedCurl, setCopiedCurl] = useState(false);
-
-  const containerRef = useRef<HTMLDivElement>(null);
-  const urlInputRef = useRef<HTMLInputElement>(null);
-  const suggestionsRef = useRef<HTMLDivElement>(null);
+  const [urlBarEl, setUrlBarEl] = useState<HTMLDivElement | null>(null);
 
   const { key, data } = tab;
-
   const patch = useCallback((p: Partial<DraftTab>) => onChange(key, p), [key, onChange]);
   const patchData = useCallback(
     (p: Partial<RequestData>) => onChange(key, { data: { ...data, ...p } }),
@@ -216,6 +265,573 @@ export const RequestEditor = memo(function RequestEditor({
     }
   };
 
+  const onCopyCurl = useCallback(() => {
+    const curl = toSnippet(tab, "curl");
+    navigator.clipboard.writeText(curl);
+    setCopiedCurl(true);
+    toast.success("cURL command copied to clipboard");
+    setTimeout(() => setCopiedCurl(false), 2000);
+  }, [tab]);
+
+  const suggestions = endpointSuggestions ?? { recent: [], saved: [] };
+  const hasRecentSuggestions = suggestions.recent.length > 0;
+  const hasSavedSuggestions = suggestions.saved.length > 0;
+  const hasSuggestions = hasRecentSuggestions || hasSavedSuggestions;
+
+  return (
+    <div className="w-full shrink-0 bg-canvas">
+      {/* Unified Single-Line Request Send & URL Bar */}
+      <div className="@container/toolbar relative z-10 flex w-full min-w-0 shrink-0 flex-nowrap items-center gap-8 border-b border-line/70 bg-canvas px-12 py-10">
+        {/* Method + URL + Quick Inline Utilities */}
+        <div
+          ref={setUrlBarEl}
+          className="relative z-10 flex h-40 min-w-0 flex-1 items-center rounded-lg border border-line/80 bg-field shadow-2xs transition-colors hover:border-line focus-within:border-line-focus focus-within:ring-1 focus-within:ring-line-focus/25"
+        >
+          <UiSdkSelect value={tab.method} onValueChange={(m) => patch({ method: m as HttpMethod })}>
+            <UiSdkSelectTrigger
+              variant="flush"
+              aria-label="HTTP Method"
+              className={cn(
+                "h-full w-auto min-w-[78px] shrink-0 gap-4 rounded-l-[7px] border-r border-line/70 px-10 font-mono text-[12px] font-semibold leading-none hover:bg-subtle/60",
+                METHOD_COLORS[tab.method],
+              )}
+            >
+              <UiSdkSelectValue className="flex-none font-mono leading-none">
+                {tab.method}
+              </UiSdkSelectValue>
+            </UiSdkSelectTrigger>
+            <UiSdkSelectContent align="start" side="bottom" sideOffset={6} className="w-130">
+              {HTTP_METHODS.map((m) => (
+                <UiSdkSelectItem
+                  key={m}
+                  value={m}
+                  className={cn("font-mono text-[12px] font-semibold", METHOD_COLORS[m])}
+                >
+                  {m}
+                </UiSdkSelectItem>
+              ))}
+            </UiSdkSelectContent>
+          </UiSdkSelect>
+
+          <UiSdkAutocomplete
+            value={tab.url}
+            open={acOpen}
+            openOnFocus={hasSuggestions}
+            filter={filterActive ? "contains" : false}
+            onOpenChange={(nextOpen, details) => {
+              if (nextOpen && !hasSuggestions && details.reason === "trigger-focus") {
+                return details.cancel();
+              }
+              setAcOpen(nextOpen);
+              if (!nextOpen) {
+                setFilterActive(false);
+              }
+            }}
+            onValueChange={(nextUrl, details) => {
+              if (details.reason === "input-change" || details.reason === "clear-press") {
+                setFilterActive(true);
+              } else if (details.reason === "item-press") {
+                setFilterActive(false);
+              }
+              setUrl(nextUrl);
+            }}
+            onSubmit={(_, { event }) => {
+              if (event instanceof KeyboardEvent && (event.ctrlKey || event.metaKey)) return;
+              event?.preventDefault();
+              onSend();
+            }}
+          >
+            <div className="relative flex h-full min-w-0 flex-1 items-center">
+              <UiSdkAutocompleteInput
+                render={
+                  <VariableInput
+                    wrapperClassName="min-w-0 flex-1 h-full"
+                    value={tab.url}
+                    suppressHover={acOpen}
+                    onPaste={pasteUrl}
+                    placeholder="https://echo.hoppscotch.io/"
+                    className="h-full w-full min-w-0 border-0 bg-transparent px-10 pr-4 font-sans text-[12px] leading-none text-primary outline-none placeholder:text-placeholder"
+                    spellCheck={false}
+                    autoComplete="off"
+                    aria-label="Request URL"
+                  />
+                }
+              />
+              <div className="flex h-full shrink-0 items-center gap-2 pr-4">
+                <UiSdkAutocompleteClear
+                  aria-label="Clear URL"
+                  className="inline-flex size-22 items-center justify-center rounded text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <X className="size-12" />
+                </UiSdkAutocompleteClear>
+                <UiSdkAutocompleteTrigger
+                  aria-label={hasSuggestions ? "Recent & saved endpoints" : "No recent endpoints"}
+                  className="inline-flex size-22 items-center justify-center rounded text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <ChevronDown
+                    className={cn(
+                      "size-13 transition-transform duration-150",
+                      acOpen && "rotate-180",
+                    )}
+                  />
+                </UiSdkAutocompleteTrigger>
+              </div>
+            </div>
+
+            <UiSdkAutocompleteContent
+              anchor={urlBarEl}
+              align="start"
+              side="bottom"
+              sideOffset={6}
+              className="w-[max(var(--anchor-width,320px),320px)] max-w-[min(calc(100vw-24px),640px)]"
+            >
+              <div className="flex min-w-0 items-center justify-between gap-8 border-b border-line px-10 py-6 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                <span className="flex min-w-0 items-center gap-6 truncate">
+                  <History className="size-12 shrink-0 text-secondary" />
+                  <span className="truncate">
+                    {hasRecentSuggestions
+                      ? "Recent Endpoints"
+                      : hasSavedSuggestions
+                        ? "Saved Endpoints"
+                        : "Endpoints"}
+                  </span>
+                </span>
+                <div className="flex shrink-0 items-center gap-8">
+                  <span className="hidden text-[10.5px] font-normal lowercase text-secondary/70 sm:inline">
+                    ↑↓ navigate · ↵ select
+                  </span>
+                  {hasRecentSuggestions && onClearHistory && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setAcOpen(false);
+                        onClearHistory();
+                      }}
+                      className="inline-flex items-center gap-4 rounded px-6 py-2 text-[10.5px] font-medium normal-case tracking-normal text-secondary transition-colors hover:bg-subtle hover:text-[#B42318]"
+                    >
+                      <Trash2 className="size-11" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              <UiSdkAutocompleteEmpty>
+                {hasSuggestions
+                  ? "No matching endpoints."
+                  : "No recent endpoints yet. Requests you send appear here."}
+              </UiSdkAutocompleteEmpty>
+              <UiSdkAutocompleteList>
+                {hasRecentSuggestions && (
+                  <UiSdkAutocompleteGroup>
+                    <UiSdkAutocompleteGroupLabel>
+                      <span>Recent Calls</span>
+                      <span className="font-mono text-[10px] font-normal text-secondary/70">
+                        {suggestions.recent.length}
+                      </span>
+                    </UiSdkAutocompleteGroupLabel>
+                    {suggestions.recent.map((item) => (
+                      <div
+                        key={item.id}
+                        className="group/row flex min-w-0 items-center gap-4 rounded-lg has-[[data-slot=autocomplete-item][hidden]]:hidden"
+                      >
+                        <UiSdkAutocompleteItem
+                          value={item.id}
+                          label={item.url}
+                          keywords={[item.method, item.status ? String(item.status) : ""]}
+                          className="min-w-0 flex-1"
+                        >
+                          <span
+                            className={cn(
+                              "w-42 shrink-0 font-mono text-[10.5px] font-semibold",
+                              METHOD_COLORS[item.method],
+                            )}
+                          >
+                            {item.method === "DELETE"
+                              ? "DEL"
+                              : item.method === "OPTIONS"
+                                ? "OPT"
+                                : item.method}
+                          </span>
+                          <div className="flex min-w-0 flex-1 flex-col gap-1 overflow-hidden">
+                            <UiSdkAutocompleteItemText className="block w-full truncate font-mono text-[12px] leading-snug text-primary" />
+                            <span className="flex min-w-0 items-center gap-6 truncate text-[10.5px] text-secondary">
+                              {item.status ? (
+                                <span
+                                  className={cn(
+                                    "font-mono font-semibold",
+                                    STATUS_TEXT[statusVariant(item.status)],
+                                  )}
+                                >
+                                  {item.status}
+                                </span>
+                              ) : item.errorCode ? (
+                                <span className="font-mono font-semibold text-[#B42318]">
+                                  {item.errorCode}
+                                </span>
+                              ) : null}
+                              {item.durationMs !== undefined && (
+                                <span className="tabular-nums">
+                                  {formatDuration(item.durationMs)}
+                                </span>
+                              )}
+                              {item.createdAt !== undefined && (
+                                <span>{relativeTime(item.createdAt)}</span>
+                              )}
+                            </span>
+                          </div>
+                        </UiSdkAutocompleteItem>
+                        {onDeleteRecentUrl && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-label={`Remove ${item.url} from recent calls`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => onDeleteRecentUrl(item.url)}
+                            className="mr-4 flex size-24 shrink-0 items-center justify-center rounded-md text-secondary opacity-0 transition-all hover:bg-subtle hover:text-[#B42318] group-hover/row:opacity-100 focus-visible:opacity-100"
+                          >
+                            <Trash2 className="size-12" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </UiSdkAutocompleteGroup>
+                )}
+                {hasRecentSuggestions && hasSavedSuggestions && <UiSdkAutocompleteSeparator />}
+                {hasSavedSuggestions && (
+                  <UiSdkAutocompleteGroup>
+                    <UiSdkAutocompleteGroupLabel>
+                      <span>Saved in Collections</span>
+                      <span className="font-mono text-[10px] font-normal text-secondary/70">
+                        {suggestions.saved.length}
+                      </span>
+                    </UiSdkAutocompleteGroupLabel>
+                    {suggestions.saved.map((item) => (
+                      <UiSdkAutocompleteItem
+                        key={item.id}
+                        value={item.id}
+                        label={item.url}
+                        keywords={[item.method, item.requestName ?? "", item.collectionName ?? ""]}
+                      >
+                        <span
+                          className={cn(
+                            "w-42 shrink-0 font-mono text-[10.5px] font-semibold",
+                            METHOD_COLORS[item.method],
+                          )}
+                        >
+                          {item.method === "DELETE"
+                            ? "DEL"
+                            : item.method === "OPTIONS"
+                              ? "OPT"
+                              : item.method}
+                        </span>
+                        <div className="flex min-w-0 flex-1 flex-col gap-1 overflow-hidden">
+                          <UiSdkAutocompleteItemText className="block w-full truncate font-mono text-[12px] leading-snug text-primary" />
+                          {(item.collectionName || item.requestName) && (
+                            <span className="truncate text-[10.5px] text-secondary">
+                              {[item.collectionName, item.requestName].filter(Boolean).join(" · ")}
+                            </span>
+                          )}
+                        </div>
+                      </UiSdkAutocompleteItem>
+                    ))}
+                  </UiSdkAutocompleteGroup>
+                )}
+              </UiSdkAutocompleteList>
+            </UiSdkAutocompleteContent>
+          </UiSdkAutocomplete>
+
+          <div className="flex h-full shrink-0 items-center border-l border-line/60 px-4">
+            <UiSdkTooltip delay={380}>
+              <UiSdkTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={onShowCode}
+                    aria-label="Generate Code Snippet"
+                    className="size-26 rounded-md text-secondary hover:text-primary"
+                  >
+                    <Code2 className="size-14" />
+                  </Button>
+                }
+              />
+              <UiSdkTooltipContent side="bottom">Generate Code</UiSdkTooltipContent>
+            </UiSdkTooltip>
+          </div>
+        </div>
+
+        {/* Route selector + Save + Send strip (always single-line; collapses labels to icons on narrow viewports) */}
+        <div className="flex shrink-0 items-center gap-6">
+          {/* Network Route / Tunnel / Proxy Selector */}
+          <div className="flex h-40 min-w-0 max-w-180 items-center rounded-lg border border-line/80 bg-canvas shadow-2xs transition-colors hover:border-line">
+            <UiSdkSelect value={route} onValueChange={setRoute}>
+              <UiSdkSelectTrigger
+                variant="flush"
+                aria-label="Network routing"
+                className={cn(
+                  "h-full w-auto max-w-180 gap-5 rounded-lg px-10 text-[12px] font-medium leading-none hover:bg-subtle/60",
+                  route === "direct" ? "text-secondary" : "font-semibold text-primary",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-5 truncate">
+                  {route === "direct" ? (
+                    <Globe className="size-14 shrink-0 text-secondary" />
+                  ) : route.startsWith("tunnel:") ? (
+                    <Shield className="size-14 shrink-0 text-[#3730a3]" />
+                  ) : (
+                    <Target className="size-14 shrink-0 text-[#047857]" />
+                  )}
+                  <span className="hidden truncate leading-none @[760px]/toolbar:inline">
+                    {activeRouteLabel}
+                  </span>
+                </span>
+              </UiSdkSelectTrigger>
+              <UiSdkSelectContent align="end" side="bottom" sideOffset={6} className="w-280">
+                <UiSdkSelectItem value="direct" label="Direct (Default)" className="text-caption">
+                  <div className="flex items-center gap-8 py-2">
+                    <Globe className="size-14 shrink-0 text-secondary" />
+                    <div className="flex flex-col text-left">
+                      <span className="font-medium text-primary">Direct (Default)</span>
+                      <span className="text-[11px] text-secondary">
+                        Direct egress from server (no tunnel)
+                      </span>
+                    </div>
+                  </div>
+                </UiSdkSelectItem>
+
+                {groups.length > 0 ? (
+                  groups.map(([group, options]) => (
+                    <UiSdkSelectGroup key={group}>
+                      <UiSdkSelectSeparator />
+                      <UiSdkSelectGroupLabel>{group}</UiSdkSelectGroupLabel>
+                      {options.map((o) => (
+                        <UiSdkSelectItem
+                          key={o.value}
+                          value={o.value}
+                          label={o.label}
+                          className="text-caption"
+                        >
+                          <div className="flex min-w-0 items-center gap-8 py-1">
+                            {o.value.startsWith("tunnel:") ? (
+                              <Shield className="size-14 shrink-0 text-[#3730a3]" />
+                            ) : (
+                              <Target className="size-14 shrink-0 text-[#047857]" />
+                            )}
+                            <span className="truncate font-sans font-medium text-primary">
+                              {o.label}
+                            </span>
+                          </div>
+                        </UiSdkSelectItem>
+                      ))}
+                    </UiSdkSelectGroup>
+                  ))
+                ) : (
+                  <>
+                    <UiSdkSelectSeparator />
+                    <div className="px-10 py-6 text-[11px] text-secondary/80">
+                      No SSH tunnels or proxies configured yet.
+                    </div>
+                  </>
+                )}
+
+                {onOpenTunnelWizard && (
+                  <>
+                    <UiSdkSelectSeparator />
+                    <UiSdkSelectItem
+                      value="__add_tunnel__"
+                      label="Configure Tunnels & Proxies..."
+                      className="cursor-pointer text-caption font-medium text-secondary hover:text-primary"
+                    >
+                      <div className="flex items-center gap-8 py-1">
+                        <Plus className="size-13 text-secondary" />
+                        <span>Configure Tunnels & Proxies...</span>
+                      </div>
+                    </UiSdkSelectItem>
+                  </>
+                )}
+              </UiSdkSelectContent>
+            </UiSdkSelect>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-6">
+            <UiSdkMenu>
+              <div className="inline-flex h-40 shrink-0 items-center overflow-hidden rounded-lg border border-line/80 bg-canvas text-primary shadow-2xs transition-colors hover:border-line">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={onSave}
+                  disabled={!canSave}
+                  aria-label="Save request"
+                  className="h-full gap-6 rounded-none px-10 text-[12px] font-medium leading-none text-primary hover:bg-subtle/70"
+                >
+                  <Save className="size-14 text-secondary" />
+                  <span className="hidden leading-none @[760px]/toolbar:inline">Save</span>
+                </Button>
+                <UiSdkMenuTrigger
+                  disabled={!canSave}
+                  aria-label="Save options"
+                  className="inline-flex h-full w-26 shrink-0 items-center justify-center border-l border-line/70 text-secondary transition-colors hover:bg-subtle/70 hover:text-primary disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <ChevronDown className="size-13" />
+                </UiSdkMenuTrigger>
+              </div>
+              <UiSdkMenuContent align="end" sideOffset={6} className="w-180">
+                <UiSdkMenuItem onSelect={onSave} disabled={!canSave}>
+                  <Save className="size-14 text-secondary" />
+                  <span>Save</span>
+                  <span className="ml-auto text-eyebrow text-secondary">Ctrl+S</span>
+                </UiSdkMenuItem>
+                <UiSdkMenuItem onSelect={onSave} disabled={!canSave}>
+                  <FileUp className="size-14 text-secondary" />
+                  <span>Save As...</span>
+                </UiSdkMenuItem>
+                <UiSdkMenuSeparator />
+                <UiSdkMenuItem onSelect={onShowCode}>
+                  <Code2 className="size-14 text-secondary" />
+                  <span>Generate Code</span>
+                </UiSdkMenuItem>
+              </UiSdkMenuContent>
+            </UiSdkMenu>
+
+            {sending ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={onCancel}
+                aria-label="Cancel request"
+                className="h-40 shrink-0 gap-6 rounded-lg px-12 text-[12px] font-medium leading-none @[760px]/toolbar:min-w-92"
+              >
+                <Square className="size-12 fill-current" />
+                <span className="hidden leading-none @[760px]/toolbar:inline">Cancel</span>
+              </Button>
+            ) : (
+              <UiSdkMenu>
+                <div className="btn-gloss-primary inline-flex h-40 shrink-0 items-center overflow-hidden rounded-lg text-on-action shadow-xs">
+                  <Button
+                    type="button"
+                    variant="default"
+                    aria-label="Send request"
+                    onClick={() => {
+                      setAcOpen(false);
+                      onSend();
+                    }}
+                    disabled={!tab.url.trim()}
+                    className="h-full justify-center gap-6 rounded-none bg-transparent px-12 text-[12px] font-medium leading-none shadow-none hover:bg-black/10 @[760px]/toolbar:min-w-68"
+                  >
+                    <Send className="size-14 @[760px]/toolbar:hidden" />
+                    <span className="hidden leading-none @[760px]/toolbar:inline">Send</span>
+                  </Button>
+                  <UiSdkMenuTrigger
+                    aria-label="Send options"
+                    className="inline-flex h-full w-26 shrink-0 items-center justify-center border-l border-white/20 text-on-action/90 transition-colors hover:bg-black/10 hover:text-on-action"
+                  >
+                    <ChevronDown className="size-13" />
+                  </UiSdkMenuTrigger>
+                </div>
+                <UiSdkMenuContent align="end" sideOffset={6} className="w-180">
+                  <UiSdkMenuItem
+                    onSelect={() => {
+                      setAcOpen(false);
+                      onSend();
+                    }}
+                    disabled={!tab.url.trim()}
+                  >
+                    <Send className="size-14 text-secondary" />
+                    <span>Send Request</span>
+                    <span className="ml-auto text-eyebrow text-secondary">Ctrl+↵</span>
+                  </UiSdkMenuItem>
+                  <UiSdkMenuItem onSelect={onCopyCurl}>
+                    {copiedCurl ? (
+                      <Check className="size-14 text-primary" />
+                    ) : (
+                      <Code2 className="size-14 text-secondary" />
+                    )}
+                    <span>{copiedCurl ? "Copied cURL!" : "Copy as cURL"}</span>
+                  </UiSdkMenuItem>
+                </UiSdkMenuContent>
+              </UiSdkMenu>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {missingVariables.length > 0 && (
+        <div className="border-b border-line bg-[#f59e0b]/8 px-10 py-4 text-caption text-[#92400e] dark:text-[#fbbf24]">
+          Unresolved variables:{" "}
+          <span className="font-mono">{missingVariables.map((v) => `{{${v}}}`).join(", ")}</span> —
+          pick an environment or define them on the collection.
+        </div>
+      )}
+    </div>
+  );
+});
+
+export const RequestEditor = memo(function RequestEditor({
+  tab,
+  sending,
+  canSave,
+  missingVariables,
+  tunnelOptions,
+  endpointSuggestions,
+  onDeleteRecentUrl,
+  onClearHistory,
+  environments,
+  activeEnvId,
+  activeEnvironment,
+  sessionVars,
+  activeCollection,
+  onSelectEnvironment,
+  onUpdateEnvironmentVariables,
+  onUpdateCollectionVariables,
+  onOpenVariables,
+  onOpenTunnelWizard,
+  onChange,
+  onSend,
+  onCancel,
+  onSave,
+  onShowCode,
+  hideSendBar = false,
+}: RequestEditorProps) {
+  const [section, setSection] = useState<EditorTab>("params");
+
+  const { key, data } = tab;
+
+  const patch = useCallback((p: Partial<DraftTab>) => onChange(key, p), [key, onChange]);
+  const patchData = useCallback(
+    (p: Partial<RequestData>) => onChange(key, { data: { ...data, ...p } }),
+    [key, data, onChange],
+  );
+
+  const route = data.tunnel_target_id
+    ? `target:${data.tunnel_target_id}`
+    : data.tunnel_id
+      ? `tunnel:${data.tunnel_id}`
+      : "direct";
+
+  const setRoute = useCallback(
+    (value: string) => {
+      if (value === "__add_tunnel__") {
+        onOpenTunnelWizard?.();
+        return;
+      }
+      if (value.startsWith("target:"))
+        patchData({ tunnel_target_id: value.slice(7), tunnel_id: null });
+      else if (value.startsWith("tunnel:"))
+        patchData({ tunnel_id: value.slice(7), tunnel_target_id: null });
+      else patchData({ tunnel_id: null, tunnel_target_id: null });
+    },
+    [patchData, onOpenTunnelWizard],
+  );
+
+  const groups = useMemo(() => {
+    const map = new Map<string, TunnelOption[]>();
+    for (const o of tunnelOptions) map.set(o.group, [...(map.get(o.group) ?? []), o]);
+    return [...map.entries()];
+  }, [tunnelOptions]);
+
   const setParams = (rows: KvRow[]) => {
     const params = rows.map((r) => ({
       key: r.key,
@@ -225,14 +841,6 @@ export const RequestEditor = memo(function RequestEditor({
     }));
     patch({ url: urlWithParams(tab.url, params), data: { ...data, params } });
   };
-
-  const onCopyCurl = useCallback(() => {
-    const curl = toSnippet(tab, "curl");
-    navigator.clipboard.writeText(curl);
-    setCopiedCurl(true);
-    toast.success("cURL command copied to clipboard");
-    setTimeout(() => setCopiedCurl(false), 2000);
-  }, [tab]);
 
   const pathVariables = useMemo(() => {
     const matches = tab.url.match(/(?::([a-zA-Z0-9_]+))|(?:\{([a-zA-Z0-9_]+)\})/g);
@@ -245,37 +853,6 @@ export const RequestEditor = memo(function RequestEditor({
     return list;
   }, [tab.url]);
 
-  // Autocomplete suggestions
-  const allSuggestions = useMemo(() => {
-    const list = recentUrls && recentUrls.length > 0 ? [...recentUrls] : [];
-    if (!list.includes("https://jsonplaceholder.typicode.com/todos/10")) {
-      list.push("https://jsonplaceholder.typicode.com/todos/10");
-    }
-    return list;
-  }, [recentUrls]);
-
-  const matchingSuggestions = useMemo(() => {
-    const query = tab.url.trim().toLowerCase();
-    if (!query) return allSuggestions.slice(0, 8);
-    const filtered = allSuggestions.filter((u) => u.toLowerCase().includes(query));
-    if (filtered.length === 0 && !query.startsWith("http")) {
-      return allSuggestions.slice(0, 6);
-    }
-    return filtered.slice(0, 8);
-  }, [allSuggestions, tab.url]);
-
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setShowSuggestions(false);
-      }
-    }
-    if (showSuggestions) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
-    }
-  }, [showSuggestions]);
-
   const headerRows = useMemo<KvRow[]>(
     () => data.headers.map((h) => ({ key: h.name, value: h.value, enabled: h.enabled })),
     [data.headers],
@@ -287,341 +864,23 @@ export const RequestEditor = memo(function RequestEditor({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
-      {/* Top Send/Save & URL Bar */}
-      <div className="relative z-10 flex min-w-0 shrink-0 items-center gap-10 border-b border-line/70 bg-canvas px-14 py-10">
-        {/* Method selector & URL Input Group */}
-        <div
-          ref={containerRef}
-          className="relative z-10 flex min-w-0 flex-1 items-center rounded-xl border border-line/80 bg-field shadow-2xs transition-all hover:border-line focus-within:border-line-focus focus-within:ring-2 focus-within:ring-line-focus/20"
-        >
-          <Select value={tab.method} onValueChange={(m) => patch({ method: m as HttpMethod })}>
-            <SelectTrigger
-              className={cn(
-                "h-40 w-auto min-w-[110px] shrink-0 gap-6 rounded-none bg-transparent px-12 font-mono text-body font-semibold hover:bg-subtle/50 focus:ring-0",
-                METHOD_COLORS[tab.method],
-              )}
-              style={{
-                height: 40,
-                minWidth: 110,
-                borderTop: "none",
-                borderBottom: "none",
-                borderLeft: "none",
-                borderRight: "1px solid var(--color-line)",
-                borderRadius: 0,
-                boxShadow: "none",
-                background: "transparent",
-              }}
-            >
-              <SelectValue className="overflow-visible whitespace-nowrap">{tab.method}</SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start" side="bottom" className="w-130">
-              {HTTP_METHODS.map((m) => (
-                <SelectItem
-                  key={m}
-                  value={m}
-                  className={cn("font-mono text-body font-semibold", METHOD_COLORS[m])}
-                >
-                  {m}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <div className="relative min-w-0 flex-1">
-            <VariableInput
-              ref={urlInputRef}
-              wrapperClassName="w-full"
-              value={tab.url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                setShowSuggestions(true);
-                setSelectedSuggestionIndex(-1);
-              }}
-              onFocus={() => setShowSuggestions(true)}
-              onPaste={pasteUrl}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (
-                    showSuggestions &&
-                    selectedSuggestionIndex >= 0 &&
-                    selectedSuggestionIndex < matchingSuggestions.length
-                  ) {
-                    setUrl(matchingSuggestions[selectedSuggestionIndex]!);
-                    setShowSuggestions(false);
-                  } else {
-                    setShowSuggestions(false);
-                    onSend();
-                  }
-                } else if (e.key === "ArrowDown") {
-                  if (showSuggestions && matchingSuggestions.length > 0) {
-                    e.preventDefault();
-                    setSelectedSuggestionIndex((prev) =>
-                      prev < matchingSuggestions.length - 1 ? prev + 1 : 0,
-                    );
-                  }
-                } else if (e.key === "ArrowUp") {
-                  if (showSuggestions && matchingSuggestions.length > 0) {
-                    e.preventDefault();
-                    setSelectedSuggestionIndex((prev) =>
-                      prev > 0 ? prev - 1 : matchingSuggestions.length - 1,
-                    );
-                  }
-                } else if (e.key === "Escape") {
-                  setShowSuggestions(false);
-                }
-              }}
-              placeholder="https://jsonplaceholder.typicode.com/todos/10"
-              className="h-40 w-full min-w-0 border-0 bg-transparent px-12 font-sans text-body text-primary outline-none placeholder:text-placeholder"
-              spellCheck={false}
-              autoComplete="off"
-              aria-label="Request URL"
-            />
-
-            {showSuggestions && matchingSuggestions.length > 0 && (
-              <div
-                ref={suggestionsRef}
-                className="absolute left-0 right-0 top-full z-[999] mt-6 max-h-[340px] overflow-y-auto overflow-x-hidden rounded-xl border border-line bg-canvas p-6 text-primary shadow-2xl opacity-100 ring-1 ring-black/10 dark:ring-white/10 [scrollbar-width:thin]"
-                style={{ backgroundColor: "var(--color-canvas, #ffffff)", opacity: 1 }}
-              >
-                <div className="flex items-center justify-between px-8 py-5 mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary border-b border-line">
-                  <span className="flex items-center gap-6">
-                    <History className="size-12 text-secondary" />
-                    <span>Recent Endpoints</span>
-                  </span>
-                  <span className="text-[10.5px] lowercase font-normal text-secondary/70">use ↑↓ to navigate</span>
-                </div>
-                {matchingSuggestions.map((suggestionUrl, index) => {
-                  const isSelected = index === selectedSuggestionIndex;
-
-                  return (
-                    <Tooltip key={suggestionUrl} delayDuration={80}>
-                      <TooltipTrigger
-                        render={
-                          <div
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setUrl(suggestionUrl);
-                              setShowSuggestions(false);
-                            }}
-                            onMouseEnter={() => setSelectedSuggestionIndex(index)}
-                            className={cn(
-                              "group/item flex cursor-pointer items-center justify-between gap-10 rounded-lg px-10 py-7 text-[12px] font-mono transition-colors w-full",
-                              isSelected
-                                ? "bg-action/10 text-action font-medium"
-                                : "text-primary hover:bg-subtle/80 hover:text-primary"
-                            )}
-                          >
-                            <span className="truncate font-sans text-[12px] leading-snug select-none">
-                              {suggestionUrl}
-                            </span>
-                          </div>
-                        }
-                      />
-                      <TooltipContent side="right" sideOffset={8} className="max-w-[520px] font-mono text-[11px]">
-                        {suggestionUrl}
-                      </TooltipContent>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Network Route / Tunnel / Proxy Selector */}
-          <div className="shrink-0 border-l border-line">
-            <Select value={route} onValueChange={setRoute}>
-              <SelectTrigger
-                className={cn(
-                  "h-40 w-auto min-w-120 max-w-220 cursor-pointer gap-6 bg-transparent px-12 text-label font-medium hover:bg-subtle/50",
-                  route === "direct" ? "text-secondary" : "font-semibold text-primary",
-                )}
-                style={{
-                  height: 40,
-                  border: "none",
-                  borderRadius: 0,
-                  boxShadow: "none",
-                  background: "transparent",
-                }}
-                title={`Network routing: ${activeRouteLabel}`}
-              >
-                <div className="flex items-center gap-6 min-w-0 truncate">
-                  {route === "direct" ? (
-                    <Globe className="size-14 shrink-0 text-secondary" />
-                  ) : route.startsWith("tunnel:") ? (
-                    <Shield className="size-14 shrink-0 text-[#3730a3]" />
-                  ) : (
-                    <Target className="size-14 shrink-0 text-[#047857]" />
-                  )}
-                  <span className="truncate">{activeRouteLabel}</span>
-                </div>
-              </SelectTrigger>
-              <SelectContent align="end" side="bottom" className="w-280">
-                <SelectItem value="direct" className="text-caption">
-                  <div className="flex items-center gap-8 py-2">
-                    <Globe className="size-14 text-secondary shrink-0" />
-                    <div className="flex flex-col text-left">
-                      <span className="font-medium text-primary">Direct (Default)</span>
-                      <span className="text-caption text-secondary">
-                        Direct egress from server (no tunnel)
-                      </span>
-                    </div>
-                  </div>
-                </SelectItem>
-
-                {groups.length > 0 ? (
-                  groups.map(([group, options]) => (
-                    <SelectGroup key={group}>
-                      <SelectSeparator />
-                      <SelectLabel className="text-eyebrow uppercase text-secondary/70 px-8 py-4">
-                        {group}
-                      </SelectLabel>
-                      {options.map((o) => (
-                        <SelectItem key={o.value} value={o.value} className="text-caption">
-                          <div className="flex items-center gap-8 py-1">
-                            {o.value.startsWith("tunnel:") ? (
-                              <Shield className="size-14 shrink-0 text-[#3730a3]" />
-                            ) : (
-                              <Target className="size-14 shrink-0 text-[#047857]" />
-                            )}
-                            <div className="flex flex-col min-w-0">
-                              <span className="truncate font-sans font-medium text-primary">
-                                {o.label}
-                              </span>
-                            </div>
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))
-                ) : (
-                  <>
-                    <SelectSeparator />
-                    <div className="px-12 py-8 text-caption text-secondary/80">
-                      No SSH tunnels or proxies configured yet.
-                    </div>
-                  </>
-                )}
-
-                {onOpenTunnelWizard && (
-                  <>
-                    <SelectSeparator />
-                    <SelectItem
-                      value="__add_tunnel__"
-                      className="text-caption text-secondary hover:text-primary cursor-pointer font-medium"
-                    >
-                      <div className="flex items-center gap-8 py-1">
-                        <Plus className="size-13 text-secondary" />
-                        <span>Configure Tunnels & Proxies...</span>
-                      </div>
-                    </SelectItem>
-                  </>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        {sending ? (
-          <Button
-            variant="secondary"
-            onClick={onCancel}
-            className="h-40 min-w-96 shrink-0 px-16 text-body"
-          >
-            <Square className="size-12 fill-current" />
-            Cancel
-          </Button>
-        ) : (
-          <DropdownMenu>
-            <div className="btn-gloss-primary inline-flex shrink-0 items-center overflow-hidden rounded-xl text-on-action shadow-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSuggestions(false);
-                  onSend();
-                }}
-                disabled={!tab.url.trim()}
-                className="flex h-40 items-center gap-6 px-16 pr-8 text-body font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
-                title="Send (Ctrl+Enter)"
-              >
-                Send
-              </button>
-              <DropdownMenuTrigger
-                className="flex h-40 items-center justify-center border-l border-white/20 px-8 text-white/90 transition-colors hover:text-white"
-                title="Send options"
-              >
-                <ChevronDown className="size-14" />
-              </DropdownMenuTrigger>
-            </div>
-            <DropdownMenuContent align="end" className="w-180">
-              <DropdownMenuItem
-                onClick={() => {
-                  setShowSuggestions(false);
-                  onSend();
-                }}
-                disabled={!tab.url.trim()}
-              >
-                <Send className="mr-8 size-14 text-secondary" />
-                <span>Send Request</span>
-                <span className="ml-auto text-eyebrow text-secondary">Ctrl+↵</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onCopyCurl}>
-                {copiedCurl ? (
-                  <Check className="mr-8 size-14 text-primary" />
-                ) : (
-                  <Code2 className="mr-8 size-14 text-secondary" />
-                )}
-                <span>{copiedCurl ? "Copied cURL!" : "Copy as cURL"}</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-
-        <DropdownMenu>
-          <div className="inline-flex shrink-0 items-center overflow-hidden rounded-control border border-line bg-canvas text-primary shadow-xs transition-colors hover:bg-subtle">
-            <button
-              type="button"
-              onClick={onSave}
-              disabled={!canSave}
-              className="flex h-40 items-center gap-6 px-12 pr-6 text-body font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
-              title={canSave ? "Save (Ctrl+S)" : "You have read-only access to this collection"}
-            >
-              <Save className="size-14 text-secondary" />
-              <span>Save</span>
-            </button>
-            <DropdownMenuTrigger
-              disabled={!canSave}
-              className="flex h-40 items-center justify-center border-l border-line px-8 text-secondary transition-colors hover:text-primary disabled:opacity-50"
-              title="Save options"
-            >
-              <ChevronDown className="size-14" />
-            </DropdownMenuTrigger>
-          </div>
-          <DropdownMenuContent align="end" className="w-180">
-            <DropdownMenuItem onClick={onSave} disabled={!canSave}>
-              <Save className="mr-8 size-14 text-secondary" />
-              <span>Save</span>
-              <span className="ml-auto text-eyebrow text-secondary">Ctrl+S</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onSave} disabled={!canSave}>
-              <FileUp className="mr-8 size-14 text-secondary" />
-              <span>Save As...</span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onShowCode}>
-              <Code2 className="mr-8 size-14 text-secondary" />
-              <span>Generate Code</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      {missingVariables.length > 0 && (
-        <div className="border-b border-line bg-[#f59e0b]/8 px-10 py-4 text-caption text-[#92400e] dark:text-[#fbbf24]">
-          Unresolved variables:{" "}
-          <span className="font-mono">{missingVariables.map((v) => `{{${v}}}`).join(", ")}</span> —
-          pick an environment or define them on the collection.
-        </div>
+      {!hideSendBar && (
+        <RequestSendBar
+          tab={tab}
+          sending={sending}
+          canSave={canSave}
+          missingVariables={missingVariables}
+          tunnelOptions={tunnelOptions}
+          endpointSuggestions={endpointSuggestions}
+          onDeleteRecentUrl={onDeleteRecentUrl}
+          onClearHistory={onClearHistory}
+          onOpenTunnelWizard={onOpenTunnelWizard}
+          onChange={onChange}
+          onSend={onSend}
+          onCancel={onCancel}
+          onSave={onSave}
+          onShowCode={onShowCode}
+        />
       )}
 
       <Tabs
@@ -631,34 +890,55 @@ export const RequestEditor = memo(function RequestEditor({
       >
         <div className="flex h-40 min-w-0 shrink-0 items-center justify-between gap-12 overflow-hidden border-b border-line px-12">
           <TabsList className="relative flex h-full w-auto min-w-0 shrink flex-nowrap whitespace-nowrap items-center gap-12 sm:gap-16 overflow-x-auto overflow-y-hidden no-scrollbar">
-            <TabsTab value="params" className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer">
+            <TabsTab
+              value="params"
+              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
+            >
               Parameters {enabledParams > 0 && <Count n={enabledParams} />}
             </TabsTab>
-            <TabsTab value="body" className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer">
+            <TabsTab
+              value="body"
+              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
+            >
               Body {data.body_type !== "none" && <span className="size-8 rounded-full bg-action" />}
             </TabsTab>
-            <TabsTab value="headers" className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer">
+            <TabsTab
+              value="headers"
+              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
+            >
               Headers {enabledHeaders > 0 && <Count n={enabledHeaders} />}
             </TabsTab>
-            <TabsTab value="auth" className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer">
+            <TabsTab
+              value="auth"
+              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
+            >
               Authorization{" "}
               {data.auth.type !== "none" && data.auth.type !== "inherit" && (
                 <span className="size-8 rounded-full bg-action" />
               )}
             </TabsTab>
-            <TabsTab value="pre-request" className="inline-flex h-full items-center gap-6 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer">
+            <TabsTab
+              value="pre-request"
+              className="inline-flex h-full items-center gap-6 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
+            >
               Pre-request Script
               {Boolean(data.pre_request_script?.trim()) && (
                 <span className="size-6 rounded-full bg-indigo-500 dark:bg-indigo-400 shrink-0" />
               )}
             </TabsTab>
-            <TabsTab value="post-request" className="inline-flex h-full items-center gap-6 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer">
+            <TabsTab
+              value="post-request"
+              className="inline-flex h-full items-center gap-6 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
+            >
               Post-request Script
               {Boolean(data.post_request_script?.trim()) && (
                 <span className="size-6 rounded-full bg-indigo-500 dark:bg-indigo-400 shrink-0" />
               )}
             </TabsTab>
-            <TabsTab value="settings" className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer">
+            <TabsTab
+              value="settings"
+              className="inline-flex h-full items-center gap-5 text-body font-medium whitespace-nowrap shrink-0 text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold transition-colors cursor-pointer"
+            >
               Settings
             </TabsTab>
             <TabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />

@@ -198,7 +198,7 @@ export const SANS_FONTS: FontOption[] = [
   },
 ];
 
-export const FONT_SIZES = [11, 12, 13, 14, 15, 16] as const;
+export const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16] as const;
 
 export interface FontSettings {
   monoFontId: string;
@@ -210,7 +210,7 @@ export interface FontSettings {
 export const DEFAULT_FONT_SETTINGS: FontSettings = {
   monoFontId: "jetbrains-mono",
   sansFontId: "geist-sans",
-  editorFontSize: 12,
+  editorFontSize: 11,
   ligatures: true,
 };
 

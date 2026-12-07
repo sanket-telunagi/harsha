@@ -422,7 +422,13 @@ export function FontSettingsDialog({
   );
 }
 
-export function FontSettingsButton({ className = "" }: { className?: string }) {
+export function FontSettingsButton({
+  className = "",
+  variant = "default",
+}: {
+  className?: string;
+  variant?: "default" | "flush";
+}) {
   const [open, setOpen] = useState(false);
   const { activeMonoFont, settings } = useFontSettings();
 
@@ -431,15 +437,25 @@ export function FontSettingsButton({ className = "" }: { className?: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className={`inline-flex items-center gap-6 px-10 py-4 text-label font-medium rounded-control border border-line/70 bg-field text-secondary hover:text-primary hover:bg-subtle hover:border-line transition-all active:scale-98 cursor-pointer ${className}`}
+        className={
+          variant === "flush"
+            ? `inline-flex h-full shrink-0 items-center gap-5 whitespace-nowrap px-10 text-caption font-medium text-secondary transition-colors hover:bg-canvas/70 hover:text-primary cursor-pointer ${className}`
+            : `inline-flex items-center gap-6 whitespace-nowrap px-10 py-4 text-label font-medium rounded-control border border-line/70 bg-field text-secondary hover:text-primary hover:bg-subtle hover:border-line transition-all active:scale-98 cursor-pointer ${className}`
+        }
         title={`Font Settings (Current: ${activeMonoFont?.name ?? "JetBrains Mono"} • ${settings.editorFontSize}px)`}
         aria-label="Font Settings"
       >
-        <Type className="size-13 shrink-0 text-primary" />
-        <span className="hidden sm:inline font-mono text-[11px] font-semibold text-primary">
+        <Type
+          className={
+            variant === "flush"
+              ? "size-12 shrink-0 text-secondary"
+              : "size-13 shrink-0 text-primary"
+          }
+        />
+        <span className="hidden sm:inline whitespace-nowrap font-mono text-[11px] font-medium text-primary">
           {activeMonoFont?.name ?? "JetBrains Mono"}
         </span>
-        <span className="hidden md:inline text-[10px] text-secondary font-mono">
+        <span className="hidden md:inline whitespace-nowrap font-mono text-[10.5px] text-secondary">
           {settings.editorFontSize}px
         </span>
       </button>

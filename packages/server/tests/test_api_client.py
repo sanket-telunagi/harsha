@@ -765,3 +765,74 @@ def test_api_client_token_scopes_and_request_collection_binding() -> None:
         )
         assert bad_send.status_code == 400
         assert bad_send.json()["error"]["code"] == "api_client.invalid_request"
+
+
+def test_send_resolves_sequence_variables_concurrently_without_duplicates(
+    upstream: str,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    sessions = _seed()
+    with TestClient(app=create_app()) as client:
+        _as(client, sessions, "alice")
+        seq_res = client.post(
+            "/api/sequences",
+            headers=WEB_HEADERS,
+            json={
+                "name": "OrderSeq",
+                "min_value": 1,
+                "max_value": 1000,
+                "zero_pad": 4,
+                "format_template": "ORD-{value}",
+                "cache_size": 20,
+            },
+        )
+        assert seq_res.status_code == 201, seq_res.text
+
+        def _send_one(_: int) -> dict[str, object]:
+            res = client.post(
+                SEND_BASE,
+                headers=WEB_HEADERS,
+                json={
+                    "method": "POST",
+                    "url": f"{upstream}/echo",
+                    "body_type": "json",
+                    "body_content": '{"orderId":"{{$seq(OrderSeq)}}"}',
+                },
+            )
+            assert res.status_code == 200, res.text
+            out = res.json()
+            assert out["status"] == 200, out
+            return json.loads(out["body"])
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            echoed_list = list(pool.map(_send_one, range(10)))
+
+        order_ids = sorted(json.loads(str(item["body"]))["orderId"] for item in echoed_list)
+        assert order_ids == [f"ORD-{i:04d}" for i in range(1, 11)]
+
+
+def test_send_honors_unset_variables_over_environment(upstream: str) -> None:
+    sessions = _seed()
+    with TestClient(app=create_app()) as client:
+        _as(client, sessions, "alice")
+        env_id = client.post(
+            ENVIRONMENTS_BASE,
+            headers=WEB_HEADERS,
+            json={"name": "Vars", "variables": [{"key": "orderId", "value": "stale-1"}]},
+        ).json()["summary"]["id"]
+
+        res = client.post(
+            SEND_BASE,
+            headers=WEB_HEADERS,
+            json={
+                "method": "GET",
+                "url": f"{upstream}/echo?id={{{{orderId}}}}",
+                "environment_id": env_id,
+                "variables": {},
+                "unset_variables": ["orderId"],
+            },
+        )
+        assert res.status_code == 200, res.text
+        echoed = json.loads(res.json()["body"])
+        assert echoed["path"] == "/echo?id={{orderId}}"

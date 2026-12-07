@@ -1,8 +1,11 @@
+import PQueue from "p-queue";
 import type {
   ScriptInput,
+  ScriptLog,
   ScriptOutput,
   ScriptSequenceValue,
   ScriptTableWriteOp,
+  VariableScope,
 } from "../../api-studio/scripts/types";
 import type {
   CollectionDetail,
@@ -14,8 +17,64 @@ import type {
 import { applyQueryChanges } from "../model";
 
 export const DEFAULT_PARALLEL_CONCURRENCY = 5;
-export const MAX_PARALLEL_CONCURRENCY = 20;
+export const MAX_PARALLEL_CONCURRENCY = 50;
+export const MAX_RUN_ITERATIONS = 1000;
+export const MAX_REQUEST_RETRIES = 10;
 export const COLLECTION_SCRIPT_TIMEOUT_MS = 30_000;
+
+export type CollectionExecutionMode = "parallel-requests" | "parallel-iterations" | "sequential";
+
+export interface RequestExecutionOverride {
+  retries?: number;
+  delayMs?: number;
+  retryDelayMs?: number;
+}
+
+export interface RunTimingBreakdown {
+  startedAtOffsetMs: number;
+  preScriptMs: number;
+  httpMs: number;
+  postScriptMs: number;
+  delayMs: number;
+  totalMs: number;
+}
+
+export interface RunAttemptRecord {
+  attempt: number;
+  status: number | null;
+  statusText: string;
+  durationMs: number;
+  error: string | null;
+}
+
+export interface RunRequestSnapshot {
+  method: RequestSummary["method"];
+  url: string;
+  headers: ExecuteInput["headers"];
+  bodyType: RequestDetail["data"]["body_type"];
+  body: string | null;
+}
+
+export interface RunVariableEvent {
+  key: string;
+  action: "created" | "updated" | "unset";
+  phase: "pre-request" | "post-response";
+  scope: VariableScope;
+  previousValue: string | null;
+  value: string | null;
+}
+
+export interface RunVariablesSnapshot {
+  resolved: Record<string, string>;
+  used: string[];
+  changes: RunVariableEvent[];
+}
+
+export interface RunConsoleEntry {
+  phase: "pre-request" | "post-response";
+  level: ScriptLog["level"];
+  message: string;
+}
 
 export interface CollectionRunResult {
   id: string;
@@ -25,10 +84,19 @@ export interface CollectionRunResult {
   status: number | null;
   statusText: string;
   durationMs: number;
+  attempt: number;
   passedTests: number;
   totalTests: number;
   tests: ScriptOutput["tests"];
+  logs: ScriptLog[];
+  consoleLogs?: RunConsoleEntry[];
+  variables?: RunVariablesSnapshot;
   responseBody: string;
+  responseSizeBytes: number;
+  responseHeaders?: ExecuteResponse["headers"];
+  requestSnapshot?: RunRequestSnapshot;
+  timing?: RunTimingBreakdown;
+  attempts?: RunAttemptRecord[];
   error: string | null;
 }
 
@@ -40,6 +108,7 @@ export interface CollectionRequestStats {
   passed: number;
   failed: number;
   averageDurationMs: number;
+  p95DurationMs: number;
   latestStatus: number | null;
 }
 
@@ -47,22 +116,50 @@ export interface CollectionRunSummary {
   total: number;
   passed: number;
   failed: number;
+  totalAssertions: number;
+  passedAssertions: number;
   averageDurationMs: number;
+  p50DurationMs: number;
+  p95DurationMs: number;
+  minDurationMs: number;
+  maxDurationMs: number;
   requests: CollectionRequestStats[];
+}
+
+export interface CollectionRunController {
+  pause: () => void;
+  resume: () => void;
+  isPaused: () => boolean;
+  setConcurrency: (value: number) => void;
 }
 
 interface MutableCollectionRequestStats extends CollectionRequestStats {
   sortOrder: number;
+  durations: number[];
 }
 
 export interface CollectionRunOptions {
   collection: CollectionDetail;
   requests: RequestSummary[];
   iterations: number;
+  /** Execution mode; falls back to `parallel ? "parallel-iterations" : "sequential"` when omitted. */
+  mode?: CollectionExecutionMode;
   parallel: boolean;
   parallelConcurrency?: number;
+  /** Global abort: stop all iterations & queued requests on first failure. */
   stopOnError: boolean;
+  /** Per-iteration stop: skip remaining requests in the failing iteration only, letting other iterations continue. */
+  stopIterationOnError?: boolean;
   delayMs: number;
+  iterationDelayMs?: number;
+  rateLimitPerSec?: number;
+  retries?: number;
+  retryDelayMs?: number;
+  requestOverrides?: Record<string, RequestExecutionOverride>;
+  scriptTimeoutMs?: number;
+  persistResponses?: boolean;
+  keepVariableValues?: boolean;
+  iterationData?: Record<string, string>[];
   activeEnvironmentId: string | null;
   sessionVariables: Record<string, string>;
   environmentVariables: Record<string, string>;
@@ -82,9 +179,12 @@ export interface CollectionRunOptions {
   ) => Promise<void>;
   sequences?: (code: string) => Promise<Record<string, ScriptSequenceValue[]>>;
   onResult?: (result: CollectionRunResult) => void;
+  onVariablesCommit?: (variables: Record<string, string>) => void;
+  onControllerReady?: (controller: CollectionRunController) => void;
+  onPauseChange?: (paused: boolean) => void;
 }
 
-function isPassed(result: CollectionRunResult): boolean {
+export function isResultPassed(result: CollectionRunResult): boolean {
   return (
     result.error === null &&
     result.status !== null &&
@@ -93,13 +193,125 @@ function isPassed(result: CollectionRunResult): boolean {
   );
 }
 
+function extractBodyErrorDetail(body: string): string | null {
+  const trimmed = body.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const nested =
+        typeof parsed.error === "object" && parsed.error !== null
+          ? (parsed.error as Record<string, unknown>)
+          : null;
+      const msg =
+        (typeof nested?.message === "string" && nested.message) ||
+        (typeof parsed.message === "string" && parsed.message) ||
+        (typeof parsed.detail === "string" && parsed.detail) ||
+        (typeof parsed.error === "string" && parsed.error) ||
+        (typeof parsed.title === "string" && parsed.title) ||
+        null;
+      if (msg) return msg.slice(0, 200);
+    } catch {
+      // fall through to plain text summary
+    }
+  }
+  const firstLine = trimmed.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return firstLine ? firstLine.slice(0, 160) : null;
+}
+
+/** Returns a concise diagnostic explaining why a run failed, or `null` when passed. */
+export function getFailureSummary(result: CollectionRunResult): string | null {
+  if (isResultPassed(result)) return null;
+  if (result.error) return result.error;
+  const failedTest = result.tests.find((t) => !t.passed && !t.skipped);
+  if (failedTest) {
+    return failedTest.error
+      ? `Assertion "${failedTest.name}" failed: ${failedTest.error}`
+      : `Assertion "${failedTest.name}" failed`;
+  }
+  if (result.status !== null && result.status >= 400) {
+    const base = `HTTP ${result.status}${result.statusText ? ` ${result.statusText}` : ""}`;
+    const detail = extractBodyErrorDetail(result.responseBody);
+    return detail ? `${base} — ${detail}` : base;
+  }
+  return "Request failed";
+}
+
+function collectUsedTemplateVariables(detail: RequestDetail | null): string[] {
+  if (!detail) return [];
+  const used = new Set<string>();
+  const scan = (text: string | null | undefined) => {
+    if (!text) return;
+    for (const match of text.matchAll(/\{\{\s*(\$?[A-Za-z0-9_.-]+(?:\([^)]*\))?)\s*\}\}/g)) {
+      if (match[1]) used.add(match[1]);
+    }
+  };
+  scan(detail.summary.url);
+  for (const h of detail.data.headers) {
+    if (h.enabled) {
+      scan(h.name);
+      scan(h.value);
+    }
+  }
+  for (const p of detail.data.params) {
+    if (p.enabled) {
+      scan(p.key);
+      scan(p.value);
+    }
+  }
+  scan(detail.data.auth.token);
+  scan(detail.data.auth.username);
+  scan(detail.data.auth.password);
+  scan(detail.data.auth.key);
+  scan(detail.data.auth.value);
+  scan(detail.data.body_content);
+  return [...used];
+}
+
+function recordScriptVariableChanges(
+  variables: Record<string, string>,
+  output: ScriptOutput,
+  phase: "pre-request" | "post-response",
+  events: RunVariableEvent[],
+) {
+  for (const [key, value] of Object.entries(output.variables)) {
+    const previousValue = Object.hasOwn(variables, key) ? variables[key]! : null;
+    const scope = output.variableScopes?.[key] ?? "local";
+    if (value === null) {
+      events.push({
+        key,
+        action: "unset",
+        phase,
+        scope,
+        previousValue,
+        value: null,
+      });
+    } else {
+      events.push({
+        key,
+        action: previousValue === null ? "created" : "updated",
+        phase,
+        scope,
+        previousValue,
+        value,
+      });
+    }
+  }
+}
+
 function applyVariableChanges(
   variables: Record<string, string>,
   changes: ScriptOutput["variables"],
+  unsetKeys?: Set<string>,
 ) {
   for (const [key, value] of Object.entries(changes)) {
-    if (value === null) delete variables[key];
-    else variables[key] = value;
+    if (value === null) {
+      delete variables[key];
+      unsetKeys?.add(key);
+    } else {
+      variables[key] = value;
+      unsetKeys?.delete(key);
+    }
   }
 }
 
@@ -122,32 +334,195 @@ function applyHeaderChanges(
 }
 
 function errorText(error: unknown): string {
+  if (typeof error === "object" && error !== null) {
+    const record = error as {
+      message?: unknown;
+      code?: unknown;
+      status?: unknown;
+      fields?: unknown;
+    };
+    const msg =
+      error instanceof Error
+        ? error.message
+        : typeof record.message === "string"
+          ? record.message
+          : String(error);
+    const code = typeof record.code === "string" ? record.code : null;
+    const status = typeof record.status === "number" ? record.status : null;
+    const fieldDetails =
+      typeof record.fields === "object" && record.fields !== null
+        ? Object.entries(record.fields as Record<string, unknown>)
+            .filter(([, v]) => typeof v === "string" && v.length > 0)
+            .map(([k, v]) => `${k}: ${String(v)}`)
+            .join(", ")
+        : "";
+    const prefix = status
+      ? `[HTTP ${status}${code ? ` · ${code}` : ""}] `
+      : code
+        ? `[${code}] `
+        : "";
+    return `${prefix}${msg}${fieldDetails ? ` (${fieldDetails})` : ""}`;
+  }
   return error instanceof Error ? error.message : String(error);
 }
 
-async function executeRequest(
+function extractErrorStatus(error: unknown): number | null {
+  if (typeof error === "object" && error !== null && "status" in error) {
+    const s = (error as { status?: unknown }).status;
+    if (typeof s === "number" && Number.isFinite(s) && s > 0) return s;
+  }
+  return null;
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx]!;
+}
+
+/** Parses CSV or JSON array text into per-iteration variable rows. */
+export function parseIterationData(
+  raw: string,
+  format: "auto" | "json" | "csv" | (string & {}) = "auto",
+): Record<string, string>[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+
+  const lower = format.toLowerCase();
+  const detected =
+    lower === "json" || lower.endsWith(".json")
+      ? "json"
+      : lower === "csv" || lower.endsWith(".csv")
+        ? "csv"
+        : trimmed.startsWith("[") || trimmed.startsWith("{")
+          ? "json"
+          : "csv";
+
+  if (detected === "json") {
+    const parsed: unknown = JSON.parse(trimmed);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list
+      .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+      .map((item) => {
+        const row: Record<string, string> = Object.create(null) as Record<string, string>;
+        for (const [k, v] of Object.entries(item)) {
+          if (!k || k === "__proto__" || k === "constructor" || k === "prototype") continue;
+          row[k] = v === null || v === undefined ? "" : typeof v === "string" ? v : String(v);
+        }
+        return row;
+      });
+  }
+
+  // RFC-4180-compatible CSV parser
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (trimmed[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && trimmed[i + 1] === "\n") i += 1;
+      row.push(field);
+      if (row.some((c) => c.trim().length > 0)) rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field);
+  if (row.some((c) => c.trim().length > 0)) rows.push(row);
+
+  if (rows.length < 2) return [];
+  const headers = rows[0]!.map((h) => h.trim());
+  return rows.slice(1).map((values) => {
+    const record: Record<string, string> = Object.create(null) as Record<string, string>;
+    headers.forEach((header, idx) => {
+      if (!header || header === "__proto__" || header === "constructor" || header === "prototype")
+        return;
+      record[header] = values[idx] ?? "";
+    });
+    return record;
+  });
+}
+
+async function executeRequestOnce(
   options: CollectionRunOptions,
   request: RequestSummary,
   iteration: number,
   variables: Record<string, string>,
+  loadDetail: (id: string) => Promise<RequestDetail>,
+  attempt: number,
+  runStartedAt: number,
+  appliedDelayMs: number,
 ): Promise<CollectionRunResult> {
   const started = performance.now();
-  const id = `${iteration}-${request.id}-${crypto.randomUUID().slice(0, 6)}`;
+  const startedAtOffsetMs = Math.max(0, Math.round(started - runStartedAt));
+  const id = `${iteration}-${request.id}-${attempt}-${crypto.randomUUID().slice(0, 6)}`;
+  const scriptTimeout = options.scriptTimeoutMs ?? COLLECTION_SCRIPT_TIMEOUT_MS;
+  const persistResponses = options.persistResponses ?? true;
   let detail: RequestDetail | null = null;
   let response: ExecuteResponse | null = null;
   let url = request.url;
   let headers: ExecuteInput["headers"] = [];
+  let bodyType: RequestDetail["data"]["body_type"] = "none";
+  let bodyContent: string | null = null;
   let preScript: ScriptOutput | null = null;
   let postScript: ScriptOutput | null = null;
+  let preScriptMs = 0;
+  let httpMs = 0;
+  let postScriptMs = 0;
   let error: string | null = null;
+  const variableEvents: RunVariableEvent[] = [];
+  const unsetKeys = new Set<string>();
+  let usedVars: string[] = [];
+  let caughtStatus: number | null = null;
 
   try {
-    detail = await options.loadRequest(request.id);
+    detail = await loadDetail(request.id);
     const data = detail.data;
     url = detail.summary.url;
-    headers = data.headers;
+    headers = data.headers.map((h) => ({ ...h }));
+    bodyType = data.body_type;
+    bodyContent = data.body_content;
+    usedVars = collectUsedTemplateVariables(detail);
 
     if (data.pre_request_script?.trim()) {
+      const preStarted = performance.now();
       preScript = await options.runScript(
         {
           phase: "pre-request",
@@ -163,13 +538,15 @@ async function executeRequest(
             headers: headers
               .filter((header) => header.enabled)
               .map(({ name, value }) => [name, value]),
-            body: data.body_content,
+            body: bodyContent,
           },
           response: null,
         },
-        COLLECTION_SCRIPT_TIMEOUT_MS,
+        scriptTimeout,
       );
-      applyVariableChanges(variables, preScript.variables);
+      preScriptMs = Math.max(0, Math.round(performance.now() - preStarted));
+      recordScriptVariableChanges(variables, preScript, "pre-request", variableEvents);
+      applyVariableChanges(variables, preScript.variables, unsetKeys);
       if (preScript.error) {
         error = `Pre-request script failed: ${preScript.error}`;
       } else {
@@ -179,16 +556,18 @@ async function executeRequest(
     }
 
     if (!error && !options.signal.aborted) {
+      const httpStarted = performance.now();
       response = await options.send(
         {
           method: detail.summary.method,
           url,
           headers,
           params: [],
-          body_type: data.body_type,
-          body_content: data.body_content,
+          body_type: bodyType,
+          body_content: bodyContent,
           environment_id: options.activeEnvironmentId,
           variables: { ...variables },
+          ...(unsetKeys.size > 0 ? { unset_variables: [...unsetKeys] } : {}),
           auth: data.auth,
           follow_redirects: data.follow_redirects,
           tls_verify: data.tls_verify,
@@ -200,9 +579,11 @@ async function executeRequest(
         },
         options.signal,
       );
+      httpMs = response.duration_ms ?? Math.max(0, Math.round(performance.now() - httpStarted));
       url = response.url || url;
 
       if (data.post_request_script?.trim()) {
+        const postStarted = performance.now();
         postScript = await options.runScript(
           {
             phase: "post-response",
@@ -218,7 +599,7 @@ async function executeRequest(
               headers: headers
                 .filter((header) => header.enabled)
                 .map(({ name, value }) => [name, value]),
-              body: data.body_content,
+              body: bodyContent,
             },
             response: {
               status: response.status,
@@ -230,9 +611,11 @@ async function executeRequest(
               sizeBytes: response.size_bytes,
             },
           },
-          COLLECTION_SCRIPT_TIMEOUT_MS,
+          scriptTimeout,
         );
-        applyVariableChanges(variables, postScript.variables);
+        postScriptMs = Math.max(0, Math.round(performance.now() - postStarted));
+        recordScriptVariableChanges(variables, postScript, "post-response", variableEvents);
+        applyVariableChanges(variables, postScript.variables, unsetKeys);
         if (postScript.error) error = `Post-response script failed: ${postScript.error}`;
       }
       if (response.status === 0) {
@@ -242,10 +625,12 @@ async function executeRequest(
       error = "Run stopped.";
     }
   } catch (caught) {
+    caughtStatus = extractErrorStatus(caught);
     error = errorText(caught);
   }
 
-  const durationMs = response?.duration_ms ?? Math.round(performance.now() - started);
+  const totalElapsedMs = Math.max(0, Math.round(performance.now() - started));
+  const durationMs = response?.duration_ms ?? totalElapsedMs;
   const writes = [...(preScript?.tableWrites ?? []), ...(postScript?.tableWrites ?? [])];
   for (const op of writes) {
     try {
@@ -264,24 +649,125 @@ async function executeRequest(
   }
 
   const tests = postScript?.tests ?? [];
+  const logs = [...(preScript?.logs ?? []), ...(postScript?.logs ?? [])];
+  const consoleLogs: RunConsoleEntry[] = [
+    ...(preScript?.logs ?? []).map((entry) => ({ phase: "pre-request" as const, ...entry })),
+    ...(postScript?.logs ?? []).map((entry) => ({ phase: "post-response" as const, ...entry })),
+  ];
+  const resolvedUrl = response?.url || url;
   return {
     id,
     iteration,
     request,
-    url: response?.url || url,
-    status: response?.status ?? null,
+    url: resolvedUrl,
+    status: response?.status ?? caughtStatus,
     statusText: response?.status_text ?? (error ? "Error" : ""),
     durationMs,
+    attempt,
     passedTests: tests.filter((test) => test.passed || test.skipped).length,
     totalTests: tests.length,
     tests,
-    responseBody: response?.body ?? "",
+    logs,
+    consoleLogs,
+    variables: {
+      resolved: { ...variables },
+      used: usedVars,
+      changes: variableEvents,
+    },
+    responseBody: persistResponses ? (response?.body ?? "") : "",
+    responseSizeBytes: response?.size_bytes ?? 0,
+    responseHeaders: response?.headers ?? [],
+    requestSnapshot: {
+      method: detail?.summary.method ?? request.method,
+      url: resolvedUrl,
+      headers,
+      bodyType,
+      body: bodyContent,
+    },
+    timing: {
+      startedAtOffsetMs,
+      preScriptMs,
+      httpMs: httpMs || durationMs,
+      postScriptMs,
+      delayMs: appliedDelayMs,
+      totalMs: Math.max(durationMs, totalElapsedMs),
+    },
     error,
   };
 }
 
+async function executeWithRetries(
+  options: CollectionRunOptions,
+  request: RequestSummary,
+  iteration: number,
+  variables: Record<string, string>,
+  loadDetail: (id: string) => Promise<RequestDetail>,
+  runStartedAt: number,
+  appliedDelayMs: number,
+): Promise<CollectionRunResult> {
+  const override = options.requestOverrides?.[request.id];
+  const rawRetries = override?.retries ?? options.retries ?? 0;
+  const maxRetries = Math.max(0, Math.min(MAX_REQUEST_RETRIES, Math.floor(rawRetries)));
+  const retryDelay = Math.max(0, Math.floor(override?.retryDelayMs ?? options.retryDelayMs ?? 250));
+
+  let attempt = 1;
+  let result = await executeRequestOnce(
+    options,
+    request,
+    iteration,
+    variables,
+    loadDetail,
+    attempt,
+    runStartedAt,
+    appliedDelayMs,
+  );
+  const attempts: RunAttemptRecord[] = [
+    {
+      attempt,
+      status: result.status,
+      statusText: result.statusText,
+      durationMs: result.durationMs,
+      error: result.error,
+    },
+  ];
+
+  while (attempt <= maxRetries && !options.signal.aborted && !isResultPassed(result)) {
+    if (retryDelay > 0) await sleepAbortable(retryDelay, options.signal);
+    if (options.signal.aborted) break;
+    attempt += 1;
+    result = await executeRequestOnce(
+      options,
+      request,
+      iteration,
+      variables,
+      loadDetail,
+      attempt,
+      runStartedAt,
+      appliedDelayMs,
+    );
+    attempts.push({
+      attempt,
+      status: result.status,
+      statusText: result.statusText,
+      durationMs: result.durationMs,
+      error: result.error,
+    });
+  }
+
+  return {
+    ...result,
+    attempts,
+  };
+}
+
 export async function runCollection(options: CollectionRunOptions): Promise<CollectionRunResult[]> {
-  const safeIterations = Math.max(1, Math.min(100, Math.floor(options.iterations) || 1));
+  const safeIterations = Math.max(
+    1,
+    Math.min(MAX_RUN_ITERATIONS, Math.floor(options.iterations) || 1),
+  );
+  const mode: CollectionExecutionMode =
+    options.mode ?? (options.parallel ? "parallel-iterations" : "sequential");
+
   const baseVariables = Object.assign(
     Object.create(null) as Record<string, string>,
     Object.fromEntries(
@@ -292,59 +778,270 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
     options.environmentVariables,
     options.sessionVariables,
   );
-  const results: CollectionRunResult[] = [];
 
-  const runIteration = async (iteration: number) => {
-    const variables = { ...baseVariables };
-    for (let index = 0; index < options.requests.length; index++) {
-      if (options.signal.aborted) break;
-      const request = options.requests[index]!;
-      const result = await executeRequest(options, request, iteration, variables);
-      results.push(result);
-      options.onResult?.(result);
-      if (options.stopOnError && !isPassed(result)) {
-        break;
+  // Deduplicate request detail fetches across all iterations/parallel workers
+  const detailCache = new Map<string, Promise<RequestDetail>>();
+  const loadCachedDetail = (id: string): Promise<RequestDetail> => {
+    let cached = detailCache.get(id);
+    if (!cached) {
+      cached = options.loadRequest(id).catch((err) => {
+        detailCache.delete(id);
+        throw err;
+      });
+      detailCache.set(id, cached);
+    }
+    return cached;
+  };
+
+  // Prefetch request definitions concurrently before dispatching iterations
+  if (options.requests.length > 1) {
+    void Promise.allSettled(options.requests.map((r) => loadCachedDetail(r.id)));
+  }
+
+  const results: CollectionRunResult[] = [];
+  const committedVariables: Record<string, string> = Object.create(null) as Record<string, string>;
+  let bailed = false;
+
+  const requestedConcurrency = Math.floor(
+    options.parallelConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY,
+  );
+  const safeConcurrency =
+    mode === "sequential"
+      ? 1
+      : Math.max(
+          1,
+          Number.isFinite(requestedConcurrency)
+            ? Math.min(MAX_PARALLEL_CONCURRENCY, requestedConcurrency)
+            : DEFAULT_PARALLEL_CONCURRENCY,
+        );
+
+  const rateCap =
+    options.rateLimitPerSec && options.rateLimitPerSec > 0
+      ? Math.max(1, Math.floor(options.rateLimitPerSec))
+      : undefined;
+
+  const queue = new PQueue({
+    concurrency: safeConcurrency,
+    ...(rateCap ? { intervalCap: rateCap, interval: 1000 } : {}),
+  });
+
+  let paused = false;
+  const internalAbort = new AbortController();
+  const forwardAbort = () => internalAbort.abort();
+  options.signal.addEventListener("abort", forwardAbort, { once: true });
+
+  const combinedOptions: CollectionRunOptions = {
+    ...options,
+    signal: internalAbort.signal,
+  };
+
+  const controller: CollectionRunController = {
+    pause: () => {
+      if (!paused) {
+        paused = true;
+        queue.pause();
+        options.onPauseChange?.(true);
       }
-      if (
-        !options.parallel &&
-        options.delayMs > 0 &&
-        index < options.requests.length - 1 &&
-        !options.signal.aborted
-      ) {
-        await new Promise<void>((resolve) => setTimeout(resolve, options.delayMs));
+    },
+    resume: () => {
+      if (paused) {
+        paused = false;
+        queue.start();
+        options.onPauseChange?.(false);
       }
+    },
+    isPaused: () => paused,
+    setConcurrency: (value: number) => {
+      if (mode === "sequential") return;
+      queue.concurrency = Math.max(1, Math.min(MAX_PARALLEL_CONCURRENCY, Math.floor(value) || 1));
+    },
+  };
+  options.onControllerReady?.(controller);
+
+  const buildIterationVariables = (iteration: number): Record<string, string> => {
+    const row = options.iterationData?.length
+      ? options.iterationData[(iteration - 1) % options.iterationData.length]
+      : undefined;
+    return row ? { ...baseVariables, ...row } : { ...baseVariables };
+  };
+
+  const recordResult = (result: CollectionRunResult, iterVars: Record<string, string>) => {
+    results.push(result);
+    if (options.keepVariableValues) {
+      for (const [k, v] of Object.entries(iterVars)) {
+        if (baseVariables[k] !== v) committedVariables[k] = v;
+      }
+    }
+    options.onResult?.(result);
+    if (options.stopOnError && !isResultPassed(result)) {
+      bailed = true;
+      queue.clear();
+      internalAbort.abort();
     }
   };
 
-  if (options.parallel) {
-    const requestedConcurrency = Math.floor(
-      options.parallelConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY,
-    );
-    const concurrency = Math.min(
-      safeIterations,
-      Math.max(
-        1,
-        Number.isFinite(requestedConcurrency)
-          ? Math.min(MAX_PARALLEL_CONCURRENCY, requestedConcurrency)
-          : DEFAULT_PARALLEL_CONCURRENCY,
-      ),
-    );
-    let nextIteration = 1;
-    await Promise.all(
-      Array.from({ length: concurrency }, async () => {
-        while (!options.signal.aborted) {
-          const iteration = nextIteration++;
-          if (iteration > safeIterations) return;
-          await runIteration(iteration);
-        }
-      }),
-    );
-  } else {
-    for (let iteration = 1; iteration <= safeIterations; iteration++) {
-      if (options.signal.aborted) break;
-      await runIteration(iteration);
+  const safeQueueAdd = (fn: () => Promise<void>) =>
+    queue.add(fn, { signal: internalAbort.signal }).catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof Error && err.name === "AbortError") return;
+      throw err;
+    });
+
+  const runStartedAt = performance.now();
+  const resolvePreDelayMs = (requestId: string, isVeryFirst: boolean): number => {
+    const overrideDelay = options.requestOverrides?.[requestId]?.delayMs;
+    if (overrideDelay !== undefined) {
+      return Math.max(0, Math.floor(overrideDelay));
     }
+    if (!isVeryFirst && options.delayMs > 0) {
+      return Math.max(0, Math.floor(options.delayMs));
+    }
+    return 0;
+  };
+
+  // Serialize global request pacing in parallel-requests mode so workers don't all wake at once
+  let paceGate: Promise<void> = Promise.resolve();
+  const waitPacedGlobalDelay = async (delay: number): Promise<number> => {
+    if (delay <= 0) return 0;
+    let release!: () => void;
+    const prev = paceGate;
+    paceGate = new Promise<void>((res) => {
+      release = res;
+    });
+    await prev;
+    try {
+      if (!internalAbort.signal.aborted && !bailed) {
+        await sleepAbortable(delay, internalAbort.signal);
+      }
+    } finally {
+      release();
+    }
+    return delay;
+  };
+
+  try {
+    if (mode === "parallel-requests") {
+      // Every (iteration, request) executes concurrently via PQueue up to safeConcurrency
+      const tasks: Promise<void>[] = [];
+      let taskOrder = 0;
+      for (let iteration = 1; iteration <= safeIterations; iteration++) {
+        const iterVars = buildIterationVariables(iteration);
+        for (let index = 0; index < options.requests.length; index++) {
+          const request = options.requests[index]!;
+          const isVeryFirst = taskOrder === 0;
+          taskOrder += 1;
+          tasks.push(
+            safeQueueAdd(async () => {
+              if (internalAbort.signal.aborted || bailed) return;
+              const overrideDelay = options.requestOverrides?.[request.id]?.delayMs;
+              const appliedDelayMs =
+                overrideDelay !== undefined
+                  ? Math.max(0, Math.floor(overrideDelay))
+                  : !isVeryFirst && options.delayMs > 0
+                    ? await waitPacedGlobalDelay(Math.max(0, Math.floor(options.delayMs)))
+                    : 0;
+              if (overrideDelay !== undefined && appliedDelayMs > 0) {
+                await sleepAbortable(appliedDelayMs, internalAbort.signal);
+              }
+              if (internalAbort.signal.aborted || bailed) return;
+              const varsCopy = { ...iterVars };
+              const result = await executeWithRetries(
+                combinedOptions,
+                request,
+                iteration,
+                varsCopy,
+                loadCachedDetail,
+                runStartedAt,
+                appliedDelayMs,
+              );
+              recordResult(result, varsCopy);
+            }),
+          );
+        }
+      }
+      await Promise.all(tasks);
+    } else if (mode === "parallel-iterations") {
+      // Multiple iterations run in parallel while requests inside each iteration run sequentially
+      const tasks: Promise<void>[] = [];
+      for (let iteration = 1; iteration <= safeIterations; iteration++) {
+        tasks.push(
+          safeQueueAdd(async () => {
+            const variables = buildIterationVariables(iteration);
+            for (let index = 0; index < options.requests.length; index++) {
+              if (internalAbort.signal.aborted || bailed) break;
+              const request = options.requests[index]!;
+              // Apply global delay before every request after the first in single-request or multi-request runs
+              const isVeryFirst =
+                options.requests.length === 1 ? iteration === 1 && index === 0 : index === 0;
+              const appliedDelayMs = resolvePreDelayMs(request.id, isVeryFirst);
+              if (appliedDelayMs > 0) {
+                await sleepAbortable(appliedDelayMs, internalAbort.signal);
+              }
+              if (internalAbort.signal.aborted || bailed) break;
+              const result = await executeWithRetries(
+                combinedOptions,
+                request,
+                iteration,
+                variables,
+                loadCachedDetail,
+                runStartedAt,
+                appliedDelayMs,
+              );
+              recordResult(result, variables);
+              if (bailed || (options.stopIterationOnError && !isResultPassed(result))) break;
+            }
+          }),
+        );
+      }
+      await Promise.all(tasks);
+    } else {
+      // Sequential execution: 1 iteration and 1 request at a time
+      for (let iteration = 1; iteration <= safeIterations; iteration++) {
+        if (internalAbort.signal.aborted || bailed) break;
+        const variables = buildIterationVariables(iteration);
+        for (let index = 0; index < options.requests.length; index++) {
+          if (internalAbort.signal.aborted || bailed) break;
+          const request = options.requests[index]!;
+          // Wait global delay between every request (unless custom iterationDelayMs already waited before index === 0)
+          const waitedIterationDelay =
+            index === 0 && iteration > 1 && (options.iterationDelayMs ?? 0) > 0;
+          const isVeryFirst = (iteration === 1 && index === 0) || waitedIterationDelay;
+          const appliedDelayMs = resolvePreDelayMs(request.id, isVeryFirst);
+          if (appliedDelayMs > 0) {
+            await sleepAbortable(appliedDelayMs, internalAbort.signal);
+          }
+          if (internalAbort.signal.aborted || bailed) break;
+          const result = await executeWithRetries(
+            combinedOptions,
+            request,
+            iteration,
+            variables,
+            loadCachedDetail,
+            runStartedAt,
+            appliedDelayMs,
+          );
+          recordResult(result, variables);
+          if (bailed || (options.stopIterationOnError && !isResultPassed(result))) break;
+        }
+        if (
+          !bailed &&
+          (options.iterationDelayMs ?? 0) > 0 &&
+          iteration < safeIterations &&
+          !internalAbort.signal.aborted
+        ) {
+          await sleepAbortable(options.iterationDelayMs ?? 0, internalAbort.signal);
+        }
+      }
+    }
+
+    if (options.keepVariableValues && Object.keys(committedVariables).length > 0) {
+      options.onVariablesCommit?.(committedVariables);
+    }
+  } finally {
+    options.signal.removeEventListener("abort", forwardAbort);
+    queue.clear();
   }
+
   return results;
 }
 
@@ -352,10 +1049,18 @@ export function summarizeCollectionResults(results: CollectionRunResult[]): Coll
   const requests = new Map<string, MutableCollectionRequestStats>();
   let passed = 0;
   let totalDuration = 0;
+  let totalAssertions = 0;
+  let passedAssertions = 0;
+  const allDurations: number[] = [];
+
   for (const result of results) {
-    const success = isPassed(result);
+    const success = isResultPassed(result);
     if (success) passed += 1;
     totalDuration += result.durationMs;
+    allDurations.push(result.durationMs);
+    totalAssertions += result.totalTests;
+    passedAssertions += result.passedTests;
+
     const stats = requests.get(result.request.id) ?? {
       requestId: result.request.id,
       name: result.request.name,
@@ -364,30 +1069,46 @@ export function summarizeCollectionResults(results: CollectionRunResult[]): Coll
       passed: 0,
       failed: 0,
       averageDurationMs: 0,
+      p95DurationMs: 0,
       latestStatus: null,
       sortOrder: result.request.sort_order,
+      durations: [],
     };
     stats.total += 1;
     stats.passed += success ? 1 : 0;
     stats.failed += success ? 0 : 1;
     stats.averageDurationMs += result.durationMs;
+    stats.durations.push(result.durationMs);
     if (result.status !== null) stats.latestStatus = result.status;
     requests.set(result.request.id, stats);
   }
 
+  allDurations.sort((a, b) => a - b);
+
   const perRequest = [...requests.values()]
-    .map(({ sortOrder, ...stats }) => ({
-      ...stats,
-      averageDurationMs: Math.round(stats.averageDurationMs / stats.total),
-      sortOrder,
-    }))
+    .map(({ sortOrder, durations, ...stats }) => {
+      durations.sort((a, b) => a - b);
+      return {
+        ...stats,
+        averageDurationMs: Math.round(stats.averageDurationMs / stats.total),
+        p95DurationMs: percentile(durations, 95),
+        sortOrder,
+      };
+    })
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
     .map(({ sortOrder: _sortOrder, ...stats }) => stats);
+
   return {
     total: results.length,
     passed,
     failed: results.length - passed,
+    totalAssertions,
+    passedAssertions,
     averageDurationMs: results.length ? Math.round(totalDuration / results.length) : 0,
+    p50DurationMs: percentile(allDurations, 50),
+    p95DurationMs: percentile(allDurations, 95),
+    minDurationMs: allDurations[0] ?? 0,
+    maxDurationMs: allDurations[allDurations.length - 1] ?? 0,
     requests: perRequest,
   };
 }

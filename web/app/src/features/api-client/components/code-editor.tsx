@@ -2,11 +2,16 @@ import { useFontSettings } from "../../../lib/font-settings";
 import "@/features/databases/monaco-setup";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { memo, useEffect, useRef } from "react";
+import { useDarkMode } from "../../api-studio/use-dark-mode";
 import { type SequenceSpec, sequencesApi } from "../../tables/sequences-api";
 import { type ServerTableSpec, tablesApi } from "../../tables/tables-api";
-import { useDarkMode } from "../../api-studio/use-dark-mode";
 import { variableTokens } from "../model";
-import { useVariableList, useVariableResolver, type ResolvedVariable, type VariableResolver } from "./variables";
+import {
+  type ResolvedVariable,
+  useVariableList,
+  useVariableResolver,
+  type VariableResolver,
+} from "./variables";
 
 type MonacoEditor = Parameters<OnMount>[0];
 type Monaco = Parameters<OnMount>[1];
@@ -184,9 +189,8 @@ function attachVariables(
           })),
         };
       }
-      const tblMatch = /(?:pm|pw|tester|insomnia)\.tables\.(?:save|upsert)\(\s*(["'])([^"']*)$/.exec(
-        lineBefore,
-      );
+      const tblMatch =
+        /(?:pm|pw|tester|insomnia)\.tables\.(?:save|upsert)\(\s*(["'])([^"']*)$/.exec(lineBefore);
       if (tblMatch) {
         const range = new monaco.Range(
           position.lineNumber,
@@ -199,7 +203,8 @@ function attachVariables(
             label: tbl.name,
             kind: monaco.languages.CompletionItemKind.Struct,
             detail: `Table · ${tbl.rows.length} rows`,
-            documentation: tbl.description || `Columns: ${tbl.columns.map((c) => c.name).join(", ")}`,
+            documentation:
+              tbl.description || `Columns: ${tbl.columns.map((c) => c.name).join(", ")}`,
             insertText: tbl.name,
             range,
           })),
@@ -230,6 +235,8 @@ export interface CodeEditorProps {
   ariaLabel: string;
   wordWrap?: boolean;
   lineNumbers?: boolean;
+  /** Optional override for editor font size in px (defaults to user's font settings). */
+  fontSize?: number;
   onSend?: () => void;
   onSave?: () => void;
   onReady?: (editor: MonacoEditor) => void;
@@ -246,6 +253,7 @@ export const CodeEditor = memo(function CodeEditor({
   ariaLabel,
   wordWrap = true,
   lineNumbers = true,
+  fontSize,
   onSend,
   onSave,
   onReady,
@@ -253,6 +261,8 @@ export const CodeEditor = memo(function CodeEditor({
 }: CodeEditorProps) {
   const dark = useDarkMode();
   const { settings: fontSettings, activeMonoFont } = useFontSettings();
+  const effectiveFontSize = fontSize ?? fontSettings.editorFontSize;
+  const effectiveLineHeight = Math.max(15, Math.round(effectiveFontSize * 1.45));
   const actions = useRef({ onSend, onSave });
   actions.current = { onSend, onSave };
   const contextResolver = useVariableResolver();
@@ -262,11 +272,31 @@ export const CodeEditor = memo(function CodeEditor({
   resolver.current = variables ? contextResolver : null;
   varList.current = variables ? contextVars : [];
   const attached = useRef<ReturnType<typeof attachVariables> | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+  const editorRef = useRef<MonacoEditor | null>(null);
 
   useEffect(() => attached.current?.refresh(), [contextResolver, variables]);
   useEffect(() => () => attached.current?.dispose(), []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const remeasure = () => {
+      if (cancelled || !monacoRef.current || !editorRef.current) return;
+      monacoRef.current.editor.remeasureFonts();
+      editorRef.current.layout();
+    };
+    remeasure();
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(remeasure);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMonoFont.family, effectiveFontSize, effectiveLineHeight]);
+
   const handleMount: OnMount = (editor, monaco) => {
+    monacoRef.current = monaco;
+    editorRef.current = editor;
     attached.current?.dispose();
     attached.current = attachVariables(editor, monaco, resolver, varList);
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () =>
@@ -275,6 +305,12 @@ export const CodeEditor = memo(function CodeEditor({
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
       actions.current.onSave?.(),
     );
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        monaco.editor.remeasureFonts();
+        editor.layout();
+      });
+    }
     onReady?.(editor);
   };
 
@@ -293,16 +329,16 @@ export const CodeEditor = memo(function CodeEditor({
         automaticLayout: true,
         minimap: { enabled: false },
         fontFamily: activeMonoFont.family,
-        fontSize: fontSettings.editorFontSize,
+        fontSize: effectiveFontSize,
         fontLigatures: fontSettings.ligatures,
-        lineHeight: Math.round(fontSettings.editorFontSize * 1.5),
+        lineHeight: effectiveLineHeight,
         lineNumbers: lineNumbers ? "on" : "off",
         lineNumbersMinChars: 3,
-        lineDecorationsWidth: 10,
+        lineDecorationsWidth: 8,
         glyphMargin: false,
         scrollBeyondLastLine: false,
         wordWrap: wordWrap ? "on" : "off",
-        padding: { top: 12, bottom: 12 },
+        padding: { top: 8, bottom: 8 },
         readOnly,
         domReadOnly: readOnly,
         tabSize: 2,

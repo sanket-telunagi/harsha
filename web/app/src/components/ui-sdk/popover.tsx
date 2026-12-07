@@ -44,6 +44,7 @@ export interface UiSdkPopoverContentProps
   align?: "start" | "center" | "end";
   side?: "top" | "bottom" | "left" | "right";
   sideOffset?: number;
+  container?: HTMLElement | null;
   children?: React.ReactNode;
 }
 
@@ -52,6 +53,7 @@ export function UiSdkPopoverContent({
   align = "end",
   side = "bottom",
   sideOffset = 6,
+  container,
   children,
   ...props
 }: UiSdkPopoverContentProps) {
@@ -61,6 +63,7 @@ export function UiSdkPopoverContent({
       side={side}
       sideOffset={sideOffset}
       collisionPadding={8}
+      container={container}
       className={cn(
         "m-0 z-[99999] w-max max-w-[min(calc(100vw-24px),360px)] rounded-xl border border-border bg-popover p-12 text-sm text-popover-foreground shadow-xl outline-none",
         className,

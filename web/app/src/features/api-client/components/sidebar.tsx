@@ -17,15 +17,20 @@ import {
   Pencil,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Server,
+  Settings,
   Settings2,
   SlidersHorizontal,
   Trash2,
+  Type,
   Upload,
   Users,
+  Zap,
 } from "lucide-react";
 import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { FontSettingsDialog } from "@/components/font-settings-dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -38,6 +43,21 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import {
+  UiSdkSelect,
+  UiSdkSelectContent,
+  UiSdkSelectItem,
+  UiSdkSelectTrigger,
+  UiSdkSelectValue,
+} from "@/components/ui-sdk/select";
+import {
+  DEFAULT_FONT_SETTINGS,
+  FONT_SIZES,
+  MONO_FONTS,
+  SANS_FONTS,
+  useFontSettings,
+} from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
 import type {
   CollectionDetail,
@@ -46,7 +66,8 @@ import type {
   HistoryEntry,
   RequestSummary,
 } from "../api";
-import { formatDuration, METHOD_COLORS, relativeTime, statusVariant } from "../model";
+import { formatDuration, METHOD_COLORS, relativeTime, STATUS_TEXT, statusVariant } from "../model";
+import { SidebarRunnerPanel } from "./sidebar-runner-panel";
 
 export interface SidebarActions {
   toggleCollection: (id: string) => void;
@@ -95,36 +116,47 @@ export interface SidebarActions {
 interface SidebarProps {
   /** When false, only the icon rail is shown (collapsed right panel). */
   panelExpanded?: boolean;
+  onExpand?: () => void;
   collections: CollectionSummary[] | null;
   details: Record<string, CollectionDetail | undefined>;
   expanded: Set<string>;
   history: HistoryEntry[] | null;
   activeRequestId: string | null;
+  activeCollectionId?: string | null;
+  activeEnvironmentId?: string | null;
+  sessionVariables?: Record<string, string>;
+  environmentVariables?: Record<string, string>;
+  onLoadCollectionDetail?: (id: string) => Promise<CollectionDetail | null>;
+  onCommitVariables?: (variables: Record<string, string>) => void;
+  onExpandRunner?: (collection: CollectionDetail) => void;
   actions: SidebarActions;
 }
 
-type SidebarView = "collections" | "history";
-
-const STATUS_TEXT: Record<ReturnType<typeof statusVariant>, string> = {
-  good: "text-[#047857]",
-  info: "text-[#1d4ed8]",
-  warn: "text-[#b45309]",
-  bad: "text-[#B42318]",
-};
+type SidebarView = "collections" | "history" | "runner" | "settings";
 
 const RAIL: { id: SidebarView | "environments"; label: string; icon: typeof Layers }[] = [
   { id: "collections", label: "Collections", icon: Layers },
   { id: "history", label: "History", icon: History },
+  { id: "runner", label: "Runner", icon: Zap },
   { id: "environments", label: "Environments", icon: Globe },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 export const Sidebar = memo(function Sidebar({
   panelExpanded = true,
+  onExpand,
   collections,
   details,
   expanded,
   history,
   activeRequestId,
+  activeCollectionId = null,
+  activeEnvironmentId = null,
+  sessionVariables = {},
+  environmentVariables = {},
+  onLoadCollectionDetail,
+  onCommitVariables,
+  onExpandRunner,
   actions,
 }: SidebarProps) {
   const [view, setView] = useState<SidebarView>("collections");
@@ -160,6 +192,7 @@ export const Sidebar = memo(function Sidebar({
                   actions.openEnvironments();
                   return;
                 }
+                if (!panelExpanded) onExpand?.();
                 setView(item.id);
                 setQuery("");
               }}
@@ -183,95 +216,251 @@ export const Sidebar = memo(function Sidebar({
               <span className="truncate">Workspace</span>
               <ChevronRight className="size-11 shrink-0 opacity-50" />
               <span className="truncate font-medium text-primary">
-                {view === "collections" ? "Collections" : "History"}
+                {view === "collections"
+                  ? "Collections"
+                  : view === "history"
+                    ? "History"
+                    : view === "runner"
+                      ? "Runner"
+                      : "Settings"}
               </span>
             </div>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-0 top-1/2 size-13 -translate-y-1/2 text-secondary/70" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search"
-                className="h-28 border-0 bg-transparent pl-22 shadow-none focus-visible:ring-0"
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-6">
-              {view === "collections" ? (
-                <div className="flex items-center gap-6">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger className="inline-flex h-24 items-center justify-center gap-4 rounded-control border border-line bg-canvas px-8 text-caption font-medium text-primary hover:bg-subtle">
-                      <Plus className="size-12" /> New
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-180 text-caption">
-                      <DropdownMenuItem onClick={actions.newCollection}>
-                        <FolderPlus className="mr-6 size-12" /> Collection
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={actions.newBlankRequest}>
-                        <Plus className="mr-6 size-12" /> Request
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    className="h-24 gap-4 px-8 text-caption"
-                    onClick={actions.openImport}
-                    title="Import collections (Postman, OpenAPI, Insomnia, Hoppscotch, HAR, cURL)"
-                  >
-                    <Upload className="size-12" /> Import
-                  </Button>
-                </div>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={actions.clearHistory}
-                  disabled={!history?.length}
-                >
-                  <Trash2 /> Clear
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-6 py-6 [scrollbar-width:thin]">
-            {view === "collections" ? (
-              collections === null ? (
-                <Loading />
-              ) : collections.length === 0 ? (
-                <CollectionsEmptyState
-                  onAdd={actions.newCollection}
-                  onImport={actions.openImport}
-                />
-              ) : (
-                collections.map((c) => (
-                  <CollectionNode
-                    key={c.id}
-                    summary={c}
-                    detail={details[c.id]}
-                    open={expanded.has(c.id) || q.length > 0}
-                    query={q}
-                    activeRequestId={activeRequestId}
-                    actions={actions}
+            {view !== "settings" && view !== "runner" && (
+              <>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-0 top-1/2 size-13 -translate-y-1/2 text-secondary/70" />
+                  <Input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search"
+                    className="h-28 border-0 bg-transparent pl-22 shadow-none focus-visible:ring-0"
                   />
-                ))
-              )
-            ) : history === null ? (
-              <Loading />
-            ) : filteredHistory.length === 0 ? (
-              <Empty text={q ? "Nothing matches." : "Requests you send show up here."} />
-            ) : (
-              filteredHistory.map((h) => <HistoryRow key={h.id} entry={h} actions={actions} />)
+                </div>
+
+                <div className="flex items-center justify-between gap-6">
+                  {view === "collections" ? (
+                    <div className="flex items-center gap-6">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger className="inline-flex h-24 items-center justify-center gap-4 rounded-control border border-line bg-canvas px-8 text-caption font-medium text-primary hover:bg-subtle">
+                          <Plus className="size-12" /> New
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-180 text-caption">
+                          <DropdownMenuItem onClick={actions.newCollection}>
+                            <FolderPlus className="mr-6 size-12" /> Collection
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={actions.newBlankRequest}>
+                            <Plus className="mr-6 size-12" /> Request
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        className="h-24 gap-4 px-8 text-caption"
+                        onClick={actions.openImport}
+                        title="Import collections (Postman, OpenAPI, Insomnia, Hoppscotch, HAR, cURL)"
+                      >
+                        <Upload className="size-12" /> Import
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={actions.clearHistory}
+                      disabled={!history?.length}
+                    >
+                      <Trash2 /> Clear
+                    </Button>
+                  )}
+                </div>
+              </>
             )}
           </div>
+
+          {view === "runner" ? (
+            <SidebarRunnerPanel
+              collections={collections}
+              details={details}
+              activeCollectionId={activeCollectionId}
+              activeEnvironmentId={activeEnvironmentId}
+              sessionVariables={sessionVariables}
+              environmentVariables={environmentVariables}
+              onLoadCollectionDetail={onLoadCollectionDetail ?? (async () => null)}
+              onCommitVariables={onCommitVariables}
+              onExpandDialog={onExpandRunner}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-6 py-6 [scrollbar-width:thin]">
+              {view === "settings" ? (
+                <SidebarSettingsPanel />
+              ) : view === "collections" ? (
+                collections === null ? (
+                  <Loading />
+                ) : collections.length === 0 ? (
+                  <CollectionsEmptyState
+                    onAdd={actions.newCollection}
+                    onImport={actions.openImport}
+                  />
+                ) : (
+                  collections.map((c) => (
+                    <CollectionNode
+                      key={c.id}
+                      summary={c}
+                      detail={details[c.id]}
+                      open={expanded.has(c.id) || q.length > 0}
+                      query={q}
+                      activeRequestId={activeRequestId}
+                      actions={actions}
+                    />
+                  ))
+                )
+              ) : history === null ? (
+                <Loading />
+              ) : filteredHistory.length === 0 ? (
+                <Empty text={q ? "Nothing matches." : "Requests you send show up here."} />
+              ) : (
+                filteredHistory.map((h) => <HistoryRow key={h.id} entry={h} actions={actions} />)
+              )}
+            </div>
+          )}
         </div>
       ) : null}
     </div>
   );
 });
+
+function SidebarSettingsPanel() {
+  const { settings, updateSettings, resetSettings } = useFontSettings();
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  const monoItems = useMemo(() => MONO_FONTS.map((f) => ({ value: f.id, label: f.name })), []);
+  const sansItems = useMemo(() => SANS_FONTS.map((f) => ({ value: f.id, label: f.name })), []);
+
+  const isDefault =
+    settings.monoFontId === DEFAULT_FONT_SETTINGS.monoFontId &&
+    settings.sansFontId === DEFAULT_FONT_SETTINGS.sansFontId &&
+    settings.editorFontSize === DEFAULT_FONT_SETTINGS.editorFontSize &&
+    settings.ligatures === DEFAULT_FONT_SETTINGS.ligatures;
+
+  return (
+    <div className="flex flex-col gap-16 px-6 py-6">
+      <div className="flex flex-col gap-12">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-6 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+            <Type className="size-12" />
+            <span>Typography</span>
+          </span>
+          <button
+            type="button"
+            disabled={isDefault}
+            onClick={resetSettings}
+            className="inline-flex cursor-pointer items-center gap-4 rounded px-4 py-2 text-[11px] font-medium text-secondary transition-colors hover:bg-subtle hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+            title="Reset typography to defaults"
+          >
+            <RotateCcw className="size-11" />
+            <span>Reset</span>
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-5">
+          <span className="text-caption font-medium text-primary">Editor Font</span>
+          <UiSdkSelect
+            value={settings.monoFontId}
+            items={monoItems}
+            onValueChange={(val) => updateSettings({ monoFontId: val })}
+          >
+            <UiSdkSelectTrigger className="h-30 w-full bg-field text-caption">
+              <UiSdkSelectValue placeholder="Select monospace font" />
+            </UiSdkSelectTrigger>
+            <UiSdkSelectContent align="end" side="bottom" className="w-260">
+              {MONO_FONTS.map((font) => (
+                <UiSdkSelectItem key={font.id} value={font.id} label={font.name}>
+                  <span style={{ fontFamily: font.family }}>{font.name}</span>
+                </UiSdkSelectItem>
+              ))}
+            </UiSdkSelectContent>
+          </UiSdkSelect>
+        </div>
+
+        <div className="flex flex-col gap-5">
+          <span className="text-caption font-medium text-primary">Interface Font</span>
+          <UiSdkSelect
+            value={settings.sansFontId}
+            items={sansItems}
+            onValueChange={(val) => updateSettings({ sansFontId: val })}
+          >
+            <UiSdkSelectTrigger className="h-30 w-full bg-field text-caption">
+              <UiSdkSelectValue placeholder="Select UI font" />
+            </UiSdkSelectTrigger>
+            <UiSdkSelectContent align="end" side="bottom" className="w-260">
+              {SANS_FONTS.map((font) => (
+                <UiSdkSelectItem key={font.id} value={font.id} label={font.name}>
+                  <span style={{ fontFamily: font.family }}>{font.name}</span>
+                </UiSdkSelectItem>
+              ))}
+            </UiSdkSelectContent>
+          </UiSdkSelect>
+        </div>
+
+        <div className="flex flex-col gap-6">
+          <div className="flex items-center justify-between">
+            <span className="text-caption font-medium text-primary">Editor Size</span>
+            <span className="font-mono text-caption font-semibold tabular-nums text-primary">
+              {settings.editorFontSize}px
+            </span>
+          </div>
+          <div className="grid grid-cols-6 gap-3 rounded-control border border-line/70 bg-subtle/40 p-3">
+            {FONT_SIZES.map((size) => {
+              const selected = settings.editorFontSize === size;
+              return (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => updateSettings({ editorFontSize: size })}
+                  className={cn(
+                    "cursor-pointer rounded-control py-4 font-mono text-[11px] transition-colors",
+                    selected
+                      ? "bg-action font-semibold text-on-action shadow-xs"
+                      : "text-secondary hover:bg-canvas hover:text-primary",
+                  )}
+                >
+                  {size}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-8 rounded-control border border-line/70 bg-subtle/30 px-10 py-8">
+          <div className="flex flex-col gap-1">
+            <span className="text-caption font-medium text-primary">Ligatures</span>
+            <span className="font-mono text-[10.5px] text-secondary">!= &gt;= =&gt; ===</span>
+          </div>
+          <Switch
+            checked={settings.ligatures}
+            onCheckedChange={(checked) => updateSettings({ ligatures: checked })}
+            aria-label="Toggle programming ligatures"
+          />
+        </div>
+
+        <Button
+          variant="outline"
+          size="xs"
+          onClick={() => setPreviewOpen(true)}
+          className="h-28 w-full justify-center gap-6 text-caption"
+        >
+          <Type className="size-12" />
+          <span>Open Live Font Preview</span>
+        </Button>
+      </div>
+
+      <FontSettingsDialog open={previewOpen} onOpenChange={setPreviewOpen} />
+    </div>
+  );
+}
 
 function Loading() {
   return (

@@ -207,3 +207,14 @@ input::-ms-clear {
     transition: none !important;
   }
 }
+
+/* Keep Monaco line numbers vertically aligned with code lines across all webfonts */
+.monaco-editor .margin-view-overlays > div,
+.monaco-editor .margin-view-overlays .line-numbers {
+  line-height: inherit !important;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: normal;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}

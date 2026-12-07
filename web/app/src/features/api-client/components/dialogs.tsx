@@ -782,40 +782,80 @@ export function CollectionSettingsDialog({
   const [headers, setHeaders] = useState<KvRow[]>([]);
   const [auth, setAuth] = useState<AuthConfig>({ type: "none" });
   const [section, setSection] = useState("general");
-  const [busy, setBusy] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
 
+  const latestDetailRef = useRef<CollectionDetail | null>(null);
+  const lastSavedRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const detailId = detail?.summary.id ?? null;
   useEffect(() => {
-    if (!detail) return;
+    if (!detail) {
+      latestDetailRef.current = null;
+      lastSavedRef.current = null;
+      setSaveStatus("idle");
+      return;
+    }
+    latestDetailRef.current = detail;
+    const nextAuth = detail.content.auth.type === "inherit" ? { type: "none" as const } : detail.content.auth;
+    const nextVars = detail.content.variables.map((v) => ({
+      key: v.key,
+      value: v.value,
+      enabled: v.enabled,
+    }));
+    const nextHeaders = detail.content.headers.map((h) => ({
+      key: h.name,
+      value: h.value,
+      enabled: h.enabled,
+    }));
+    lastSavedRef.current = JSON.stringify({
+      id: detail.summary.id,
+      name: detail.summary.name.trim(),
+      description: (detail.summary.description ?? "").trim() || null,
+      sharing: detail.summary.team_access,
+      auth: nextAuth,
+      variables: nextVars.filter((v) => v.key),
+      headers: nextHeaders.filter((h) => h.key),
+    });
     setName(detail.summary.name);
     setDescription(detail.summary.description ?? "");
     setSharing(detail.summary.team_access);
-    setVariables(
-      detail.content.variables.map((v) => ({ key: v.key, value: v.value, enabled: v.enabled })),
-    );
-    setHeaders(
-      detail.content.headers.map((h) => ({ key: h.name, value: h.value, enabled: h.enabled })),
-    );
-    setAuth(detail.content.auth.type === "inherit" ? { type: "none" } : detail.content.auth);
+    setVariables(nextVars);
+    setHeaders(nextHeaders);
+    setAuth(nextAuth);
     setSection("general");
+    setSaveStatus("idle");
     setError(null);
-  }, [detail]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailId]);
 
   const readOnly = detail?.summary.access === "read";
 
   const save = async () => {
-    if (!detail) return;
-    setBusy(true);
+    const current = latestDetailRef.current;
+    if (!current || !name.trim()) return;
+    const payload = JSON.stringify({
+      id: current.summary.id,
+      name: name.trim(),
+      description: description.trim() || null,
+      sharing,
+      auth,
+      variables: variables.filter((v) => v.key),
+      headers: headers.filter((h) => h.key),
+    });
+    if (payload === lastSavedRef.current) return;
+    setSaveStatus("saving");
     setError(null);
     try {
-      let next = detail;
+      let next = current;
       if (!readOnly) {
-        next = await apiClient.updateCollection(detail.summary.id, {
+        next = await apiClient.updateCollection(current.summary.id, {
           name: name.trim(),
           description: description.trim() || null,
-          revision: detail.summary.revision,
+          revision: current.summary.revision,
           content: {
-            ...detail.content,
+            ...current.content,
             auth,
             variables: variables
               .filter((v) => v.key)
@@ -826,22 +866,50 @@ export function CollectionSettingsDialog({
           },
         });
       }
-      if (detail.summary.can_manage && sharing !== detail.summary.team_access) {
-        const summary = await apiClient.shareCollection(detail.summary.id, sharing);
+      if (current.summary.can_manage && sharing !== current.summary.team_access) {
+        const summary = await apiClient.shareCollection(current.summary.id, sharing);
         next = { ...next, summary };
       }
+      latestDetailRef.current = next;
+      lastSavedRef.current = payload;
+      setSaveStatus("saved");
       onSaved(next);
-      onClose();
     } catch (err) {
+      setSaveStatus("idle");
       setError(
         err instanceof ApiError && err.status === 409
           ? "Someone else changed this collection. Close and reopen to get the latest version."
           : errorText(err),
       );
-    } finally {
-      setBusy(false);
     }
   };
+
+  useEffect(() => {
+    const current = latestDetailRef.current;
+    if (!current || !name.trim()) return;
+    if (readOnly && !current.summary.can_manage) return;
+    const payload = JSON.stringify({
+      id: current.summary.id,
+      name: name.trim(),
+      description: description.trim() || null,
+      sharing,
+      auth,
+      variables: variables.filter((v) => v.key),
+      headers: headers.filter((h) => h.key),
+    });
+    if (payload === lastSavedRef.current) return;
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void save();
+    }, 500);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  });
 
   return (
     <Dialog open={detail !== null} onOpenChange={(o) => !o && onClose()}>
@@ -953,15 +1021,21 @@ export function CollectionSettingsDialog({
         </Tabs>
         <DialogFooter>
           <FooterError error={error} />
-          <Button variant="outline" size="sm" onClick={onClose}>
-            {readOnly && !detail?.summary.can_manage ? "Close" : "Cancel"}
-          </Button>
-          {(!readOnly || detail?.summary.can_manage) && (
-            <Button size="sm" disabled={busy || !name.trim()} onClick={() => void save()}>
-              {busy && <Loader2 className="animate-spin" />}
-              Save
-            </Button>
+          {saveStatus !== "idle" && (
+            <span className="mr-auto text-caption text-secondary flex items-center gap-6">
+              {saveStatus === "saving" ? (
+                <>
+                  <Loader2 className="size-12 animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                "Saved"
+              )}
+            </span>
           )}
+          <Button variant="outline" size="sm" onClick={onClose}>
+            Close
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -990,9 +1064,13 @@ export function EnvironmentsDialog({
   const [sharing, setSharing] = useState<TeamAccess>("none");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+
+  const lastSavedRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
 
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -1003,8 +1081,14 @@ export function EnvironmentsDialog({
   useEffect(() => {
     setError(null);
     setConfirmDelete(false);
+    setSaveStatus("idle");
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     if (!selected) return;
     if (selected === "new") {
+      lastSavedRef.current = null;
       setDetail(null);
       setName("New environment");
       setRows([]);
@@ -1017,17 +1101,24 @@ export function EnvironmentsDialog({
       .getEnvironment(selected)
       .then((d) => {
         if (cancelled) return;
+        const loadedRows = d.variables.map((v) => ({
+          key: v.key,
+          value: v.value,
+          enabled: v.enabled,
+          secret: v.secret,
+        }));
+        lastSavedRef.current = JSON.stringify({
+          id: d.summary.id,
+          name: d.summary.name.trim(),
+          sharing: d.summary.team_access,
+          rows: loadedRows
+            .filter((r) => r.key)
+            .map((r) => ({ key: r.key, value: r.value, enabled: r.enabled, secret: r.secret ?? false })),
+        });
         setDetail(d);
         setName(d.summary.name);
         setSharing(d.summary.team_access);
-        setRows(
-          d.variables.map((v) => ({
-            key: v.key,
-            value: v.value,
-            enabled: v.enabled,
-            secret: v.secret,
-          })),
-        );
+        setRows(loadedRows);
       })
       .catch((err: unknown) => !cancelled && setError(errorText(err)))
       .finally(() => !cancelled && setLoading(false));
@@ -1043,10 +1134,10 @@ export function EnvironmentsDialog({
       .map((r) => ({ key: r.key, value: r.value, enabled: r.enabled, secret: r.secret ?? false }));
 
   const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      if (selected === "new") {
+    if (selected === "new") {
+      setBusy(true);
+      setError(null);
+      try {
         const created = await apiClient.createEnvironment({
           name: name.trim(),
           variables: variables(),
@@ -1056,9 +1147,24 @@ export function EnvironmentsDialog({
           summary = await apiClient.shareEnvironment(created.summary.id, sharing);
         onChanged(summary);
         setSelected(created.summary.id);
-        return;
+      } catch (err) {
+        setError(errorText(err));
+      } finally {
+        setBusy(false);
       }
-      if (!detail) return;
+      return;
+    }
+    if (!detail || !name.trim()) return;
+    const payload = JSON.stringify({
+      id: detail.summary.id,
+      name: name.trim(),
+      sharing,
+      rows: variables(),
+    });
+    if (payload === lastSavedRef.current) return;
+    setSaveStatus("saving");
+    setError(null);
+    try {
       let next: EnvironmentDetail;
       if (readOnly) {
         next = await apiClient.saveEnvironmentSecrets(
@@ -1074,14 +1180,39 @@ export function EnvironmentsDialog({
       if (detail.summary.can_manage && sharing !== detail.summary.team_access) {
         next = { ...next, summary: await apiClient.shareEnvironment(detail.summary.id, sharing) };
       }
+      lastSavedRef.current = payload;
       setDetail(next);
+      setSaveStatus("saved");
       onChanged();
     } catch (err) {
+      setSaveStatus("idle");
       setError(errorText(err));
-    } finally {
-      setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!open || loading || selected === "new" || !detail || !name.trim()) return;
+    const payload = JSON.stringify({
+      id: detail.summary.id,
+      name: name.trim(),
+      sharing,
+      rows: rows
+        .filter((r) => r.key)
+        .map((r) => ({ key: r.key, value: r.value, enabled: r.enabled, secret: r.secret ?? false })),
+    });
+    if (payload === lastSavedRef.current) return;
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void save();
+    }, 500);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  });
 
   const remove = async () => {
     if (!detail) return;
@@ -1237,6 +1368,18 @@ export function EnvironmentsDialog({
             )}
             <DialogFooter className="pt-16 mt-16">
               <FooterError error={error} />
+              {selected !== "new" && saveStatus !== "idle" && (
+                <span className="text-caption text-secondary flex items-center gap-6">
+                  {saveStatus === "saving" ? (
+                    <>
+                      <Loader2 className="size-12 animate-spin" />
+                      Saving…
+                    </>
+                  ) : (
+                    "Saved"
+                  )}
+                </span>
+              )}
               {detail?.summary.can_manage && selected !== "new" && (
                 <Button
                   variant={confirmDelete ? "destructive" : "ghost"}
@@ -1252,14 +1395,16 @@ export function EnvironmentsDialog({
               <Button variant="outline" size="sm" onClick={onClose}>
                 Close
               </Button>
-              <Button
-                size="sm"
-                disabled={busy || loading || !name.trim()}
-                onClick={() => void save()}
-              >
-                {busy && <Loader2 className="size-14 animate-spin mr-6" />}
-                {selected === "new" ? "Create" : "Save"}
-              </Button>
+              {selected === "new" && (
+                <Button
+                  size="sm"
+                  disabled={busy || loading || !name.trim()}
+                  onClick={() => void save()}
+                >
+                  {busy && <Loader2 className="size-14 animate-spin mr-6" />}
+                  Create
+                </Button>
+              )}
             </DialogFooter>
           </div>
         </div>

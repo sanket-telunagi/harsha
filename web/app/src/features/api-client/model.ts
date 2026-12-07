@@ -2,12 +2,15 @@ import type { ScriptOutput } from "../api-studio/scripts/types";
 import type {
   AuthConfig,
   BodyType,
+  CollectionDetail,
   ExecuteResponse,
   HeaderItem,
+  HistoryEntry,
   HttpMethod,
   KeyValue,
   RequestData,
   RequestDetail,
+  ResponseHeader,
 } from "./api";
 import { HTTP_METHODS } from "./api";
 
@@ -24,12 +27,39 @@ export interface DraftTab {
   dirty: boolean;
 }
 
+export interface TimelineEntry {
+  id: string;
+  timestamp: number;
+  method: HttpMethod;
+  url: string;
+  resolvedUrl: string;
+  requestName?: string;
+  routeLabel: string;
+  tlsVerify: boolean;
+  followRedirects: boolean;
+  timeoutSeconds: number;
+  requestHeaders: HeaderItem[];
+  requestBody: string | null;
+  requestBodyType: BodyType;
+  status: number | null;
+  statusText: string | null;
+  durationMs: number;
+  sizeBytes: number;
+  redirected: boolean;
+  responseHeaders: ResponseHeader[];
+  responseBody: string;
+  isBinary: boolean;
+  error: string | null;
+  errorCode: string | null;
+}
+
 export interface TabRuntime {
   sending: boolean;
   response: ExecuteResponse | null;
   error: string | null;
   preScriptResult?: ScriptOutput | null;
   postScriptResult?: ScriptOutput | null;
+  timeline?: TimelineEntry[];
 }
 
 export const METHOD_COLORS: Record<HttpMethod, string> = {
@@ -274,15 +304,24 @@ export function serializeFormRows(rows: KeyValue[]): string {
 function decodeAnsiC(body: string): string {
   return body.replace(/\\([nrtbfv\\'"?]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})/g, (_, esc: string) => {
     switch (esc[0]) {
-      case "n": return "\n";
-      case "r": return "\r";
-      case "t": return "\t";
-      case "b": return "\b";
-      case "f": return "\f";
-      case "v": return "\v";
-      case "x": return String.fromCharCode(parseInt(esc.slice(1), 16));
-      case "u": return String.fromCharCode(parseInt(esc.slice(1), 16));
-      default: return esc;
+      case "n":
+        return "\n";
+      case "r":
+        return "\r";
+      case "t":
+        return "\t";
+      case "b":
+        return "\b";
+      case "f":
+        return "\f";
+      case "v":
+        return "\v";
+      case "x":
+        return String.fromCharCode(parseInt(esc.slice(1), 16));
+      case "u":
+        return String.fromCharCode(parseInt(esc.slice(1), 16));
+      default:
+        return esc;
     }
   });
 }
@@ -742,6 +781,101 @@ export function statusVariant(status: number): "good" | "info" | "warn" | "bad" 
   if (status >= 300 && status < 400) return "info";
   if (status >= 400 && status < 500) return "warn";
   return "bad";
+}
+
+export const STATUS_TEXT: Record<ReturnType<typeof statusVariant>, string> = {
+  good: "text-[#047857]",
+  info: "text-[#1d4ed8]",
+  warn: "text-[#b45309]",
+  bad: "text-[#B42318]",
+};
+
+export interface EndpointSuggestion {
+  id: string;
+  url: string;
+  method: HttpMethod;
+  source: "history" | "collection";
+  status?: number | null;
+  errorCode?: string | null;
+  durationMs?: number;
+  createdAt?: number;
+  requestName?: string;
+  collectionName?: string;
+}
+
+export interface EndpointSuggestions {
+  recent: EndpointSuggestion[];
+  saved: EndpointSuggestion[];
+}
+
+const MAX_SUGGESTIONS_PER_GROUP = 30;
+const LEGACY_RECENT_URLS_PREFIX = "tester_api_client_recent_urls_";
+
+/**
+ * Builds deduplicated endpoint suggestions directly from live history and saved collections.
+ * Never reads stale localStorage caches or injects placeholder URLs, so deleting history
+ * removes those endpoints immediately.
+ */
+export function buildEndpointSuggestions(
+  history: HistoryEntry[] | null,
+  details: Record<string, CollectionDetail | undefined>,
+): EndpointSuggestions {
+  const recent: EndpointSuggestion[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const entry of history ?? []) {
+    const url = entry.url?.trim();
+    if (!url || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    recent.push({
+      id: `history:${entry.id}`,
+      url,
+      method: entry.method,
+      source: "history",
+      status: entry.status,
+      errorCode: entry.error_code,
+      durationMs: entry.duration_ms,
+      createdAt: entry.created_at,
+    });
+    if (recent.length >= MAX_SUGGESTIONS_PER_GROUP) break;
+  }
+
+  const saved: EndpointSuggestion[] = [];
+  for (const detail of Object.values(details)) {
+    if (!detail) continue;
+    for (const req of detail.requests) {
+      const url = req.url?.trim();
+      if (!url || seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      saved.push({
+        id: `collection:${req.id}`,
+        url,
+        method: req.method,
+        source: "collection",
+        requestName: req.name,
+        collectionName: detail.summary.name,
+      });
+      if (saved.length >= MAX_SUGGESTIONS_PER_GROUP) break;
+    }
+    if (saved.length >= MAX_SUGGESTIONS_PER_GROUP) break;
+  }
+
+  return { recent, saved };
+}
+
+/** Purge legacy localStorage recent-URL caches that previously survived history deletion. */
+export function clearLegacyRecentUrlsCache(): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(LEGACY_RECENT_URLS_PREFIX)) keysToRemove.push(key);
+    }
+    for (const key of keysToRemove) localStorage.removeItem(key);
+  } catch {
+    // ignore storage access errors
+  }
 }
 
 export function relativeTime(ms: number): string {

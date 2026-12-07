@@ -1117,10 +1117,14 @@ class ApiClientService:
                         variables[v.key] = v.value
         finally:
             conn.close()
+        for key in inp.unset_variables:
+            variables.pop(key, None)
         variables.update(_script_variables(inp.variables))
         return variables, content, collection_id, request_id
 
-    async def _resolve_sequences_in_text(self, text: str) -> str:
+    async def _resolve_sequences_in_text(
+        self, text: str, actor: Actor | None = None
+    ) -> str:
         if not text or "$seq(" not in text or self.sequence_service is None:
             return text
         matches = list(_SEQ_PATTERN.finditer(text))
@@ -1131,26 +1135,61 @@ class ApiClientService:
         for m in matches:
             out.append(text[last : m.start()])
             seq_name = m.group(1)
-            allocated = await self.sequence_service.next_values(seq_name, count=1)
+            allocated = await self.sequence_service.next_values(
+                seq_name, count=1, actor=actor
+            )
             out.append(allocated[0].formatted if allocated else m.group(0))
             last = m.end()
         out.append(text[last:])
         return "".join(out)
 
-    async def _resolve_sequences(self, inp: ExecuteRequestInput) -> ExecuteRequestInput:
+    async def _resolve_sequences(
+        self, inp: ExecuteRequestInput, actor: Actor | None = None
+    ) -> ExecuteRequestInput:
         if self.sequence_service is None:
             return inp
-        new_url = await self._resolve_sequences_in_text(inp.url)
+        new_url = await self._resolve_sequences_in_text(inp.url, actor=actor)
         new_headers = [
             HeaderItem(
                 name=h.name,
-                value=await self._resolve_sequences_in_text(h.value),
+                value=await self._resolve_sequences_in_text(h.value, actor=actor)
+                if h.enabled
+                else h.value,
                 enabled=h.enabled,
             )
             for h in inp.headers
         ]
+        new_params = [
+            KeyValue(
+                key=p.key,
+                value=await self._resolve_sequences_in_text(p.value, actor=actor)
+                if p.enabled
+                else p.value,
+                enabled=p.enabled,
+                description=p.description,
+            )
+            for p in inp.params
+        ]
+        auth = inp.auth
+        new_auth = AuthConfig(
+            type=auth.type,
+            token=await self._resolve_sequences_in_text(auth.token, actor=actor)
+            if auth.token
+            else auth.token,
+            username=await self._resolve_sequences_in_text(auth.username, actor=actor)
+            if auth.username
+            else auth.username,
+            password=await self._resolve_sequences_in_text(auth.password, actor=actor)
+            if auth.password
+            else auth.password,
+            key=auth.key,
+            value=await self._resolve_sequences_in_text(auth.value, actor=actor)
+            if auth.value
+            else auth.value,
+            add_to=auth.add_to,
+        )
         new_body = (
-            await self._resolve_sequences_in_text(inp.body_content)
+            await self._resolve_sequences_in_text(inp.body_content, actor=actor)
             if inp.body_content
             else inp.body_content
         )
@@ -1158,8 +1197,48 @@ class ApiClientService:
             inp,
             url=new_url,
             headers=new_headers,
+            params=new_params,
+            auth=new_auth,
             body_content=new_body,
         )
+
+    async def _resolve_sequences_in_context(
+        self,
+        actor: Actor,
+        inp: ExecuteRequestInput,
+        variables: dict[str, str],
+        content: CollectionContent | None,
+    ) -> tuple[ExecuteRequestInput, dict[str, str], CollectionContent | None]:
+        if self.sequence_service is None:
+            return inp, variables, content
+
+        resolved_vars: dict[str, str] = {}
+        for k, v in variables.items():
+            resolved_vars[k] = (
+                await self._resolve_sequences_in_text(v, actor=actor)
+                if "$seq(" in v
+                else v
+            )
+
+        resolved_inp = await self._resolve_sequences(inp, actor=actor)
+        resolved_content = content
+        if content is not None and any(
+            h.enabled and "$seq(" in h.value for h in content.headers
+        ):
+            resolved_headers = [
+                HeaderItem(
+                    name=h.name,
+                    value=await self._resolve_sequences_in_text(h.value, actor=actor)
+                    if h.enabled
+                    else h.value,
+                    enabled=h.enabled,
+                )
+                for h in content.headers
+            ]
+            resolved_content = msgspec.structs.replace(
+                content, headers=resolved_headers
+            )
+        return resolved_inp, resolved_vars, resolved_content
 
     def _build_relay(
         self,
@@ -1289,6 +1368,9 @@ class ApiClientService:
             )
         variables, content, collection_id, saved_request_id = self._send_context(
             actor, inp
+        )
+        inp, variables, content = await self._resolve_sequences_in_context(
+            actor, inp, variables, content
         )
         relay, sent_headers, sent_body = self._build_relay(inp, variables, content)
 
