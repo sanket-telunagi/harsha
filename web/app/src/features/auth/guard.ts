@@ -71,6 +71,9 @@ export function isAllowedTeamlessPath(pathname: string, status: AuthStatus): boo
   if (pathname === "/notebooks" || pathname.startsWith("/notebooks/")) {
     return true;
   }
+  if (pathname === "/ide" || pathname.startsWith("/ide/")) {
+    return true;
+  }
   if (pathname === "/tunnels" || pathname.startsWith("/tunnels/")) {
     return false;
   }
@@ -141,7 +144,9 @@ function isTeamFlowPath(pathname: string): boolean {
     pathname === "/schedules" ||
     pathname.startsWith("/schedules/") ||
     pathname === "/tools" ||
-    pathname.startsWith("/tools/")
+    pathname.startsWith("/tools/") ||
+    pathname === "/ide" ||
+    pathname.startsWith("/ide/")
   );
 }
 

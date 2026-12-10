@@ -1,4 +1,5 @@
 import { fileURLToPath, URL } from "node:url";
+import stylex from "@stylexjs/unplugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -20,8 +21,22 @@ function sandboxWorkerCsp(): Plugin {
   };
 }
 
+function fixStylexWindowsPaths(): Plugin {
+  return {
+    name: "tester-fix-stylex-windows-paths",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        return html
+          .replaceAll("\\@id\\virtual:stylex:runtime", "/@id/virtual:stylex:runtime")
+          .replaceAll("\\virtual:stylex.css", "/virtual:stylex.css");
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), sandboxWorkerCsp()],
+  plugins: [stylex.vite(), fixStylexWindowsPaths(), react(), tailwindcss(), sandboxWorkerCsp()],
   define: {
     __VUE_OPTIONS_API__: "true",
     __VUE_PROD_DEVTOOLS__: "false",

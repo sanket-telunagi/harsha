@@ -182,6 +182,13 @@ export const toolEditRoute = createRoute({
   ),
 });
 
+export const ideRoute = createRoute({
+  getParentRoute: parent,
+  path: "/ide",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(() => import("@/features/ide/ide-screen"), "IdeScreen"),
+});
+
 export const accountRoute = createRoute({
   getParentRoute: parent,
   path: "/account",
@@ -236,6 +243,7 @@ export const authRoutes = [
   toolsRoute,
   toolDetailRoute,
   toolEditRoute,
+  ideRoute,
   createRoute({ getParentRoute: parent, path: "/reset-password", component: ResetPasswordScreen }),
   createRoute({ getParentRoute: parent, path: "/reset-password/sent", component: ResetSentScreen }),
   createRoute({

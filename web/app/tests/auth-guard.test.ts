@@ -45,6 +45,7 @@ describe("guardRedirect", () => {
     expect(guardRedirect(unauthStatus, "/api-client")).toEqual({ to: "/sign-in" });
     expect(guardRedirect(unauthStatus, "/load-testing")).toEqual({ to: "/sign-in" });
     expect(guardRedirect(unauthStatus, "/schedules")).toEqual({ to: "/sign-in" });
+    expect(guardRedirect(unauthStatus, "/ide")).toEqual({ to: "/sign-in" });
 
     // Setup and other step URLs must redirect to /sign-in
     expect(guardRedirect(unauthStatus, "/setup")).toEqual({ to: "/sign-in" });
@@ -118,6 +119,7 @@ describe("guardRedirect", () => {
     expect(guardRedirect(fullStatus, "/schedules")).toBeNull();
     expect(guardRedirect(fullStatus, "/tunnels")).toBeNull();
     expect(guardRedirect(fullStatus, "/api-studio")).toBeNull();
+    expect(guardRedirect(fullStatus, "/ide")).toBeNull();
     expect(guardRedirect(fullStatus, "/api-client")).toBeNull();
     expect(guardRedirect(fullStatus, "/settings")).toBeNull();
   });

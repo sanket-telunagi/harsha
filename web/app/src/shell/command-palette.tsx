@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Settings as SettingsIcon } from "lucide-react";
+import { Code2, Settings as SettingsIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { invalidateAuthStatus } from "@/features/auth";
 import { post } from "../api/client";
@@ -291,6 +291,17 @@ export function CommandPalette({ open, onClose, isPlatformAdmin = false }: Comma
       run: () => {
         onClose();
         void navigate({ to: "/tools" });
+      },
+    },
+    {
+      id: "ide",
+      title: "Code IDE - Workspace & Editor",
+      category: "Suggestions",
+      icon: <Code2 className="size-16" />,
+      keywords: ["ide", "code", "editor", "monaco", "terminal", "files", "explorer", "workspace"],
+      run: () => {
+        onClose();
+        void navigate({ to: "/ide" });
       },
     },
     {

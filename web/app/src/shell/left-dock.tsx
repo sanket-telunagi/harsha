@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BookOpen,
   Clock,
+  Code2,
   FileCode2,
   Gauge,
   Inbox,
@@ -369,6 +370,25 @@ export function LeftDock({
                     />
                     <TooltipContent side="right">
                       <p>Tools Gallery</p>
+                    </TooltipContent>
+                  </Tooltip>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <Tooltip className="w-full">
+                    <TooltipTrigger
+                      render={
+                        <SidebarMenuButton
+                          isActive={currentPath === "/ide" || currentPath.startsWith("/ide/")}
+                          icon={<Code2 className="size-16" />}
+                          onClick={() => go("/ide", workspaceSearch)}
+                          title=""
+                        >
+                          Code IDE
+                        </SidebarMenuButton>
+                      }
+                    />
+                    <TooltipContent side="right">
+                      <p>Code IDE</p>
                     </TooltipContent>
                   </Tooltip>
                 </SidebarMenuItem>
