@@ -1,0 +1,30 @@
+{
+  "id": "{{PLUGIN_ID}}",
+  "name": "{{PLUGIN_NAME}}",
+  "version": "0.1.0",
+  "description": "Isolated iframe-sandboxed internal app with unrestricted Python backend worker.",
+  "icon": "shield",
+  "category": "Internal",
+  "author": "Internal Engineering",
+  "ui": {
+    "mode": "iframe",
+    "html": "web/dist/index.html",
+    "launchMode": "page"
+  },
+  "backend": {
+    "runtime": "python",
+    "command": ["python", "-m", "backend.main"],
+    "workingDir": ".",
+    "healthPath": "/health",
+    "startupTimeoutMs": 15000,
+    "requestTimeoutMs": 60000,
+    "lazyStart": true,
+    "inheritInternalLibs": true,
+    "inheritExternalLibs": true
+  },
+  "capabilities": ["auth.me"],
+  "access": {
+    "visibility": "authenticated",
+    "minTeamRole": "viewer"
+  }
+}

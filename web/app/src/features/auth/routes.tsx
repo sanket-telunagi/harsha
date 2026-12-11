@@ -182,6 +182,15 @@ export const toolEditRoute = createRoute({
   ),
 });
 
+export const pluginDetailRoute = createRoute({
+  getParentRoute: parent,
+  path: "/tools/p/$pluginId",
+  component: lazyRouteComponent(
+    () => import("@/features/plugins/plugin-runner-screen"),
+    "PluginRunnerScreen",
+  ),
+});
+
 export const ideRoute = createRoute({
   getParentRoute: parent,
   path: "/ide",
@@ -243,6 +252,7 @@ export const authRoutes = [
   toolsRoute,
   toolDetailRoute,
   toolEditRoute,
+  pluginDetailRoute,
   ideRoute,
   createRoute({ getParentRoute: parent, path: "/reset-password", component: ResetPasswordScreen }),
   createRoute({ getParentRoute: parent, path: "/reset-password/sent", component: ResetSentScreen }),

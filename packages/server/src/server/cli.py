@@ -41,7 +41,15 @@ def serve(
 def doctor() -> int:
     from server.database.connection import open_connection
     from server.database.migrate import run_migrations
-    from server.paths import get_data_dir, get_db_path, get_log_dir
+    from server.paths import (
+        get_data_dir,
+        get_db_path,
+        get_external_lib_dir,
+        get_internal_lib_dir,
+        get_log_dir,
+        get_plugin_data_dir,
+        get_plugins_dir,
+    )
     from server.security.keys import get_or_create_data_key
 
     data_dir = get_data_dir()
@@ -51,6 +59,16 @@ def doctor() -> int:
     print(f"Data directory: {data_dir} (exists: {data_dir.exists()})")
     print(f"Database path:  {db_path} (exists: {db_path.exists()})")
     print(f"Logs directory: {log_dir} (exists: {log_dir.exists()})")
+    print(
+        f"Internal libs:  {get_internal_lib_dir()} (exists: {get_internal_lib_dir().exists()})"
+    )
+    print(f"Plugins (ext):  {get_plugins_dir()} (exists: {get_plugins_dir().exists()})")
+    print(
+        f"External libs:  {get_external_lib_dir()} (exists: {get_external_lib_dir().exists()})"
+    )
+    print(
+        f"Plugin data:    {get_plugin_data_dir()} (exists: {get_plugin_data_dir().exists()})"
+    )
 
     healthy = True
     try:
@@ -341,12 +359,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     schema_parser.add_argument("--out", type=Path, default=None, help="Write to a file")
 
+    from server.plugins.cli import add_plugins_subparser, plugins_cmd
+
+    add_plugins_subparser(commands)
+
     args = parser.parse_args(argv)
-    if args.command == "tools":
-        raise SystemExit(tools_cmd(args))
     data_dir = getattr(args, "dir", None)
     if data_dir:
         os.environ["TESTER_DATA_DIR"] = str(Path(data_dir).resolve())
+
+    if args.command == "tools":
+        raise SystemExit(tools_cmd(args))
+    if args.command == "plugins":
+        raise SystemExit(plugins_cmd(args))
 
     if args.command == "build":
         from server.build import run_build

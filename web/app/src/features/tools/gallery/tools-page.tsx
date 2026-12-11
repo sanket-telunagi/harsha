@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   List,
   Package,
+  Plug,
   Plus,
   RefreshCw,
   Search,
@@ -37,6 +38,7 @@ import { CreateToolModal } from "./create-tool-modal";
 import { capabilitiesFromManifest, PackageConsentModal } from "./package-consent-modal";
 import { PackagesTab } from "./packages-tab";
 import { PlatformToolsTab } from "./platform-tools-tab";
+import { PluginsTab } from "./plugins-tab";
 import { PrivateToolsTab } from "./private-tools-tab";
 import { ToolModalRunner } from "./tool-modal-runner";
 import { ToolSidePanel } from "./tool-side-panel";
@@ -72,9 +74,9 @@ export function ToolsPage() {
   const navigate = useNavigate();
   const searchParams = useSearch({ strict: false }) as { team?: string } | undefined;
   const teamId = searchParams?.team;
-  const [activeTab, setActiveTab] = useState<"private" | "available" | "platform" | "packages">(
-    "private",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "private" | "plugins" | "available" | "platform" | "packages"
+  >("private");
   const [viewMode, setViewMode] = useState<"bento" | "directory">("bento");
 
   const [modalToolId, setModalToolId] = useState<string | null>(null);
@@ -245,11 +247,13 @@ export function ToolsPage() {
   const searchPlaceholder =
     activeTab === "private"
       ? "Filter workspace tools..."
-      : activeTab === "available"
-        ? "Filter tool library..."
-        : activeTab === "platform"
-          ? "Filter platform catalog..."
-          : "Filter packages...";
+      : activeTab === "plugins"
+        ? "Filter private plugins..."
+        : activeTab === "available"
+          ? "Filter tool library..."
+          : activeTab === "platform"
+            ? "Filter platform catalog..."
+            : "Filter packages...";
 
   const hasSideDock = Boolean(sidePanelToolId || sideLibraryItem);
 
@@ -375,6 +379,20 @@ export function ToolsPage() {
                 <Package className="size-12" />
                 Packages
               </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("plugins")}
+                data-testid="tab-plugins"
+                className={`h-30 px-12 rounded-md text-xs font-medium inline-flex items-center gap-6 transition cursor-pointer ${
+                  activeTab === "plugins"
+                    ? "bg-subtle text-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                }`}
+              >
+                <Plug className="size-12" />
+                Private Plugins
+              </button>
             </div>
 
             <div className="flex items-center gap-8">
@@ -475,6 +493,8 @@ export function ToolsPage() {
                     onOpenSidePanel={handleOpenSidePanel}
                   />
                 )
+              ) : activeTab === "plugins" ? (
+                <PluginsTab searchQuery={search} />
               ) : activeTab === "packages" ? (
                 <PackagesTab searchQuery={search} onInstalled={handleToolCreated} />
               ) : (

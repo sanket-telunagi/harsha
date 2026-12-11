@@ -1,0 +1,251 @@
+{
+  "$ref": "#/$defs/PluginManifest",
+  "$defs": {
+    "PluginManifest": {
+      "title": "PluginManifest",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string",
+          "default": "0.1.0"
+        },
+        "description": {
+          "type": "string",
+          "default": ""
+        },
+        "icon": {
+          "type": "string",
+          "default": "puzzle"
+        },
+        "category": {
+          "type": "string",
+          "default": "Internal"
+        },
+        "author": {
+          "type": "string",
+          "default": ""
+        },
+        "ui": {
+          "$ref": "#/$defs/PluginUiConfig"
+        },
+        "backend": {
+          "$ref": "#/$defs/PluginBackendConfig"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "access": {
+          "$ref": "#/$defs/PluginAccessConfig"
+        },
+        "mcpProxyPath": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "$schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUiConfig": {
+      "title": "PluginUiConfig",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "esm",
+            "iframe",
+            "marimo",
+            "none"
+          ],
+          "default": "esm"
+        },
+        "entry": {
+          "type": "string",
+          "default": "web/dist/index.js"
+        },
+        "css": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "html": {
+          "type": "string",
+          "default": "web/dist/index.html"
+        },
+        "notebook": {
+          "type": "string",
+          "default": "app.py"
+        },
+        "marimoMode": {
+          "enum": [
+            "edit",
+            "run"
+          ],
+          "default": "run"
+        },
+        "devUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "launchMode": {
+          "enum": [
+            "modal",
+            "new_tab",
+            "page"
+          ],
+          "default": "page"
+        },
+        "allowIframeSameOrigin": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "PluginBackendConfig": {
+      "title": "PluginBackendConfig",
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "enum": [
+            "custom",
+            "marimo",
+            "none",
+            "python",
+            "uv"
+          ],
+          "default": "none"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "workingDir": {
+          "type": "string",
+          "default": "."
+        },
+        "healthPath": {
+          "type": "string",
+          "default": "/health"
+        },
+        "startupTimeoutMs": {
+          "type": "integer",
+          "default": 15000
+        },
+        "requestTimeoutMs": {
+          "type": "integer",
+          "default": 60000
+        },
+        "lazyStart": {
+          "type": "boolean",
+          "default": true
+        },
+        "inheritInternalLibs": {
+          "type": "boolean",
+          "default": true
+        },
+        "inheritExternalLibs": {
+          "type": "boolean",
+          "default": true
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "PluginAccessConfig": {
+      "title": "PluginAccessConfig",
+      "type": "object",
+      "properties": {
+        "visibility": {
+          "enum": [
+            "admin",
+            "authenticated",
+            "team"
+          ],
+          "default": "authenticated"
+        },
+        "minTeamRole": {
+          "enum": [
+            "editor",
+            "member",
+            "owner",
+            "viewer"
+          ],
+          "default": "viewer"
+        },
+        "allowedTeams": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "allowedUsers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Harsha Out-of-Tree Plugin Manifest (v1)"
+}

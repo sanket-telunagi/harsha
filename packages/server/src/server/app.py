@@ -50,6 +50,8 @@ from server.mcp.routes import mcp_endpoint
 from server.notebooks.routes import notebook_handlers
 from server.notebooks.service import NotebookService
 from server.paths import get_data_dir, get_db_path
+from server.plugins.routes import plugin_handlers
+from server.plugins.service import PluginService
 from server.proxy.routes import proxy_handlers
 from server.proxy.service import ProxyService
 from server.scheduler.routes import scheduler_handlers
@@ -628,6 +630,10 @@ async def on_startup(app: Litestar) -> None:
     app.state.notebooks = notebooks
     notebooks.start()
 
+    plugins = PluginService(settings, api_url=f"http://127.0.0.1:{settings.port}")
+    app.state.plugins = plugins
+    await plugins.start()
+
     scheduler = SchedulerService(
         writer,
         TunnelVault(data_key, "scheduler configuration encryption"),
@@ -659,6 +665,9 @@ async def on_shutdown(app: Litestar) -> None:
     notebooks = getattr(app.state, "notebooks", None)
     if isinstance(notebooks, NotebookService):
         await notebooks.close()
+    plugins = getattr(app.state, "plugins", None)
+    if isinstance(plugins, PluginService):
+        await plugins.close()
     loadtest = getattr(app.state, "loadtest", None)
     if isinstance(loadtest, LoadTestService):
         await loadtest.close()
@@ -731,6 +740,7 @@ def create_app() -> Litestar:
         *custom_tools_handlers,
         *scheduler_handlers,
         *notebook_handlers,
+        *plugin_handlers,
         *ai_handlers,
         *sequence_handlers,
         *table_handlers,

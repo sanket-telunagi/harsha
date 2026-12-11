@@ -226,9 +226,18 @@ class MarimoSupervisor:
                 cmd.extend(["--allow-origins", origin])
 
         env = dict(os.environ)
-        sdk_dir = str(sdk_pythonpath())
-        prev_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{sdk_dir}{os.pathsep}{prev_pp}" if prev_pp else sdk_dir
+        from server.config import load_settings
+        from server.plugins.paths import build_pythonpath_entries
+
+        pp_entries = build_pythonpath_entries(
+            plugin_root=sdk_pythonpath(),
+            working_dir=notebook_workspace_dir(notebook_id),
+            settings=load_settings(),
+            inherit_internal_libs=True,
+            inherit_external_libs=True,
+            existing_pythonpath=env.get("PYTHONPATH"),
+        )
+        env["PYTHONPATH"] = os.pathsep.join(pp_entries)
         env["TESTER_API_URL"] = api_url.rstrip("/")
         env["TESTER_TOKEN"] = tester_token
         env["TESTER_NOTEBOOK_ID"] = notebook_id

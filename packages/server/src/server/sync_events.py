@@ -77,6 +77,10 @@ def resource_for_mutation(path: str) -> str | None:
     if len(parts) < 2 or parts[0] != "api":
         return None
     resource = parts[1]
+    if resource == "plugins":
+        if len(parts) > 3 and parts[3] == "api":
+            return None
+        return "plugins"
     if resource == "api-client":
         if len(parts) < 3:
             return resource

@@ -36,6 +36,22 @@ class Argon2Settings(msgspec.Struct, rename="camel", frozen=True):
     parallelism: int = 1
 
 
+class PluginLinkSettings(msgspec.Struct, rename="camel", frozen=True):
+    path: str
+    id: str | None = None
+    enabled: bool = True
+    dev_ui_url: str | None = None
+    env: dict[str, str] = msgspec.field(default_factory=dict)
+
+
+class PluginsSettings(msgspec.Struct, rename="camel"):
+    search_paths: list[str] = msgspec.field(default_factory=list)
+    internal_lib_paths: list[str] = msgspec.field(default_factory=list)
+    external_lib_paths: list[str] = msgspec.field(default_factory=list)
+    disabled: list[str] = msgspec.field(default_factory=list)
+    links: list[PluginLinkSettings] = msgspec.field(default_factory=list)
+
+
 class Settings(msgspec.Struct, rename="camel"):
     host: str = "127.0.0.1"
     port: int = 8787
@@ -47,6 +63,7 @@ class Settings(msgspec.Struct, rename="camel"):
     allowed_origins: list[str] = msgspec.field(default_factory=list)
     mail: MailSettings | None = None
     argon2: Argon2Settings = Argon2Settings()
+    plugins: PluginsSettings = msgspec.field(default_factory=PluginsSettings)
 
     @property
     def resolved_totp_mode(self) -> TotpMode:
@@ -152,6 +169,31 @@ def persist_totp_mode(
             pass
 
 
+def _snake_to_camel(key: str) -> str:
+    if "_" not in key:
+        return key
+    parts = key.split("_")
+    return parts[0] + "".join(p.capitalize() for p in parts[1:])
+
+
+def _normalize_toml_keys(obj: object, *, preserve_dict_keys: bool = False) -> object:
+    if isinstance(obj, dict):
+        out: dict[str, object] = {}
+        for k, v in obj.items():
+            key_str = str(k)
+            target_key = key_str if preserve_dict_keys else _snake_to_camel(key_str)
+            out[target_key] = _normalize_toml_keys(
+                v, preserve_dict_keys=(target_key == "env")
+            )
+        return out
+    if isinstance(obj, list):
+        return [
+            _normalize_toml_keys(item, preserve_dict_keys=preserve_dict_keys)
+            for item in obj
+        ]
+    return obj
+
+
 def load_settings(config_path: Path | None = None) -> Settings:
     load_dotenv_if_present()
 
@@ -160,11 +202,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
         try:
             raw = msgspec.toml.decode(path.read_bytes())
             if isinstance(raw, dict):
-                normalized = {}
-                for k, v in raw.items():
-                    parts = k.split("_")
-                    camel_key = parts[0] + "".join(p.capitalize() for p in parts[1:])
-                    normalized[camel_key] = v
+                normalized = _normalize_toml_keys(raw)
                 settings = msgspec.convert(normalized, Settings)
             else:
                 settings = msgspec.toml.decode(path.read_bytes(), type=Settings)

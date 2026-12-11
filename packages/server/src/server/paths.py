@@ -70,3 +70,63 @@ def get_notebooks_dir() -> Path:
     if override:
         return Path(override)
     return get_data_dir() / "notebooks"
+
+
+def get_lib_dir() -> Path:
+    """Root JMeter-style library directory (`internal/`, `ext/`, `external/`)."""
+    override = os.environ.get("HARSHA_LIB_DIR") or os.environ.get("TESTER_LIB_DIR")
+    if override:
+        return Path(override)
+    return get_data_dir() / "lib"
+
+
+def get_internal_lib_dir() -> Path:
+    """Internal platform-managed shared Python libraries (`lib/internal/`)."""
+    override = os.environ.get("HARSHA_INTERNAL_LIB_DIR") or os.environ.get(
+        "TESTER_INTERNAL_LIB_DIR"
+    )
+    if override:
+        return Path(override)
+    return get_lib_dir() / "internal"
+
+
+def get_plugins_dir() -> Path:
+    """Out-of-tree custom plugin packages (`lib/ext/<plugin-id>/harsha-plugin.json`)."""
+    override = os.environ.get("HARSHA_PLUGINS_DIR") or os.environ.get(
+        "TESTER_PLUGINS_DIR"
+    )
+    if override:
+        return Path(override)
+    return get_lib_dir() / "ext"
+
+
+def get_external_lib_dir() -> Path:
+    """External / proprietary shared Python libraries (`lib/external/`)."""
+    override = os.environ.get("HARSHA_EXTERNAL_LIB_DIR") or os.environ.get(
+        "TESTER_EXTERNAL_LIB_DIR"
+    )
+    if override:
+        return Path(override)
+    return get_lib_dir() / "external"
+
+
+def get_plugin_data_dir() -> Path:
+    """Mutable per-plugin runtime storage (`plugin_data/<plugin-id>/`)."""
+    override = os.environ.get("HARSHA_PLUGIN_DATA_DIR") or os.environ.get(
+        "TESTER_PLUGIN_DATA_DIR"
+    )
+    if override:
+        return Path(override)
+    return get_data_dir() / "plugin_data"
+
+
+def get_plugin_templates_dir() -> Path:
+    """Directory of starter plugin templates (`plugin-templates/`)."""
+    override = os.environ.get("HARSHA_PLUGIN_TEMPLATES_DIR") or os.environ.get(
+        "TESTER_PLUGIN_TEMPLATES_DIR"
+    )
+    if override:
+        return Path(override)
+    if getattr(sys, "frozen", False):
+        return get_bundle_dir() / "plugin-templates"
+    return Path(__file__).resolve().parents[4] / "plugin-templates"

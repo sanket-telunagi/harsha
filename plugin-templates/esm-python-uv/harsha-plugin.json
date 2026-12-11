@@ -1,0 +1,31 @@
+{
+  "id": "{{PLUGIN_ID}}",
+  "name": "{{PLUGIN_NAME}}",
+  "version": "0.1.0",
+  "description": "Private internal tool with React ESM custom UI and isolated Python backend.",
+  "icon": "puzzle",
+  "category": "Internal",
+  "author": "Internal Engineering",
+  "ui": {
+    "mode": "esm",
+    "entry": "web/dist/index.js",
+    "css": "web/dist/style.css",
+    "launchMode": "page"
+  },
+  "backend": {
+    "runtime": "python",
+    "command": ["python", "-m", "backend.main"],
+    "workingDir": ".",
+    "healthPath": "/health",
+    "startupTimeoutMs": 15000,
+    "requestTimeoutMs": 60000,
+    "lazyStart": true,
+    "inheritInternalLibs": true,
+    "inheritExternalLibs": true
+  },
+  "capabilities": ["auth.me"],
+  "access": {
+    "visibility": "authenticated",
+    "minTeamRole": "viewer"
+  }
+}

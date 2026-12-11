@@ -1,0 +1,6 @@
+[project]
+name = "{{PLUGIN_ID}}"
+version = "0.1.0"
+description = "{{PLUGIN_NAME}} Marimo notebook plugin"
+requires-python = ">=3.13"
+dependencies = ["marimo>=0.26.0"]

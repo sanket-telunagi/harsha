@@ -1,0 +1,29 @@
+{
+  "id": "{{PLUGIN_ID}}",
+  "name": "{{PLUGIN_NAME}}",
+  "version": "0.1.0",
+  "description": "Full interactive Marimo reactive notebook plugin with JMeter-style internal/external library inheritance.",
+  "icon": "book-open",
+  "category": "Notebooks",
+  "author": "Internal Engineering",
+  "ui": {
+    "mode": "marimo",
+    "notebook": "app.py",
+    "marimoMode": "run",
+    "launchMode": "page"
+  },
+  "backend": {
+    "runtime": "marimo",
+    "workingDir": ".",
+    "startupTimeoutMs": 25000,
+    "requestTimeoutMs": 60000,
+    "lazyStart": true,
+    "inheritInternalLibs": true,
+    "inheritExternalLibs": true
+  },
+  "capabilities": ["auth.me"],
+  "access": {
+    "visibility": "authenticated",
+    "minTeamRole": "viewer"
+  }
+}

@@ -1,0 +1,429 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import secrets
+import shutil
+import socket
+import sys
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
+import psutil
+
+from server.config import Settings
+from server.errors import TesterError
+from server.plugins.models import PluginMarimoMode
+from server.plugins.paths import (
+    build_pythonpath_entries,
+    plugin_runtime_data_dir,
+    resolve_plugin_asset,
+)
+from server.plugins.registry import PluginRecord
+
+logger = logging.getLogger(__name__)
+_NOTEBOOKS_SDK_DIR = Path(__file__).resolve().parent.parent / "notebooks" / "sdk"
+
+
+def _free_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _kill_process_tree(pid: int) -> None:
+    try:
+        root = psutil.Process(pid)
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        return
+    children = []
+    with contextlib.suppress(psutil.Error):
+        children = root.children(recursive=True)
+    for child in children:
+        with contextlib.suppress(psutil.Error):
+            child.terminate()
+    with contextlib.suppress(psutil.Error):
+        root.terminate()
+    _, alive = psutil.wait_procs([root, *children], timeout=3.0)
+    for proc in alive:
+        with contextlib.suppress(psutil.Error):
+            proc.kill()
+
+
+@dataclass
+class PluginWorker:
+    plugin_id: str
+    port: int
+    worker_secret: str
+    process: asyncio.subprocess.Process
+    started_at: int
+    base_path: str = ""
+    marimo_mode: PluginMarimoMode | None = None
+    last_activity: float = field(default_factory=time.monotonic)
+    recent_logs: deque[str] = field(default_factory=lambda: deque(maxlen=80))
+
+    def is_alive(self) -> bool:
+        return self.process.returncode is None
+
+    def touch(self) -> None:
+        self.last_activity = time.monotonic()
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}{self.base_path}"
+
+
+class PluginSupervisor:
+    """Manages isolated out-of-tree plugin worker subprocesses."""
+
+    def __init__(self) -> None:
+        self._workers: dict[str, PluginWorker] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._errors: dict[str, str] = {}
+        self._log_tasks: dict[str, list[asyncio.Task[None]]] = {}
+
+    def get_worker(self, plugin_id: str) -> PluginWorker | None:
+        worker = self._workers.get(plugin_id)
+        if worker is not None and not worker.is_alive():
+            self._workers.pop(plugin_id, None)
+            self._errors[plugin_id] = (
+                f"Worker exited with code {worker.process.returncode}"
+            )
+            return None
+        return worker
+
+    def get_error(self, plugin_id: str) -> str | None:
+        return self._errors.get(plugin_id)
+
+    async def ensure_worker(
+        self,
+        record: PluginRecord,
+        *,
+        settings: Settings,
+        api_url: str,
+        marimo_mode: PluginMarimoMode | None = None,
+    ) -> PluginWorker:
+        if (
+            record.manifest.backend.runtime == "none"
+            and record.manifest.ui.mode != "marimo"
+        ):
+            raise TesterError(
+                "plugins.no_backend",
+                f"Plugin '{record.manifest.id}' does not define a backend worker.",
+                400,
+            )
+        plugin_id = record.manifest.id
+        lock = self._locks.setdefault(plugin_id, asyncio.Lock())
+        async with lock:
+            existing = self.get_worker(plugin_id)
+            if existing is not None:
+                if marimo_mode is not None and existing.marimo_mode != marimo_mode:
+                    self._workers.pop(plugin_id, None)
+                    await self._terminate_worker(existing)
+                else:
+                    existing.touch()
+                    return existing
+            return await self._spawn_worker(
+                record,
+                settings=settings,
+                api_url=api_url,
+                marimo_mode=marimo_mode,
+            )
+
+    async def restart_worker(
+        self,
+        record: PluginRecord,
+        *,
+        settings: Settings,
+        api_url: str,
+        marimo_mode: PluginMarimoMode | None = None,
+    ) -> PluginWorker:
+        plugin_id = record.manifest.id
+        lock = self._locks.setdefault(plugin_id, asyncio.Lock())
+        async with lock:
+            existing = self._workers.pop(plugin_id, None)
+            if existing is not None:
+                await self._terminate_worker(existing)
+            return await self._spawn_worker(
+                record,
+                settings=settings,
+                api_url=api_url,
+                marimo_mode=marimo_mode,
+            )
+
+    async def stop_worker(self, plugin_id: str) -> None:
+        lock = self._locks.setdefault(plugin_id, asyncio.Lock())
+        async with lock:
+            worker = self._workers.pop(plugin_id, None)
+            if worker is not None:
+                await self._terminate_worker(worker)
+
+    async def close(self) -> None:
+        for plugin_id in list(self._workers.keys()):
+            await self.stop_worker(plugin_id)
+
+    def _is_marimo_plugin(self, record: PluginRecord) -> bool:
+        return (
+            record.manifest.backend.runtime == "marimo"
+            or record.manifest.ui.mode == "marimo"
+        )
+
+    def _build_command(
+        self,
+        record: PluginRecord,
+        *,
+        port: int,
+        marimo_mode: PluginMarimoMode,
+        settings: Settings,
+    ) -> list[str]:
+        backend = record.manifest.backend
+        if self._is_marimo_plugin(record) and not backend.command:
+            nb_path = resolve_plugin_asset(record.root_dir, record.manifest.ui.notebook)
+            if not nb_path.is_file():
+                raise TesterError(
+                    "plugins.notebook_missing",
+                    f"Marimo notebook file not found: {nb_path}",
+                    404,
+                )
+            base_url = f"/api/plugins/{record.manifest.id}/marimo"
+            origins = list(
+                dict.fromkeys(
+                    [
+                        settings.origin,
+                        *settings.allowed_origins,
+                        f"http://127.0.0.1:{settings.port}",
+                        f"http://localhost:{settings.port}",
+                        "http://127.0.0.1:5173",
+                        "http://localhost:5173",
+                    ]
+                )
+            )
+            marimo_args = [
+                "-m",
+                "marimo",
+                "-q",
+                marimo_mode,
+                str(nb_path),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--headless",
+                "--base-url",
+                base_url,
+                "--token",
+                "--token-password-file",
+                "-",
+                "--no-skew-protection",
+                "--no-sandbox",
+            ]
+            for origin in origins:
+                if origin:
+                    marimo_args.extend(["--allow-origins", origin])
+            if marimo_mode == "edit":
+                marimo_args.extend(["--watch", "--skip-update-check"])
+            if backend.runtime == "uv":
+                uv_bin = shutil.which("uv") or "uv"
+                return [
+                    uv_bin,
+                    "run",
+                    "--project",
+                    str(record.root_dir),
+                    "python",
+                    *marimo_args,
+                ]
+            return [sys.executable, *marimo_args]
+
+        cmd = list(backend.command)
+        if backend.runtime == "uv":
+            if cmd and cmd[0] == "uv":
+                return cmd
+            uv_bin = shutil.which("uv") or "uv"
+            return [uv_bin, "run", "--project", str(record.root_dir), *cmd]
+        if backend.runtime == "python":
+            if cmd and Path(cmd[0]).name.lower().startswith("python"):
+                return [sys.executable, *cmd[1:]]
+            return [sys.executable, *cmd]
+        return cmd
+
+    async def _drain_stream(
+        self,
+        plugin_id: str,
+        stream: asyncio.StreamReader | None,
+        sink: deque[str],
+    ) -> None:
+        if stream is None:
+            return
+        try:
+            while True:
+                line = await stream.readline()
+                if not line:
+                    break
+                text = line.decode("utf-8", errors="replace").rstrip()
+                if text:
+                    sink.append(text)
+                    logger.debug("[plugin:%s] %s", plugin_id, text)
+        except Exception:
+            pass
+
+    async def _spawn_worker(
+        self,
+        record: PluginRecord,
+        *,
+        settings: Settings,
+        api_url: str,
+        marimo_mode: PluginMarimoMode | None = None,
+    ) -> PluginWorker:
+        manifest = record.manifest
+        backend = manifest.backend
+        plugin_id = manifest.id
+        is_marimo = self._is_marimo_plugin(record)
+        effective_marimo_mode: PluginMarimoMode = marimo_mode or manifest.ui.marimo_mode
+        port = _free_loopback_port()
+        worker_secret = secrets.token_urlsafe(32)
+        working_dir = (record.root_dir / backend.working_dir).resolve()
+        data_dir = plugin_runtime_data_dir(plugin_id)
+        base_path = f"/api/plugins/{plugin_id}/marimo" if is_marimo else ""
+
+        env = os.environ.copy()
+        pythonpath_entries = build_pythonpath_entries(
+            plugin_root=record.root_dir,
+            working_dir=working_dir,
+            settings=settings,
+            inherit_internal_libs=backend.inherit_internal_libs,
+            inherit_external_libs=backend.inherit_external_libs,
+            existing_pythonpath=env.get("PYTHONPATH"),
+        )
+        if (
+            backend.inherit_internal_libs
+            and str(_NOTEBOOKS_SDK_DIR) not in pythonpath_entries
+        ):
+            pythonpath_entries.append(str(_NOTEBOOKS_SDK_DIR))
+        env["PYTHONPATH"] = os.pathsep.join(pythonpath_entries)
+        env["HARSHA_PLUGIN_ID"] = plugin_id
+        env["HARSHA_PLUGIN_DIR"] = str(record.root_dir)
+        env["HARSHA_PLUGIN_DATA_DIR"] = str(data_dir)
+        env["HARSHA_LISTEN_HOST"] = "127.0.0.1"
+        env["HARSHA_LISTEN_PORT"] = str(port)
+        env["PORT"] = str(port)
+        env["HARSHA_WORKER_SECRET"] = worker_secret
+        env["HARSHA_HOST_URL"] = api_url
+        env["TESTER_API_URL"] = api_url.rstrip("/")
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env.update(backend.env)
+        env.update(record.extra_env)
+
+        cmd = self._build_command(
+            record,
+            port=port,
+            marimo_mode=effective_marimo_mode,
+            settings=settings,
+        )
+        logger.info(
+            "Starting plugin worker %s on 127.0.0.1:%s: %s", plugin_id, port, cmd
+        )
+
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(working_dir),
+                env=env,
+                stdin=asyncio.subprocess.PIPE if is_marimo else None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            if is_marimo and process.stdin is not None:
+                process.stdin.write((worker_secret + "\n").encode("utf-8"))
+                await process.stdin.drain()
+                if process.stdin.can_write_eof():
+                    process.stdin.write_eof()
+                process.stdin.close()
+        except OSError as exc:
+            msg = f"Failed to start plugin '{plugin_id}': {exc}"
+            self._errors[plugin_id] = msg
+            raise TesterError("plugins.start_failed", msg, 502) from exc
+
+        worker = PluginWorker(
+            plugin_id=plugin_id,
+            port=port,
+            worker_secret=worker_secret,
+            process=process,
+            started_at=int(time.time() * 1000),
+            base_path=base_path,
+            marimo_mode=effective_marimo_mode if is_marimo else None,
+        )
+        self._log_tasks[plugin_id] = [
+            asyncio.create_task(
+                self._drain_stream(plugin_id, process.stdout, worker.recent_logs)
+            ),
+            asyncio.create_task(
+                self._drain_stream(plugin_id, process.stderr, worker.recent_logs)
+            ),
+        ]
+
+        health_url = (
+            f"{worker.base_url}/"
+            if is_marimo
+            else f"{worker.base_url}{backend.health_path}"
+        )
+        timeout_ms = (
+            max(backend.startup_timeout_ms, 45000)
+            if is_marimo
+            else backend.startup_timeout_ms
+        )
+        deadline = time.monotonic() + (timeout_ms / 1000.0)
+        last_exc: str = ""
+        probe_headers = (
+            {"authorization": f"Bearer {worker_secret}"}
+            if is_marimo
+            else {"x-harsha-worker-secret": worker_secret}
+        )
+        async with httpx.AsyncClient(
+            timeout=2.0, trust_env=False, follow_redirects=False
+        ) as client:
+            while time.monotonic() < deadline:
+                if not worker.is_alive():
+                    tail = " | ".join(list(worker.recent_logs)[-6:])
+                    msg = (
+                        f"Plugin '{plugin_id}' exited early (code {process.returncode})"
+                        + (f": {tail}" if tail else "")
+                    )
+                    await self._terminate_worker(worker)
+                    self._errors[plugin_id] = msg
+                    raise TesterError("plugins.start_failed", msg, 502)
+                try:
+                    resp = await client.get(health_url, headers=probe_headers)
+                    if resp.status_code < 500:
+                        self._workers[plugin_id] = worker
+                        self._errors.pop(plugin_id, None)
+                        return worker
+                    last_exc = f"HTTP {resp.status_code}"
+                except httpx.HTTPError as exc:
+                    last_exc = f"{type(exc).__name__}: {exc}"
+                await asyncio.sleep(0.1)
+
+        tail = " | ".join(list(worker.recent_logs)[-6:])
+        msg = (
+            f"Plugin '{plugin_id}' failed healthcheck {health_url} within "
+            f"{timeout_ms}ms ({last_exc})" + (f": {tail}" if tail else "")
+        )
+        await self._terminate_worker(worker)
+        self._errors[plugin_id] = msg
+        raise TesterError("plugins.start_timeout", msg, 504)
+
+    async def _terminate_worker(self, worker: PluginWorker) -> None:
+        tasks = self._log_tasks.pop(worker.plugin_id, [])
+        if worker.process.pid and worker.is_alive():
+            await asyncio.to_thread(_kill_process_tree, worker.process.pid)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(worker.process.wait(), timeout=2.0)
+        for task in tasks:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
