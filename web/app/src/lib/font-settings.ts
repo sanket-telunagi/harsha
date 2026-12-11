@@ -200,6 +200,11 @@ export const SANS_FONTS: FontOption[] = [
 
 export const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16] as const;
 
+/** API workbench editors (scripts, response body) — never larger than 12px. */
+export function compactEditorFontSize(editorFontSize: number): number {
+  return Math.max(10.5, Math.min(editorFontSize, 12));
+}
+
 export interface FontSettings {
   monoFontId: string;
   sansFontId: string;

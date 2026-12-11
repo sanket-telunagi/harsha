@@ -24,6 +24,10 @@ export type Visibility = "private" | "team" | "public";
 export type TeamAccess = "none" | "read" | "write";
 
 export type BadgeColor =
+  | "coral"
+  | "marigold"
+  | "butter"
+  | "mint"
   | "slate"
   | "red"
   | "amber"

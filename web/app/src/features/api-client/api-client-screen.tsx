@@ -25,6 +25,7 @@ import {
   useMemo,
   useRef,
   useState,
+  startTransition,
 } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useServerChanges } from "@/api/live-sync";
@@ -187,6 +188,8 @@ export function ApiClientScreen() {
   const [activeEnvId, setActiveEnvId] = useState<string | null>(() =>
     localStorage.getItem(ENV_KEY),
   );
+  const activeEnvIdRef = useRef(activeEnvId);
+  activeEnvIdRef.current = activeEnvId;
   const [activeEnvironment, setActiveEnvironment] = useState<EnvironmentDetail | null>(null);
   const [envVarNames, setEnvVarNames] = useState<Set<string>>(() => new Set());
   const [envVars, setEnvVars] = useState<Record<string, string>>({});
@@ -195,11 +198,15 @@ export function ApiClientScreen() {
   const activeEnvironmentRef = useRef(activeEnvironment);
   activeEnvironmentRef.current = activeEnvironment;
 
+  const envDetailsCache = useRef(new Map<string, EnvironmentDetail>());
+  const envDetailInflight = useRef(new Map<string, Promise<EnvironmentDetail>>());
+
   const syncEnvironmentState = useCallback((updated: EnvironmentDetail | null) => {
     activeEnvironmentRef.current = updated;
     setActiveEnvironment(updated);
     const map: Record<string, string> = {};
     if (updated) {
+      envDetailsCache.current.set(updated.summary.id, updated);
       for (const v of updated.variables) {
         if (v.enabled && v.key) map[v.key] = v.value;
       }
@@ -208,6 +215,53 @@ export function ApiClientScreen() {
     setEnvVars(map);
     setEnvVarNames(new Set(Object.keys(map)));
   }, []);
+
+  const loadEnvironmentDetail = useCallback(async (id: string, opts?: { force?: boolean }) => {
+    if (!opts?.force) {
+      const cached = envDetailsCache.current.get(id);
+      if (cached) return cached;
+    }
+    let inflight = envDetailInflight.current.get(id);
+    if (!inflight) {
+      inflight = apiClient
+        .getEnvironment(id)
+        .then((env) => {
+          envDetailsCache.current.set(id, env);
+          envDetailInflight.current.delete(id);
+          return env;
+        })
+        .catch((err) => {
+          envDetailInflight.current.delete(id);
+          throw err;
+        });
+      envDetailInflight.current.set(id, inflight);
+    }
+    return inflight;
+  }, []);
+
+  const prefetchEnvironmentDetails = useCallback(
+    (summaries: EnvironmentSummary[], { priorityId }: { priorityId?: string | null } = {}) => {
+      const ids = summaries.map((s) => s.id);
+      if (priorityId && ids.includes(priorityId)) {
+        void loadEnvironmentDetail(priorityId).catch(() => undefined);
+      }
+      const rest = ids.filter((id) => id !== priorityId && !envDetailsCache.current.has(id));
+      if (rest.length === 0) return;
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(2, rest.length) }, async () => {
+        while (cursor < rest.length) {
+          const id = rest[cursor++]!;
+          try {
+            await loadEnvironmentDetail(id);
+          } catch {
+            // optional warm cache
+          }
+        }
+      });
+      void Promise.all(workers);
+    },
+    [loadEnvironmentDetail],
+  );
   // Script-set values with nowhere writable to live; memory only, gone on reload.
   const [sessionVars, setSessionVars] = useState<Record<string, string>>({});
   const sessionVarsRef = useRef(sessionVars);
@@ -324,11 +378,22 @@ export function ApiClientScreen() {
 
   const refreshEnvironments = useCallback(async () => {
     try {
-      setEnvironments(await apiClient.listEnvironments());
+      const list = await apiClient.listEnvironments();
+      setEnvironments(list);
+      for (const summary of list) {
+        const cached = envDetailsCache.current.get(summary.id);
+        if (cached && cached.summary.updated_at !== summary.updated_at) {
+          envDetailsCache.current.delete(summary.id);
+        }
+      }
+      for (const id of envDetailsCache.current.keys()) {
+        if (!list.some((e) => e.id === id)) envDetailsCache.current.delete(id);
+      }
+      prefetchEnvironmentDetails(list, { priorityId: activeEnvIdRef.current });
     } catch {
       // environments are optional for sending
     }
-  }, []);
+  }, [prefetchEnvironmentDetails]);
 
   const refreshCollections = useCallback(async () => {
     try {
@@ -419,35 +484,47 @@ export function ApiClientScreen() {
     if (activeEnvId) localStorage.setItem(ENV_KEY, activeEnvId);
     else localStorage.removeItem(ENV_KEY);
     if (!activeEnvId) {
-      setEnvVarNames(new Set());
-      setEnvVars({});
-      setActiveEnvironment(null);
+      syncEnvironmentState(null);
       return;
     }
+    const cached = envDetailsCache.current.get(activeEnvId);
+    if (cached) syncEnvironmentState(cached);
+
     let cancelled = false;
-    apiClient
-      .getEnvironment(activeEnvId)
+    void loadEnvironmentDetail(activeEnvId)
       .then((env) => {
-        if (cancelled) return;
-        setActiveEnvironment(env);
-        const map: Record<string, string> = {};
-        for (const v of env.variables) {
-          if (v.enabled && v.key) map[v.key] = v.value;
-        }
-        setEnvVars(map);
-        setEnvVarNames(new Set(Object.keys(map)));
+        if (cancelled || activeEnvIdRef.current !== activeEnvId) return;
+        syncEnvironmentState(env);
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && activeEnvIdRef.current === activeEnvId) {
           setActiveEnvId(null);
-          setActiveEnvironment(null);
-          setEnvVars({});
+          syncEnvironmentState(null);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [activeEnvId]);
+  }, [activeEnvId, loadEnvironmentDetail, syncEnvironmentState]);
+
+  const handleSelectEnvironment = useCallback((id: string | null) => {
+    if (!id) {
+      syncEnvironmentState(null);
+      startTransition(() => setActiveEnvId(null));
+      return;
+    }
+    const cached = envDetailsCache.current.get(id);
+    if (cached) {
+      syncEnvironmentState(cached);
+    } else {
+      activeEnvironmentRef.current = null;
+      setActiveEnvironment(null);
+      envVarsRef.current = {};
+      setEnvVars({});
+      setEnvVarNames(new Set());
+    }
+    startTransition(() => setActiveEnvId(id));
+  }, [syncEnvironmentState]);
 
   const handleUpdateEnvironmentVariables = useCallback(
     async (variables: EnvironmentVariable[]) => {
@@ -576,8 +653,7 @@ export function ApiClientScreen() {
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
-  const envRef = useRef(activeEnvId);
-  envRef.current = activeEnvId;
+  const envRef = activeEnvIdRef;
 
   /**
    * Writes script variable changes where the script asked for them. Anything that can't be
@@ -1920,55 +1996,58 @@ export function ApiClientScreen() {
     save,
   ]);
 
-  const resolveVariable = useCallback<VariableResolver>(
-    (name) => {
-      if (name.startsWith("$")) {
-        const description = DYNAMIC_VARIABLES[name];
-        return description
-          ? {
-              name,
-              value: description,
-              source: "dynamic",
-              sourceLabel: "Dynamic · generated on every send",
-              secret: false,
-            }
-          : { name, value: null, source: null, sourceLabel: "", secret: false };
-      }
-      if (Object.hasOwn(sessionVars, name)) {
-        return {
-          name,
-          value: sessionVars[name]!,
-          source: "session",
-          sourceLabel: "Set by a script · this session only",
-          secret: looksSecret(name),
-        };
-      }
-      const envVar = activeEnvironment?.variables.find((v) => v.enabled && v.key === name);
-      if (envVar) {
-        return {
-          name,
-          value: envVar.value,
-          source: "environment",
-          sourceLabel: `Environment · ${activeEnvironment!.summary.name}`,
-          secret: envVar.secret,
-          updatedAt: activeEnvironment?.summary.updated_at,
-        };
-      }
-      const colVar = activeCollection?.content.variables.find((v) => v.enabled && v.key === name);
-      if (colVar) {
-        return {
-          name,
-          value: colVar.value,
-          source: "collection",
-          sourceLabel: `Collection · ${activeCollection!.summary.name}`,
-          secret: false,
-          updatedAt: activeCollection?.summary.updated_at,
-        };
-      }
-      return { name, value: null, source: null, sourceLabel: "", secret: false };
-    },
-    [sessionVars, activeEnvironment, activeCollection],
-  );
+  const resolveVariable = useCallback<VariableResolver>((name) => {
+    if (name.startsWith("$")) {
+      const description = DYNAMIC_VARIABLES[name];
+      return description
+        ? {
+            name,
+            value: description,
+            source: "dynamic",
+            sourceLabel: "Dynamic · generated on every send",
+            secret: false,
+          }
+        : { name, value: null, source: null, sourceLabel: "", secret: false };
+    }
+    const session = sessionVarsRef.current;
+    if (Object.hasOwn(session, name)) {
+      return {
+        name,
+        value: session[name]!,
+        source: "session",
+        sourceLabel: "Set by a script · this session only",
+        secret: looksSecret(name),
+      };
+    }
+    const activeEnvironment = activeEnvironmentRef.current;
+    const envVar = activeEnvironment?.variables.find((v) => v.enabled && v.key === name);
+    if (envVar) {
+      return {
+        name,
+        value: envVar.value,
+        source: "environment",
+        sourceLabel: `Environment · ${activeEnvironment!.summary.name}`,
+        secret: envVar.secret,
+        updatedAt: activeEnvironment?.summary.updated_at,
+      };
+    }
+    const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+    const activeCollection = tab?.collectionId
+      ? detailsRef.current[tab.collectionId]
+      : undefined;
+    const colVar = activeCollection?.content.variables.find((v) => v.enabled && v.key === name);
+    if (colVar) {
+      return {
+        name,
+        value: colVar.value,
+        source: "collection",
+        sourceLabel: `Collection · ${activeCollection!.summary.name}`,
+        secret: false,
+        updatedAt: activeCollection?.summary.updated_at,
+      };
+    }
+    return { name, value: null, source: null, sourceLabel: "", secret: false };
+  }, []);
 
   const deferredTab = useDeferredValue(activeTab);
   const missingVariables = useMemo(() => {
@@ -2065,7 +2144,7 @@ export function ApiClientScreen() {
                   runtime={runtime}
                   environments={environments}
                   activeEnvId={activeEnvId}
-                  onSelectEnvironment={setActiveEnvId}
+                  onSelectEnvironment={handleSelectEnvironment}
                   onManageEnvironments={() => setEnvDialog(true)}
                   onSelect={setActiveKey}
                   onClose={closeTab}
@@ -2117,7 +2196,7 @@ export function ApiClientScreen() {
                       activeCollection={
                         activeTab.collectionId ? (details[activeTab.collectionId] ?? null) : null
                       }
-                      onSelectEnvironment={setActiveEnvId}
+                      onSelectEnvironment={handleSelectEnvironment}
                       onUpdateEnvironmentVariables={handleUpdateEnvironmentVariables}
                       onUpdateCollectionVariables={handleUpdateCollectionVariables}
                       onOpenVariables={() => setEnvDialog(true)}
@@ -2470,8 +2549,7 @@ export function ApiClientScreen() {
             else if (deletedId && deletedId === envRef.current) setActiveEnvId(null);
             else if (envRef.current) {
               const id = envRef.current;
-              void apiClient
-                .getEnvironment(id)
+              void loadEnvironmentDetail(id, { force: true })
                 .then((env) => {
                   if (envRef.current !== id) return;
                   syncEnvironmentState(env);

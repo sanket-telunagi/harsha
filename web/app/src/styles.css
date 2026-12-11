@@ -42,15 +42,25 @@
   --text-footer--line-height: 1.3;
 }
 
-/* `{{variable}}` decorations inside Monaco editors. */
+/* `{{variable}}` tag decorations inside Monaco editors. */
 .api-var-set {
-  background: color-mix(in srgb, #1d4ed8 14%, transparent);
-  border-radius: 3px;
+  background: color-mix(in srgb, #3b82f6 15%, var(--color-canvas, #ffffff));
+  box-shadow: 0 0 0 2px color-mix(in srgb, #3b82f6 15%, var(--color-canvas, #ffffff));
+  border-radius: 4px;
+  padding: 2px 0;
+}
+.api-var-dynamic {
+  background: color-mix(in srgb, #7c3aed 14%, var(--color-canvas, #ffffff));
+  box-shadow: 0 0 0 2px color-mix(in srgb, #7c3aed 14%, var(--color-canvas, #ffffff));
+  border-radius: 4px;
+  padding: 2px 0;
 }
 .api-var-missing {
-  background: color-mix(in srgb, #b42318 16%, transparent);
-  border-radius: 3px;
-  text-decoration: underline wavy #b42318;
+  background: color-mix(in srgb, #ef4444 15%, var(--color-canvas, #ffffff));
+  box-shadow: 0 0 0 2px color-mix(in srgb, #ef4444 15%, var(--color-canvas, #ffffff));
+  border-radius: 4px;
+  padding: 2px 0;
+  text-decoration: underline wavy #dc2626;
   text-underline-offset: 3px;
 }
 
@@ -226,13 +236,19 @@ input::-ms-clear {
   }
 }
 
-/* Keep Monaco line numbers vertically aligned with code lines across all webfonts */
-.monaco-editor .margin-view-overlays > div,
+/*
+ * Monaco positions line numbers with absolute + inline-block. Do not switch the
+ * margin overlays to flex or override line-height — that breaks gutter width
+ * when digit count grows and misaligns the code column.
+ */
 .monaco-editor .margin-view-overlays .line-numbers {
-  line-height: inherit !important;
   font-variant-numeric: tabular-nums;
   font-feature-settings: normal;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
+}
+
+/* Line-number gutter inset without shifting the whole editor (avoids a blank strip at panel edge). */
+.api-client .monaco-editor .margin-view-overlays .line-numbers {
+  padding-left: 6px;
+  padding-right: 10px;
+  box-sizing: border-box;
 }

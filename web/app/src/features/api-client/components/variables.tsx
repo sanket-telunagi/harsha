@@ -195,9 +195,8 @@ export const VariableInput = React.forwardRef<HTMLInputElement, VariableInputPro
   },
 );
 
-const OVERLAY_STYLE: React.CSSProperties = {
+const BACKDROP_STYLE: React.CSSProperties = {
   color: "transparent",
-  background: "transparent",
   borderColor: "transparent",
   boxShadow: "none",
   pointerEvents: "none",
@@ -208,6 +207,14 @@ const OVERLAY_STYLE: React.CSSProperties = {
   display: "flex",
   alignItems: "center",
 };
+
+const VAR_CHIP_BASE = "inline-block rounded-[4px] py-[3px] leading-[1.2]";
+const VAR_CHIP_SET =
+  "bg-[color-mix(in_srgb,#3b82f6_15%,var(--color-canvas,#ffffff))] shadow-[0_0_0_2.5px_color-mix(in_srgb,#3b82f6_15%,var(--color-canvas,#ffffff))]";
+const VAR_CHIP_DYNAMIC =
+  "bg-[color-mix(in_srgb,#7c3aed_14%,var(--color-canvas,#ffffff))] shadow-[0_0_0_2.5px_color-mix(in_srgb,#7c3aed_14%,var(--color-canvas,#ffffff))]";
+const VAR_CHIP_MISSING =
+  "bg-[color-mix(in_srgb,#ef4444_15%,var(--color-canvas,#ffffff))] shadow-[0_0_0_2.5px_color-mix(in_srgb,#ef4444_15%,var(--color-canvas,#ffffff)),inset_0_-1.5px_0_#dc2626]";
 
 function HighlightedInput({
   value,
@@ -334,11 +341,38 @@ function HighlightedInput({
 
   return (
     <div className={cn("relative min-w-0", wrapperClassName)}>
+      <div
+        ref={overlayRef}
+        aria-hidden
+        className={cn(className, "pointer-events-none select-none z-0")}
+        style={BACKDROP_STYLE}
+      >
+        <span className="shrink-0">
+          {tokens.map((token, i) => {
+            if (token.kind === "text") return <span key={i}>{token.text}</span>;
+            const resolved = resolve(token.name);
+            const dynamic = resolved.source === "dynamic";
+            const missing = resolved.value === null;
+            return (
+              <span
+                key={i}
+                data-var={token.name}
+                className={cn(
+                  VAR_CHIP_BASE,
+                  missing ? VAR_CHIP_MISSING : dynamic ? VAR_CHIP_DYNAMIC : VAR_CHIP_SET,
+                )}
+              >
+                {token.text}
+              </span>
+            );
+          })}{" "}
+        </span>
+      </div>
       <input
         {...rest}
         ref={setRefs}
         value={value}
-        className={className}
+        className={cn(className, "relative z-[1] !bg-transparent")}
         onScroll={(e) => {
           sync();
           onScroll?.(e);
@@ -384,32 +418,6 @@ function HighlightedInput({
           onKeyDown?.(e);
         }}
       />
-      <div ref={overlayRef} aria-hidden className={className} style={OVERLAY_STYLE}>
-        <span className="shrink-0">
-          {tokens.map((token, i) => {
-            if (token.kind === "text") return <span key={i}>{token.text}</span>;
-            const resolved = resolve(token.name);
-            const dynamic = resolved.source === "dynamic";
-            const missing = resolved.value === null;
-            return (
-              <span
-                key={i}
-                data-var={token.name}
-                className={cn(
-                  "rounded-[3px]",
-                  missing
-                    ? "bg-[#B42318]/15 shadow-[inset_0_-2px_0_#B42318]"
-                    : dynamic
-                      ? "bg-[#6d28d9]/12"
-                      : "bg-[#1d4ed8]/12",
-                )}
-              >
-                {token.text}
-              </span>
-            );
-          })}{" "}
-        </span>
-      </div>
       {acQuery && acMatches.length > 0 && (
         <div
           className="absolute left-0 top-full z-[999] mt-4 w-280 max-w-[90vw] overflow-hidden rounded-lg border border-line bg-canvas p-4 text-primary shadow-xl ring-1 ring-black/10"

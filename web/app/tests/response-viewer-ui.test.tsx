@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToString } from "react-dom/server";
 import {
+  collectMatchingPaths,
   formatJsonPath,
   MarimoJsonViewer,
 } from "../src/features/api-client/components/marimo-json-viewer";
@@ -35,6 +36,23 @@ describe("MarimoJsonViewer & JSONPath formatting", () => {
     expect(html).toContain("$.headers[&quot;x-country&quot;]");
     expect(html).toContain("$.headers.host");
     expect(html).toContain("Filter keys or values");
+  });
+
+  test("filters large 5000-row payloads quickly and paginates broad matches in DOM", () => {
+    const items = Array.from({ length: 5000 }, (_, i) => ({
+      id: i,
+      name: `order-${i}`,
+      status: i === 4999 ? "target_completed" : "pending",
+    }));
+    const t0 = performance.now();
+    const res = collectMatchingPaths({ items }, "target_completed");
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(250);
+    expect(res.directHits).toBe(1);
+    expect(res.matches.has("$")).toBe(true);
+    expect(res.matches.has("$.items")).toBe(true);
+    expect(res.matches.has("$.items[4999].status")).toBe(true);
+    expect(res.truncated).toBe(false);
   });
 });
 

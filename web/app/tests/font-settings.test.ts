@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import {
   applyFontSettingsToDOM,
+  compactEditorFontSize,
   DEFAULT_FONT_SETTINGS,
   getStoredFontSettings,
   MONO_FONTS,
@@ -246,6 +247,14 @@ describe("Apple Fonts & Typography Specifications", () => {
       expect(DEFAULT_MONO_STACK).toBe(JETBRAINS_MONO_STACK);
       expect(GEIST_MONO_STACK).toBe(JETBRAINS_MONO_STACK);
       expect(GEIST_SANS_STACK).toContain("--user-font-sans");
+    });
+  });
+
+  describe("compactEditorFontSize", () => {
+    it("clamps workbench editor size between 10.5px and 12px", () => {
+      expect(compactEditorFontSize(9)).toBe(10.5);
+      expect(compactEditorFontSize(11)).toBe(11);
+      expect(compactEditorFontSize(16)).toBe(12);
     });
   });
 

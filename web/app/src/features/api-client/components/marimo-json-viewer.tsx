@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronRight, Copy, Expand, Minimize2, Search, X } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { useFontSettings } from "@/lib/font-settings";
@@ -48,18 +48,29 @@ function collectExpandablePaths(
   return out;
 }
 
-function collectMatchingPaths(
+const MAX_SCAN_NODES = 60_000;
+const INITIAL_VISIBLE_CHILDREN = 100;
+
+export function collectMatchingPaths(
   value: unknown,
   query: string,
   path = "$",
   keyLabel?: string,
-): { matches: Set<string>; directHits: number } {
+): { matches: Set<string>; directHits: number; truncated: boolean } {
   const matches = new Set<string>();
   let directHits = 0;
+  let scanned = 0;
+  let truncated = false;
   const q = query.trim().toLowerCase();
-  if (!q) return { matches, directHits };
+  if (!q) return { matches, directHits, truncated };
 
   const visit = (val: unknown, curPath: string, label?: string): boolean => {
+    if (scanned >= MAX_SCAN_NODES) {
+      truncated = true;
+      return false;
+    }
+    scanned += 1;
+
     const labelHit = label !== undefined && label.toLowerCase().includes(q);
     if (val === null || typeof val !== "object") {
       const valStr = typeof val === "string" ? val : String(val);
@@ -74,10 +85,20 @@ function collectMatchingPaths(
     let childHit = false;
     if (Array.isArray(val)) {
       for (let i = 0; i < val.length; i += 1) {
+        if (scanned >= MAX_SCAN_NODES) {
+          truncated = true;
+          break;
+        }
         if (visit(val[i], `${curPath}[${i}]`, `[${i}]`)) childHit = true;
       }
     } else {
-      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      for (const k in val as Record<string, unknown>) {
+        if (!Object.hasOwn(val, k)) continue;
+        if (scanned >= MAX_SCAN_NODES) {
+          truncated = true;
+          break;
+        }
+        const v = (val as Record<string, unknown>)[k];
         if (visit(v, formatJsonPath(curPath, k), k)) childHit = true;
       }
     }
@@ -90,7 +111,7 @@ function collectMatchingPaths(
   };
 
   visit(value, path, keyLabel);
-  return { matches, directHits };
+  return { matches, directHits, truncated };
 }
 
 function renderHighlighted(text: string, query: string) {
@@ -120,7 +141,6 @@ interface NodeRowProps {
   expanded: Set<string>;
   onToggle: (path: string) => void;
   onHoverPath: (path: string | null) => void;
-  hoveredPath: string | null;
   query: string;
   matchingPaths: Set<string> | null;
 }
@@ -136,14 +156,16 @@ const MarimoNode = memo(function MarimoNode({
   expanded,
   onToggle,
   onHoverPath,
-  hoveredPath,
   query,
   matchingPaths,
 }: NodeRowProps) {
   const [copiedMode, setCopiedMode] = useState<"val" | "path" | null>(null);
   const [fullString, setFullString] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_CHILDREN);
 
-  if (matchingPaths && !matchingPaths.has(path)) return null;
+  useEffect(() => {
+    setVisibleLimit(INITIAL_VISIBLE_CHILDREN);
+  }, [matchingPaths]);
 
   const isObj = value !== null && typeof value === "object";
   const isArray = Array.isArray(value);
@@ -153,10 +175,16 @@ const MarimoNode = memo(function MarimoNode({
     return Object.entries(value as Record<string, unknown>).map(([k, val]) => ({ key: k, val }));
   }, [isObj, isArray, value]);
 
+  const visibleEntries = useMemo(() => {
+    if (!matchingPaths) return entries;
+    return entries.filter((entry) => matchingPaths.has(formatJsonPath(path, entry.key)));
+  }, [entries, matchingPaths, path]);
+
+  if (matchingPaths && !matchingPaths.has(path)) return null;
+
   const count = entries.length;
   const isEmpty = isObj && count === 0;
   const isOpen = isObj && !isEmpty && (matchingPaths ? true : expanded.has(path));
-  const isHovered = hoveredPath === path;
 
   const copyText = async (e: React.MouseEvent, mode: "val" | "path") => {
     e.stopPropagation();
@@ -184,10 +212,7 @@ const MarimoNode = memo(function MarimoNode({
         onMouseEnter={() => onHoverPath(path)}
         onMouseLeave={() => onHoverPath(null)}
         style={{ paddingLeft: indentPx + 18 }}
-        className={cn(
-          "group/jsonrow flex min-h-[21px] items-baseline gap-5 rounded-[3px] pr-8 transition-colors",
-          isHovered && "bg-subtle/65",
-        )}
+        className="group/jsonrow flex min-h-[21px] items-baseline gap-5 rounded-[3px] pr-8 transition-colors hover:bg-subtle/65"
       >
         {label !== undefined && (
           <span className="shrink-0 select-text text-primary/85">
@@ -233,24 +258,13 @@ const MarimoNode = memo(function MarimoNode({
           )}
         </span>
 
-        {/* Hover JSONPath & Copy actions */}
+        {/* Hover Copy & JSONPath actions */}
         <span
           className={cn(
-            "ml-auto inline-flex shrink-0 items-center gap-4 pl-8 select-none transition-opacity duration-100",
-            isHovered || copiedMode ? "opacity-100" : "opacity-0 group-hover/jsonrow:opacity-100",
+            "inline-flex shrink-0 items-center gap-4 pl-6 select-none transition-opacity duration-100",
+            copiedMode ? "opacity-100" : "opacity-0 group-hover/jsonrow:opacity-100",
           )}
         >
-          <button
-            type="button"
-            onClick={(e) => void copyText(e, "path")}
-            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
-          >
-            {copiedMode === "path" ? (
-              <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
-            ) : (
-              path
-            )}
-          </button>
           <button
             type="button"
             onClick={(e) => void copyText(e, "val")}
@@ -261,6 +275,17 @@ const MarimoNode = memo(function MarimoNode({
               <Check className="size-11 text-emerald-600 dark:text-emerald-400" />
             ) : (
               <Copy className="size-11" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => void copyText(e, "path")}
+            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
+          >
+            {copiedMode === "path" ? (
+              <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
+            ) : (
+              path
             )}
           </button>
         </span>
@@ -280,9 +305,8 @@ const MarimoNode = memo(function MarimoNode({
         onClick={() => !isEmpty && onToggle(path)}
         style={{ paddingLeft: indentPx + 2 }}
         className={cn(
-          "group/jsonrow flex min-h-[21px] items-center gap-4 rounded-[3px] pr-8 transition-colors",
+          "group/jsonrow flex min-h-[21px] items-center gap-4 rounded-[3px] pr-8 transition-colors hover:bg-subtle/65",
           !isEmpty && "cursor-pointer",
-          isHovered && "bg-subtle/65",
         )}
       >
         <span className="inline-flex size-14 shrink-0 items-center justify-center text-secondary/75">
@@ -318,21 +342,10 @@ const MarimoNode = memo(function MarimoNode({
 
         <span
           className={cn(
-            "ml-auto inline-flex shrink-0 items-center gap-4 pl-8 select-none transition-opacity duration-100",
-            isHovered || copiedMode ? "opacity-100" : "opacity-0 group-hover/jsonrow:opacity-100",
+            "inline-flex shrink-0 items-center gap-4 pl-6 select-none transition-opacity duration-100",
+            copiedMode ? "opacity-100" : "opacity-0 group-hover/jsonrow:opacity-100",
           )}
         >
-          <button
-            type="button"
-            onClick={(e) => void copyText(e, "path")}
-            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
-          >
-            {copiedMode === "path" ? (
-              <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
-            ) : (
-              path
-            )}
-          </button>
           <button
             type="button"
             onClick={(e) => void copyText(e, "val")}
@@ -345,6 +358,17 @@ const MarimoNode = memo(function MarimoNode({
               <Copy className="size-11" />
             )}
           </button>
+          <button
+            type="button"
+            onClick={(e) => void copyText(e, "path")}
+            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
+          >
+            {copiedMode === "path" ? (
+              <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
+            ) : (
+              path
+            )}
+          </button>
         </span>
       </div>
 
@@ -355,7 +379,7 @@ const MarimoNode = memo(function MarimoNode({
             style={{ left: indentPx + 9 }}
             className="pointer-events-none absolute top-0 bottom-4 w-px bg-line/65"
           />
-          {entries.map((entry) => {
+          {visibleEntries.slice(0, visibleLimit).map((entry) => {
             const childPath = formatJsonPath(path, entry.key);
             return (
               <MarimoNode
@@ -368,12 +392,39 @@ const MarimoNode = memo(function MarimoNode({
                 expanded={expanded}
                 onToggle={onToggle}
                 onHoverPath={onHoverPath}
-                hoveredPath={hoveredPath}
                 query={query}
                 matchingPaths={matchingPaths}
               />
             );
           })}
+          {visibleEntries.length > visibleLimit && (
+            <div
+              style={{ paddingLeft: indentPx + 18 }}
+              className="flex items-center gap-8 py-3 font-sans text-[11px] text-secondary"
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setVisibleLimit((prev) => prev + INITIAL_VISIBLE_CHILDREN);
+                }}
+                className="cursor-pointer rounded border border-line/70 bg-subtle/40 px-8 py-2 text-[10.5px] font-medium text-primary hover:bg-subtle"
+              >
+                Show {Math.min(INITIAL_VISIBLE_CHILDREN, visibleEntries.length - visibleLimit)} more (
+                {visibleEntries.length - visibleLimit} remaining)
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setVisibleLimit(visibleEntries.length);
+                }}
+                className="cursor-pointer text-[10.5px] text-action hover:underline"
+              >
+                Show all ({visibleEntries.length})
+              </button>
+            </div>
+          )}
           <div
             style={{ paddingLeft: indentPx + 18 }}
             className="min-h-[20px] leading-[1.45] text-secondary/90 select-text"
@@ -394,8 +445,20 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
 }: MarimoJsonViewerProps) {
   const { settings, activeMonoFont } = useFontSettings();
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const activeQuery = useDeferredValue(debouncedQuery);
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const [copiedHoverPath, setCopiedHoverPath] = useState(false);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 140);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const initialExpanded = useMemo(
     () => collectExpandablePaths(data, "$", 0, defaultExpandDepth),
@@ -408,11 +471,17 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
     setExpanded(initialExpanded);
   }, [initialExpanded]);
 
-  const { matchingPaths, directHits } = useMemo(() => {
-    if (!query.trim()) return { matchingPaths: null, directHits: 0 };
-    const result = collectMatchingPaths(data, query);
-    return { matchingPaths: result.matches, directHits: result.directHits };
-  }, [data, query]);
+  const { matchingPaths, directHits, truncated } = useMemo(() => {
+    if (!activeQuery.trim()) return { matchingPaths: null, directHits: 0, truncated: false };
+    const result = collectMatchingPaths(data, activeQuery);
+    return {
+      matchingPaths: result.matches,
+      directHits: result.directHits,
+      truncated: result.truncated,
+    };
+  }, [data, activeQuery]);
+
+  const isFiltering = query.trim() !== activeQuery.trim();
 
   const handleToggle = useCallback((path: string) => {
     setExpanded((prev) => {
@@ -452,11 +521,16 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
             {query && (
               <>
                 <span className="shrink-0 font-mono text-[10px] text-secondary">
-                  {directHits} match{directHits === 1 ? "" : "es"}
+                  {isFiltering
+                    ? "Filtering…"
+                    : `${directHits}${truncated ? "+" : ""} match${directHits === 1 ? "" : "es"}`}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setQuery("")}
+                  onClick={() => {
+                    setQuery("");
+                    setDebouncedQuery("");
+                  }}
                   aria-label="Clear filter"
                   className="inline-flex size-16 cursor-pointer items-center justify-center rounded text-secondary hover:text-primary"
                 >
@@ -522,8 +596,7 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
           expanded={expanded}
           onToggle={handleToggle}
           onHoverPath={setHoveredPath}
-          hoveredPath={hoveredPath}
-          query={query}
+          query={activeQuery}
           matchingPaths={matchingPaths}
         />
       </div>

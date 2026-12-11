@@ -15,6 +15,8 @@ from server.tables.schemas import (
 )
 from server.tables.service import TableService
 
+TABLE_BODY_LIMIT = 8 * 1024 * 1024
+
 
 def _svc(request: Request[Any, Any, Any]) -> TableService:
     return request.app.state.tables  # type: ignore[no-any-return]
@@ -34,21 +36,33 @@ async def get_table(request: Request[Any, Any, Any], table_ref: str) -> UserTabl
     return _svc(request).get_table(_actor(request), table_ref)
 
 
-@post("/api/tables", guards=[web_client_guard, require_actor])
+@post(
+    "/api/tables",
+    guards=[web_client_guard, require_actor],
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
 async def upsert_table(
     request: Request[Any, Any, Any], data: UpsertTableRequest
 ) -> UserTableSpec:
     return await _svc(request).upsert_table(_actor(request), data)
 
 
-@post("/api/tables/capture", guards=[web_client_guard, require_actor])
+@post(
+    "/api/tables/capture",
+    guards=[web_client_guard, require_actor],
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
 async def capture_table_records(
     request: Request[Any, Any, Any], data: CaptureRecordsRequest
 ) -> CaptureRecordsResponse:
     return await _svc(request).capture_records(_actor(request), data)
 
 
-@post("/api/tables/{table_ref:str}/export", guards=[web_client_guard, require_actor])
+@post(
+    "/api/tables/{table_ref:str}/export",
+    guards=[web_client_guard, require_actor],
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
 async def export_table_records(
     request: Request[Any, Any, Any], table_ref: str, data: ExportTableRequest
 ) -> ExportTableResponse:

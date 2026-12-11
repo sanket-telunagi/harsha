@@ -28,7 +28,6 @@ import {
   Trash2,
   Type,
   Users,
-  Zap,
 } from "lucide-react";
 import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 import { FontSettingsDialog } from "@/components/font-settings-dialog";
@@ -151,7 +150,7 @@ type SidebarView = "collections" | "history" | "runner" | "settings";
 const RAIL: { id: SidebarView | "environments"; label: string; icon: typeof Layers }[] = [
   { id: "collections", label: "Collections", icon: Layers },
   { id: "history", label: "History", icon: History },
-  { id: "runner", label: "Runner", icon: Zap },
+  { id: "runner", label: "Runner", icon: Play },
   { id: "environments", label: "Environments", icon: Globe },
   { id: "settings", label: "Settings", icon: Settings },
 ];
@@ -215,9 +214,14 @@ export const Sidebar = memo(function Sidebar({
                 active
                   ? "bg-canvas text-action shadow-xs"
                   : "text-secondary hover:bg-canvas/80 hover:text-primary",
+                item.id === "runner" && !active && "text-emerald-600/80 dark:text-emerald-400/80",
+                item.id === "runner" && active && "text-emerald-600 dark:text-emerald-400",
               )}
             >
-              <Icon className="size-14" strokeWidth={1.75} />
+              <Icon
+                className={cn("size-14", item.id === "runner" && "fill-current/15")}
+                strokeWidth={item.id === "runner" ? 2 : 1.75}
+              />
             </button>
           );
         })}

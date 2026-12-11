@@ -904,8 +904,8 @@ export const RequestEditor = memo(function RequestEditor({
         onValueChange={(v) => setSection(v as EditorTab)}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        <div className={PANEL_TAB_BAR_CLASS}>
-          <TabsList className="relative flex h-full w-auto min-w-0 shrink flex-nowrap whitespace-nowrap items-center gap-12 overflow-x-auto overflow-y-hidden no-scrollbar">
+        <div className={cn(PANEL_TAB_BAR_CLASS, "relative z-20 overflow-visible")}>
+          <TabsList className="relative flex h-full w-full min-w-0 flex-nowrap whitespace-nowrap items-center gap-12 overflow-x-auto no-scrollbar">
             <TabsTab value="params" className={PANEL_TAB_CLASS}>
               Parameters {enabledParams > 0 && <Count n={enabledParams} />}
             </TabsTab>
@@ -936,11 +936,7 @@ export const RequestEditor = memo(function RequestEditor({
             <TabsTab value="settings" className={PANEL_TAB_CLASS}>
               Settings
             </TabsTab>
-            <TabsIndicator className={TAB_INDICATOR_CLASS} />
-          </TabsList>
-
-          <TabsList className="relative flex h-full w-auto shrink-0 items-center overflow-hidden no-scrollbar">
-            <TabsTab value="variables" className={PANEL_ACCESSORY_TAB_CLASS}>
+            <TabsTab value="variables" className={cn(PANEL_ACCESSORY_TAB_CLASS, "ml-auto")}>
               Variables
               {missingVariables.length > 0 && (
                 <span
@@ -1629,7 +1625,25 @@ function BodyEditor({
   };
 
   const handleOverride = () => {
-    toast.info("Content-Type header synced with body configuration");
+    const nextHeaders = data.headers.slice();
+    const existingIndex = nextHeaders.findIndex((h) => h.name.toLowerCase() === "content-type");
+    if (activeOption.value === "none") {
+      if (existingIndex >= 0) nextHeaders.splice(existingIndex, 1);
+    } else if (existingIndex >= 0) {
+      nextHeaders[existingIndex] = {
+        ...nextHeaders[existingIndex]!,
+        value: activeOption.value,
+        enabled: true,
+      };
+    } else {
+      nextHeaders.push({ name: "Content-Type", value: activeOption.value, enabled: true });
+    }
+    onChange({ headers: nextHeaders });
+    toast.info(
+      activeOption.value === "none"
+        ? "Removed Content-Type header"
+        : `Content-Type header set to ${activeOption.value}`,
+    );
   };
 
   const beautify = () => {
@@ -1676,117 +1690,146 @@ function BodyEditor({
   return (
     <>
       <div className={SUBTOOLBAR_CLASS}>
-        <span className="font-medium text-secondary text-[11.5px]">Content Type</span>
-
-        <UiSdkSelect
-          value={activeOption.value}
-          onValueChange={(val) => {
-            const match = CONTENT_TYPES.find((c) => c.value === val);
-            if (match) setContentType(match);
-          }}
-        >
-          <UiSdkSelectTrigger className="h-24 w-auto min-w-[160px] rounded-md border-line bg-canvas px-8 font-mono text-[11px] hover:bg-subtle/40">
-            <UiSdkSelectValue />
-          </UiSdkSelectTrigger>
-          <UiSdkSelectContent className="w-220 font-sans text-caption">
-            <UiSdkSelectItem
-              value="none"
-              label="None (no body)"
-              className="font-sans text-[11.5px]"
-            >
-              None (no body)
-            </UiSdkSelectItem>
-            <UiSdkSelectSeparator />
-
-            <UiSdkSelectGroup>
-              <UiSdkSelectGroupLabel>Raw</UiSdkSelectGroupLabel>
-              {rawGroup.map((c) => (
-                <UiSdkSelectItem
-                  key={c.value}
-                  value={c.value}
-                  label={c.label}
-                  className="font-mono text-[11px]"
-                >
-                  {c.label}
-                </UiSdkSelectItem>
-              ))}
-            </UiSdkSelectGroup>
-            <UiSdkSelectSeparator />
-
-            <UiSdkSelectGroup>
-              <UiSdkSelectGroupLabel>Structured</UiSdkSelectGroupLabel>
-              {structuredGroup.map((c) => (
-                <UiSdkSelectItem
-                  key={c.value}
-                  value={c.value}
-                  label={c.label}
-                  className="font-mono text-[11px]"
-                >
-                  {c.label}
-                </UiSdkSelectItem>
-              ))}
-            </UiSdkSelectGroup>
-            <UiSdkSelectSeparator />
-
-            <UiSdkSelectGroup>
-              <UiSdkSelectGroupLabel>Binary</UiSdkSelectGroupLabel>
-              {binaryGroup.map((c) => (
-                <UiSdkSelectItem
-                  key={c.value}
-                  value={c.value}
-                  label={c.label}
-                  className="font-mono text-[11px]"
-                >
-                  {c.label}
-                </UiSdkSelectItem>
-              ))}
-            </UiSdkSelectGroup>
-            <UiSdkSelectSeparator />
-
-            <UiSdkSelectGroup>
-              <UiSdkSelectGroupLabel>Others</UiSdkSelectGroupLabel>
-              {othersGroup.map((c) => (
-                <UiSdkSelectItem
-                  key={c.value}
-                  value={c.value}
-                  label={c.label}
-                  className="font-mono text-[11px]"
-                >
-                  {c.label}
-                </UiSdkSelectItem>
-              ))}
-            </UiSdkSelectGroup>
-          </UiSdkSelectContent>
-        </UiSdkSelect>
-
-        <Button
-          variant="outline"
-          size="xs"
-          onClick={handleOverride}
-          className="h-24 gap-4 px-8 text-[11.5px] text-secondary hover:text-primary transition-colors"
-          title="Sync or override Content-Type header"
-        >
-          <RotateCw className="size-11" />
-          Override
-        </Button>
-
-        {(method === "GET" || method === "HEAD") && data.body_type !== "none" && (
-          <span className="text-caption text-secondary/80">
-            Many servers ignore a body on {method}.
+        <div className="flex shrink-0 items-center gap-8">
+          <span className="shrink-0 whitespace-nowrap font-medium text-secondary text-[11.5px]">
+            Content Type
           </span>
-        )}
-        <div className="flex-1" />
-        {jsonError && <span className="truncate text-caption text-[#B42318]">{jsonError}</span>}
-        {(data.body_type === "json" || activeOption.monacoLang === "json") && (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={beautify}
-            className="h-24 gap-4 px-6 text-[11.5px]"
+
+          <UiSdkSelect
+            value={activeOption.value}
+            onValueChange={(val) => {
+              const match = CONTENT_TYPES.find((c) => c.value === val);
+              if (match) setContentType(match);
+            }}
           >
-            <Sparkles className="size-12" />
-            Beautify
-          </Button>
+            <UiSdkSelectTrigger
+              variant="compact"
+              aria-label="Request Body Content Type"
+              className="min-w-[145px] max-w-[240px] font-mono"
+            >
+              <UiSdkSelectValue className="flex-none" />
+            </UiSdkSelectTrigger>
+            <UiSdkSelectContent align="start" sideOffset={6} className="w-220 font-sans text-caption">
+              <UiSdkSelectItem
+                value="none"
+                label="None (no body)"
+                className="font-sans text-[11.5px]"
+              >
+                None (no body)
+              </UiSdkSelectItem>
+              <UiSdkSelectSeparator />
+
+              <UiSdkSelectGroup>
+                <UiSdkSelectGroupLabel>Raw</UiSdkSelectGroupLabel>
+                {rawGroup.map((c) => (
+                  <UiSdkSelectItem
+                    key={c.value}
+                    value={c.value}
+                    label={c.label}
+                    className="font-mono text-[11px]"
+                  >
+                    {c.label}
+                  </UiSdkSelectItem>
+                ))}
+              </UiSdkSelectGroup>
+              <UiSdkSelectSeparator />
+
+              <UiSdkSelectGroup>
+                <UiSdkSelectGroupLabel>Structured</UiSdkSelectGroupLabel>
+                {structuredGroup.map((c) => (
+                  <UiSdkSelectItem
+                    key={c.value}
+                    value={c.value}
+                    label={c.label}
+                    className="font-mono text-[11px]"
+                  >
+                    {c.label}
+                  </UiSdkSelectItem>
+                ))}
+              </UiSdkSelectGroup>
+              <UiSdkSelectSeparator />
+
+              <UiSdkSelectGroup>
+                <UiSdkSelectGroupLabel>Binary</UiSdkSelectGroupLabel>
+                {binaryGroup.map((c) => (
+                  <UiSdkSelectItem
+                    key={c.value}
+                    value={c.value}
+                    label={c.label}
+                    className="font-mono text-[11px]"
+                  >
+                    {c.label}
+                  </UiSdkSelectItem>
+                ))}
+              </UiSdkSelectGroup>
+              <UiSdkSelectSeparator />
+
+              <UiSdkSelectGroup>
+                <UiSdkSelectGroupLabel>Others</UiSdkSelectGroupLabel>
+                {othersGroup.map((c) => (
+                  <UiSdkSelectItem
+                    key={c.value}
+                    value={c.value}
+                    label={c.label}
+                    className="font-mono text-[11px]"
+                  >
+                    {c.label}
+                  </UiSdkSelectItem>
+                ))}
+              </UiSdkSelectGroup>
+            </UiSdkSelectContent>
+          </UiSdkSelect>
+
+          <UiSdkTooltip delay={360}>
+            <UiSdkTooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={handleOverride}
+                  aria-label="Sync or override Content-Type header"
+                  className="inline-flex h-22 shrink-0 cursor-pointer items-center gap-5 whitespace-nowrap rounded-control border border-line bg-canvas px-8 text-[11px] font-medium text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-95"
+                >
+                  <RotateCw className="size-11 shrink-0" />
+                  <span>Override</span>
+                </button>
+              }
+            />
+            <UiSdkTooltipContent side="bottom">
+              Sync or override the request Content-Type header
+            </UiSdkTooltipContent>
+          </UiSdkTooltip>
+        </div>
+
+        <div className="flex min-w-0 flex-1 items-center gap-8 overflow-hidden">
+          {(method === "GET" || method === "HEAD") && data.body_type !== "none" && (
+            <span className="truncate text-[11px] text-amber-600 dark:text-amber-400">
+              Many servers ignore a body on {method}.
+            </span>
+          )}
+          {jsonError && (
+            <span className="truncate text-[11px] text-[#B42318]">{jsonError}</span>
+          )}
+        </div>
+
+        {(data.body_type === "json" || activeOption.monacoLang === "json") && (
+          <div className="flex shrink-0 items-center">
+            <UiSdkTooltip delay={360}>
+              <UiSdkTooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={beautify}
+                    aria-label="Format JSON body"
+                    className="inline-flex h-22 shrink-0 cursor-pointer items-center gap-5 whitespace-nowrap rounded-control px-8 text-[11px] font-medium text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-95"
+                  >
+                    <Sparkles className="size-12 shrink-0" />
+                    <span>Beautify</span>
+                  </button>
+                }
+              />
+              <UiSdkTooltipContent side="bottom">Format JSON body</UiSdkTooltipContent>
+            </UiSdkTooltip>
+          </div>
         )}
       </div>
 

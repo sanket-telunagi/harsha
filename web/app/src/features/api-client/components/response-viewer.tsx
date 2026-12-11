@@ -45,7 +45,7 @@ import {
   UiSdkTooltipContent,
   UiSdkTooltipTrigger,
 } from "@/components/ui-sdk/tooltip";
-import { useFontSettings } from "@/lib/font-settings";
+import { compactEditorFontSize, useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
 import type { ExecuteResponse } from "../api";
 import {
@@ -444,7 +444,7 @@ function ResponseBody({
   const isHtml = autoFormat === "html" || language === "html";
   const isImage = isBinary && contentType.startsWith("image/");
   const large = sizeBytes > AUTO_FORMAT_LIMIT;
-  const compactEditorFontSize = Math.max(10.5, Math.min(fontSettings.editorFontSize, 12));
+  const responseEditorFontSize = compactEditorFontSize(fontSettings.editorFontSize);
 
   const [format, setFormat] = useState<BodyFormat>(autoFormat);
   const [previewEnabled, setPreviewEnabled] = useState<boolean>(() => isHtml || isImage);
@@ -1048,7 +1048,7 @@ function ResponseBody({
               <div className="h-full min-h-0 w-full flex-1">
                 <CodeEditor
                   value={formattedContent}
-                  fontSize={compactEditorFontSize}
+                  fontSize={responseEditorFontSize}
                   language={
                     format === "hex" || deferredMode === "raw"
                       ? "plaintext"

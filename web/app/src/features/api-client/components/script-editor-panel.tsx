@@ -3,6 +3,7 @@ import { memo, useCallback, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { compactEditorFontSize, useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
 import { CodeEditor } from "./code-editor";
 import { SECTION_BAR_CLASS } from "./panel-chrome";
@@ -124,6 +125,14 @@ const POST_REQUEST_SNIPPETS: ScriptSnippet[] = [
     label: "Flow: Branch collection run (pm.execution.setNextRequest)",
     code: '// Route collection runner to another request by name, or null to stop\nconst body = pm.response.json();\npm.execution.setNextRequest(body.hasMore ? "Fetch Next Page" : null);\n',
   },
+  {
+    label: "Flow: Poll status with retries (pm.execution.setNextRequest)",
+    code: '// Poll current request in Collection Runner until status === "COMPLETED"\nconst data = pm.response.json();\nconst maxAttempts = 10;\nconst attempt = Number(pm.variables.get("poll_attempt") || "0") + 1;\n\nif (data.status === "COMPLETED") {\n  pm.variables.unset("poll_attempt");\n  pm.test("Order completed", () => {\n    pm.expect(data.status).to.equal("COMPLETED");\n  });\n  pm.execution.setNextRequest(null);\n} else if (attempt < maxAttempts) {\n  pm.variables.set("poll_attempt", String(attempt));\n  pm.execution.setNextRequest("Check Order Status");\n} else {\n  pm.variables.unset("poll_attempt");\n  pm.test("Order completed within max retries", () => {\n    pm.expect(data.status).to.equal("COMPLETED");\n  });\n  pm.execution.setNextRequest(null);\n}\n',
+  },
+  {
+    label: "Flow: Poll status inline (pm.sendRequest + delay)",
+    code: '// Poll order status from Submit request in one shot\nconst orderId = pm.response.json().order_id;\nlet finalStatus = null;\n\nfor (let i = 0; i < 5; i++) {\n  await new Promise((r) => setTimeout(r, 800));\n  const res = await pm.sendRequest(`{{base_url}}/orders/${orderId}`);\n  const body = res.json();\n  finalStatus = body.status;\n  if (finalStatus === "COMPLETED") break;\n}\n\npm.test("Order completed", () => {\n  pm.expect(finalStatus).to.equal("COMPLETED");\n});\n',
+  },
 ];
 
 export interface ScriptEditorPanelProps {
@@ -141,6 +150,8 @@ export const ScriptEditorPanel = memo(function ScriptEditorPanel({
   onSend,
   onSave,
 }: ScriptEditorPanelProps) {
+  const { settings: fontSettings } = useFontSettings();
+  const scriptEditorFontSize = compactEditorFontSize(fontSettings.editorFontSize);
   const [showSnippets, setShowSnippets] = useState(true);
   const [copied, setCopied] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
@@ -294,18 +305,20 @@ export const ScriptEditorPanel = memo(function ScriptEditorPanel({
       </div>
 
       {/* Main Split Area */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left: Code Editor */}
-        <div className="relative min-w-0 flex-1 h-full overflow-hidden">
-          <CodeEditor
-            value={value}
-            language="javascript"
-            ariaLabel={isPre ? "Pre-request script editor" : "Post-request script editor"}
-            wordWrap={wordWrap}
-            onChange={onChange}
-            onSend={onSend}
-            onSave={onSave}
-          />
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div className="absolute inset-0 min-w-0">
+            <CodeEditor
+              value={value}
+              language="javascript"
+              fontSize={scriptEditorFontSize}
+              ariaLabel={isPre ? "Pre-request script editor" : "Post-request script editor"}
+              wordWrap={wordWrap}
+              onChange={onChange}
+              onSend={onSend}
+              onSave={onSave}
+            />
+          </div>
         </div>
 
         {/* Right: Snippets Sidebar */}

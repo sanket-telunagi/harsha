@@ -123,6 +123,21 @@ function transpileScriptToK6(script: string | null | undefined): string {
       /(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.get\(\s*(['"`][^'"`]+['"`])\s*\)/g,
       "vars[$1]",
     )
+    .replace(
+      /(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.unset\(\s*(['"`][^'"`]+['"`])\s*\)/g,
+      "delete vars[$1]",
+    )
+    .replace(
+      /await\s+new\s+Promise\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*setTimeout\(\s*[A-Za-z_$][\w$]*\s*,\s*([^)]+)\)\s*\)/g,
+      "sleep(($1) / 1000)",
+    )
+    .replace(/await\s+(?:pm|pw)\.sendRequest\(([^)]+)\)/g, "http.get(fill($1, vars))")
+    .replace(/(?:pm|pw)\.execution\.(?:setNextRequest|skipRequest)\([^)]*\);?/g, "/* k6: $& */")
+    .replace(/(?:pm|pw)\.setNextRequest\([^)]*\);?/g, "/* k6: $& */")
+    .replace(
+      /(?:pm|pw)\.test\(\s*(['"`][^'"`]+['"`])\s*,\s*\(\)\s*=>\s*\{\s*(?:pm|pw)\.expect\(([^)]+)\)\.(?:to\.equal|toBe)\(([^)]+)\);\s*\}\s*\)/g,
+      "check(res, { [$1]: () => ($2) === ($3) })",
+    )
     .replace(/(?:pm|pw)\.response\.json\(\)/g, "res.json()")
     .replace(/(?:pm|pw)\.response\.text\(\)/g, "res.body")
     .replace(/(?:pm|pw)\.response\.body/g, "res.json()")

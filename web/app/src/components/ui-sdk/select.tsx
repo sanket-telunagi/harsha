@@ -86,7 +86,7 @@ export interface UiSdkSelectTriggerProps
     React.ButtonHTMLAttributes<HTMLButtonElement>,
     "value" | "defaultValue" | "onChange"
   > {
-  variant?: "default" | "flush";
+  variant?: "default" | "flush" | "compact";
 }
 
 export function UiSdkSelectTrigger({
@@ -102,7 +102,9 @@ export function UiSdkSelectTrigger({
       className={cn(
         variant === "flush"
           ? "flex h-full min-w-0 items-center justify-between gap-6 px-10 text-caption text-foreground outline-none transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-          : "flex h-32 w-full min-w-0 items-center justify-between gap-8 rounded-md border border-input bg-field px-10 py-6 text-sm text-foreground shadow-xs transition-colors cursor-pointer hover:border-line-focus/70 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[open]:border-ring data-[open]:ring-1 data-[open]:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+          : variant === "compact"
+            ? "inline-flex h-22 w-auto shrink-0 items-center justify-between gap-6 whitespace-nowrap rounded-control border border-input bg-field px-8 text-[11px] font-medium text-foreground shadow-2xs transition-colors cursor-pointer hover:border-line-focus/70 hover:bg-subtle/40 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[open]:border-ring data-[open]:ring-1 data-[open]:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            : "flex h-32 w-full min-w-0 items-center justify-between gap-8 rounded-md border border-input bg-field px-10 py-6 text-sm text-foreground shadow-xs transition-colors cursor-pointer hover:border-line-focus/70 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[open]:border-ring data-[open]:ring-1 data-[open]:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}

@@ -1,7 +1,7 @@
 import { useFontSettings } from "../../../lib/font-settings";
 import "@/features/databases/monaco-setup";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import { memo, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { useDarkMode } from "../../api-studio/use-dark-mode";
 import { type SequenceSpec, sequencesApi } from "../../tables/sequences-api";
 import { type ServerTableSpec, tablesApi } from "../../tables/tables-api";
@@ -17,6 +17,16 @@ type MonacoEditor = Parameters<OnMount>[0];
 type Monaco = Parameters<OnMount>[1];
 
 const HOVER_CHARS = 1000;
+const MIN_GUTTER_CHARS = 4;
+const ON_CHANGE_DEBOUNCE_MS = 120;
+const DECORATION_DEBOUNCE_MS = 80;
+
+export function gutterMinCharsForLineCount(lineCount: number): number {
+  const lines = Math.max(1, lineCount);
+  // Reserve 1 extra char to the left of the widest line number so 3+ digit numbers
+  // keep comfortable left breathing room as the file grows.
+  return Math.max(MIN_GUTTER_CHARS, String(lines).length + 1);
+}
 const RESOURCE_CACHE_TTL_MS = 15_000;
 
 let cachedSequences: SequenceSpec[] = [];
@@ -57,7 +67,9 @@ function attachVariables(
   varList: { current: ResolvedVariable[] },
 ) {
   const decorations = editor.createDecorationsCollection();
-  const refresh = () => {
+  let refreshTimer: number | null = null;
+  const runRefresh = () => {
+    refreshTimer = null;
     const model = editor.getModel();
     const resolve = resolver.current;
     if (!model || !resolve) return decorations.clear();
@@ -68,15 +80,28 @@ function attachVariables(
         if (token.kind !== "variable") return [];
         const start = model.getPositionAt(token.start);
         const end = model.getPositionAt(token.end);
-        const missing = resolve(token.name).value === null;
+        const resolved = resolve(token.name);
+        const missing = resolved.value === null;
+        const dynamic = resolved.source === "dynamic";
         return [
           {
             range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column),
-            options: { inlineClassName: missing ? "api-var-missing" : "api-var-set" },
+            options: {
+              inlineClassName: missing
+                ? "api-var-missing"
+                : dynamic
+                  ? "api-var-dynamic"
+                  : "api-var-set",
+            },
           },
         ];
       }),
     );
+  };
+  const scheduleRefresh = () => {
+    if (!resolver.current) return;
+    if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+    refreshTimer = window.setTimeout(runRefresh, DECORATION_DEBOUNCE_MS);
   };
   const hover = monaco.languages.registerHoverProvider("*", {
     provideHover: (model, position) => {
@@ -117,7 +142,7 @@ function attachVariables(
       };
     },
   });
-  const change = editor.onDidChangeModelContent(refresh);
+  const change = editor.onDidChangeModelContent(scheduleRefresh);
   const completion = monaco.languages.registerCompletionItemProvider("*", {
     triggerCharacters: ["{"],
     provideCompletionItems(model, position) {
@@ -214,10 +239,11 @@ function attachVariables(
     },
   });
   void refreshAccessibleResources();
-  refresh();
+  runRefresh();
   return {
-    refresh,
+    refresh: runRefresh,
     dispose: () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       hover.dispose();
       completion.dispose();
       scriptCompletion.dispose();
@@ -265,6 +291,10 @@ export const CodeEditor = memo(function CodeEditor({
   const effectiveLineHeight = Math.max(15, Math.round(effectiveFontSize * 1.45));
   const actions = useRef({ onSend, onSave });
   actions.current = { onSend, onSave };
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const contextResolver = useVariableResolver();
   const contextVars = useVariableList();
   const resolver = useRef<VariableResolver | null>(null);
@@ -274,9 +304,76 @@ export const CodeEditor = memo(function CodeEditor({
   const attached = useRef<ReturnType<typeof attachVariables> | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const editorRef = useRef<MonacoEditor | null>(null);
+  const lastMinCharsRef = useRef<number>(MIN_GUTTER_CHARS);
+  const lastSyncedValueRef = useRef<string>(value);
+  const suppressChangeRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const changeTimerRef = useRef<number | null>(null);
 
-  useEffect(() => attached.current?.refresh(), [contextResolver, variables]);
-  useEffect(() => () => attached.current?.dispose(), []);
+  const syncGutterIfNeeded = useCallback((editor: MonacoEditor) => {
+    const model = editor.getModel();
+    const nextMinChars = gutterMinCharsForLineCount(model?.getLineCount() ?? 1);
+    if (nextMinChars === lastMinCharsRef.current) return;
+    lastMinCharsRef.current = nextMinChars;
+    editor.updateOptions({ lineNumbersMinChars: nextMinChars });
+  }, []);
+
+  const flushPendingChange = useCallback(() => {
+    if (changeTimerRef.current !== null) {
+      window.clearTimeout(changeTimerRef.current);
+      changeTimerRef.current = null;
+    }
+    if (!dirtyRef.current || !editorRef.current) return;
+    dirtyRef.current = false;
+    const next = editorRef.current.getValue();
+    lastSyncedValueRef.current = next;
+    onChangeRef.current?.(next);
+  }, []);
+
+  useEffect(() => {
+    if (variables) attached.current?.refresh();
+  }, [variables, contextVars]);
+  useEffect(
+    () => () => {
+      flushPendingChange();
+      attached.current?.dispose();
+    },
+    [flushPendingChange],
+  );
+
+  // Sync external value changes (tab switches, Clear, Insert Snippet, Beautify, new response)
+  // without round-tripping editor.getValue() on every user keystroke.
+  useEffect(() => {
+    if (value === lastSyncedValueRef.current) return;
+    if (changeTimerRef.current !== null) {
+      window.clearTimeout(changeTimerRef.current);
+      changeTimerRef.current = null;
+    }
+    dirtyRef.current = false;
+    lastSyncedValueRef.current = value;
+    const editor = editorRef.current;
+    if (!editor) return;
+    const model = editor.getModel();
+    if (!model || editor.getValue() === value) return;
+    suppressChangeRef.current = true;
+    try {
+      if (readOnlyRef.current) {
+        editor.setValue(value);
+      } else {
+        editor.executeEdits("", [
+          {
+            range: model.getFullModelRange(),
+            text: value,
+            forceMoveMarkers: true,
+          },
+        ]);
+        editor.pushUndoStop();
+      }
+    } finally {
+      suppressChangeRef.current = false;
+    }
+    syncGutterIfNeeded(editor);
+  }, [value, syncGutterIfNeeded]);
 
   useEffect(() => {
     let cancelled = false;
@@ -294,70 +391,103 @@ export const CodeEditor = memo(function CodeEditor({
     };
   }, [activeMonoFont.family, effectiveFontSize, effectiveLineHeight]);
 
-  const handleMount: OnMount = (editor, monaco) => {
-    monacoRef.current = monaco;
-    editorRef.current = editor;
-    attached.current?.dispose();
-    attached.current = attachVariables(editor, monaco, resolver, varList);
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () =>
-      actions.current.onSend?.(),
-    );
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
-      actions.current.onSave?.(),
-    );
-    if (typeof document !== "undefined" && document.fonts?.ready) {
-      void document.fonts.ready.then(() => {
-        monaco.editor.remeasureFonts();
-        editor.layout();
+  const editorOptions = useMemo(
+    () => ({
+      ariaLabel,
+      automaticLayout: true,
+      minimap: { enabled: false },
+      fontFamily: activeMonoFont.family,
+      fontSize: effectiveFontSize,
+      fontLigatures: fontSettings.ligatures,
+      lineHeight: effectiveLineHeight,
+      lineNumbers: (lineNumbers ? "on" : "off") as "on" | "off",
+      lineNumbersMinChars: lastMinCharsRef.current,
+      lineDecorationsWidth: 10,
+      glyphMargin: false,
+      scrollBeyondLastLine: false,
+      wordWrap: (wordWrap ? "on" : "off") as "on" | "off",
+      padding: { top: 8, bottom: 8 },
+      readOnly,
+      domReadOnly: readOnly,
+      tabSize: 2,
+      overviewRulerLanes: 0,
+      hideCursorInOverviewRuler: true,
+      renderLineHighlight: (readOnly ? "none" : "line") as "none" | "line",
+      folding: true,
+      stickyScroll: { enabled: false },
+      largeFileOptimizations: true,
+      scrollbar: {
+        verticalScrollbarSize: 6,
+        horizontalScrollbarSize: 6,
+        vertical: "auto" as const,
+        horizontal: "auto" as const,
+        verticalHasArrows: false,
+        horizontalHasArrows: false,
+        useShadows: false,
+      },
+    }),
+    [
+      ariaLabel,
+      activeMonoFont.family,
+      effectiveFontSize,
+      fontSettings.ligatures,
+      effectiveLineHeight,
+      lineNumbers,
+      wordWrap,
+      readOnly,
+    ],
+  );
+
+  const handleMount: OnMount = useCallback(
+    (editor, monaco) => {
+      monacoRef.current = monaco;
+      editorRef.current = editor;
+      attached.current?.dispose();
+      attached.current = attachVariables(editor, monaco, resolver, varList);
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+        flushPendingChange();
+        actions.current.onSend?.();
       });
-    }
-    onReady?.(editor);
-  };
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+        flushPendingChange();
+        actions.current.onSave?.();
+      });
+      if (typeof document !== "undefined" && document.fonts?.ready) {
+        void document.fonts.ready.then(() => {
+          monaco.editor.remeasureFonts();
+          editor.layout();
+        });
+      }
+      syncGutterIfNeeded(editor);
+      const contentSub = editor.onDidChangeModelContent(() => {
+        syncGutterIfNeeded(editor);
+        if (suppressChangeRef.current || !onChangeRef.current) return;
+        dirtyRef.current = true;
+        if (changeTimerRef.current !== null) window.clearTimeout(changeTimerRef.current);
+        changeTimerRef.current = window.setTimeout(flushPendingChange, ON_CHANGE_DEBOUNCE_MS);
+      });
+      const blurSub = editor.onDidBlurEditorWidget(() => flushPendingChange());
+      editor.onDidDispose(() => {
+        contentSub.dispose();
+        blurSub.dispose();
+      });
+      onReady?.(editor);
+    },
+    [flushPendingChange, onReady, syncGutterIfNeeded],
+  );
 
   return (
-    <Editor
-      height="100%"
-      width="100%"
-      className="h-full min-h-0"
-      language={language}
-      theme={dark ? "tester-dark" : "tester-light"}
-      value={value}
-      onChange={onChange ? (next) => onChange(next ?? "") : undefined}
-      onMount={handleMount}
-      options={{
-        ariaLabel,
-        automaticLayout: true,
-        minimap: { enabled: false },
-        fontFamily: activeMonoFont.family,
-        fontSize: effectiveFontSize,
-        fontLigatures: fontSettings.ligatures,
-        lineHeight: effectiveLineHeight,
-        lineNumbers: lineNumbers ? "on" : "off",
-        lineNumbersMinChars: 3,
-        lineDecorationsWidth: 8,
-        glyphMargin: false,
-        scrollBeyondLastLine: false,
-        wordWrap: wordWrap ? "on" : "off",
-        padding: { top: 8, bottom: 8 },
-        readOnly,
-        domReadOnly: readOnly,
-        tabSize: 2,
-        overviewRulerLanes: 0,
-        hideCursorInOverviewRuler: true,
-        renderLineHighlight: readOnly ? "none" : "line",
-        folding: true,
-        stickyScroll: { enabled: false },
-        largeFileOptimizations: true,
-        scrollbar: {
-          verticalScrollbarSize: 6,
-          horizontalScrollbarSize: 6,
-          vertical: "auto",
-          horizontal: "auto",
-          verticalHasArrows: false,
-          horizontalHasArrows: false,
-          useShadows: false,
-        },
-      }}
-    />
+    <div className="h-full min-h-0 w-full overflow-hidden bg-canvas">
+      <Editor
+        height="100%"
+        width="100%"
+        className="h-full min-h-0"
+        language={language}
+        theme={dark ? "tester-dark" : "tester-light"}
+        defaultValue={value}
+        onMount={handleMount}
+        options={editorOptions}
+      />
+    </div>
   );
 });

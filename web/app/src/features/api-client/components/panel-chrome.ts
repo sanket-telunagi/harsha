@@ -18,7 +18,7 @@ export const SECTION_BAR_CLASS =
 
 /** Narrower sub-toolbar that sits inside a section (script editor, body type). */
 export const SUBTOOLBAR_CLASS =
-  "flex h-28 shrink-0 items-center gap-10 border-b border-line bg-canvas px-12 text-caption";
+  "flex h-32 min-w-0 shrink-0 items-center justify-between gap-10 border-b border-line bg-canvas px-12 text-caption";
 
 /** Tab itself: same weight, size, tracking and active treatment on both panes. */
 export const PANEL_TAB_CLASS =
