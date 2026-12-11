@@ -6,11 +6,13 @@ import {
   Download,
   FilePlus,
   Folder,
+  FolderInput,
   FolderPlus,
   Globe,
   GripVertical,
   Hexagon,
   History,
+  Import,
   Layers,
   Loader2,
   MoreHorizontal,
@@ -25,7 +27,6 @@ import {
   SlidersHorizontal,
   Trash2,
   Type,
-  Upload,
   Users,
   Zap,
 } from "lucide-react";
@@ -79,7 +80,10 @@ export interface SidebarActions {
   configureMockServer?: (summary: CollectionSummary) => void;
   renameCollection?: (summary: CollectionSummary) => void;
   duplicateCollection?: (summary: CollectionSummary) => void;
-  exportCollection?: (summary: CollectionSummary, format: "tester" | "postman" | "openapi") => void;
+  exportCollection?: (
+    summary: CollectionSummary,
+    format: "tester" | "postman" | "openapi" | "openapi-yaml",
+  ) => void;
   newBlankRequest: () => void;
   newCollection: () => void;
   collectionSettings: (id: string) => void;
@@ -89,6 +93,16 @@ export interface SidebarActions {
   deleteFolder: (collectionId: string, folder: FolderItem) => void;
   renameRequest: (summary: RequestSummary) => void;
   duplicateRequest: (summary: RequestSummary) => void;
+  duplicateRequestTo?: (summary: RequestSummary) => void;
+  moveRequest?: (summary: RequestSummary) => void;
+  transferRequest?: (input: {
+    requestId: string;
+    sourceCollectionId: string;
+    targetCollectionId: string;
+    targetFolder: string | null;
+    targetRequestId?: string;
+    side?: "before" | "after";
+  }) => void;
   copyRequest?: (summary: RequestSummary, format: "url" | "curl") => void;
   generateRequestCode?: (summary: RequestSummary) => void;
   deleteRequest: (summary: RequestSummary) => void;
@@ -262,7 +276,7 @@ export const Sidebar = memo(function Sidebar({
                         onClick={actions.openImport}
                         title="Import collections (Postman, OpenAPI, Insomnia, Hoppscotch, HAR, cURL)"
                       >
-                        <Upload className="size-12" /> Import
+                        <Import className="size-12" /> Import
                       </Button>
                     </div>
                   ) : (
@@ -584,7 +598,7 @@ function CollectionsEmptyState({ onAdd, onImport }: { onAdd: () => void; onImpor
           className="w-full justify-center gap-6 shadow-xs"
           onClick={onImport || onAdd}
         >
-          <Upload className="size-13" /> Import
+          <Import className="size-13" /> Import
         </Button>
         <Button variant="outline" size="sm" className="w-full justify-center gap-6" onClick={onAdd}>
           <Plus className="size-13" /> Add new
@@ -610,6 +624,7 @@ const CollectionNode = memo(function CollectionNode({
   actions: SidebarActions;
 }) {
   const writable = summary.access !== "read";
+  const [collectionDragOver, setCollectionDragOver] = useState(false);
   const { roots, byFolder, folders } = useMemo(() => {
     const requests = (detail?.requests ?? []).filter(
       (r) => !query || r.name.toLowerCase().includes(query) || r.url.toLowerCase().includes(query),
@@ -658,9 +673,60 @@ const CollectionNode = memo(function CollectionNode({
     [detail?.requests, roots, actions, summary.id],
   );
 
+  const handleDropOnCollection = useCallback(
+    (e: React.DragEvent) => {
+      if (!writable) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setCollectionDragOver(false);
+      try {
+        const raw = e.dataTransfer.getData("application/json");
+        if (!raw) return;
+        const data = JSON.parse(raw) as {
+          requestId?: string;
+          collectionId?: string;
+          folder?: string | null;
+        };
+        if (!data.requestId || !data.collectionId) return;
+        if (data.collectionId === summary.id && (data.folder ?? null) === null) return;
+        if (data.collectionId === summary.id) {
+          const existingIds = roots.map((r) => r.id).filter((id) => id !== data.requestId);
+          actions.reorderRequests?.(summary.id, [...existingIds, data.requestId], null, true);
+        } else {
+          actions.transferRequest?.({
+            requestId: data.requestId,
+            sourceCollectionId: data.collectionId,
+            targetCollectionId: summary.id,
+            targetFolder: null,
+          });
+        }
+      } catch {
+        // ignore invalid drag payload
+      }
+    },
+    [writable, summary.id, roots, actions],
+  );
+
   return (
     <div className="flex flex-col">
-      <div className="group flex items-center rounded-control hover:bg-subtle/60">
+      <div
+        onDragOver={(e) => {
+          if (!writable) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setCollectionDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setCollectionDragOver(false);
+          }
+        }}
+        onDrop={handleDropOnCollection}
+        className={cn(
+          "group flex items-center rounded-control transition-colors",
+          collectionDragOver ? "bg-action/10 ring-1 ring-action" : "hover:bg-subtle/60",
+        )}
+      >
         <button
           type="button"
           onClick={() => actions.toggleCollection(summary.id)}
@@ -764,6 +830,9 @@ const CollectionNode = memo(function CollectionNode({
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => actions.exportCollection?.(summary, "openapi")}>
                 OpenAPI 3.0 (.json)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => actions.exportCollection?.(summary, "openapi-yaml")}>
+                OpenAPI 3.0 (.yaml)
               </DropdownMenuItem>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
@@ -914,11 +983,24 @@ function FolderNode({
       try {
         const raw = e.dataTransfer.getData("application/json");
         if (!raw) return;
-        const data = JSON.parse(raw);
-        if (data.collectionId !== collectionId) return;
-        if (data.folder === folder.id) return;
-        const existingIds = requests.map((r) => r.id).filter((id) => id !== data.requestId);
-        actions.reorderRequests?.(collectionId, [...existingIds, data.requestId], folder.id, true);
+        const data = JSON.parse(raw) as {
+          requestId?: string;
+          collectionId?: string;
+          folder?: string | null;
+        };
+        if (!data.requestId || !data.collectionId) return;
+        if (data.collectionId === collectionId) {
+          if (data.folder === folder.id) return;
+          const existingIds = requests.map((r) => r.id).filter((id) => id !== data.requestId);
+          actions.reorderRequests?.(collectionId, [...existingIds, data.requestId], folder.id, true);
+        } else {
+          actions.transferRequest?.({
+            requestId: data.requestId,
+            sourceCollectionId: data.collectionId,
+            targetCollectionId: collectionId,
+            targetFolder: folder.id,
+          });
+        }
         setOpen(true);
       } catch {}
     },
@@ -1057,9 +1139,23 @@ const RequestRow = memo(function RequestRow({
         try {
           const raw = e.dataTransfer.getData("application/json");
           if (!raw) return;
-          const data = JSON.parse(raw);
-          if (data.collectionId !== summary.collection_id) return;
+          const data = JSON.parse(raw) as {
+            requestId?: string;
+            collectionId?: string;
+          };
+          if (!data.requestId || !data.collectionId) return;
           if (data.requestId === summary.id) return;
+          if (data.collectionId !== summary.collection_id) {
+            actions.transferRequest?.({
+              requestId: data.requestId,
+              sourceCollectionId: data.collectionId,
+              targetCollectionId: summary.collection_id,
+              targetFolder: summary.folder,
+              targetRequestId: summary.id,
+              side: side ?? "before",
+            });
+            return;
+          }
           onReorder?.(data.requestId, summary.id, side ?? "before");
         } catch {}
       }}
@@ -1125,6 +1221,14 @@ const RequestRow = memo(function RequestRow({
         {writable && (
           <DropdownMenuItem onClick={() => actions.duplicateRequest(summary)}>
             <Copy className="mr-6 size-12" /> Clone
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={() => actions.duplicateRequestTo?.(summary)}>
+          <Copy className="mr-6 size-12" /> Duplicate to...
+        </DropdownMenuItem>
+        {writable && (
+          <DropdownMenuItem onClick={() => actions.moveRequest?.(summary)}>
+            <FolderInput className="mr-6 size-12" /> Move to...
           </DropdownMenuItem>
         )}
         <DropdownMenuSub>

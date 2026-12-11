@@ -13,12 +13,15 @@ from server.api_client.schemas import (
     CreateCollectionRequest,
     CreateEnvironmentRequest,
     CreateRequestInput,
+    DuplicateCollectionInput,
+    DuplicateRequestInput,
     EnvironmentDetail,
     EnvironmentSummary,
     ExecuteRequestInput,
     ExecuteResponseOutput,
     HistoryDetailOutput,
     HistoryEntrySummary,
+    MoveRequestInput,
     ReorderRequestsInput,
     RequestDetail,
     SaveEnvironmentSecretsRequest,
@@ -187,6 +190,31 @@ async def share_collection(
     return res
 
 
+@post(
+    "/api/api-client/collections/{collection_id:str}/duplicate",
+    guards=WRITE_GUARDS,
+    status_code=201,
+    request_max_body_size=API_CLIENT_BODY_LIMIT,
+)
+async def duplicate_collection_route(
+    request: Request[Any, Any, Any],
+    collection_id: FromPath[str],
+    data: DuplicateCollectionInput | None = None,
+) -> CollectionDetail:
+    actor, svc, req_id = _service(request)
+    res = await svc.duplicate_collection(
+        actor, collection_id, data or DuplicateCollectionInput()
+    )
+    await _audit(
+        svc,
+        actor,
+        "api_client.collection_duplicated",
+        req_id,
+        {"source_id": collection_id, "id": res.summary.id},
+    )
+    return res
+
+
 @delete(
     "/api/api-client/collections/{collection_id:str}",
     guards=WRITE_GUARDS,
@@ -261,6 +289,56 @@ async def delete_request(
     await svc.delete_request(actor, request_id)
     await _audit(svc, actor, "api_client.request_deleted", req_id, {"id": request_id})
     return {"ok": True}
+
+
+@post(
+    "/api/api-client/requests/{request_id:str}/duplicate",
+    guards=WRITE_GUARDS,
+    status_code=201,
+    request_max_body_size=API_CLIENT_BODY_LIMIT,
+)
+async def duplicate_request_route(
+    request: Request[Any, Any, Any],
+    request_id: FromPath[str],
+    data: DuplicateRequestInput | None = None,
+) -> RequestDetail:
+    actor, svc, req_id = _service(request)
+    res = await svc.duplicate_request(actor, request_id, data or DuplicateRequestInput())
+    await _audit(
+        svc,
+        actor,
+        "api_client.request_duplicated",
+        req_id,
+        {
+            "source_id": request_id,
+            "id": res.summary.id,
+            "target_collection_id": res.summary.collection_id,
+        },
+    )
+    return res
+
+
+@post(
+    "/api/api-client/requests/{request_id:str}/move",
+    guards=WRITE_GUARDS,
+    status_code=200,
+    request_max_body_size=API_CLIENT_BODY_LIMIT,
+)
+async def move_request_route(
+    request: Request[Any, Any, Any],
+    request_id: FromPath[str],
+    data: MoveRequestInput,
+) -> RequestDetail:
+    actor, svc, req_id = _service(request)
+    res = await svc.move_request(actor, request_id, data)
+    await _audit(
+        svc,
+        actor,
+        "api_client.request_moved",
+        req_id,
+        {"id": request_id, "target_collection_id": res.summary.collection_id},
+    )
+    return res
 
 
 @put(
@@ -449,11 +527,14 @@ api_client_handlers = [
     get_collection,
     update_collection,
     share_collection,
+    duplicate_collection_route,
     delete_collection,
     create_request,
     get_request,
     update_request,
     delete_request,
+    duplicate_request_route,
+    move_request_route,
     reorder_requests_route,
     list_environments,
     create_environment,

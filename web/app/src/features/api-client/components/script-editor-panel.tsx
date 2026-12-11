@@ -49,6 +49,26 @@ const PRE_REQUEST_SNIPPETS: ScriptSnippet[] = [
     label: "Tables: Save pre-request record (pw.tables.save)",
     code: '// Save generated values to a Table (auto-creates table & columns if missing)\npw.tables.save("Orders", {\n  assigned_phone: pw.env.get("assigned_phone"),\n  stage: "pre-request",\n});\n',
   },
+  {
+    label: "Request: Dynamic CSV binary upload (octet-stream)",
+    code: '// Generate CSV bytes and inject as binary octet-stream body\nconst csvContent = "id,name,status\\n1,Alice,active\\n2,Bob,inactive";\nconst binaryData = new TextEncoder().encode(csvContent);\n\npm.request.body.update({\n  mode: "raw",\n  raw: binaryData,\n});\npm.request.headers.upsert({\n  key: "Content-Type",\n  value: "application/octet-stream",\n});\n',
+  },
+  {
+    label: "Request: Update JSON body dynamically",
+    code: '// Update request body dynamically before send\npm.request.body.update({\n  mode: "raw",\n  raw: JSON.stringify({ timestamp: Date.now(), token: pm.variables.get("token") }),\n});\n',
+  },
+  {
+    label: "Network: Sub-request (pm.sendRequest)",
+    code: '// Fetch token or prerequisite data before main request\nconst res = await pm.sendRequest({\n  url: "{{base_url}}/auth/token",\n  method: "POST",\n  header: [{ key: "Content-Type", value: "application/json" }],\n  body: { mode: "raw", raw: JSON.stringify({ grant_type: "client_credentials" }) },\n});\npm.environment.set("token", res.json().access_token);\n',
+  },
+  {
+    label: "Flow: Skip request conditionally (pm.execution.skipRequest)",
+    code: '// Skip sending if prerequisite variable is missing\nif (!pm.variables.get("token")) {\n  pm.execution.skipRequest();\n}\n',
+  },
+  {
+    label: "Crypto: HMAC-SHA256 signature (require crypto-js)",
+    code: '// Compute HMAC-SHA256 signature using built-in crypto-js\nconst CryptoJS = require("crypto-js");\nconst sig = CryptoJS.HmacSHA256(pm.request.url.toString(), pm.variables.get("secret") || "key");\npm.request.headers.upsert({ key: "X-Signature", value: sig.toString(CryptoJS.enc.Hex) });\n',
+  },
 ];
 
 const POST_REQUEST_SNIPPETS: ScriptSnippet[] = [
@@ -95,6 +115,14 @@ const POST_REQUEST_SNIPPETS: ScriptSnippet[] = [
   {
     label: "Sequence: Fetch next value (pw.seq.next)",
     code: '// Fetch the next value from a Sequence (Tables -> Sequences)\nconst seq = pw.seq.next("PhoneNumbers");\npw.env.set("assigned_phone", seq.formatted);\n',
+  },
+  {
+    label: "Visualize: Render HTML table (pm.visualizer.set)",
+    code: '// Render response items in the Visualize tab\nconst data = pm.response.json();\npm.visualizer.set(`\n  <style>body{font-family:system-ui;padding:16px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:8px;text-align:left}</style>\n  <h3>Response Summary ({{items.length}})</h3>\n  <table><thead><tr><th>Name</th><th>Status</th></tr></thead>\n  <tbody>{{#each items}}<tr><td>{{name}}</td><td>{{status}}</td></tr>{{/each}}</tbody></table>\n`, { items: Array.isArray(data) ? data : (data.items || []) });\n',
+  },
+  {
+    label: "Flow: Branch collection run (pm.execution.setNextRequest)",
+    code: '// Route collection runner to another request by name, or null to stop\nconst body = pm.response.json();\npm.execution.setNextRequest(body.hasMore ? "Fetch Next Page" : null);\n',
   },
 ];
 

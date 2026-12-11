@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import type { Environment } from "../src/features/api-studio/api";
 import {
@@ -23,7 +24,7 @@ import {
   SCALAR_PROXY_URL,
   toResponse,
 } from "../src/features/api-studio/proxy-fetch";
-import { sanitizeOutput } from "../src/features/api-studio/scripts/run";
+import { runScript, sanitizeOutput } from "../src/features/api-studio/scripts/run";
 import { executeScript } from "../src/features/api-studio/scripts/runtime";
 import type { ScriptInput } from "../src/features/api-studio/scripts/types";
 
@@ -353,6 +354,233 @@ describe("script runtime", () => {
     });
     const sanitized = sanitizeOutput(output);
     expect(sanitized.tableWrites).toHaveLength(2);
+  });
+
+  test("pm.request.body.update supports raw CSV Uint8Array binary upload and octet-stream header", async () => {
+    const output = await executeScript(
+      scriptInput({
+        code: `
+          const csvContent = "id,name,status\\n1,Alice,active\\n2,Bob,inactive";
+          const binaryData = new TextEncoder().encode(csvContent);
+          pm.request.body.update({ mode: "raw", raw: binaryData });
+          pm.request.headers.upsert({ key: "Content-Type", value: "application/octet-stream" });
+          pm.request.method = "put";
+          pm.request.url.update("https://api.example/upload");
+        `,
+      }),
+    );
+    expect(output.error).toBeNull();
+    expect(output.method).toBe("PUT");
+    expect(output.url).toBe("https://api.example/upload");
+    expect(output.headers["content-type"]).toBe("application/octet-stream");
+    expect(output.body?.body_type).toBe("binary");
+    const meta = JSON.parse(output.body?.body_content ?? "{}");
+    expect(meta.size_bytes).toBe(44);
+    expect(Buffer.from(meta.data_base64, "base64").toString("utf8")).toBe(
+      "id,name,status\n1,Alice,active\n2,Bob,inactive",
+    );
+  });
+
+  test("pm.request.body.update handles formdata and urlencoded modes", async () => {
+    const formOut = await executeScript(
+      scriptInput({
+        code: `
+          pm.request.body.update({
+            mode: "formdata",
+            formdata: [
+              { key: "note", value: "hello" },
+              { key: "file", type: "file", file_name: "data.csv", mime_type: "text/csv", content: new TextEncoder().encode("a,b") }
+            ]
+          });
+        `,
+      }),
+    );
+    expect(formOut.error).toBeNull();
+    expect(formOut.body?.body_type).toBe("form-data");
+    const rows = JSON.parse(formOut.body?.body_content ?? "[]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ key: "note", value: "hello", field_type: "text" });
+    expect(rows[1]).toMatchObject({
+      key: "file",
+      field_type: "file",
+      file_name: "data.csv",
+      mime_type: "text/csv",
+      size_bytes: 3,
+    });
+
+    const urlOut = await executeScript(
+      scriptInput({
+        code: `pm.request.body.update({ mode: "urlencoded", urlencoded: [{ key: "grant", value: "token" }] });`,
+      }),
+    );
+    expect(urlOut.error).toBeNull();
+    expect(urlOut.body?.body_type).toBe("x-www-form-urlencoded");
+  });
+
+  test("pm.execution, pm.cookies, pm.response.cookies, pm.vault, and pm.visualizer work", async () => {
+    const preOut = await executeScript(
+      scriptInput({
+        location: ["Shop", "Create Order"],
+        vault: { apiSecret: "top-secret-key" },
+        cookies: { sid: "old-sid" },
+        code: `
+          pm.expect(pm.execution.location.current).to.equal("Create Order");
+          pm.expect(pm.execution.location[0]).to.equal("Shop");
+          pm.expect(pm.cookies.get("sid")).to.equal("old-sid");
+          pm.cookies.jar().set("https://api.example", "session", "abc123");
+          pm.cookies.jar().unset("sid");
+          const secret = await pm.vault.get("apiSecret");
+          pm.environment.set("resolvedSecret", secret);
+          pm.execution.skipRequest();
+          pm.execution.setNextRequest("Fallback Request");
+        `,
+      }),
+    );
+    expect(preOut.error).toBeNull();
+    expect(preOut.cookies).toEqual({ session: "abc123", sid: null });
+    expect(preOut.variables.resolvedSecret).toBe("top-secret-key");
+    expect(preOut.skipRequest).toBe(true);
+    expect(preOut.nextRequest).toBe("Fallback Request");
+
+    const postOut = await executeScript(
+      scriptInput({
+        phase: "post-response",
+        response: {
+          ...okResponse,
+          headers: [
+            ...okResponse.headers,
+            ["set-cookie", "auth_tok=xyz; Path=/; HttpOnly"],
+          ],
+          body: JSON.stringify({ items: [{ name: "<b>Widget</b>", status: "ok" }] }),
+        },
+        code: `
+          pm.test("reads response cookies", () => {
+            pm.expect(pm.response.cookies.get("auth_tok")).to.equal("xyz");
+          });
+          pm.visualizer.set("<ul>{{#each items}}<li>{{name}}: {{status}}</li>{{/each}}</ul>", pm.response.json());
+        `,
+      }),
+    );
+    expect(postOut.error).toBeNull();
+    expect(postOut.tests[0]?.passed).toBe(true);
+    expect(postOut.visualizer?.html).toBe("<ul><li>&lt;b&gt;Widget&lt;/b&gt;: ok</li></ul>");
+  });
+
+  test("require built-ins (crypto-js, crypto, buffer, lodash, xml2js, cheerio, uuid) match spec", async () => {
+    const expectedHmac = createHmac("sha256", "my-key").update("hello-world").digest("hex");
+    const expectedMd5 = createHash("md5").update("abc").digest("hex");
+    const expectedSha1 = createHash("sha1").update("abc").digest("hex");
+    const expectedSha256 = createHash("sha256").update("abc").digest("hex");
+    const expectedSha512 = createHash("sha512").update("abc").digest("hex");
+
+    const out = await executeScript(
+      scriptInput({
+        variables: {
+          expectedHmac,
+          expectedMd5,
+          expectedSha1,
+          expectedSha256,
+          expectedSha512,
+        },
+        code: `
+          const CryptoJS = require("crypto-js");
+          const cryptoMod = require("crypto");
+          const { Buffer: Buf } = require("buffer");
+          const _ = require("lodash");
+          const xml2js = require("xml2js");
+          const cheerio = require("cheerio");
+          const { v4: uuidv4 } = require("uuid");
+
+          pm.test("hashes match Node crypto", () => {
+            pm.expect(CryptoJS.HmacSHA256("hello-world", "my-key").toString(CryptoJS.enc.Hex))
+              .to.equal(pm.variables.get("expectedHmac"));
+            pm.expect(CryptoJS.MD5("abc").toString()).to.equal(pm.variables.get("expectedMd5"));
+            pm.expect(CryptoJS.SHA1("abc").toString()).to.equal(pm.variables.get("expectedSha1"));
+            pm.expect(CryptoJS.SHA256("abc").toString()).to.equal(pm.variables.get("expectedSha256"));
+            pm.expect(CryptoJS.SHA512("abc").toString()).to.equal(pm.variables.get("expectedSha512"));
+            pm.expect(cryptoMod.createHmac("sha256", "my-key").update("hello-world").digest("hex"))
+              .to.equal(pm.variables.get("expectedHmac"));
+          });
+
+          pm.test("Buffer and global Buffer", () => {
+            pm.expect(Buffer.from("hi").toString("base64")).to.equal("aGk=");
+            pm.expect(Buf.from("aGk=", "base64").toString("utf8")).to.equal("hi");
+          });
+
+          pm.test("lodash, xml2js, cheerio, uuid", async () => {
+            pm.expect(_.get({ a: [{ b: 42 }] }, "a[0].b")).to.equal(42);
+            pm.expect(_.camelCase("foo_bar-baz")).to.equal("fooBarBaz");
+            const xml = await xml2js.parseStringPromise("<order id=\\"9\\"><item>Book</item><item>Pen</item></order>");
+            pm.expect(xml.order.$.id).to.equal("9");
+            pm.expect(xml.order.item).to.eql(["Book", "Pen"]);
+            const $ = cheerio.load('<div id="main"><p class="msg">Hi</p><p class="msg">There</p></div>');
+            pm.expect($("#main p.msg").first().text()).to.equal("Hi");
+            pm.expect($("#main p.msg").length).to.equal(2);
+            pm.expect(uuidv4()).to.match(/^[0-9a-f-]{36}$/i);
+          });
+        `,
+      }),
+    );
+    expect(out.error).toBeNull();
+    expect(out.tests.map((t) => [t.name, t.passed, t.error])).toEqual([
+      ["hashes match Node crypto", true, null],
+      ["Buffer and global Buffer", true, null],
+      ["lodash, xml2js, cheerio, uuid", true, null],
+    ]);
+  });
+
+  test("pm.sendRequest executes via bridge in both callback and Promise styles", async () => {
+    const out = await executeScript(
+      scriptInput({
+        code: `
+          const res1 = await pm.sendRequest("https://auth.example/{{token}}");
+          pm.environment.set("subStatus", String(res1.code));
+          pm.sendRequest({ url: "https://auth.example/refresh", method: "POST", body: { mode: "raw", raw: "hi" } }, (err, res2) => {
+            pm.expect(err).to.equal(null);
+            pm.environment.set("subToken", res2.json().next);
+          });
+        `,
+      }),
+      undefined,
+      () => performance.now(),
+      async (req) => ({
+        status: 200,
+        statusText: "OK",
+        headers: [["content-type", "application/json"]],
+        body: JSON.stringify({ url: req.url, next: "fresh-token" }),
+        bodyTruncated: false,
+        responseTimeMs: 5,
+        sizeBytes: 30,
+      }),
+    );
+    expect(out.error).toBeNull();
+    expect(out.variables.subStatus).toBe("200");
+    expect(out.variables.subToken).toBe("fresh-token");
+  });
+
+  test("pm.sendRequest works through runScript Web Worker RPC bridge", async () => {
+    const out = await runScript(
+      scriptInput({
+        code: `
+          const res = await pm.sendRequest("https://api.example/auth");
+          pm.environment.set("workerToken", res.json().token);
+        `,
+      }),
+      5000,
+      {
+        sendRequest: async () => ({
+          status: 200,
+          statusText: "OK",
+          headers: [["content-type", "application/json"]],
+          body: '{"token":"rpc-ok"}',
+          bodyTruncated: false,
+          responseTimeMs: 4,
+          sizeBytes: 18,
+        }),
+      },
+    );
+    expect(out.error).toBeNull();
+    expect(out.variables.workerToken).toBe("rpc-ok");
   });
 });
 

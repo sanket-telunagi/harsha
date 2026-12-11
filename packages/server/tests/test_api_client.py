@@ -390,6 +390,11 @@ class _Echo(BaseHTTPRequestHandler):
         body = self.rfile.read(length) if length else b""
         if self.path.startswith("/binary"):
             payload, ctype = bytes(range(256)), "application/octet-stream"
+            status = 200
+        elif self.path.startswith("/html-502"):
+            payload = b"<html><head><title>502 Bad Gateway \xa9</title></head><body><h1>502 Bad Gateway</h1></body></html>"
+            ctype = "text/html; charset=iso-8859-1"
+            status = 502
         else:
             payload = json.dumps(
                 {
@@ -400,7 +405,8 @@ class _Echo(BaseHTTPRequestHandler):
                 }
             ).encode()
             ctype = "application/json"
-        self.send_response(200)
+            status = 200
+        self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -836,3 +842,174 @@ def test_send_honors_unset_variables_over_environment(upstream: str) -> None:
         assert res.status_code == 200, res.text
         echoed = json.loads(res.json()["body"])
         assert echoed["path"] == "/echo?id={{orderId}}"
+
+
+def test_binary_metadata_form_files_and_html_502_decoding(upstream: str) -> None:
+    sessions = _seed()
+    with TestClient(app=create_app()) as client:
+        _as(client, sessions, "alice")
+
+        # 1. Binary upload with Postman-compatible metadata JSON
+        file_bytes = b"%PDF-1.4\x00\x01binary"
+        res = client.post(
+            SEND_BASE,
+            headers=WEB_HEADERS,
+            json={
+                "method": "POST",
+                "url": f"{upstream}/echo",
+                "body_type": "binary",
+                "body_content": json.dumps(
+                    {
+                        "filename": "report.pdf",
+                        "mime_type": "application/pdf",
+                        "size": len(file_bytes),
+                        "data_base64": base64.b64encode(file_bytes).decode("ascii"),
+                    }
+                ),
+            },
+        )
+        assert res.status_code == 200, res.text
+        echoed = json.loads(res.json()["body"])
+        assert echoed["headers"]["content-type"] == "application/pdf"
+        assert echoed["body"] == file_bytes.decode("utf-8", "replace")
+
+        # 2. Fresh Postman import without attached local bytes raises clear 400
+        missing_bytes = client.post(
+            SEND_BASE,
+            headers=WEB_HEADERS,
+            json={
+                "method": "POST",
+                "url": f"{upstream}/echo",
+                "body_type": "binary",
+                "body_content": json.dumps({"filename": "missing.bin", "data_base64": ""}),
+            },
+        )
+        assert missing_bytes.status_code == 400
+        assert "missing.bin" in missing_bytes.text
+
+        # 3. Multipart form-data with text and file fields
+        avatar_bytes = b"\x89PNG\r\n\x1a\n"
+        multipart_res = client.post(
+            SEND_BASE,
+            headers=WEB_HEADERS,
+            json={
+                "method": "POST",
+                "url": f"{upstream}/echo",
+                "body_type": "form-data",
+                "body_content": json.dumps(
+                    [
+                        {"key": "title", "value": "avatar", "enabled": True, "type": "text"},
+                        {
+                            "key": "upload",
+                            "value": "avatar.png",
+                            "enabled": True,
+                            "type": "file",
+                            "src": "/tmp/avatar.png",
+                            "content_type": "image/png",
+                            "file_data": base64.b64encode(avatar_bytes).decode("ascii"),
+                        },
+                    ]
+                ),
+            },
+        )
+        assert multipart_res.status_code == 200, multipart_res.text
+        mp_echo = json.loads(multipart_res.json()["body"])
+        assert mp_echo["headers"]["content-type"].startswith("multipart/form-data; boundary=")
+        assert 'name="title"' in mp_echo["body"]
+        assert 'name="upload"; filename="avatar.png"' in mp_echo["body"]
+        assert "Content-Type: image/png" in mp_echo["body"]
+
+        # 4. 502 HTML with iso-8859-1 charset is decoded as text (not marked binary)
+        html_502 = client.post(
+            SEND_BASE,
+            headers=WEB_HEADERS,
+            json={"method": "GET", "url": f"{upstream}/html-502"},
+        )
+        assert html_502.status_code == 200, html_502.text
+        out_502 = html_502.json()
+        assert out_502["status"] == 502
+        assert out_502["is_binary"] is False
+        assert "502 Bad Gateway" in out_502["body"]
+
+
+def test_duplicate_and_move_requests_across_collections_and_duplicate_collection() -> None:
+    sessions = _seed()
+    with TestClient(app=create_app()) as client:
+        _as(client, sessions, "alice")
+        col_a = client.post(
+            COLLECTIONS_BASE,
+            headers=WEB_HEADERS,
+            json={
+                "name": "Source Collection",
+                "content": {
+                    "folders": [{"id": "fld_a", "name": "Auth"}],
+                    "headers": [{"name": "X-App", "value": "a", "enabled": True}],
+                },
+            },
+        ).json()
+        col_b = client.post(
+            COLLECTIONS_BASE,
+            headers=WEB_HEADERS,
+            json={
+                "name": "Target Collection",
+                "content": {"folders": [{"id": "fld_b", "name": "Users"}]},
+            },
+        ).json()
+        col_a_id = col_a["summary"]["id"]
+        col_b_id = col_b["summary"]["id"]
+
+        req = client.post(
+            f"{COLLECTIONS_BASE}/{col_a_id}/requests",
+            headers=WEB_HEADERS,
+            json={
+                "name": "Login",
+                "method": "POST",
+                "url": "https://api.example.com/login",
+                "folder": "fld_a",
+                "data": {"body_type": "json", "body_content": '{"u":"alice"}'},
+            },
+        ).json()
+        req_id = req["summary"]["id"]
+
+        # 1. Duplicate request into Target Collection folder fld_b
+        dup_res = client.post(
+            f"/api/api-client/requests/{req_id}/duplicate",
+            headers=WEB_HEADERS,
+            json={"target_collection_id": col_b_id, "folder": "fld_b", "name": "Login Copy"},
+        )
+        assert dup_res.status_code == 201, dup_res.text
+        dup = dup_res.json()
+        assert dup["summary"]["id"] != req_id
+        assert dup["summary"]["collection_id"] == col_b_id
+        assert dup["summary"]["folder"] == "fld_b"
+        assert dup["summary"]["name"] == "Login Copy"
+        assert dup["data"]["body_content"] == '{"u":"alice"}'
+
+        # 2. Move original request into Target Collection folder fld_b (keeps same id)
+        move_res = client.post(
+            f"/api/api-client/requests/{req_id}/move",
+            headers=WEB_HEADERS,
+            json={"target_collection_id": col_b_id, "folder": "fld_b"},
+        )
+        assert move_res.status_code == 200, move_res.text
+        moved = move_res.json()
+        assert moved["summary"]["id"] == req_id
+        assert moved["summary"]["collection_id"] == col_b_id
+        assert moved["summary"]["folder"] == "fld_b"
+
+        a_detail = client.get(f"{COLLECTIONS_BASE}/{col_a_id}", headers=WEB_HEADERS).json()
+        b_detail = client.get(f"{COLLECTIONS_BASE}/{col_b_id}", headers=WEB_HEADERS).json()
+        assert len(a_detail["requests"]) == 0
+        assert len(b_detail["requests"]) == 2
+
+        # 3. Duplicate entire Target Collection in a single request
+        dup_col_res = client.post(
+            f"{COLLECTIONS_BASE}/{col_b_id}/duplicate",
+            headers=WEB_HEADERS,
+            json={"name": "Cloned Target"},
+        )
+        assert dup_col_res.status_code == 201, dup_col_res.text
+        dup_col = dup_col_res.json()
+        assert dup_col["summary"]["name"] == "Cloned Target"
+        assert len(dup_col["content"]["folders"]) == 1
+        assert len(dup_col["requests"]) == 2

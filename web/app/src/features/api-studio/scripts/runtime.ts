@@ -1,20 +1,32 @@
+import {
+  ScriptBuffer,
+  bytesToBase64,
+  renderVisualizerTemplate,
+  resolveBuiltinModule,
+} from "./builtins";
 import { Assertion, AssertionError, describe, expect } from "./expect";
 import {
   LIMITS,
+  type ScriptBodyMutation,
+  type ScriptBodyType,
   type ScriptInput,
   type ScriptLog,
   type ScriptLogLevel,
   type ScriptOutput,
+  type ScriptResponseInfo,
+  type ScriptSendRequestInput,
   type ScriptTableWriteOp,
   type ScriptTest,
+  type ScriptVisualizerOutput,
   type VariableScope,
 } from "./types";
 
 export type CompiledScript = (...args: unknown[]) => Promise<unknown>;
 export type Compiler = (parameters: string[], code: string) => CompiledScript;
+export type ScriptSendRequestBridge = (req: ScriptSendRequestInput) => Promise<ScriptResponseInfo>;
 
 /** `pw` is Hoppscotch's script API and `insomnia` is Insomnia's, so imported scripts run unchanged. */
-const PARAMETERS = ["pm", "tester", "console", "expect", "pw", "insomnia"];
+const PARAMETERS = ["pm", "tester", "console", "expect", "pw", "insomnia", "require", "Buffer"];
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 const HEADER_VALUE_DISALLOWED_RE = /[\r\n\0]/;
@@ -180,11 +192,142 @@ class HeaderList {
   }
 }
 
+/** Convert a raw/TypedArray/ArrayBuffer/object input into a Uint8Array when binary, or string otherwise. */
+function coerceBytes(val: unknown): Uint8Array | null {
+  if (val instanceof Uint8Array) return val;
+  if (val instanceof ArrayBuffer) return new Uint8Array(val);
+  if (ArrayBuffer.isView(val)) return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+  return null;
+}
+
+function parseSetCookieHeaders(headers: [string, string][]): Map<string, string> {
+  const cookies = new Map<string, string>();
+  for (const [k, v] of headers) {
+    if (k.toLowerCase() !== "set-cookie") continue;
+    const semi = v.indexOf(";");
+    const pair = semi >= 0 ? v.slice(0, semi) : v;
+    const eq = pair.indexOf("=");
+    if (eq > 0) {
+      const name = pair.slice(0, eq).trim();
+      const val = pair.slice(eq + 1).trim();
+      if (name && !DANGEROUS_KEYS.has(name)) cookies.set(name, val);
+    }
+  }
+  return cookies;
+}
+
+function parseCookieHeader(headerVal: string | undefined): Map<string, string> {
+  const cookies = new Map<string, string>();
+  if (!headerVal) return cookies;
+  for (const part of headerVal.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (name && !DANGEROUS_KEYS.has(name)) cookies.set(name, val);
+  }
+  return cookies;
+}
+
+function normalizeSubRequest(
+  req: unknown,
+  resolveVars: (v: string) => string,
+): ScriptSendRequestInput {
+  if (typeof req === "string") {
+    return { method: "GET", url: resolveVars(req), headers: [], body: null };
+  }
+  if (typeof req !== "object" || req === null) {
+    throw new Error("pm.sendRequest expects a URL string or request object.");
+  }
+  const obj = req as Record<string, unknown>;
+  const rawUrl =
+    typeof obj.url === "string"
+      ? obj.url
+      : typeof obj.url === "object" && obj.url !== null && "raw" in obj.url
+        ? String((obj.url as Record<string, unknown>).raw ?? "")
+        : "";
+  const url = resolveVars(rawUrl).trim();
+  if (!url) throw new Error("pm.sendRequest requires a non-empty url.");
+  const method =
+    typeof obj.method === "string" && obj.method.trim()
+      ? obj.method.trim().toUpperCase()
+      : "GET";
+
+  const headers: [string, string][] = [];
+  const rawHeaders = obj.header ?? obj.headers;
+  if (Array.isArray(rawHeaders)) {
+    for (const h of rawHeaders) {
+      if (Array.isArray(h) && h.length >= 2) {
+        headers.push([String(h[0]), resolveVars(String(h[1]))]);
+      } else if (typeof h === "object" && h !== null && "key" in h) {
+        const entry = h as { key: unknown; value?: unknown; disabled?: unknown };
+        if (!entry.disabled) headers.push([String(entry.key), resolveVars(String(entry.value ?? ""))]);
+      }
+    }
+  } else if (typeof rawHeaders === "object" && rawHeaders !== null) {
+    for (const [k, v] of Object.entries(rawHeaders)) {
+      if (!DANGEROUS_KEYS.has(k)) headers.push([k, resolveVars(String(v ?? ""))]);
+    }
+  }
+
+  let body: string | null = null;
+  let bodyType: string | undefined;
+  const rawBody = obj.body;
+  if (typeof rawBody === "string") {
+    body = resolveVars(rawBody);
+    bodyType = "raw";
+  } else if (typeof rawBody === "object" && rawBody !== null) {
+    const b = rawBody as Record<string, unknown>;
+    const mode = typeof b.mode === "string" ? b.mode : "raw";
+    if (mode === "raw") {
+      const bin = coerceBytes(b.raw);
+      if (bin) {
+        bodyType = "binary";
+        body = JSON.stringify({
+          file_name: "payload.bin",
+          mime_type: "application/octet-stream",
+          size_bytes: bin.length,
+          data_base64: bytesToBase64(bin),
+        });
+      } else {
+        body = b.raw === undefined ? null : resolveVars(typeof b.raw === "string" ? b.raw : JSON.stringify(b.raw));
+        bodyType = "raw";
+      }
+    } else if (mode === "urlencoded" && Array.isArray(b.urlencoded)) {
+      bodyType = "x-www-form-urlencoded";
+      body = JSON.stringify(
+        b.urlencoded.map((r: Record<string, unknown>, idx: number) => ({
+          id: `sr-${idx}`,
+          key: String(r.key ?? ""),
+          value: resolveVars(String(r.value ?? "")),
+          enabled: r.disabled !== true && r.enabled !== false,
+        })),
+      );
+    } else if (mode === "formdata" && Array.isArray(b.formdata)) {
+      bodyType = "form-data";
+      body = JSON.stringify(
+        b.formdata.map((r: Record<string, unknown>, idx: number) => ({
+          id: `sr-${idx}`,
+          key: String(r.key ?? ""),
+          value: resolveVars(String(r.value ?? "")),
+          enabled: r.disabled !== true && r.enabled !== false,
+          field_type: "text",
+        })),
+      );
+    } else {
+      body = JSON.stringify(rawBody);
+      bodyType = "json";
+    }
+  }
+  return { method, url, headers, body, ...(bodyType ? { bodyType } : {}) };
+}
+
 /** Run one script against a request (and response). Pure: sandboxing is the caller's job. */
 export async function executeScript(
   input: ScriptInput,
   compile: Compiler = defaultCompiler,
   now: () => number = () => performance.now(),
+  sendRequestBridge?: ScriptSendRequestBridge,
 ): Promise<ScriptOutput> {
   const started = now();
   const logs: ScriptLog[] = [];
@@ -194,10 +337,17 @@ export async function executeScript(
   const variableScopes: Record<string, VariableScope> = Object.create(null);
   const headerChanges: Record<string, string | null> = Object.create(null);
   const queryChanges: Record<string, string | null> = Object.create(null);
+  const cookieChanges: Record<string, string | null> = Object.create(null);
   const tableWrites: ScriptTableWriteOp[] = [];
   const pending: Promise<void>[] = [];
   const preRequest = input.phase === "pre-request";
   let failures = 0;
+  let methodMutation: string | undefined;
+  let urlMutation: string | undefined;
+  let bodyMutation: ScriptBodyMutation | undefined;
+  let skipRequestFlag = false;
+  let nextRequestMutation: string | null | undefined;
+  let visualizerOutput: ScriptVisualizerOutput | undefined;
 
   const finish = (error: string | null): ScriptOutput => ({
     ok: error === null && failures === 0,
@@ -208,6 +358,13 @@ export async function executeScript(
     variableScopes,
     headers: headerChanges,
     query: queryChanges,
+    ...(methodMutation ? { method: methodMutation } : {}),
+    ...(urlMutation !== undefined ? { url: urlMutation } : {}),
+    ...(bodyMutation ? { body: bodyMutation } : {}),
+    ...(Object.keys(cookieChanges).length > 0 ? { cookies: cookieChanges } : {}),
+    ...(skipRequestFlag ? { skipRequest: true } : {}),
+    ...(nextRequestMutation !== undefined ? { nextRequest: nextRequestMutation } : {}),
+    ...(visualizerOutput ? { visualizer: visualizerOutput } : {}),
     tableWrites,
     durationMs: Math.round(now() - started),
   });
@@ -273,6 +430,8 @@ export async function executeScript(
       return null;
     }
   })();
+  let currentUrlString = input.request.url;
+  let currentMethod = input.request.method.toUpperCase();
   const query = new Map<string, string>(requestUrl ? [...requestUrl.searchParams] : []);
   const changeQuery = (name: string, value: string | null) => {
     if (!preRequest) throw new Error("The request can only be changed in a pre-request script.");
@@ -291,27 +450,227 @@ export async function executeScript(
     headerChanges[name] = value;
   });
 
+  const bodyModeFromType = (bt: string | undefined): string => {
+    if (bt === "x-www-form-urlencoded") return "urlencoded";
+    if (bt === "form-data") return "formdata";
+    if (bt === "binary") return "file";
+    if (bt === "none") return "none";
+    return "raw";
+  };
+
+  let currentBodyMode =
+    input.request.body === null && !input.request.bodyType
+      ? "none"
+      : bodyModeFromType(input.request.bodyType);
+  let currentBodyRaw: string | Uint8Array | null = input.request.body;
+
+  const updateBody = (spec: unknown) => {
+    if (!preRequest) throw new Error("The request body can only be changed in a pre-request script.");
+    if (spec === null || spec === undefined) {
+      currentBodyMode = "none";
+      currentBodyRaw = null;
+      bodyMutation = { body_type: "none", body_content: null };
+      return;
+    }
+    if (typeof spec === "string") {
+      const nextType: ScriptBodyType = input.request.bodyType === "json" ? "json" : "raw";
+      currentBodyMode = "raw";
+      currentBodyRaw = spec;
+      bodyMutation = { body_type: nextType, body_content: spec };
+      return;
+    }
+    const bytesDirect = coerceBytes(spec);
+    if (bytesDirect) {
+      const b64 = bytesToBase64(bytesDirect);
+      const mime = requestHeaders.get("content-type") ?? "application/octet-stream";
+      currentBodyMode = "raw";
+      currentBodyRaw = bytesDirect;
+      bodyMutation = {
+        body_type: "binary",
+        body_content: JSON.stringify({
+          file_name: "payload.bin",
+          mime_type: mime,
+          size_bytes: bytesDirect.length,
+          data_base64: b64,
+        }),
+      };
+      return;
+    }
+    if (typeof spec !== "object") {
+      throw new Error("pm.request.body.update expects a body spec object or string.");
+    }
+    const obj = spec as Record<string, unknown>;
+    const mode = typeof obj.mode === "string" ? obj.mode.toLowerCase() : "raw";
+    if (mode === "none") {
+      currentBodyMode = "none";
+      currentBodyRaw = null;
+      bodyMutation = { body_type: "none", body_content: null };
+      return;
+    }
+    if (mode === "raw") {
+      const rawVal = obj.raw ?? "";
+      const bin = coerceBytes(rawVal);
+      if (bin) {
+        const mime = requestHeaders.get("content-type") ?? "application/octet-stream";
+        currentBodyMode = "raw";
+        currentBodyRaw = bin;
+        bodyMutation = {
+          body_type: "binary",
+          body_content: JSON.stringify({
+            file_name: "payload.bin",
+            mime_type: mime,
+            size_bytes: bin.length,
+            data_base64: bytesToBase64(bin),
+          }),
+        };
+        return;
+      }
+      const textBody = typeof rawVal === "string" ? rawVal : JSON.stringify(rawVal);
+      const ct = (requestHeaders.get("content-type") ?? "").toLowerCase();
+      const bodyType: ScriptBodyType =
+        input.request.bodyType === "json" || ct.includes("application/json") ? "json" : "raw";
+      currentBodyMode = "raw";
+      currentBodyRaw = textBody;
+      bodyMutation = { body_type: bodyType, body_content: textBody };
+      return;
+    }
+    if (mode === "urlencoded") {
+      const items = Array.isArray(obj.urlencoded) ? obj.urlencoded : [];
+      const rows = items.map((entry: unknown, idx: number) => {
+        const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+        return {
+          id: `pm-url-${idx}`,
+          key: String(row.key ?? ""),
+          value: stringValue(row.value ?? ""),
+          enabled: row.disabled !== true && row.enabled !== false,
+        };
+      });
+      const jsonStr = JSON.stringify(rows);
+      currentBodyMode = "urlencoded";
+      currentBodyRaw = jsonStr;
+      bodyMutation = { body_type: "x-www-form-urlencoded", body_content: jsonStr };
+      return;
+    }
+    if (mode === "formdata") {
+      const items = Array.isArray(obj.formdata) ? obj.formdata : [];
+      const rows = items.map((entry: unknown, idx: number) => {
+        const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+        const isFile = row.type === "file" || row.field_type === "file";
+        if (isFile) {
+          const bin = coerceBytes(row.content ?? row.value);
+          const contentBytes = bin ?? new TextEncoder().encode(String(row.content ?? row.value ?? ""));
+          return {
+            id: `pm-fd-${idx}`,
+            key: String(row.key ?? ""),
+            value: String(row.src ?? row.file_name ?? "file.bin"),
+            enabled: row.disabled !== true && row.enabled !== false,
+            field_type: "file",
+            file_name: String(row.file_name ?? row.src ?? "file.bin"),
+            mime_type: String(row.mime_type ?? "application/octet-stream"),
+            size_bytes: contentBytes.length,
+            data_base64: typeof row.data_base64 === "string" ? row.data_base64 : bytesToBase64(contentBytes),
+          };
+        }
+        return {
+          id: `pm-fd-${idx}`,
+          key: String(row.key ?? ""),
+          value: stringValue(row.value ?? ""),
+          enabled: row.disabled !== true && row.enabled !== false,
+          field_type: "text",
+        };
+      });
+      const jsonStr = JSON.stringify(rows);
+      currentBodyMode = "formdata";
+      currentBodyRaw = jsonStr;
+      bodyMutation = { body_type: "form-data", body_content: jsonStr };
+      return;
+    }
+    if (mode === "file") {
+      const f = (obj.file && typeof obj.file === "object" ? obj.file : obj) as Record<string, unknown>;
+      const bin = coerceBytes(f.content ?? f.raw);
+      const dataBytes = bin ?? new TextEncoder().encode(String(f.content ?? ""));
+      const meta = {
+        file_name: String(f.name ?? f.file_name ?? f.src ?? "payload.bin"),
+        mime_type: String(f.mimeType ?? f.mime_type ?? requestHeaders.get("content-type") ?? "application/octet-stream"),
+        size_bytes: dataBytes.length,
+        data_base64: typeof f.data_base64 === "string" ? f.data_base64 : bytesToBase64(dataBytes),
+      };
+      const jsonStr = JSON.stringify(meta);
+      currentBodyMode = "file";
+      currentBodyRaw = dataBytes;
+      bodyMutation = { body_type: "binary", body_content: jsonStr };
+      return;
+    }
+    throw new Error(`Unsupported request body mode '${mode}'.`);
+  };
+
+  const queryHelper = {
+    get: (name: string) => query.get(String(name)),
+    has: (name: string) => query.has(String(name)),
+    toObject: () => Object.fromEntries(query),
+    add: (param: { key: string; value: unknown }) =>
+      changeQuery(String(param.key), stringValue(param.value)),
+    upsert: (param: { key: string; value: unknown }) =>
+      changeQuery(String(param.key), stringValue(param.value)),
+    remove: (name: string) => changeQuery(String(name), null),
+  };
+
+  const requestBody = {
+    get mode() {
+      return currentBodyMode;
+    },
+    get raw() {
+      return currentBodyRaw;
+    },
+    set raw(val: string | Uint8Array | null) {
+      updateBody(val === null ? { mode: "none" } : { mode: "raw", raw: val });
+    },
+    toString: () =>
+      currentBodyRaw === null
+        ? ""
+        : currentBodyRaw instanceof Uint8Array
+          ? new TextDecoder("utf-8", { fatal: false }).decode(currentBodyRaw)
+          : String(currentBodyRaw),
+    update: updateBody,
+  };
+
   const request = {
-    method: input.request.method.toUpperCase(),
+    get method() {
+      return currentMethod;
+    },
+    set method(value: unknown) {
+      if (!preRequest) throw new Error("The request method can only be changed in a pre-request script.");
+      const next = stringValue(value).trim().toUpperCase();
+      if (!next) throw new Error("HTTP method cannot be empty.");
+      currentMethod = next;
+      methodMutation = next;
+    },
     headers: requestHeaders,
-    body:
-      input.request.body === null
-        ? null
-        : { mode: "raw", raw: input.request.body, toString: () => input.request.body },
+    params: queryHelper,
+    body: requestBody,
     url: {
-      toString: () => input.request.url,
-      getHost: () => requestUrl?.host ?? "",
-      getPath: () => requestUrl?.pathname ?? "",
-      query: {
-        get: (name: string) => query.get(String(name)),
-        has: (name: string) => query.has(String(name)),
-        toObject: () => Object.fromEntries(query),
-        add: (param: { key: string; value: unknown }) =>
-          changeQuery(String(param.key), stringValue(param.value)),
-        upsert: (param: { key: string; value: unknown }) =>
-          changeQuery(String(param.key), stringValue(param.value)),
-        remove: (name: string) => changeQuery(String(name), null),
+      toString: () => currentUrlString,
+      getHost: () => {
+        try {
+          return new URL(currentUrlString).host;
+        } catch {
+          return requestUrl?.host ?? "";
+        }
       },
+      getPath: () => {
+        try {
+          return new URL(currentUrlString).pathname;
+        } catch {
+          return requestUrl?.pathname ?? "";
+        }
+      },
+      update: (next: string | { raw?: string }) => {
+        if (!preRequest) throw new Error("The request URL can only be changed in a pre-request script.");
+        const nextUrl = typeof next === "string" ? next : stringValue(next?.raw ?? "");
+        currentUrlString = nextUrl;
+        urlMutation = nextUrl;
+      },
+      query: queryHelper,
     },
   };
 
@@ -401,10 +760,18 @@ export async function executeScript(
         },
       },
     };
+    const responseCookiesMap = parseSetCookieHeaders(source.headers);
+    const responseCookies = {
+      get: (name: string) => responseCookiesMap.get(String(name)),
+      has: (name: string) => responseCookiesMap.has(String(name)),
+      toObject: () => Object.fromEntries(responseCookiesMap),
+      all: () => [...responseCookiesMap].map(([name, value]) => ({ name, value })),
+    };
     return {
       code: source.status,
       status: source.statusText,
       headers,
+      cookies: responseCookies,
       responseTime: source.responseTimeMs,
       responseSize: source.sizeBytes,
       text: () => source.body,
@@ -511,6 +878,177 @@ export async function executeScript(
     resolve: environmentStore.replaceIn,
   };
 
+  const cookieMap = new Map<string, string>([
+    ...parseCookieHeader(requestHeaders.get("cookie")),
+    ...Object.entries(input.cookies ?? {}),
+  ]);
+  const mutateCookie = (name: string, value: string | null) => {
+    if (!preRequest) throw new Error("Request cookies can only be changed in a pre-request script.");
+    const key = String(name).trim();
+    if (!key || DANGEROUS_KEYS.has(key)) throw new Error(`Invalid cookie name ${describe(name)}.`);
+    if (value === null) cookieMap.delete(key);
+    else cookieMap.set(key, value);
+    cookieChanges[key] = value;
+  };
+  const cookieJar = () => ({
+    get: (
+      urlOrName: string,
+      maybeName?: string | ((err: Error | null, value?: string) => void),
+      maybeCb?: (err: Error | null, value?: string) => void,
+    ) => {
+      const cb = typeof maybeName === "function" ? maybeName : maybeCb;
+      const cookieName = typeof maybeName === "string" ? maybeName : urlOrName;
+      const val = cookieMap.get(String(cookieName));
+      cb?.(null, val);
+      return val;
+    },
+    set: (
+      urlOrName: string,
+      nameOrVal: unknown,
+      maybeValOrCb?: unknown,
+      maybeCb?: (err: Error | null) => void,
+    ) => {
+      let name: string;
+      let val: unknown;
+      let cb: ((err: Error | null) => void) | undefined;
+      if (typeof maybeValOrCb === "function") {
+        name = String(urlOrName);
+        val = nameOrVal;
+        cb = maybeValOrCb as (err: Error | null) => void;
+      } else if (maybeValOrCb !== undefined) {
+        name = String(nameOrVal);
+        val = maybeValOrCb;
+        cb = maybeCb;
+      } else {
+        name = String(urlOrName);
+        val = nameOrVal;
+      }
+      mutateCookie(name, stringValue(val));
+      cb?.(null);
+    },
+    unset: (
+      urlOrName: string,
+      maybeName?: string | ((err: Error | null) => void),
+      maybeCb?: (err: Error | null) => void,
+    ) => {
+      const cb = typeof maybeName === "function" ? maybeName : maybeCb;
+      const name = typeof maybeName === "string" ? maybeName : urlOrName;
+      mutateCookie(String(name), null);
+      cb?.(null);
+    },
+    clear: (
+      _urlOrCb?: string | ((err: Error | null) => void),
+      maybeCb?: (err: Error | null) => void,
+    ) => {
+      const cb = typeof _urlOrCb === "function" ? _urlOrCb : maybeCb;
+      for (const k of [...cookieMap.keys()]) mutateCookie(k, null);
+      cb?.(null);
+    },
+    toObject: () => Object.fromEntries(cookieMap),
+  });
+  const cookiesApi = {
+    get: (name: string) => cookieMap.get(String(name)),
+    has: (name: string) => cookieMap.has(String(name)),
+    toObject: () => Object.fromEntries(cookieMap),
+    all: () => [...cookieMap].map(([name, value]) => ({ name, value })),
+    jar: cookieJar,
+  };
+
+  const vaultMap = new Map<string, string>(Object.entries(input.vault ?? {}));
+  const vaultApi = {
+    get: async (key: string) => vaultMap.get(String(key)),
+    has: (key: string) => vaultMap.has(String(key)),
+  };
+
+  const visualizerApi = {
+    set: (template: string, data?: unknown) => {
+      const tpl = stringValue(template);
+      const html = renderVisualizerTemplate(tpl, data);
+      visualizerOutput = { template: tpl, html };
+    },
+    clear: () => {
+      visualizerOutput = undefined;
+    },
+  };
+
+  const rawLocation = input.location && input.location.length > 0 ? [...input.location] : [input.requestName];
+  const executionLocation = Object.assign([...rawLocation], {
+    get current() {
+      return rawLocation[rawLocation.length - 1] ?? input.requestName;
+    },
+  });
+  const executionApi = {
+    location: executionLocation,
+    skipRequest: () => {
+      if (!preRequest) {
+        throw new Error("pm.execution.skipRequest() can only be called in a pre-request script.");
+      }
+      skipRequestFlag = true;
+    },
+    setNextRequest: (target: string | null) => {
+      nextRequestMutation = target === null ? null : String(target);
+    },
+  };
+
+  const sendRequestFn = (
+    req: unknown,
+    callback?: (err: Error | null, res?: unknown) => void,
+  ): Promise<unknown> => {
+    const task = (async () => {
+      if (!sendRequestBridge) {
+        const err = new Error("pm.sendRequest is unavailable without a network relay handler.");
+        if (callback) {
+          callback(err);
+          return undefined;
+        }
+        throw err;
+      }
+      let normalized: ScriptSendRequestInput;
+      try {
+        normalized = normalizeSubRequest(req, environmentStore.replaceIn);
+      } catch (err) {
+        const e = err instanceof Error ? err : new Error(String(err));
+        if (callback) {
+          callback(e);
+          return undefined;
+        }
+        throw e;
+      }
+      try {
+        const resInfo = await sendRequestBridge(normalized);
+        const subHeaders = new HeaderList(resInfo.headers, null);
+        const subCookiesMap = parseSetCookieHeaders(resInfo.headers);
+        const wrapped = {
+          code: resInfo.status,
+          status: resInfo.statusText,
+          headers: subHeaders,
+          cookies: {
+            get: (name: string) => subCookiesMap.get(String(name)),
+            has: (name: string) => subCookiesMap.has(String(name)),
+            toObject: () => Object.fromEntries(subCookiesMap),
+          },
+          responseTime: resInfo.responseTimeMs,
+          responseSize: resInfo.sizeBytes,
+          text: () => resInfo.body,
+          json: () => JSON.parse(resInfo.body) as unknown,
+        };
+        if (callback) {
+          await callback(null, wrapped);
+        }
+        return wrapped;
+      } catch (err) {
+        const e = err instanceof Error ? err : new Error(String(err));
+        if (callback) {
+          await callback(e);
+          return undefined;
+        }
+        throw e;
+      }
+    })();
+    pending.push(task.then(() => undefined, () => undefined));
+    return task;
+  };
+
   const sharedResponse = response
     ? Object.assign(response, {
         status: response.code,
@@ -536,6 +1074,12 @@ export async function executeScript(
     globals: localStore,
     request,
     response: sharedResponse,
+    cookies: cookiesApi,
+    execution: executionApi,
+    vault: vaultApi,
+    visualizer: visualizerApi,
+    sendRequest: sendRequestFn,
+    setNextRequest: executionApi.setNextRequest,
     seq: seqStore,
     tables: tableStore,
     test,
@@ -559,7 +1103,7 @@ export async function executeScript(
   }
 
   try {
-    await compiled(pm, pm, scriptConsole, expect, pw, pm);
+    await compiled(pm, pm, scriptConsole, expect, pw, pm, resolveBuiltinModule, ScriptBuffer);
     await Promise.all(pending);
   } catch (error) {
     await Promise.allSettled(pending);

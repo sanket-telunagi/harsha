@@ -9,6 +9,7 @@ import type {
 import {
   type CollectionRunResult,
   getFailureSummary,
+  isResultPassed,
   parseIterationData,
   runCollection,
   summarizeCollectionResults,
@@ -883,5 +884,107 @@ describe("collection runner", () => {
     expect(getFailureSummary(results[0]!)).toBe(
       "[HTTP 409 · sequences.exhausted] Sequence exhausted",
     );
+  });
+
+  it("supports pm.request.body.update (binary CSV), pm.execution.skipRequest, setNextRequest, and pm.sendRequest", async () => {
+    const reqAuth = request("r-auth", "Auth");
+    const reqSkip = request("r-skip", "Skipped Step");
+    const reqUpload = request("r-upload", "Upload CSV");
+    const reqAfter = request("r-after", "Should Not Run");
+
+    const dAuth = requestDetail(reqAuth);
+    dAuth.data.pre_request_script = `
+      const sub = await pm.sendRequest("https://auth.example/token");
+      pm.environment.set("apiToken", sub.json().token);
+    `;
+    dAuth.data.post_request_script = `pm.execution.setNextRequest("Upload CSV");`;
+
+    const dSkip = requestDetail(reqSkip);
+    dSkip.data.pre_request_script = `pm.execution.skipRequest();`;
+
+    const dUpload = requestDetail(reqUpload);
+    dUpload.summary.method = "POST";
+    dUpload.data.pre_request_script = `
+      const csv = "id,name\\n1,Alice";
+      pm.request.body.update({ mode: "raw", raw: new TextEncoder().encode(csv) });
+      pm.request.headers.upsert({ key: "Content-Type", value: "application/octet-stream" });
+    `;
+    dUpload.data.post_request_script = `pm.execution.setNextRequest(null);`;
+
+    const dAfter = requestDetail(reqAfter);
+    const details = new Map([
+      [reqAuth.id, dAuth],
+      [reqSkip.id, dSkip],
+      [reqUpload.id, dUpload],
+      [reqAfter.id, dAfter],
+    ]);
+    const sentRequests: Array<{ url: string; body_type: string; body_content: string | null }> = [];
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [reqAuth, reqSkip, reqUpload, reqAfter] },
+      requests: [reqAuth, reqSkip, reqUpload, reqAfter],
+      iterations: 1,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async (id) => details.get(id)!,
+      send: async (input) => {
+        sentRequests.push({
+          url: input.url,
+          body_type: input.body_type,
+          body_content: input.body_content,
+        });
+        if (input.url === "https://auth.example/token") {
+          return response(input.url, 200, '{"token":"BearerXYZ"}');
+        }
+        return response(input.url, 200, '{"ok":true}');
+      },
+      runScript: async (input, _timeout, opts) =>
+        executeScript(input, undefined, () => performance.now(), opts?.sendRequest),
+      capture: async () => {},
+    });
+
+    // reqAuth jumps directly to reqUpload, and reqUpload calls setNextRequest(null) stopping before reqAfter
+    expect(results.map((r) => r.request.name)).toEqual(["Auth", "Upload CSV"]);
+    expect(sentRequests.map((s) => s.url)).toEqual([
+      "https://auth.example/token",
+      "https://example.test/r-auth",
+      "https://example.test/r-upload",
+    ]);
+    expect(sentRequests[2]?.body_type).toBe("binary");
+    const uploadedMeta = JSON.parse(sentRequests[2]?.body_content ?? "{}");
+    expect(Buffer.from(uploadedMeta.data_base64, "base64").toString("utf8")).toBe(
+      "id,name\n1,Alice",
+    );
+
+    // Verify skipRequest cleanly passes without calling send()
+    const skipResults = await runCollection({
+      collection: { ...collection, requests: [reqSkip] },
+      requests: [reqSkip],
+      iterations: 1,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => dSkip,
+      send: async () => {
+        throw new Error("Should not send skipped request");
+      },
+      runScript: async (input, _timeout, opts) =>
+        executeScript(input, undefined, () => performance.now(), opts?.sendRequest),
+      capture: async () => {},
+    });
+    expect(skipResults).toHaveLength(1);
+    expect(skipResults[0]?.skipped).toBe(true);
+    expect(isResultPassed(skipResults[0]!)).toBe(true);
   });
 });

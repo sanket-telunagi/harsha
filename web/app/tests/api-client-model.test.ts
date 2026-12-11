@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import {
+  generateK6Script,
+  generateLoadScriptBundle,
+  minifyBody,
+  minifyJsonTemplate,
+} from "../src/features/api-client/load-generators";
+import {
   bulkTextToRows,
   mergeParams,
   newDraft,
@@ -229,5 +235,54 @@ describe("scripts", () => {
     expect(updated[0]?.sort_order).toBe(0);
     expect(updated[1]?.sort_order).toBe(1);
     expect(updated[2]?.sort_order).toBe(2);
+  });
+});
+
+describe("k6 load script generation & payload minification", () => {
+  it("minifies JSON payloads including unquoted {{variables}} and form/urlencoded bodies", () => {
+    expect(
+      minifyJsonTemplate('{\n  "id": {{userId}},\n  "note": "hello world",\n  "tags": [ "a", "b" ]\n}'),
+    ).toBe('{"id":{{userId}},"note":"hello world","tags":["a","b"]}');
+
+    expect(
+      minifyBody(
+        "x-www-form-urlencoded",
+        JSON.stringify([
+          { key: "user", value: "{{name}}", enabled: true },
+          { key: "skip", value: "1", enabled: false },
+        ]),
+      ),
+    ).toBe("user={{name}}");
+  });
+
+  it("builds minified k6 PAYLOADS and a 4-tab bundle", () => {
+    const req = {
+      summary: {
+        id: "r1",
+        collection_id: "c1",
+        owner_user_id: "u1",
+        folder: null,
+        name: "Create User",
+        method: "POST" as const,
+        url: "https://api.test/users",
+        sort_order: 0,
+        created_at: 0,
+        updated_at: 0,
+      },
+      data: {
+        ...newDraft().data,
+        body_type: "json" as const,
+        body_content: '{\n  "name": "Ada",\n  "id": {{nextId}}\n}',
+      },
+    };
+    const k6 = generateK6Script("Users", [req]);
+    expect(k6).toContain('const PAYLOADS = {');
+    expect(k6).toContain('{\\"name\\":\\"Ada\\",\\"id\\":{{nextId}}}');
+    expect(k6).not.toContain('{\\n  "name"');
+
+    const bundle = generateLoadScriptBundle("Users", [req]);
+    expect(Object.keys(bundle)).toEqual(["k6", "payloads", "jmeter", "loadrunner"]);
+    expect(bundle.payloads.filename).toBe("users.payloads.json");
+    expect(JSON.parse(bundle.payloads.content).requests["1_create_user"].name).toBe("Create User");
   });
 });

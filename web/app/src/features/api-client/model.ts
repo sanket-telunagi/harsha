@@ -1,8 +1,10 @@
-import type { ScriptOutput } from "../api-studio/scripts/types";
+import type { SendRequestHandler } from "../api-studio/scripts/run";
+import type { ScriptOutput, ScriptResponseInfo, ScriptSendRequestInput } from "../api-studio/scripts/types";
 import type {
   AuthConfig,
   BodyType,
   CollectionDetail,
+  ExecuteInput,
   ExecuteResponse,
   HeaderItem,
   HistoryEntry,
@@ -12,6 +14,7 @@ import type {
   RequestDetail,
   ResponseHeader,
 } from "./api";
+import { ApiError } from "../../api/client";
 import { HTTP_METHODS } from "./api";
 
 export interface DraftTab {
@@ -269,6 +272,66 @@ export function bulkTextToRows(text: string): KeyValue[] {
 
 // --- form bodies are a JSON list of key/value rows on the wire ---
 
+export interface BinaryBodyMeta {
+  filename: string;
+  mime_type: string;
+  size: number;
+  src?: string | null;
+  data_base64: string;
+}
+
+export function parseBinaryMeta(content: string | null | undefined): BinaryBodyMeta | null {
+  if (!content) return null;
+  const trimmed = content.trimStart();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Partial<BinaryBodyMeta> & { base64?: string };
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        ("filename" in parsed || "data_base64" in parsed || "base64" in parsed || "src" in parsed)
+      ) {
+        const b64 = String(parsed.data_base64 ?? parsed.base64 ?? "");
+        const src = parsed.src ?? null;
+        const filename =
+          String(parsed.filename ?? "").trim() ||
+          (src ? src.split(/[\\/]/).pop() || src : "");
+        return {
+          filename,
+          mime_type: String(parsed.mime_type || "application/octet-stream"),
+          size:
+            typeof parsed.size === "number" && Number.isFinite(parsed.size)
+              ? parsed.size
+              : b64
+                ? Math.floor((b64.length * 3) / 4)
+                : 0,
+          src,
+          data_base64: b64,
+        };
+      }
+    } catch {
+      // fall through to raw base64
+    }
+  }
+  return {
+    filename: "",
+    mime_type: "application/octet-stream",
+    size: Math.floor((content.length * 3) / 4),
+    src: null,
+    data_base64: content,
+  };
+}
+
+export function serializeBinaryMeta(meta: BinaryBodyMeta): string {
+  return JSON.stringify({
+    filename: meta.filename,
+    mime_type: meta.mime_type || "application/octet-stream",
+    size: meta.size,
+    ...(meta.src ? { src: meta.src } : {}),
+    data_base64: meta.data_base64,
+  });
+}
+
 export function parseFormRows(content: string | null): KeyValue[] {
   if (!content) return [];
   try {
@@ -276,11 +339,21 @@ export function parseFormRows(content: string | null): KeyValue[] {
     if (Array.isArray(rows)) {
       return rows.map((r) => {
         const row = r as Partial<KeyValue>;
-        return {
+        const out: KeyValue = {
           key: String(row.key ?? ""),
           value: String(row.value ?? ""),
           enabled: row.enabled !== false,
         };
+        if (row.description !== undefined && row.description !== null && row.description !== "") {
+          out.description = row.description;
+        }
+        if (row.type === "file") out.type = "file";
+        if (row.src !== undefined && row.src !== null) out.src = row.src;
+        if (row.content_type !== undefined && row.content_type !== null) {
+          out.content_type = row.content_type;
+        }
+        if (row.file_data !== undefined && row.file_data !== null) out.file_data = row.file_data;
+        return out;
       });
     }
   } catch {
@@ -296,7 +369,21 @@ export function parseFormRows(content: string | null): KeyValue[] {
 }
 
 export function serializeFormRows(rows: KeyValue[]): string {
-  return JSON.stringify(rows.map(({ key, value, enabled }) => ({ key, value, enabled })));
+  return JSON.stringify(
+    rows.map((row) => {
+      const out: Record<string, unknown> = {
+        key: row.key,
+        value: row.value,
+        enabled: row.enabled,
+      };
+      if (row.description) out.description = row.description;
+      if (row.type === "file") out.type = "file";
+      if (row.src) out.src = row.src;
+      if (row.content_type) out.content_type = row.content_type;
+      if (row.file_data) out.file_data = row.file_data;
+      return out;
+    }),
+  );
 }
 
 // --- cURL import ---
@@ -689,6 +776,8 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
   const url = effectiveUrl(tab);
   const headers = effectiveHeaders(tab);
   const body = textBody(tab);
+  const binaryMeta =
+    tab.data.body_type === "binary" ? parseBinaryMeta(tab.data.body_content) : null;
   const formRows =
     tab.data.body_type === "form-data"
       ? parseFormRows(tab.data.body_content).filter((r) => r.enabled && r.key)
@@ -698,7 +787,18 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
     const parts = [`curl -X ${tab.method} ${sq(url)}`];
     for (const h of headers) parts.push(`-H ${sq(`${h.name}: ${h.value}`)}`);
     if (body) parts.push(`--data-raw ${sq(body)}`);
-    for (const r of formRows) parts.push(`-F ${sq(`${r.key}=${r.value}`)}`);
+    if (binaryMeta) {
+      const fileRef = binaryMeta.src || binaryMeta.filename || "file.bin";
+      parts.push(`--data-binary ${sq(`@${fileRef}`)}`);
+    }
+    for (const r of formRows) {
+      if (r.type === "file") {
+        const fileRef = r.src || r.value || "file";
+        parts.push(`-F ${sq(`${r.key}=@${fileRef}`)}`);
+      } else {
+        parts.push(`-F ${sq(`${r.key}=${r.value}`)}`);
+      }
+    }
     if (!tab.data.tls_verify) parts.push("--insecure");
     if (tab.data.follow_redirects) parts.push("--location");
     return parts.join(" \\\n  ");
@@ -715,13 +815,16 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
       lines.push("  },");
     }
     if (body) lines.push(`  body: ${JSON.stringify(body)},`);
+    if (binaryMeta) lines.push(`  body: fileBlob, // ${binaryMeta.filename || "binary file"}`);
     if (formRows.length) lines.push("  body: form,");
     lines.push("});", "const data = await response.text();");
     if (formRows.length) {
       lines.unshift(
         "const form = new FormData();",
-        ...formRows.map(
-          (r) => `form.append(${JSON.stringify(r.key)}, ${JSON.stringify(r.value)});`,
+        ...formRows.map((r) =>
+          r.type === "file"
+            ? `form.append(${JSON.stringify(r.key)}, fileInput.files[0], ${JSON.stringify(r.src || r.value || "file")});`
+            : `form.append(${JSON.stringify(r.key)}, ${JSON.stringify(r.value)});`,
         ),
         "",
       );
@@ -743,9 +846,19 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
       lines.push("    },");
     }
     if (body) lines.push(`    data=${JSON.stringify(body)},`);
+    if (binaryMeta) {
+      const fileRef = binaryMeta.src || binaryMeta.filename || "file.bin";
+      lines.push(`    data=open(${JSON.stringify(fileRef)}, "rb"),`);
+    }
     if (formRows.length)
       lines.push(
-        `    files={${formRows.map((r) => `${JSON.stringify(r.key)}: (None, ${JSON.stringify(r.value)})`).join(", ")}},`,
+        `    files={${formRows
+          .map((r) =>
+            r.type === "file"
+              ? `${JSON.stringify(r.key)}: open(${JSON.stringify(r.src || r.value || "file")}, "rb")`
+              : `${JSON.stringify(r.key)}: (None, ${JSON.stringify(r.value)})`,
+          )
+          .join(", ")}},`,
       );
     if (!tab.data.tls_verify) lines.push("    verify=False,");
     lines.push(
@@ -890,16 +1003,79 @@ export function contentTypeOf(headers: { name: string; value: string }[]): strin
   return headers.find((h) => h.name.toLowerCase() === "content-type")?.value.toLowerCase() ?? "";
 }
 
+export function looksLikeHtml(body: string): boolean {
+  const trimmed = body.trimStart();
+  if (!trimmed.startsWith("<")) return false;
+  return /^<(?:!doctype\s+html|html|head|body|title|meta|h[1-6]|div|p|span|center|pre|script|style|svg)\b/i.test(
+    trimmed,
+  );
+}
+
+export function looksLikeXml(body: string): boolean {
+  const trimmed = body.trimStart();
+  if (!trimmed.startsWith("<")) return false;
+  if (trimmed.startsWith("<?xml")) return true;
+  return !looksLikeHtml(trimmed) && /^<[A-Za-z_][\w:.-]*[\s>]/.test(trimmed);
+}
+
+export function isValidJsonText(body: string): boolean {
+  const trimmed = body.trim();
+  if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return false;
+  try {
+    JSON.parse(trimmed);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type BodyFormat = "json" | "html" | "xml" | "javascript" | "raw" | "hex" | "base64";
+
+export function detectDefaultFormat(
+  contentType: string,
+  body: string,
+  isBinary: boolean,
+): BodyFormat {
+  if (isBinary) return "base64";
+  const ct = contentType.toLowerCase();
+  const trimmed = body.trimStart();
+
+  // Inspect actual body first so HTML/XML error pages (e.g. 502 Bad Gateway) are never misparsed as JSON
+  if (trimmed) {
+    if (looksLikeHtml(trimmed)) return "html";
+    if (trimmed.startsWith("<?xml")) return "xml";
+    if (isValidJsonText(trimmed)) return "json";
+  }
+
+  if (ct.includes("html")) return "html";
+  if (ct.includes("xml")) return "xml";
+  if (ct.includes("javascript") || ct.includes("ecmascript")) return "javascript";
+  if (ct.includes("json")) {
+    if (trimmed.startsWith("<")) return looksLikeXml(trimmed) ? "xml" : "html";
+    if (!trimmed || isValidJsonText(trimmed)) return "json";
+    return "raw";
+  }
+  if (trimmed.startsWith("<")) return looksLikeXml(trimmed) ? "xml" : "html";
+  return "raw";
+}
+
 export function languageFor(contentType: string, body: string): string {
-  if (contentType.includes("json")) return "json";
-  if (contentType.includes("html")) return "html";
-  if (contentType.includes("xml")) return "xml";
-  if (contentType.includes("javascript")) return "javascript";
-  if (contentType.includes("css")) return "css";
-  if (contentType.includes("yaml")) return "yaml";
-  const head = body.trimStart().slice(0, 1);
-  if (head === "{" || head === "[") return "json";
-  if (head === "<") return "html";
+  const ct = contentType.toLowerCase();
+  const trimmed = body.trimStart();
+  // Never force JSON when the actual payload is HTML/XML (e.g. gateway 502 error page)
+  if (trimmed && !isValidJsonText(trimmed)) {
+    if (looksLikeHtml(trimmed)) return "html";
+    if (ct.includes("xml") || trimmed.startsWith("<?xml")) return "xml";
+  }
+  if (ct.includes("json")) return trimmed && trimmed.startsWith("<") ? "html" : "json";
+  if (ct.includes("html")) return "html";
+  if (ct.includes("xml")) return "xml";
+  if (ct.includes("javascript") || ct.includes("ecmascript")) return "javascript";
+  if (ct.includes("css")) return "css";
+  if (ct.includes("yaml")) return "yaml";
+  const head = trimmed.slice(0, 1);
+  if (head === "{" || head === "[") return isValidJsonText(trimmed) ? "json" : "plaintext";
+  if (head === "<") return looksLikeXml(trimmed) ? "xml" : "html";
   return "plaintext";
 }
 
@@ -966,6 +1142,158 @@ export function applyQueryChanges(url: string, changes: Record<string, string | 
     else params.push({ key: enc(key), value: enc(value), enabled: true });
   }
   return urlWithParams(url, params);
+}
+
+/** Applies pre-request script header mutations (`null` removes) cleanly. */
+export function applyHeaderChanges(
+  headers: HeaderItem[],
+  changes: Record<string, string | null> | undefined,
+): HeaderItem[] {
+  if (!changes || Object.keys(changes).length === 0) return headers;
+  const updated = [...headers];
+  for (const [name, value] of Object.entries(changes)) {
+    const index = updated.findIndex((h) => h.name.toLowerCase() === name.toLowerCase());
+    if (value === null) {
+      if (index >= 0) updated.splice(index, 1);
+    } else if (index >= 0) {
+      updated[index] = { ...updated[index]!, value, enabled: true };
+    } else {
+      updated.push({ name, value, enabled: true });
+    }
+  }
+  return updated;
+}
+
+/** Merges `pm.cookies` pre-request mutations into the outgoing `Cookie` header. */
+export function applyCookieChangesToHeaders(
+  headers: HeaderItem[],
+  cookieChanges: Record<string, string | null> | undefined,
+): HeaderItem[] {
+  if (!cookieChanges || Object.keys(cookieChanges).length === 0) return headers;
+  const updated = [...headers];
+  const idx = updated.findIndex((h) => h.enabled && h.name.toLowerCase() === "cookie");
+  const jar = new Map<string, string>();
+  if (idx >= 0) {
+    for (const part of updated[idx]!.value.split(";")) {
+      const eq = part.indexOf("=");
+      if (eq > 0) jar.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+    }
+  }
+  for (const [k, v] of Object.entries(cookieChanges)) {
+    if (v === null) jar.delete(k);
+    else jar.set(k, v);
+  }
+  const serialized = [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+  if (!serialized) {
+    if (idx >= 0) updated.splice(idx, 1);
+  } else if (idx >= 0) {
+    updated[idx] = { ...updated[idx]!, value: serialized, enabled: true };
+  } else {
+    updated.push({ name: "Cookie", value: serialized, enabled: true });
+  }
+  return updated;
+}
+
+/** Applies all pre-request script mutations (`method`, `url`, `query`, `headers`, `cookies`, `body`). */
+export function applyPreScriptToExecuteInput(
+  input: ExecuteInput,
+  script: ScriptOutput,
+): ExecuteInput {
+  let method = input.method;
+  if (script.method && HTTP_METHODS.includes(script.method as HttpMethod)) {
+    method = script.method as HttpMethod;
+  }
+  const baseUrl = script.url !== undefined ? script.url : input.url;
+  const url = applyQueryChanges(baseUrl, script.query ?? {});
+  let headers = applyHeaderChanges(input.headers, script.headers);
+  headers = applyCookieChangesToHeaders(headers, script.cookies);
+  const body_type = script.body ? (script.body.body_type as BodyType) : input.body_type;
+  const body_content = script.body ? script.body.body_content : input.body_content;
+  return { ...input, method, url, headers, body_type, body_content };
+}
+
+/** Extracts `name=value` cookies from HTTP `Set-Cookie` response headers. */
+export function extractResponseCookies(headers: ResponseHeader[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const h of headers) {
+    if (h.name.toLowerCase() !== "set-cookie") continue;
+    const semi = h.value.indexOf(";");
+    const pair = semi >= 0 ? h.value.slice(0, semi) : h.value;
+    const eq = pair.indexOf("=");
+    if (eq > 0) {
+      const name = pair.slice(0, eq).trim();
+      const val = pair.slice(eq + 1).trim();
+      if (name && name !== "__proto__" && name !== "constructor" && name !== "prototype") {
+        out[name] = val;
+      }
+    }
+  }
+  return out;
+}
+
+/** Creates a `pm.sendRequest` bridge backed by the API client transport (with active env/tunnel context). */
+export function createSendRequestBridge(
+  sendFn: (input: ExecuteInput, signal: AbortSignal) => Promise<ExecuteResponse>,
+  signal: AbortSignal,
+  defaults: Partial<ExecuteInput> = {},
+): SendRequestHandler {
+  return async (req: ScriptSendRequestInput): Promise<ScriptResponseInfo> => {
+    const method = (
+      HTTP_METHODS.includes(req.method as HttpMethod) ? req.method : "GET"
+    ) as HttpMethod;
+    const bodyType = (
+      req.bodyType && ["none", "json", "raw", "x-www-form-urlencoded", "form-data", "binary"].includes(req.bodyType)
+        ? req.bodyType
+        : req.body !== null
+          ? "raw"
+          : "none"
+    ) as BodyType;
+
+    const payload: ExecuteInput = {
+      method,
+      url: req.url,
+      headers: req.headers.map(([name, value]: [string, string]) => ({ name, value, enabled: true })),
+      params: [],
+      auth: { type: "none" },
+      body_type: bodyType,
+      body_content: req.body,
+      timeout_seconds: defaults.timeout_seconds ?? 30,
+      follow_redirects: defaults.follow_redirects ?? true,
+      tls_verify: defaults.tls_verify ?? true,
+      environment_id: defaults.environment_id ?? null,
+      variables: defaults.variables,
+      tunnel_target_id: defaults.tunnel_target_id ?? null,
+      tunnel_id: defaults.tunnel_id ?? null,
+      collection_id: defaults.collection_id ?? null,
+      request_id: null,
+    };
+
+    try {
+      const res = await sendFn(payload, signal);
+      return {
+        status: res.status,
+        statusText: res.status_text || "",
+        headers: res.headers.map((h) => [h.name, h.value]),
+        body: res.body,
+        bodyTruncated: false,
+        responseTimeMs: res.duration_ms,
+        sizeBytes: res.size_bytes,
+      };
+    } catch (err) {
+      if (err instanceof ApiError && err.details) {
+        return {
+          status: err.status,
+          statusText: err.details.statusText || err.code,
+          headers: (err.details.headers ?? []).map((h) => [h.name, h.value] as [string, string]),
+          body: err.details.body ?? err.message,
+          bodyTruncated: false,
+          responseTimeMs: 0,
+          sizeBytes: new TextEncoder().encode(err.details.body ?? "").length,
+        };
+      }
+      throw err;
+    }
+  };
 }
 
 export function unresolvedVariables(texts: string[], known: Set<string>): string[] {

@@ -1,6 +1,21 @@
 import type { CollectionDetail, RequestDetail } from "./api";
+import { parseBinaryMeta, parseFormRows } from "./model";
 
 export type LoadScriptTarget = "k6" | "jmeter" | "loadrunner";
+export type LoadScriptTab = "k6" | "payloads" | "jmeter" | "loadrunner";
+
+export interface LoadScriptArtifact {
+  filename: string;
+  content: string;
+  language: string;
+}
+
+export interface LoadScriptBundle {
+  k6: LoadScriptArtifact;
+  payloads: LoadScriptArtifact;
+  jmeter: LoadScriptArtifact;
+  loadrunner: LoadScriptArtifact;
+}
 
 function escapeXml(str: string): string {
   return str
@@ -19,32 +34,107 @@ function escapeCString(str: string): string {
     .replace(/\n/g, "\\n");
 }
 
-function minifyBody(bodyType: string, content: string | null | undefined): string {
-  if (!content) return "";
-  const trimmed = content.trim();
-  if (bodyType === "json" || trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    try {
-      return JSON.stringify(JSON.parse(trimmed));
-    } catch {
-      return trimmed;
+/**
+ * Minifies JSON even when unquoted `{{variable}}` placeholders are present.
+ * Falls back to a quote-aware whitespace stripper if `JSON.parse` throws.
+ */
+export function minifyJsonTemplate(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    return JSON.stringify(JSON.parse(trimmed));
+  } catch {
+    let out = "";
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const ch = trimmed[i]!;
+      if (inString) {
+        out += ch;
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        out += ch;
+        continue;
+      }
+      if (ch === "/" && trimmed[i + 1] === "/") {
+        while (i < trimmed.length && trimmed[i] !== "\n") i += 1;
+        continue;
+      }
+      if (/\s/.test(ch)) continue;
+      out += ch;
     }
+    return out;
   }
-  return trimmed;
+}
+
+function encodeKeepTemplates(value: string): string {
+  return encodeURIComponent(value).replace(/%7B%7B/gi, "{{").replace(/%7D%7D/gi, "}}");
+}
+
+export function minifyBody(bodyType: string, content: string | null | undefined): string {
+  if (!content || bodyType === "none") return "";
+  const trimmed = content.trim();
+  if (!trimmed) return "";
+
+  if (bodyType === "json" || (bodyType === "raw" && (trimmed.startsWith("{") || trimmed.startsWith("[")))) {
+    return minifyJsonTemplate(trimmed);
+  }
+  if (bodyType === "x-www-form-urlencoded") {
+    const rows = parseFormRows(content).filter((r) => r.enabled && r.key);
+    if (!rows.length) return "";
+    return rows.map((r) => `${encodeKeepTemplates(r.key)}=${encodeKeepTemplates(r.value)}`).join("&");
+  }
+  if (bodyType === "form-data") {
+    const rows = parseFormRows(content).filter((r) => r.enabled && r.key);
+    return JSON.stringify(
+      Object.fromEntries(
+        rows.map((r) => [r.key, r.type === "file" ? `@${r.src || r.value || "file"}` : r.value]),
+      ),
+    );
+  }
+  if (bodyType === "binary") {
+    const meta = parseBinaryMeta(content);
+    return meta?.filename || meta?.src || "[binary]";
+  }
+  if (trimmed.startsWith("<")) {
+    return trimmed.replace(/>\s+</g, "><").replace(/\r?\n\s*/g, " ");
+  }
+  return trimmed.replace(/\r?\n+/g, "\n");
 }
 
 function transpileScriptToK6(script: string | null | undefined): string {
   if (!script?.trim()) return "";
   return script
     .trim()
-    .replace(/(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.set\(/g, "setVar(vars, ")
-    .replace(/(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.get\(\s*(['"`][^'"`]+['"`])\s*\)/g, "vars[$1]")
+    .replace(
+      /(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.set\(/g,
+      "setVar(vars, ",
+    )
+    .replace(
+      /(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.get\(\s*(['"`][^'"`]+['"`])\s*\)/g,
+      "vars[$1]",
+    )
     .replace(/(?:pm|pw)\.response\.json\(\)/g, "res.json()")
     .replace(/(?:pm|pw)\.response\.text\(\)/g, "res.body")
     .replace(/(?:pm|pw)\.response\.body/g, "res.json()")
     .replace(/(?:pm|pw)\.response\.(?:code|status)/g, "res.status");
 }
 
-function parseUrlParts(rawUrl: string): { protocol: string; host: string; port: string; path: string } {
+function parseUrlParts(rawUrl: string): {
+  protocol: string;
+  host: string;
+  port: string;
+  path: string;
+} {
   try {
     const u = new URL(rawUrl.startsWith("http") ? rawUrl : `https://${rawUrl}`);
     return {
@@ -83,13 +173,128 @@ function resolveRequestWithAuth(req: RequestDetail): {
   return { url, headers };
 }
 
+function payloadKeyFor(req: RequestDetail, idx: number): string {
+  const base = req.summary.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+  return `${idx + 1}_${base || "request"}`;
+}
+
+function k6PayloadTemplateEntry(req: RequestDetail): {
+  kind: "none" | "raw" | "urlencoded" | "formdata" | "binary";
+  expr: string;
+  templateValue: unknown;
+} {
+  const { body_type, body_content } = req.data;
+  if (body_type === "none" || !body_content) {
+    return { kind: "none", expr: "null", templateValue: null };
+  }
+  if (body_type === "binary") {
+    const meta = parseBinaryMeta(body_content);
+    const filename = meta?.src || meta?.filename || "file.bin";
+    return {
+      kind: "binary",
+      expr: JSON.stringify({ file: filename, mimeType: meta?.mime_type || "application/octet-stream" }),
+      templateValue: { type: "binary", file: filename, mimeType: meta?.mime_type || "application/octet-stream" },
+    };
+  }
+  if (body_type === "form-data") {
+    const rows = parseFormRows(body_content).filter((r) => r.enabled && r.key);
+    const obj: Record<string, string> = {};
+    const exprParts: string[] = [];
+    for (const r of rows) {
+      if (r.type === "file") {
+        const fname = (r.src || r.value || "file").split(/[\\/]/).pop() || "file";
+        obj[r.key] = `@${fname}`;
+        exprParts.push(
+          `${JSON.stringify(r.key)}: http.file(open(${JSON.stringify(`./${fname}`)}, "b"), ${JSON.stringify(fname)})`,
+        );
+      } else {
+        obj[r.key] = r.value;
+        exprParts.push(`${JSON.stringify(r.key)}: resolveVars(${JSON.stringify(r.value)}, vars)`);
+      }
+    }
+    return {
+      kind: "formdata",
+      expr: `{ ${exprParts.join(", ")} }`,
+      templateValue: obj,
+    };
+  }
+  if (body_type === "x-www-form-urlencoded") {
+    const minified = minifyBody(body_type, body_content);
+    const rows = parseFormRows(body_content).filter((r) => r.enabled && r.key);
+    return {
+      kind: "urlencoded",
+      expr: JSON.stringify(minified),
+      templateValue: Object.fromEntries(rows.map((r) => [r.key, r.value])),
+    };
+  }
+  const minified = minifyBody(body_type, body_content);
+  let parsedTemplate: unknown = minified;
+  if (body_type === "json") {
+    try {
+      parsedTemplate = JSON.parse(minified);
+    } catch {
+      parsedTemplate = minified;
+    }
+  }
+  return {
+    kind: "raw",
+    expr: JSON.stringify(minified),
+    templateValue: parsedTemplate,
+  };
+}
+
+export function generatePayloadTemplates(title: string, requests: RequestDetail[]): string {
+  const templates = Object.fromEntries(
+    requests.map((req, idx) => {
+      const { url, headers } = resolveRequestWithAuth(req);
+      const entry = k6PayloadTemplateEntry(req);
+      return [
+        payloadKeyFor(req, idx),
+        {
+          name: req.summary.name,
+          method: req.summary.method,
+          url,
+          headers,
+          bodyType: req.data.body_type,
+          payload: entry.templateValue,
+        },
+      ];
+    }),
+  );
+  return JSON.stringify({ collection: title, requests: templates }, null, 2);
+}
+
 export function generateK6Script(title: string, requests: RequestDetail[]): string {
+  const payloadDefs: string[] = [];
+  let hasBinaryFiles = false;
+
   const blocks = requests
     .map((req, idx) => {
       const { url, headers } = resolveRequestWithAuth(req);
-      const hasBody = req.data.body_type !== "none" && req.data.body_content;
-      const minified = hasBody ? minifyBody(req.data.body_type, req.data.body_content) : "";
-      const bodyArg = hasBody ? `resolveVars(${JSON.stringify(minified)}, vars)` : "null";
+      const pKey = payloadKeyFor(req, idx);
+      const pInfo = k6PayloadTemplateEntry(req);
+
+      let bodyArg = "null";
+      if (pInfo.kind === "raw" || pInfo.kind === "urlencoded") {
+        payloadDefs.push(`  ${JSON.stringify(pKey)}: ${pInfo.expr},`);
+        bodyArg = `resolveVars(PAYLOADS[${JSON.stringify(pKey)}], vars)`;
+      } else if (pInfo.kind === "formdata") {
+        // Delete explicit Content-Type so k6 generates multipart boundary automatically
+        for (const hKey of Object.keys(headers)) {
+          if (hKey.toLowerCase() === "content-type") delete headers[hKey];
+        }
+        bodyArg = pInfo.expr;
+      } else if (pInfo.kind === "binary") {
+        hasBinaryFiles = true;
+        const meta = parseBinaryMeta(req.data.body_content);
+        const fname = (meta?.src || meta?.filename || "file.bin").split(/[\\/]/).pop() || "file.bin";
+        bodyArg = `BINARY_FILES[${JSON.stringify(pKey)}]`;
+        payloadDefs.push(`  // binary payload for ${req.summary.name}: ./${fname}`);
+      }
+
       const paramsArg = JSON.stringify({ headers }, null, 2).replace(
         /"([^"]*\{\{[^"]+\}\}[^"]*)"/g,
         (m) => `resolveVars(${m}, vars)`,
@@ -106,6 +311,23 @@ ${preBlock}    const res = http.request(${JSON.stringify(req.summary.method)}, r
     })
     .join("\n\n");
 
+  const binaryEntries = requests
+    .map((req, idx) => {
+      if (req.data.body_type !== "binary" || !req.data.body_content) return null;
+      const meta = parseBinaryMeta(req.data.body_content);
+      const fname = (meta?.src || meta?.filename || "file.bin").split(/[\\/]/).pop() || "file.bin";
+      return `  ${JSON.stringify(payloadKeyFor(req, idx))}: open(${JSON.stringify(`./${fname}`)}, "b"),`;
+    })
+    .filter(Boolean);
+
+  const payloadsSection = payloadDefs.length
+    ? `\n// Minified payload templates\nconst PAYLOADS = {\n${payloadDefs.join("\n")}\n};\n`
+    : "";
+  const binarySection =
+    hasBinaryFiles && binaryEntries.length
+      ? `\n// Binary payloads loaded at init stage\nconst BINARY_FILES = {\n${binaryEntries.join("\n")}\n};\n`
+      : "";
+
   return `// k6 Load Test Script — ${title}
 import http from "k6/http";
 import { check, sleep } from "k6";
@@ -114,7 +336,7 @@ export const options = {
   vus: 10,
   duration: "30s",
 };
-
+${payloadsSection}${binarySection}
 function setVar(vars, k, v) {
   vars[k] = v;
 }
@@ -244,8 +466,12 @@ export function generateLoadScript(
   target: LoadScriptTarget,
   title: string,
   requests: RequestDetail[],
-): { filename: string; content: string; language: string } {
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "load-test";
+): LoadScriptArtifact {
+  const slug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "load-test";
   if (target === "k6") {
     return {
       filename: `${slug}.k6.js`,
@@ -264,6 +490,27 @@ export function generateLoadScript(
     filename: `${slug}.c`,
     content: generateLoadRunnerScript(title, requests),
     language: "c",
+  };
+}
+
+export function generateLoadScriptBundle(
+  title: string,
+  requests: RequestDetail[],
+): LoadScriptBundle {
+  const slug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "load-test";
+  return {
+    k6: generateLoadScript("k6", title, requests),
+    payloads: {
+      filename: `${slug}.payloads.json`,
+      content: generatePayloadTemplates(title, requests),
+      language: "json",
+    },
+    jmeter: generateLoadScript("jmeter", title, requests),
+    loadrunner: generateLoadScript("loadrunner", title, requests),
   };
 }
 

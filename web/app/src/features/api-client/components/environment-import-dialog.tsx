@@ -1,4 +1,4 @@
-import { FileUp, Loader2, Lock, Upload } from "lucide-react";
+import { FileUp, Import, Loader2, Lock } from "lucide-react";
 import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -323,7 +323,7 @@ export function EnvironmentImportDialog({
             Cancel
           </Button>
           <Button size="sm" disabled={!selected.length || busy} onClick={() => void submit()}>
-            {busy ? <Loader2 className="animate-spin" /> : <Upload />}
+            {busy ? <Loader2 className="animate-spin" /> : <Import />}
             {mode === "merge" && canMerge
               ? "Merge"
               : `Import ${selected.length || ""} environment${selected.length === 1 ? "" : "s"}`}

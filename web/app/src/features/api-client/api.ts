@@ -12,6 +12,10 @@ export interface KeyValue {
   value: string;
   enabled: boolean;
   description?: string | null;
+  type?: "text" | "file";
+  src?: string | null;
+  content_type?: string | null;
+  file_data?: string | null;
 }
 
 export interface HeaderItem {
@@ -214,6 +218,8 @@ export const apiClient = {
   ) => put<CollectionDetail>(`${BASE}/collections/${enc(id)}`, body),
   shareCollection: (id: string, team_access: TeamAccess) =>
     put<CollectionSummary>(`${BASE}/collections/${enc(id)}/sharing`, { team_access }),
+  duplicateCollection: (id: string, body?: { name?: string | null }) =>
+    post<CollectionDetail>(`${BASE}/collections/${enc(id)}/duplicate`, body ?? {}),
   deleteCollection: (id: string) => del<{ ok: boolean }>(`${BASE}/collections/${enc(id)}`),
   reorderRequests: (
     collectionId: string,
@@ -250,6 +256,23 @@ export const apiClient = {
       sort_order: number;
     },
   ) => put<RequestDetail>(`${BASE}/requests/${enc(id)}`, body),
+  duplicateRequest: (
+    id: string,
+    body?: {
+      target_collection_id?: string | null;
+      folder?: string | null;
+      name?: string | null;
+      sort_order?: number | null;
+    },
+  ) => post<RequestDetail>(`${BASE}/requests/${enc(id)}/duplicate`, body ?? {}),
+  moveRequest: (
+    id: string,
+    body: {
+      target_collection_id: string;
+      folder?: string | null;
+      sort_order?: number | null;
+    },
+  ) => post<RequestDetail>(`${BASE}/requests/${enc(id)}/move`, body),
   deleteRequest: (id: string) => del<{ ok: boolean }>(`${BASE}/requests/${enc(id)}`),
 
   listEnvironments: () => get<EnvironmentSummary[]>(`${BASE}/environments`),

@@ -20,6 +20,7 @@ export interface KvSectionProps {
   descriptionPlaceholder?: string;
   allowDescription?: boolean;
   allowSecret?: boolean;
+  allowFile?: boolean;
   allowBulkEdit?: boolean;
   readOnly?: boolean;
   secretValuesOnly?: boolean;
@@ -40,6 +41,7 @@ export function KvSection({
   descriptionPlaceholder = "Description",
   allowDescription = true,
   allowSecret = false,
+  allowFile = false,
   allowBulkEdit = true,
   readOnly = false,
   secretValuesOnly = false,
@@ -50,7 +52,7 @@ export function KvSection({
   const enabledCount = useMemo(() => rows.filter((r) => r.enabled).length, [rows]);
   const anyEnabled = useMemo(() => rows.some((r) => r.enabled), [rows]);
 
-  const canBulkEdit = allowBulkEdit && !allowSecret && !secretValuesOnly && !readOnly;
+  const canBulkEdit = allowBulkEdit && !allowSecret && !allowFile && !secretValuesOnly && !readOnly;
   const [isBulkEdit, setIsBulkEdit] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const isInternalChange = useRef(false);
@@ -257,6 +259,7 @@ export function KvSection({
             descriptionPlaceholder={descriptionPlaceholder}
             allowDescription={allowDescription}
             allowSecret={allowSecret}
+            allowFile={allowFile}
             readOnly={readOnly}
             secretValuesOnly={secretValuesOnly}
             hideHeader

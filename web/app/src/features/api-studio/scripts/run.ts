@@ -1,13 +1,36 @@
 import {
   LIMITS,
+  type ScriptBodyMutation,
+  type ScriptBodyType,
   type ScriptInput,
   type ScriptLog,
   type ScriptLogLevel,
   type ScriptOutput,
+  type ScriptResponseInfo,
+  type ScriptSendRequestInput,
   type ScriptTableWriteOp,
   type ScriptTest,
+  type ScriptVisualizerOutput,
   type VariableScope,
 } from "./types";
+
+const BODY_TYPES = new Set<ScriptBodyType>([
+  "none",
+  "json",
+  "raw",
+  "x-www-form-urlencoded",
+  "form-data",
+  "binary",
+]);
+const ALLOWED_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+const MAX_SUBREQUESTS = 10;
+
+export type SendRequestHandler = (req: ScriptSendRequestInput) => Promise<ScriptResponseInfo>;
+
+export interface RunScriptOptions {
+  timeoutMs?: number;
+  sendRequest?: SendRequestHandler;
+}
 
 const SCOPES = new Set<VariableScope>(["environment", "collection", "local"]);
 
@@ -115,6 +138,47 @@ export function sanitizeOutput(data: unknown): ScriptOutput {
       }
       return [op];
     });
+  let body: ScriptBodyMutation | undefined;
+  if (typeof raw.body === "object" && raw.body !== null) {
+    const b = raw.body as Record<string, unknown>;
+    if (BODY_TYPES.has(b.body_type as ScriptBodyType)) {
+      body = {
+        body_type: b.body_type as ScriptBodyType,
+        body_content:
+          b.body_content === null
+            ? null
+            : typeof b.body_content === "string"
+              ? b.body_content.slice(0, LIMITS.bodyChars)
+              : null,
+      };
+    }
+  }
+
+  let visualizer: ScriptVisualizerOutput | undefined;
+  if (typeof raw.visualizer === "object" && raw.visualizer !== null) {
+    const v = raw.visualizer as Record<string, unknown>;
+    const html = text(v.html, LIMITS.visualizerChars);
+    const tpl = text(v.template, LIMITS.visualizerChars);
+    if (html !== null) {
+      visualizer = { template: tpl ?? "", html };
+    }
+  }
+
+  const rawMethod = text(raw.method, 16)?.toUpperCase();
+  const method = rawMethod && ALLOWED_METHODS.has(rawMethod) ? rawMethod : undefined;
+  const url = text(raw.url, LIMITS.valueChars) ?? undefined;
+  const skipRequest = raw.skipRequest === true ? true : undefined;
+  const nextRequest =
+    raw.nextRequest === null
+      ? null
+      : typeof raw.nextRequest === "string"
+        ? raw.nextRequest.slice(0, 512)
+        : undefined;
+  const cookies =
+    typeof raw.cookies === "object" && raw.cookies !== null
+      ? changes(raw.cookies, LIMITS.headers)
+      : undefined;
+
   return {
     ok: raw.ok === true && error === null && tests.every((test) => test.passed || test.skipped),
     error,
@@ -124,6 +188,13 @@ export function sanitizeOutput(data: unknown): ScriptOutput {
     variableScopes,
     headers: changes(raw.headers, LIMITS.headers),
     query: changes(raw.query, LIMITS.headers),
+    ...(method ? { method } : {}),
+    ...(url !== undefined ? { url } : {}),
+    ...(body ? { body } : {}),
+    ...(cookies && Object.keys(cookies).length > 0 ? { cookies } : {}),
+    ...(skipRequest ? { skipRequest } : {}),
+    ...(nextRequest !== undefined ? { nextRequest } : {}),
+    ...(visualizer ? { visualizer } : {}),
     tableWrites,
     durationMs:
       typeof raw.durationMs === "number" && Number.isFinite(raw.durationMs)
@@ -132,11 +203,38 @@ export function sanitizeOutput(data: unknown): ScriptOutput {
   };
 }
 
+function sanitizeSubRequest(raw: unknown): ScriptSendRequestInput | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+  const url = typeof obj.url === "string" ? obj.url.slice(0, LIMITS.valueChars).trim() : "";
+  if (!url) return null;
+  const method =
+    typeof obj.method === "string" && obj.method.trim()
+      ? obj.method.trim().toUpperCase().slice(0, 16)
+      : "GET";
+  const headers: [string, string][] = Array.isArray(obj.headers)
+    ? obj.headers
+        .slice(0, LIMITS.headers)
+        .filter((entry): entry is [string, string] => Array.isArray(entry) && entry.length >= 2)
+        .map(([k, v]) => [String(k).slice(0, 256), String(v).slice(0, LIMITS.valueChars)])
+    : [];
+  const body = typeof obj.body === "string" ? obj.body.slice(0, LIMITS.bodyChars) : null;
+  const bodyType = typeof obj.bodyType === "string" ? obj.bodyType.slice(0, 32) : undefined;
+  return { method, url, headers, body, ...(bodyType ? { bodyType } : {}) };
+}
+
 /** Run a script in a fresh, locked-down Web Worker that is terminated on completion or timeout. */
 export function runScript(
   input: ScriptInput,
-  timeoutMs = SCRIPT_TIMEOUT_MS,
+  timeoutOrOptions: number | RunScriptOptions = SCRIPT_TIMEOUT_MS,
+  maybeOptions?: RunScriptOptions,
 ): Promise<ScriptOutput> {
+  const opts: RunScriptOptions =
+    typeof timeoutOrOptions === "number"
+      ? { timeoutMs: timeoutOrOptions, ...maybeOptions }
+      : timeoutOrOptions;
+  const timeoutMs = opts.timeoutMs ?? SCRIPT_TIMEOUT_MS;
+
   return new Promise((resolve) => {
     let worker: Worker;
     try {
@@ -153,6 +251,7 @@ export function runScript(
       return;
     }
     let settled = false;
+    let subRequestCount = 0;
     const finish = (output: ScriptOutput) => {
       if (settled) return;
       settled = true;
@@ -167,7 +266,59 @@ export function runScript(
         ),
       timeoutMs,
     );
-    worker.onmessage = (event: MessageEvent<unknown>) => finish(sanitizeOutput(event.data));
+    worker.onmessage = (event: MessageEvent<unknown>) => {
+      const msg = event.data as Record<string, unknown> | null;
+      if (msg && typeof msg === "object" && msg.kind === "sendRequest" && typeof msg.id === "number") {
+        const id = msg.id;
+        if (!opts.sendRequest) {
+          worker.postMessage({
+            kind: "sendRequestResult",
+            id,
+            error: "pm.sendRequest is disabled because no network handler was configured.",
+          });
+          return;
+        }
+        if (subRequestCount >= MAX_SUBREQUESTS) {
+          worker.postMessage({
+            kind: "sendRequestResult",
+            id,
+            error: `pm.sendRequest limit (${MAX_SUBREQUESTS} requests per script) exceeded.`,
+          });
+          return;
+        }
+        const subReq = sanitizeSubRequest(msg.request);
+        if (!subReq) {
+          worker.postMessage({
+            kind: "sendRequestResult",
+            id,
+            error: "pm.sendRequest requires a valid URL.",
+          });
+          return;
+        }
+        subRequestCount++;
+        void opts
+          .sendRequest(subReq)
+          .then((response) => {
+            if (!settled) worker.postMessage({ kind: "sendRequestResult", id, response });
+          })
+          .catch((err: unknown) => {
+            if (!settled) {
+              worker.postMessage({
+                kind: "sendRequestResult",
+                id,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          });
+        return;
+      }
+
+      if (msg && typeof msg === "object" && msg.kind === "result" && "output" in msg) {
+        finish(sanitizeOutput(msg.output));
+        return;
+      }
+      finish(sanitizeOutput(event.data));
+    };
     worker.onmessageerror = () =>
       finish(failedOutput("The script returned data that could not be read."));
     worker.onerror = (event: ErrorEvent) => {

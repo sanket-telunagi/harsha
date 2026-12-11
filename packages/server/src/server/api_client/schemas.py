@@ -146,6 +146,23 @@ class ReorderRequestsInput(msgspec.Struct, frozen=True, kw_only=True):
     update_folder: bool = False
 
 
+class DuplicateRequestInput(msgspec.Struct, frozen=True, kw_only=True):
+    target_collection_id: str | None = None
+    folder: str | None = None
+    name: str | None = None
+    sort_order: int | None = None
+
+
+class MoveRequestInput(msgspec.Struct, frozen=True, kw_only=True):
+    target_collection_id: str
+    folder: str | None = None
+    sort_order: int | None = None
+
+
+class DuplicateCollectionInput(msgspec.Struct, frozen=True, kw_only=True):
+    name: str | None = None
+
+
 class EnvironmentVariable(msgspec.Struct, frozen=True, kw_only=True):
     key: str
     value: str

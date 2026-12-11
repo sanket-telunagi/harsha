@@ -343,6 +343,37 @@ def delete_request(conn: apsw.Connection, request_id: str) -> None:
     conn.cursor().execute("DELETE FROM api_client_requests WHERE id = ?", (request_id,))
 
 
+def next_request_sort_order(conn: apsw.Connection, collection_id: str) -> int:
+    raw = (
+        conn.cursor()
+        .execute(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM api_client_requests WHERE collection_id = ?",
+            (collection_id,),
+        )
+        .fetchone()
+    )
+    return int(raw[0]) if raw else 0
+
+
+def move_request(
+    conn: apsw.Connection,
+    *,
+    request_id: str,
+    collection_id: str,
+    folder: str | None,
+    sort_order: int,
+    now: int,
+) -> None:
+    conn.cursor().execute(
+        """
+        UPDATE api_client_requests
+        SET collection_id = ?, folder = ?, sort_order = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (collection_id, folder, sort_order, now, request_id),
+    )
+
+
 def reorder_requests(
     conn: apsw.Connection,
     *,

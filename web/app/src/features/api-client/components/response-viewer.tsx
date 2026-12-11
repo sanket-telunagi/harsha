@@ -49,7 +49,9 @@ import { useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
 import type { ExecuteResponse } from "../api";
 import {
+  type BodyFormat,
   contentTypeOf,
+  detectDefaultFormat,
   formatBytes,
   formatDuration,
   languageFor,
@@ -85,8 +87,7 @@ function sandboxedHtmlPreview(rawHtml: string): string {
 }
 
 type BodyMode = "pretty" | "source" | "raw";
-type BodyFormat = "json" | "html" | "xml" | "javascript" | "raw" | "hex" | "base64";
-type Section = "body" | "headers" | "cookies" | "timeline" | "tests" | "console";
+type Section = "body" | "headers" | "cookies" | "timeline" | "tests" | "console" | "visualizer";
 
 const SECTION_TAB_CLASS = PANEL_TAB_CLASS;
 
@@ -120,17 +121,29 @@ function toHexDump(text: string, isBinary: boolean, base64Str: string): string {
   return lines.join("\n");
 }
 
-function detectDefaultFormat(contentType: string, body: string, isBinary: boolean): BodyFormat {
-  if (isBinary) return "base64";
-  const ct = contentType.toLowerCase();
-  if (ct.includes("json")) return "json";
-  if (ct.includes("html")) return "html";
-  if (ct.includes("xml")) return "xml";
-  if (ct.includes("javascript")) return "javascript";
-  const trimmed = body.trimStart();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return "json";
-  if (trimmed.startsWith("<")) return "html";
-  return "raw";
+function prettyFormatMarkup(markup: string): string {
+  const trimmed = markup.trim();
+  if (!trimmed || trimmed.length > 512 * 1024) return markup;
+  const tokens = trimmed.replace(/>\s+</g, ">\n<").split("\n");
+  const lines: string[] = [];
+  let indent = 0;
+  for (const raw of tokens) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^<\/[^>]+>/.test(line)) {
+      indent = Math.max(0, indent - 1);
+    }
+    lines.push(`${"  ".repeat(indent)}${line}`);
+    if (
+      /^<[^!?/][^>]*>$/.test(line) &&
+      !/\/>$/.test(line) &&
+      !/^<(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)\b/i.test(line) &&
+      !/<\/[^>]+>$/.test(line)
+    ) {
+      indent += 1;
+    }
+  }
+  return lines.join("\n");
 }
 
 function ResponseErrorView({
@@ -339,7 +352,7 @@ export const ResponseViewer = memo(function ResponseViewer({
     );
   }
 
-  if (!response && timeline.length === 0) {
+  if (!response && timeline.length === 0 && !runtime?.preScriptResult) {
     return (
       <Placeholder>
         <Send className="size-18 text-secondary/60" />
@@ -407,10 +420,11 @@ function ResponseBody({
   const passedTests = allTests.filter((t) => t.passed).length;
   const totalTests = allTests.length;
   const hasFailedTests = allTests.some((t) => !t.passed && !t.skipped);
+  const visualizerHtml = postResult?.visualizer?.html || preResult?.visualizer?.html || null;
   const hasScripts = Boolean(preResult || postResult);
 
   const [section, setSection] = useState<Section>(() =>
-    response ? "body" : timeline.length > 0 ? "timeline" : "body",
+    response ? "body" : timeline.length > 0 ? "timeline" : preResult ? "tests" : "body",
   );
   const [wordWrap, setWordWrap] = useState<boolean>(true);
   const [headerFilter, setHeaderFilter] = useState<string>("");
@@ -422,31 +436,33 @@ function ResponseBody({
 
   const contentType = contentTypeOf(responseHeaders);
   const language = languageFor(contentType, rawBody);
-  const isJson = language === "json";
-  const isHtml = language === "html";
-  const isImage = isBinary && contentType.startsWith("image/");
-  const large = sizeBytes > AUTO_FORMAT_LIMIT;
-  const compactEditorFontSize = Math.max(10.5, Math.min(fontSettings.editorFontSize, 12));
-
   const autoFormat = useMemo(
     () => detectDefaultFormat(contentType, rawBody, isBinary),
     [contentType, rawBody, isBinary],
   );
+  const isJson = autoFormat === "json" || language === "json";
+  const isHtml = autoFormat === "html" || language === "html";
+  const isImage = isBinary && contentType.startsWith("image/");
+  const large = sizeBytes > AUTO_FORMAT_LIMIT;
+  const compactEditorFontSize = Math.max(10.5, Math.min(fontSettings.editorFontSize, 12));
+
   const [format, setFormat] = useState<BodyFormat>(autoFormat);
   const [previewEnabled, setPreviewEnabled] = useState<boolean>(() => isHtml || isImage);
 
-  // Automatically update format and preview when a new response arrives
-  useEffect(() => {
-    setFormat(autoFormat);
-    setPreviewEnabled(isHtml || isImage);
-  }, [autoFormat, isHtml, isImage]);
-
   const defaultMode: BodyMode = isBinary
     ? "raw"
-    : autoFormat === "json" && !large
+    : (autoFormat === "json" || autoFormat === "html" || autoFormat === "xml") && !large
       ? "pretty"
       : "raw";
   const [mode, setMode] = useState<BodyMode>(defaultMode);
+
+  // Automatically update format, mode, and preview when a new response arrives
+  useEffect(() => {
+    setFormat(autoFormat);
+    setPreviewEnabled(isHtml || isImage);
+    setMode(defaultMode);
+  }, [autoFormat, isHtml, isImage, defaultMode]);
+
   const deferredMode = useDeferredValue(mode);
 
   const isCurrentJson = format === "json";
@@ -472,6 +488,9 @@ function ResponseBody({
     }
     if ((deferredMode === "pretty" || deferredMode === "source") && format === "json" && parsed) {
       return JSON.stringify(parsed.value, null, 2);
+    }
+    if (deferredMode === "pretty" && (format === "html" || format === "xml")) {
+      return prettyFormatMarkup(rawBody);
     }
     return rawBody;
   }, [response, format, deferredMode, parsed, rawBody, isBinary, bodyBase64]);
@@ -767,6 +786,12 @@ function ResponseBody({
                     {allLogs.length}
                   </span>
                 )}
+              </TabsTab>
+            )}
+            {visualizerHtml && (
+              <TabsTab value="visualizer" className={SECTION_TAB_CLASS}>
+                <span>Visualize</span>
+                <span className="size-6 rounded-full bg-emerald-500" />
               </TabsTab>
             )}
             <TabsIndicator className={TAB_INDICATOR_CLASS} />
@@ -1248,6 +1273,17 @@ function ResponseBody({
               ) : (
                 <ConsoleLogList logs={allLogs} />
               )}
+            </TabsPanel>
+          )}
+
+          {visualizerHtml && (
+            <TabsPanel value="visualizer" className="min-h-0 h-full overflow-hidden p-0">
+              <iframe
+                title="Response Visualizer"
+                sandbox=""
+                srcDoc={sandboxedHtmlPreview(visualizerHtml)}
+                className="h-full w-full border-0 bg-white"
+              />
             </TabsPanel>
           )}
         </div>

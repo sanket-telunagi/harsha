@@ -13,7 +13,9 @@ import {
   Edit2,
   Eye,
   EyeOff,
+  FileCheck2,
   FileUp,
+  FileWarning,
   Globe,
   HelpCircle,
   History,
@@ -29,6 +31,7 @@ import {
   Square,
   Target,
   Trash2,
+  UploadCloud,
   Variable,
   X,
 } from "lucide-react";
@@ -107,11 +110,13 @@ import {
   looksLikeCurl,
   METHOD_COLORS,
   mergeParams,
+  parseBinaryMeta,
   parseCurl,
   parseFormRows,
   parseQuery,
   relativeTime,
   STATUS_TEXT,
+  serializeBinaryMeta,
   serializeFormRows,
   statusVariant,
   toSnippet,
@@ -1542,8 +1547,13 @@ function BodyEditor({
   onSave: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [fileInfo, setFileInfo] = useState<string | null>(null);
+  const [binaryDragActive, setBinaryDragActive] = useState(false);
   const [jsonError, setJsonError] = useState<string | null>(null);
+
+  const binaryMeta = useMemo(
+    () => (data.body_type === "binary" ? parseBinaryMeta(data.body_content) : null),
+    [data.body_type, data.body_content],
+  );
 
   // Derive current Content-Type from headers or body_type
   const currentHeaderCT = useMemo(() => {
@@ -1552,16 +1562,16 @@ function BodyEditor({
 
   const selectedContentType = useMemo(() => {
     if (data.body_type === "none") return "none";
+    if (data.body_type === "x-www-form-urlencoded") return "application/x-www-form-urlencoded";
+    if (data.body_type === "form-data") return "multipart/form-data";
+    if (data.body_type === "binary") return "application/octet-stream";
     if (currentHeaderCT) {
       const match = CONTENT_TYPES.find(
         (ct) => ct.value.toLowerCase() === currentHeaderCT.toLowerCase().split(";")[0]?.trim(),
       );
-      if (match) return match.value;
+      if (match && match.bodyType === data.body_type) return match.value;
     }
     if (data.body_type === "json") return "application/json";
-    if (data.body_type === "x-www-form-urlencoded") return "application/x-www-form-urlencoded";
-    if (data.body_type === "form-data") return "multipart/form-data";
-    if (data.body_type === "binary") return "application/octet-stream";
     return "text/plain";
   }, [data.body_type, currentHeaderCT]);
 
@@ -1581,8 +1591,9 @@ function BodyEditor({
     let content = data.body_content;
     const wasForm = data.body_type === "form-data" || data.body_type === "x-www-form-urlencoded";
     const isForm = opt.bodyType === "form-data" || opt.bodyType === "x-www-form-urlencoded";
-    if (wasForm !== isForm || opt.bodyType === "binary" || data.body_type === "binary") {
-      content = isForm ? "[]" : "";
+    const switchingBinary = (opt.bodyType === "binary") !== (data.body_type === "binary");
+    if (wasForm !== isForm || switchingBinary) {
+      content = isForm ? "[]" : opt.bodyType === "binary" ? null : "";
     }
 
     // Sync or update Content-Type header in headers list
@@ -1632,13 +1643,28 @@ function BodyEditor({
 
   const pickFile = async (file: File | undefined) => {
     if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      toast.error(
+        "File too large",
+        `${file.name} (${formatBytes(file.size)}) exceeds the 8 MB upload limit.`,
+      );
+      return;
+    }
     const buffer = new Uint8Array(await file.arrayBuffer());
     let binary = "";
     for (let i = 0; i < buffer.length; i += 0x8000) {
       binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
     }
-    onChange({ body_content: btoa(binary) });
-    setFileInfo(`${file.name} · ${formatBytes(file.size)}`);
+    const mimeType = file.type || "application/octet-stream";
+    onChange({
+      body_content: serializeBinaryMeta({
+        filename: file.name,
+        mime_type: mimeType,
+        size: file.size,
+        src: file.name,
+        data_base64: btoa(binary),
+      }),
+    });
   };
 
   // Group options for dropdown
@@ -1794,27 +1820,124 @@ function BodyEditor({
               valuePlaceholder="Value"
               descriptionPlaceholder="Description"
               allowDescription
+              allowFile={data.body_type === "form-data"}
             />
           </div>
         )}
         {data.body_type === "binary" && (
-          <div className="flex flex-col items-start gap-8 p-12">
+          <div className="flex h-full flex-col items-start gap-12 overflow-auto p-16">
             <input
               ref={fileRef}
               type="file"
               className="hidden"
-              onChange={(e) => void pickFile(e.target.files?.[0])}
+              onChange={(e) => {
+                void pickFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
             />
-            <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-              <FileUp className="size-13" />
-              Choose file
-            </Button>
-            <span className="text-caption text-secondary">
-              {fileInfo ??
-                (data.body_content
-                  ? `${formatBytes(Math.floor((data.body_content.length * 3) / 4))} attached`
-                  : "No file selected. Up to 8 MB is sent as application/octet-stream.")}
-            </span>
+
+            {binaryMeta ? (
+              <div className="flex w-full max-w-[560px] items-center gap-12 rounded-xl border border-line bg-subtle/30 p-12">
+                <div
+                  className={cn(
+                    "flex size-36 shrink-0 items-center justify-center rounded-lg border",
+                    binaryMeta.data_base64
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+                  )}
+                >
+                  {binaryMeta.data_base64 ? (
+                    <FileCheck2 className="size-18" />
+                  ) : (
+                    <FileWarning className="size-18" />
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <span className="truncate font-mono text-[12.5px] font-semibold text-primary">
+                    {binaryMeta.filename || "Attached binary file"}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-6 text-caption text-secondary">
+                    {binaryMeta.data_base64 ? (
+                      <>
+                        <span className="tabular-nums">{formatBytes(binaryMeta.size)}</span>
+                        <span>·</span>
+                        <span className="font-mono">{binaryMeta.mime_type}</span>
+                      </>
+                    ) : (
+                      <span className="text-amber-700 dark:text-amber-300">
+                        {binaryMeta.src
+                          ? `Postman reference (${binaryMeta.src}) — choose local file to attach bytes`
+                          : "No file bytes attached yet — select local file"}
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-6">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => fileRef.current?.click()}
+                    className="h-26 gap-5 px-10 text-caption"
+                  >
+                    <UploadCloud className="size-13" />
+                    <span>{binaryMeta.data_base64 ? "Replace" : "Choose file"}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => onChange({ body_content: null })}
+                    title="Remove binary file"
+                    aria-label="Remove binary file"
+                    className="size-26 text-secondary hover:bg-rose-500/10 hover:text-rose-500"
+                  >
+                    <Trash2 className="size-13" />
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => fileRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setBinaryDragActive(true);
+                }}
+                onDragLeave={() => setBinaryDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setBinaryDragActive(false);
+                  void pickFile(e.dataTransfer.files?.[0]);
+                }}
+                className={cn(
+                  "group flex w-full max-w-[560px] cursor-pointer flex-col items-center justify-center gap-8 rounded-xl border-2 border-dashed p-24 text-center transition-all",
+                  binaryDragActive
+                    ? "border-action bg-action/10"
+                    : "border-line hover:border-action/50 hover:bg-subtle/40",
+                )}
+              >
+                <div className="flex size-40 items-center justify-center rounded-full border border-line bg-canvas text-action shadow-2xs transition-transform group-hover:scale-105">
+                  <UploadCloud className="size-18" />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <span className="text-[12.5px] font-semibold text-primary">
+                    Click to select or drag &amp; drop a binary file
+                  </span>
+                  <span className="text-caption text-secondary">
+                    Supports up to 8 MB · Postman <code className="font-mono">mode: &quot;file&quot;</code>{" "}
+                    compatible
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

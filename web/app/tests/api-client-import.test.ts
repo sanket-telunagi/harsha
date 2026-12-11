@@ -228,6 +228,8 @@ describe("collection import scripts", () => {
   });
 });
 
+import { parseBinaryMeta, parseFormRows } from "../src/features/api-client/model";
+
 describe("script variable helpers", () => {
   it("applies changes in place, removes unsets and appends new keys", () => {
     const rows = [
@@ -264,5 +266,100 @@ describe("script variable helpers", () => {
       { kind: "text", text: "b" },
       { kind: "variable", text: "{{$guid}}", name: "$guid", start: 9, end: 18 },
     ]);
+  });
+});
+
+describe("Postman compatibility (binary, form-data files, v2.0 auth, url object)", () => {
+  it("imports Postman binary file mode, formdata file rows, graphql, v2.0 auth and object URLs", () => {
+    const result = parseImportPayload(
+      JSON.stringify({
+        info: {
+          name: "Postman Files",
+          schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+        },
+        item: [
+          {
+            name: "Binary Upload",
+            protocolProfileBehavior: { followRedirects: false, strictSSL: false },
+            request: {
+              method: "PUT",
+              header: [{ key: "Content-Type", value: "application/pdf" }],
+              url: {
+                protocol: "https",
+                host: ["files", "example", "com"],
+                path: ["v1", "upload"],
+                query: [{ key: "overwrite", value: "true" }],
+              },
+              auth: { type: "bearer", bearer: { token: "v20-token" } },
+              body: {
+                mode: "file",
+                file: { src: "/Users/ada/docs/report.pdf" },
+              },
+            },
+          },
+          {
+            name: "Multipart Upload",
+            request: {
+              method: "POST",
+              url: "https://files.example.com/multipart",
+              body: {
+                mode: "formdata",
+                formdata: [
+                  { key: "label", value: "hero", type: "text" },
+                  {
+                    key: "image",
+                    type: "file",
+                    src: ["/tmp/photo.png"],
+                    contentType: "image/png",
+                  },
+                ],
+              },
+            },
+          },
+          {
+            name: "GraphQL Query",
+            request: {
+              method: "POST",
+              url: "https://files.example.com/graphql",
+              body: {
+                mode: "graphql",
+                graphql: { query: "{ viewer { id } }", variables: '{"limit": 5}' },
+              },
+            },
+          },
+        ],
+      }),
+    );
+
+    const reqs = result.collections[0]!.requests;
+    expect(reqs[0]!.url).toBe("https://files.example.com/v1/upload?overwrite=true");
+    expect(reqs[0]!.data.auth).toEqual({ type: "bearer", token: "v20-token" });
+    expect(reqs[0]!.data.follow_redirects).toBe(false);
+    expect(reqs[0]!.data.tls_verify).toBe(false);
+    expect(reqs[0]!.data.body_type).toBe("binary");
+    expect(parseBinaryMeta(reqs[0]!.data.body_content)).toMatchObject({
+      filename: "report.pdf",
+      mime_type: "application/pdf",
+      src: "/Users/ada/docs/report.pdf",
+    });
+
+    expect(reqs[1]!.data.body_type).toBe("form-data");
+    expect(parseFormRows(reqs[1]!.data.body_content)).toEqual([
+      { key: "label", value: "hero", enabled: true },
+      {
+        key: "image",
+        value: "photo.png",
+        enabled: true,
+        type: "file",
+        src: "/tmp/photo.png",
+        content_type: "image/png",
+      },
+    ]);
+
+    expect(reqs[2]!.data.body_type).toBe("json");
+    expect(JSON.parse(reqs[2]!.data.body_content!)).toEqual({
+      query: "{ viewer { id } }",
+      variables: { limit: 5 },
+    });
   });
 });

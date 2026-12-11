@@ -600,33 +600,14 @@ export function ImportCollectionsDialog({
                       setImporting(true);
                       setImportProgress({ step: "Duplicating collection...", percent: 30 });
                       try {
-                        const detail = await apiClient.getCollection(selectedWorkspaceColId);
-                        const dup = await apiClient.createCollection({
-                          name: `${detail.summary.name} (Copy)`,
-                          description: detail.summary.description,
-                          content: detail.content,
-                        });
-                        const total = detail.requests.length;
-                        for (let i = 0; i < total; i++) {
-                          const r = await apiClient.getRequest(detail.requests[i]!.id);
-                          setImportProgress({
-                            step: `Copying request (${i + 1}/${total})...`,
-                            percent: 30 + Math.floor(((i + 1) / total) * 65),
-                          });
-                          await apiClient.createRequest(dup.summary.id, {
-                            name: r.summary.name,
-                            method: r.summary.method,
-                            url: r.summary.url,
-                            folder: r.summary.folder,
-                            data: r.data,
-                            sort_order: i,
-                          });
-                        }
+                        setImportProgress({ step: "Cloning collection and requests...", percent: 60 });
+                        const dup = await apiClient.duplicateCollection(selectedWorkspaceColId);
+                        setImportProgress({ step: "Duplicated!", percent: 100 });
                         setSuccessMsg("Collection duplicated successfully!");
                         setTimeout(() => {
                           onImportComplete([dup.summary]);
                           handleClose();
-                        }, 600);
+                        }, 400);
                       } catch (err: any) {
                         setError(err?.message || "Failed to copy workspace collection.");
                       } finally {

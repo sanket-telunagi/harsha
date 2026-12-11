@@ -6,7 +6,7 @@ import re
 import secrets
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import apsw
@@ -35,6 +35,8 @@ from server.api_client.repository import (
     list_requests_for_collection,
     list_visible_collections,
     list_visible_environments,
+    move_request,
+    next_request_sort_order,
     prune_history,
     reorder_requests,
     update_collection_content,
@@ -54,6 +56,8 @@ from server.api_client.schemas import (
     CreateCollectionRequest,
     CreateEnvironmentRequest,
     CreateRequestInput,
+    DuplicateCollectionInput,
+    DuplicateRequestInput,
     EnvironmentDetail,
     EnvironmentSummary,
     EnvironmentVariable,
@@ -63,6 +67,7 @@ from server.api_client.schemas import (
     HistoryDetailOutput,
     HistoryEntrySummary,
     KeyValue,
+    MoveRequestInput,
     ReorderRequestsInput,
     RequestData,
     RequestDetail,
@@ -196,33 +201,139 @@ def _substitute(text: str, variables: dict[str, str]) -> str:
     return _VAR_PATTERN.sub(_replace, text)
 
 
-def _form_pairs(raw: str | None) -> list[tuple[str, str]] | None:
+class _FormRow(msgspec.Struct, frozen=True, kw_only=True):
+    key: str
+    value: str = ""
+    enabled: bool = True
+    description: str | None = None
+    type: Literal["text", "file"] = "text"
+    src: str | None = None
+    content_type: str | None = None
+    file_data: str | None = None
+
+
+class _BinaryMeta(msgspec.Struct, frozen=True, kw_only=True):
+    filename: str = ""
+    mime_type: str = ""
+    size: int = 0
+    src: str | None = None
+    data_base64: str = ""
+    base64: str = ""
+
+
+def _form_rows(raw: str | None) -> list[_FormRow] | None:
     """Form bodies are stored as a JSON list of key/value rows; None means legacy raw text."""
     if not raw:
         return []
     try:
-        items = msgspec.json.decode(raw, type=list[KeyValue])
+        items = msgspec.json.decode(raw, type=list[_FormRow])
     except msgspec.DecodeError:
         return None
-    return [(item.key, item.value) for item in items if item.enabled and item.key]
+    return [item for item in items if item.enabled and item.key]
 
 
-def _multipart(pairs: list[tuple[str, str]], boundary: str) -> bytes:
+def _form_pairs(raw: str | None) -> list[tuple[str, str]] | None:
+    rows = _form_rows(raw)
+    if rows is None:
+        return None
+    return [(row.key, row.src or row.value if row.type == "file" else row.value) for row in rows]
+
+
+def _sanitize_header_param(value: str) -> str:
+    return value.replace("\r", "").replace("\n", "").replace('"', "%22")
+
+
+def _multipart(
+    rows: list[_FormRow], boundary: str, sub: Callable[[str], str]
+) -> bytes:
     out = bytearray()
-    for key, value in pairs:
-        name = key.replace("\r", "").replace("\n", "").replace('"', "%22")
-        out += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
-        out += value.encode() + b"\r\n"
+    for row in rows:
+        name = _sanitize_header_param(row.key)
+        if row.type == "file":
+            if not row.file_data:
+                raise _err(
+                    f'Attach a file for form field "{row.key}" before sending.', "body"
+                )
+            try:
+                file_bytes = base64.b64decode(row.file_data, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise _err(
+                    f'The file attached to "{row.key}" is not valid base64.', "body"
+                ) from exc
+            raw_name = (row.src or row.value or "file").split("/")[-1].split("\\")[-1]
+            filename = _sanitize_header_param(raw_name or "file")
+            ctype = (row.content_type or "").replace("\r", "").replace("\n", "").strip()
+            ctype = ctype or "application/octet-stream"
+            out += (
+                f'--{boundary}\r\n'
+                f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                f"Content-Type: {ctype}\r\n\r\n"
+            ).encode()
+            out += file_bytes + b"\r\n"
+        else:
+            header = f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n'
+            if row.content_type:
+                ctype = row.content_type.replace("\r", "").replace("\n", "").strip()
+                if ctype:
+                    header += f"Content-Type: {ctype}\r\n"
+            out += (header + "\r\n").encode()
+            out += sub(row.value).encode() + b"\r\n"
     out += f"--{boundary}--\r\n".encode()
     return bytes(out)
 
 
-def _as_text(payload: bytes) -> str | None:
+def _binary_payload(raw: str) -> tuple[bytes, str]:
+    """Decode either raw base64 or Postman-compatible binary metadata JSON."""
+    stripped = raw.lstrip()
+    if stripped.startswith("{"):
+        try:
+            meta = msgspec.json.decode(stripped, type=_BinaryMeta)
+        except msgspec.DecodeError:
+            meta = None
+        if meta is not None:
+            b64 = meta.data_base64 or meta.base64
+            if not b64:
+                label = meta.filename or meta.src or "binary body"
+                raise _err(f'Attach the local file for "{label}" before sending.', "body")
+            try:
+                payload = base64.b64decode(b64, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise _err("The binary body is not valid base64.", "body") from exc
+            ctype = (meta.mime_type or "").strip() or "application/octet-stream"
+            return payload, ctype
+    try:
+        return base64.b64decode(raw, validate=True), "application/octet-stream"
+    except (binascii.Error, ValueError) as exc:
+        raise _err("The binary body is not valid base64.", "body") from exc
+
+
+def _as_text(payload: bytes, content_type: str | None = None) -> str | None:
     if b"\0" in payload[:8192]:
         return None
+    if content_type:
+        m = re.search(
+            r'charset\s*=\s*["\']?([A-Za-z0-9_.-]+)', content_type, re.IGNORECASE
+        )
+        if m:
+            with contextlib.suppress(LookupError, UnicodeDecodeError):
+                return payload.decode(m.group(1))
     try:
         return payload.decode("utf-8")
     except UnicodeDecodeError:
+        ct = (content_type or "").lower()
+        if any(
+            token in ct
+            for token in (
+                "text/",
+                "html",
+                "xml",
+                "json",
+                "javascript",
+                "ecmascript",
+                "x-www-form-urlencoded",
+            )
+        ):
+            return payload.decode("latin-1")
         return None
 
 
@@ -694,6 +805,270 @@ class ApiClientService:
         if not detail:
             raise _not_found("Collection")
         return detail
+
+    async def duplicate_collection(
+        self, actor: Actor, collection_id: str, inp: DuplicateCollectionInput
+    ) -> CollectionDetail:
+        """Clone a collection, its folders/settings, and all requests in one write transaction."""
+        conn = self._conn()
+        try:
+            row = get_collection(conn, collection_id) if _ID_RE.match(collection_id) else None
+            if not row:
+                raise _not_found("Collection")
+            if (
+                self._evaluate_access(
+                    conn, actor, row.owner_user_id, row.team_id, row.team_access
+                )
+                is None
+            ):
+                raise _not_found("Collection")
+            content = self.vault.open(
+                row.content_encrypted,
+                CollectionContent,
+                table=_TABLE_COLLECTION,
+                row_id=row.id,
+                purpose="content",
+                key_version=row.key_version,
+            )
+            req_rows = list_requests_for_collection(conn, collection_id)
+            decoded_requests: list[tuple[Any, RequestData]] = [
+                (
+                    rq,
+                    self.vault.open(
+                        rq.data_encrypted,
+                        RequestData,
+                        table=_TABLE_REQUEST,
+                        row_id=rq.id,
+                        purpose="data",
+                        key_version=rq.key_version,
+                    ),
+                )
+                for rq in req_rows
+            ]
+        finally:
+            conn.close()
+
+        name = (inp.name or f"{row.name} copy").strip()
+        if not name or len(name) > 120:
+            raise _err("Name must be 1 to 120 characters.", "name")
+
+        new_collection_id = f"col_{uuid_utils.uuid7()}"
+        now = _now_ms()
+        sealed_content = self.vault.seal(
+            content,
+            table=_TABLE_COLLECTION,
+            row_id=new_collection_id,
+            purpose="content",
+        )
+        new_requests: list[tuple[str, Any, bytes]] = []
+        for rq, req_data in decoded_requests:
+            new_req_id = f"req_{uuid_utils.uuid7()}"
+            sealed_req = self.vault.seal(
+                req_data,
+                table=_TABLE_REQUEST,
+                row_id=new_req_id,
+                purpose="data",
+            )
+            new_requests.append((new_req_id, rq, sealed_req))
+
+        def _action(c: apsw.Connection) -> None:
+            insert_collection(
+                c,
+                collection_id=new_collection_id,
+                owner_user_id=actor.user_id,
+                team_id=None,
+                team_access="none",
+                name=name,
+                description=row.description,
+                content_encrypted=sealed_content,
+                key_version=KEY_VERSION,
+                now=now,
+            )
+            for new_req_id, rq, sealed_req in new_requests:
+                insert_request(
+                    c,
+                    request_id=new_req_id,
+                    collection_id=new_collection_id,
+                    owner_user_id=actor.user_id,
+                    folder=rq.folder,
+                    name=rq.name,
+                    method=rq.method,
+                    url=rq.url,
+                    data_encrypted=sealed_req,
+                    key_version=KEY_VERSION,
+                    sort_order=rq.sort_order,
+                    now=now,
+                )
+
+        await self.writer.execute_write(_action)
+        return await self.get_collection_detail(actor, new_collection_id)
+
+    async def duplicate_request(
+        self, actor: Actor, request_id: str, inp: DuplicateRequestInput
+    ) -> RequestDetail:
+        """Clone a request into the same or another writable collection in one round trip."""
+        if not _ID_RE.match(request_id):
+            raise _not_found("Request")
+        conn = self._conn()
+        try:
+            src = get_request(conn, request_id)
+            if not src:
+                raise _not_found("Request")
+            self._collection_access(conn, actor, src.collection_id)
+
+            same_collection = (
+                inp.target_collection_id is None
+                or inp.target_collection_id == src.collection_id
+            )
+            target_col_id = inp.target_collection_id or src.collection_id
+            _, target_access, _ = self._collection_access(conn, actor, target_col_id)
+            if target_access == "read":
+                raise _forbidden()
+
+            target_folder = (
+                src.folder
+                if inp.target_collection_id is None and inp.folder is None
+                else inp.folder
+            )
+            if target_folder:
+                col_row = get_collection(conn, target_col_id)
+                if col_row:
+                    col_content = self.vault.open(
+                        col_row.content_encrypted,
+                        CollectionContent,
+                        table=_TABLE_COLLECTION,
+                        row_id=col_row.id,
+                        purpose="content",
+                        key_version=col_row.key_version,
+                    )
+                    if not any(f.id == target_folder for f in col_content.folders):
+                        target_folder = None
+
+            sort_order = (
+                inp.sort_order
+                if inp.sort_order is not None
+                else (
+                    src.sort_order + 1
+                    if same_collection
+                    else next_request_sort_order(conn, target_col_id)
+                )
+            )
+            data = self.vault.open(
+                src.data_encrypted,
+                RequestData,
+                table=_TABLE_REQUEST,
+                row_id=src.id,
+                purpose="data",
+                key_version=src.key_version,
+            )
+        finally:
+            conn.close()
+
+        default_name = f"{src.name} copy" if same_collection else src.name
+        name = (inp.name if inp.name is not None else default_name).strip()
+        if not name or len(name) > 200:
+            raise _err("Request name must be 1 to 200 characters.", "name")
+
+        new_request_id = f"req_{uuid_utils.uuid7()}"
+        now = _now_ms()
+        sealed_data = self.vault.seal(
+            data,
+            table=_TABLE_REQUEST,
+            row_id=new_request_id,
+            purpose="data",
+        )
+
+        def _action(c: apsw.Connection) -> None:
+            insert_request(
+                c,
+                request_id=new_request_id,
+                collection_id=target_col_id,
+                owner_user_id=actor.user_id,
+                folder=target_folder,
+                name=name,
+                method=src.method,
+                url=src.url,
+                data_encrypted=sealed_data,
+                key_version=KEY_VERSION,
+                sort_order=sort_order,
+                now=now,
+            )
+
+        await self.writer.execute_write(_action)
+        return RequestDetail(
+            summary=RequestSummary(
+                id=new_request_id,
+                collection_id=target_col_id,
+                owner_user_id=actor.user_id,
+                folder=target_folder,
+                name=name,
+                method=src.method,
+                url=src.url,
+                body_type=data.body_type,
+                sort_order=sort_order,
+                created_at=now,
+                updated_at=now,
+            ),
+            data=data,
+        )
+
+    async def move_request(
+        self, actor: Actor, request_id: str, inp: MoveRequestInput
+    ) -> RequestDetail:
+        """Move a request to another collection/folder in a single SQL update."""
+        if not _ID_RE.match(request_id):
+            raise _not_found("Request")
+        conn = self._conn()
+        try:
+            src = get_request(conn, request_id)
+            if not src:
+                raise _not_found("Request")
+            _, src_access, _ = self._collection_access(conn, actor, src.collection_id)
+            if src_access == "read":
+                raise _forbidden()
+            _, target_access, _ = self._collection_access(
+                conn, actor, inp.target_collection_id
+            )
+            if target_access == "read":
+                raise _forbidden()
+
+            target_folder = inp.folder or None
+            if target_folder:
+                col_row = get_collection(conn, inp.target_collection_id)
+                if col_row:
+                    col_content = self.vault.open(
+                        col_row.content_encrypted,
+                        CollectionContent,
+                        table=_TABLE_COLLECTION,
+                        row_id=col_row.id,
+                        purpose="content",
+                        key_version=col_row.key_version,
+                    )
+                    if not any(f.id == target_folder for f in col_content.folders):
+                        target_folder = None
+
+            sort_order = (
+                inp.sort_order
+                if inp.sort_order is not None
+                else next_request_sort_order(conn, inp.target_collection_id)
+            )
+        finally:
+            conn.close()
+
+        now = _now_ms()
+
+        def _action(c: apsw.Connection) -> None:
+            move_request(
+                c,
+                request_id=request_id,
+                collection_id=inp.target_collection_id,
+                folder=target_folder,
+                sort_order=sort_order,
+                now=now,
+            )
+
+        await self.writer.execute_write(_action)
+        return await self.get_request_detail(actor, request_id)
 
     # --- ENVIRONMENTS ---
 
@@ -1319,17 +1694,13 @@ class ApiClientService:
                 body = urlencode([(sub(k), sub(v)) for k, v in pairs]).encode()
             content_type = "application/x-www-form-urlencoded"
         elif inp.body_type == "form-data":
-            pairs = _form_pairs(raw) or []
-            if pairs:
+            rows = _form_rows(raw) or []
+            if rows:
                 boundary = f"----TesterFormBoundary{uuid_utils.uuid4().hex}"
-                body = _multipart([(sub(k), sub(v)) for k, v in pairs], boundary)
+                body = _multipart(rows, boundary, sub)
                 set_header("Content-Type", f"multipart/form-data; boundary={boundary}")
         elif inp.body_type == "binary" and raw:
-            try:
-                body = base64.b64decode(raw, validate=True)
-            except (binascii.Error, ValueError) as exc:
-                raise _err("The binary body is not valid base64.", "body") from exc
-            content_type = "application/octet-stream"
+            body, content_type = _binary_payload(raw)
         if (
             body
             and content_type
@@ -1390,13 +1761,17 @@ class ApiClientService:
         )
 
         payload = base64.b64decode(result.body_base64) if result else b""
-        text = _as_text(payload) if payload else ""
-        is_binary = text is None
         response_headers = (
             [ResponseHeader(name=h.name, value=h.value) for h in result.headers]
             if result
             else []
         )
+        resp_ct = next(
+            (h.value for h in response_headers if h.name.lower() == "content-type"),
+            None,
+        )
+        text = _as_text(payload, resp_ct) if payload else ""
+        is_binary = text is None
         final_url = result.url if result else relay.url
 
         new_history_id = f"hist_{uuid_utils.uuid7()}"

@@ -1,5 +1,20 @@
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Globe, Loader2,
-  Lock, Plus, Terminal, Trash2, Upload } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  FolderInput,
+  Gauge,
+  Globe,
+  Import,
+  Loader2,
+  Lock,
+  Plus,
+  Terminal,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +26,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
@@ -21,6 +46,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { ApiError } from "../../../api/client";
 import { HTTP_METHODS, type HttpMethod } from "../api";
@@ -34,9 +60,18 @@ import {
   type EnvironmentSummary,
   type EnvironmentVariable,
   type RequestData,
+  type RequestSummary,
   type TeamAccess,
 } from "../api";
 import { mergeVariables } from "../environment-import";
+import {
+  downloadTextFile,
+  type EnvironmentExportFormat,
+  type ExportableEnvironment,
+  serializeAllEnvironmentsExport,
+  serializeEnvironmentExport,
+} from "../export-service";
+import { generateLoadScriptBundle, type LoadScriptTab } from "../load-generators";
 import { type DraftTab, type SnippetLang, toSnippet } from "../model";
 import { CodeEditor } from "./code-editor";
 import { EnvironmentImportDialog } from "./environment-import-dialog";
@@ -94,6 +129,7 @@ export function PromptDialog({
       setBusy(false);
     }
   };
+
 
   return (
     <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
@@ -366,6 +402,7 @@ export function CreateRequestDialog({
       setBusy(false);
     }
   };
+
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -640,6 +677,7 @@ export function SaveRequestDialog({
       setBusy(false);
     }
   };
+
 
   return (
     <Dialog open={tab !== null} onOpenChange={(o) => !o && onClose()}>
@@ -1068,6 +1106,7 @@ export function EnvironmentsDialog({
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [includeSecretsInExport, setIncludeSecretsInExport] = useState(true);
 
   const lastSavedRef = useRef<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -1228,6 +1267,84 @@ export function EnvironmentsDialog({
     }
   };
 
+  const currentExportable = (): ExportableEnvironment => ({
+    ...(detail?.summary.id ? { id: detail.summary.id } : {}),
+    name: name.trim() || detail?.summary.name || "Environment",
+    variables: variables(),
+  });
+
+  const exportSingle = (format: EnvironmentExportFormat) => {
+    const target = currentExportable();
+    const { filename, content, mimeType, label } = serializeEnvironmentExport(target, format, {
+      includeSecrets: includeSecretsInExport,
+    });
+    downloadTextFile(filename, content, mimeType);
+    toast.success(`Exported "${target.name}" as ${label}`);
+  };
+
+  const copyEnvDotenv = async () => {
+    const target = currentExportable();
+    const { content } = serializeEnvironmentExport(target, "dotenv", {
+      includeSecrets: includeSecretsInExport,
+    });
+    try {
+      await navigator.clipboard.writeText(content);
+      toast.success(`Copied "${target.name}" as .env`);
+    } catch {
+      toast.error("Could not copy to clipboard");
+    }
+  };
+
+  const exportAllEnvironments = async (format: "postman" | "tester") => {
+    if (environments.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const resolved = await Promise.all(
+        environments.map(async (env): Promise<ExportableEnvironment> => {
+          if (detail?.summary.id === env.id) {
+            return currentExportable();
+          }
+          const loaded = await apiClient.getEnvironment(env.id);
+          return {
+            id: loaded.summary.id,
+            name: loaded.summary.name,
+            variables: loaded.variables,
+          };
+        }),
+      );
+      const { filename, content, mimeType, label } = serializeAllEnvironmentsExport(
+        resolved,
+        format,
+        { includeSecrets: includeSecretsInExport },
+      );
+      downloadTextFile(filename, content, mimeType);
+      toast.success(`Exported ${resolved.length} environment(s) as ${label}`);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const secretModeMenu = (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Secret variables</DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={includeSecretsInExport ? "include" : "redact"}
+        onValueChange={(val) => setIncludeSecretsInExport(val === "include")}
+      >
+        <DropdownMenuRadioItem value="include" closeOnClick={false}>
+          Include secret values
+        </DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="redact" closeOnClick={false}>
+          Redact secret values
+        </DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+    </>
+  );
+
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
@@ -1247,8 +1364,34 @@ export function EnvironmentsDialog({
                   aria-label="Import environments"
                   className="text-secondary hover:text-primary transition-colors"
                 >
-                  <Upload className="size-14" />
+                  <Import className="size-14" />
                 </Button>
+                {environments.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        disabled={busy}
+                        title="Export all environments"
+                        aria-label="Export all environments"
+                        className="text-secondary hover:text-primary transition-colors"
+                      >
+                        <Download className="size-14" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" side="bottom" className="w-[220px]">
+                      <DropdownMenuLabel>Export all ({environments.length})</DropdownMenuLabel>
+                      <DropdownMenuItem onClick={() => void exportAllEnvironments("postman")}>
+                        Postman JSON (.json)
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => void exportAllEnvironments("tester")}>
+                        Tester JSON (.json)
+                      </DropdownMenuItem>
+                      {secretModeMenu}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <Button
                   variant="ghost"
                   size="icon-xs"
@@ -1392,6 +1535,38 @@ export function EnvironmentsDialog({
                   {confirmDelete ? "Confirm delete" : "Delete"}
                 </Button>
               )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || loading}
+                    aria-label="Export environment"
+                  >
+                    <Download className="size-14 mr-6" />
+                    Export
+                    <ChevronDown className="size-12 ml-4 text-secondary" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" side="top" className="w-[250px]">
+                  <DropdownMenuLabel>Export format</DropdownMenuLabel>
+                  <DropdownMenuItem onClick={() => exportSingle("postman")}>
+                    Postman environment (.json)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => exportSingle("tester")}>
+                    Tester environment (.json)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => exportSingle("dotenv")}>
+                    DotEnv file (.env)
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => void copyEnvDotenv()}>
+                    <Copy className="size-12 mr-6 text-secondary" />
+                    Copy as .env
+                  </DropdownMenuItem>
+                  {secretModeMenu}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Button variant="outline" size="sm" onClick={onClose}>
                 Close
               </Button>
@@ -1499,6 +1674,320 @@ export function CodeDialog({ tab, onClose }: { tab: DraftTab | null; onClose: ()
             readOnly
             ariaLabel="Generated code"
             lineNumbers={false}
+          />
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// --- duplicate / move request across collections ---
+
+export interface TransferRequestState {
+  mode: "duplicate" | "move";
+  request: RequestSummary;
+}
+
+export function TransferRequestDialog({
+  state,
+  collections,
+  details,
+  loadDetail,
+  onClose,
+  onSubmit,
+}: {
+  state: TransferRequestState | null;
+  collections: CollectionSummary[];
+  details: Record<string, CollectionDetail | undefined>;
+  loadDetail: (id: string) => void;
+  onClose: () => void;
+  onSubmit: (input: {
+    mode: "duplicate" | "move";
+    request: RequestSummary;
+    targetCollectionId: string;
+    folder: string | null;
+    name: string;
+  }) => Promise<void>;
+}) {
+  const writable = useMemo(() => collections.filter((c) => c.access !== "read"), [collections]);
+  const [targetCollectionId, setTargetCollectionId] = useState("");
+  const [folder, setFolder] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!state) return;
+    const other = writable.find((c) => c.id !== state.request.collection_id);
+    const defaultColId = other?.id ?? writable[0]?.id ?? "";
+    setTargetCollectionId(defaultColId);
+    setFolder("");
+    setName(
+      defaultColId === state.request.collection_id
+        ? `${state.request.name} copy`
+        : state.request.name,
+    );
+    setError(null);
+  }, [state, writable]);
+
+  useEffect(() => {
+    if (targetCollectionId && !details[targetCollectionId]) {
+      loadDetail(targetCollectionId);
+    }
+  }, [targetCollectionId, details, loadDetail]);
+
+  const folders = details[targetCollectionId]?.content.folders ?? [];
+  const isDuplicate = state?.mode === "duplicate";
+
+  const submit = async () => {
+    if (!state || !targetCollectionId) return;
+    if (isDuplicate && !name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit({
+        mode: state.mode,
+        request: state.request,
+        targetCollectionId,
+        folder: folder || null,
+        name: name.trim() || state.request.name,
+      });
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+
+  return (
+    <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent widthClass="max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle>
+            {isDuplicate ? "Duplicate request to collection" : "Move request to collection"}
+          </DialogTitle>
+          <DialogDescription>
+            {isDuplicate
+              ? `Create an independent copy of "${state?.request.name ?? ""}" in another collection or folder.`
+              : `Move "${state?.request.name ?? ""}" while preserving its history link and open tab.`}
+          </DialogDescription>
+        </DialogHeader>
+        {writable.length === 0 ? (
+          <p className="pt-12 text-caption text-secondary">
+            No writable collections are available.
+          </p>
+        ) : (
+          <form
+            className="flex flex-col gap-12 pt-12"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            {isDuplicate && (
+              <div className="flex flex-col gap-4">
+                <Label htmlFor="transfer-name">New request name</Label>
+                <Input
+                  id="transfer-name"
+                  autoFocus
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={200}
+                />
+              </div>
+            )}
+            <div className="flex gap-10">
+              <div className="flex flex-1 flex-col gap-4">
+                <Label>Destination collection</Label>
+                <Select
+                  value={targetCollectionId}
+                  onValueChange={(v) => {
+                    setTargetCollectionId(v);
+                    setFolder("");
+                    if (isDuplicate && state) {
+                      setName(
+                        v === state.request.collection_id
+                          ? `${state.request.name} copy`
+                          : state.request.name,
+                      );
+                    }
+                  }}
+                >
+                  <SelectTrigger className="h-32 text-caption">
+                    <SelectValue placeholder="Choose a collection" />
+                  </SelectTrigger>
+                  <SelectContent className="max-w-[360px]">
+                    {writable.map((c) => (
+                      <SelectItem key={c.id} value={c.id} className="text-caption">
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-1 flex-col gap-4">
+                <Label>Folder</Label>
+                <Select
+                  value={folder || "__root"}
+                  onValueChange={(v) => setFolder(v === "__root" ? "" : v)}
+                >
+                  <SelectTrigger className="h-32 text-caption">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-w-[360px]">
+                    <SelectItem value="__root" className="text-caption">
+                      Root (no folder)
+                    </SelectItem>
+                    {folders.map((f) => (
+                      <SelectItem key={f.id} value={f.id} className="text-caption">
+                        {f.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter>
+              <FooterError error={error} />
+              <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={busy || !targetCollectionId || (isDuplicate && !name.trim())}
+                className="gap-6"
+              >
+                {busy ? (
+                  <Loader2 className="size-13 animate-spin" />
+                ) : isDuplicate ? (
+                  <Copy className="size-13" />
+                ) : (
+                  <FolderInput className="size-13" />
+                )}
+                <span>{isDuplicate ? "Duplicate" : "Move"}</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// --- load script preview (4 tabs: k6, payloads template, jmeter, loadrunner) ---
+
+export interface LoadScriptDialogState {
+  title: string;
+  requests: Parameters<typeof generateLoadScriptBundle>[1];
+  initialTab: LoadScriptTab;
+}
+
+const LOAD_TABS: { value: LoadScriptTab; label: string }[] = [
+  { value: "k6", label: "k6 Script" },
+  { value: "payloads", label: "Payload Templates" },
+  { value: "jmeter", label: "JMeter (.jmx)" },
+  { value: "loadrunner", label: "LoadRunner (.c)" },
+];
+
+export function LoadScriptDialog({
+  state,
+  onClose,
+  onSendToLoadTesting,
+}: {
+  state: LoadScriptDialogState | null;
+  onClose: () => void;
+  onSendToLoadTesting: (title: string, k6Script: string) => void;
+}) {
+  const [tab, setTab] = useState<LoadScriptTab>("k6");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (state) {
+      setTab(state.initialTab);
+      setCopied(false);
+    }
+  }, [state]);
+
+  const bundle = useMemo(
+    () => (state ? generateLoadScriptBundle(state.title, state.requests) : null),
+    [state],
+  );
+  const current = bundle ? bundle[tab] : null;
+
+  const copy = async () => {
+    if (!current) return;
+    await navigator.clipboard.writeText(current.content);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+
+  const download = () => {
+    if (!current) return;
+    const blob = new Blob([current.content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = current.filename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return (
+    <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        widthClass="max-w-[820px]"
+        className="h-[min(600px,calc(100vh-64px))] flex flex-col min-h-0"
+      >
+        <DialogHeader>
+          <DialogTitle>Load test script &amp; payload templates</DialogTitle>
+          <DialogDescription>
+            Payloads are minified in k6 and extracted into reusable templates across all 4 tabs.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-wrap items-center justify-between gap-8 pt-12">
+          <Tabs value={tab} onValueChange={(v) => setTab(v as LoadScriptTab)}>
+            <TabsList className="h-28">
+              {LOAD_TABS.map((item) => (
+                <TabsTrigger key={item.value} value={item.value} className="py-3 text-caption">
+                  {item.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          <div className="flex items-center gap-6">
+            <Button variant="outline" size="sm" onClick={() => void copy()} disabled={!current}>
+              {copied ? <Check className="size-13 text-emerald-500" /> : <Copy className="size-13" />}
+              {copied ? "Copied" : "Copy"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={download} disabled={!current}>
+              <Download className="size-13" />
+              Download
+            </Button>
+            {bundle && state && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  onSendToLoadTesting(state.title, bundle.k6.content);
+                  onClose();
+                }}
+                className="gap-6"
+              >
+                <Gauge className="size-13" />
+                Open in Load Testing
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="mt-10 min-h-0 flex-1 overflow-hidden rounded-control border border-line">
+          <CodeEditor
+            value={current?.content ?? ""}
+            language={current?.language ?? "javascript"}
+            readOnly
+            ariaLabel="Generated load script"
+            lineNumbers
           />
         </div>
       </DialogContent>

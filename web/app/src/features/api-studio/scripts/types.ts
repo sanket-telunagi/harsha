@@ -1,10 +1,37 @@
 export type ScriptPhase = "pre-request" | "post-response";
 
+export type ScriptBodyType =
+  | "none"
+  | "json"
+  | "raw"
+  | "x-www-form-urlencoded"
+  | "form-data"
+  | "binary";
+
+export interface ScriptBodyMutation {
+  body_type: ScriptBodyType;
+  body_content: string | null;
+}
+
+export interface ScriptSendRequestInput {
+  method: string;
+  url: string;
+  headers: [string, string][];
+  body: string | null;
+  bodyType?: ScriptBodyType | string;
+}
+
+export interface ScriptVisualizerOutput {
+  template: string;
+  html: string;
+}
+
 export interface ScriptRequestInfo {
   method: string;
   url: string;
   headers: [string, string][];
   body: string | null;
+  bodyType?: ScriptBodyType | string;
 }
 
 export interface ScriptResponseInfo {
@@ -37,6 +64,9 @@ export interface ScriptInput {
   code: string;
   requestName: string;
   variables: Record<string, string>;
+  vault?: Record<string, string>;
+  cookies?: Record<string, string>;
+  location?: string[];
   sequences?: Record<string, ScriptSequenceValue[]>;
   request: ScriptRequestInfo;
   response: ScriptResponseInfo | null;
@@ -80,6 +110,20 @@ export interface ScriptOutput {
   headers: Record<string, string | null>;
   /** Query parameter changes; `null` removes. Pre-request only. */
   query: Record<string, string | null>;
+  /** HTTP method override. Pre-request only. */
+  method?: string;
+  /** Full URL override. Pre-request only. */
+  url?: string;
+  /** Request body mutation via `pm.request.body.update(...)`. Pre-request only. */
+  body?: ScriptBodyMutation;
+  /** Cookie changes (`null` deletes). Pre-request only. */
+  cookies?: Record<string, string | null>;
+  /** Skip sending this request when set via `pm.execution.skipRequest()`. Pre-request only. */
+  skipRequest?: boolean;
+  /** Next request override set via `pm.execution.setNextRequest(nameOrNull)`. */
+  nextRequest?: string | null;
+  /** Rendered HTML output from `pm.visualizer.set(template, data)`. */
+  visualizer?: ScriptVisualizerOutput;
   /** Captured records queued via `pm.tables.save` / `pw.tables.upsert`. */
   tableWrites?: ScriptTableWriteOp[];
   durationMs: number;
@@ -93,5 +137,7 @@ export const LIMITS = {
   variables: 200,
   valueChars: 16 * 1024,
   headers: 100,
+  bodyChars: 12 * 1024 * 1024,
+  visualizerChars: 512 * 1024,
   responseBodyBytes: 2 * 1024 * 1024,
 } as const;

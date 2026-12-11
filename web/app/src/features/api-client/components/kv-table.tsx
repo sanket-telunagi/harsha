@@ -3,15 +3,24 @@ import {
   Circle,
   Eye,
   EyeOff,
+  FileCheck2,
+  FileWarning,
   GripVertical,
   Lock,
   LockOpen,
+  Paperclip,
   Trash2,
+  UploadCloud,
+  X,
 } from "lucide-react";
 import { memo, useCallback, useRef, useState } from "react";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
+import { formatBytes } from "../model";
 import { TABLE_CELL_CLASS, TABLE_HEADER_CELL_CLASS, TABLE_ROW_CLASS } from "./panel-chrome";
 import { VariableInput } from "./variables";
+
+const MAX_FORM_FILE_BYTES = 8 * 1024 * 1024;
 
 export interface KvRow {
   key: string;
@@ -19,6 +28,10 @@ export interface KvRow {
   enabled: boolean;
   description?: string | null;
   secret?: boolean;
+  type?: "text" | "file";
+  src?: string | null;
+  content_type?: string | null;
+  file_data?: string | null;
 }
 
 interface KvTableProps {
@@ -32,6 +45,8 @@ interface KvTableProps {
   allowDescription?: boolean;
   /** Shows a per-row secret toggle; secret values render masked. */
   allowSecret?: boolean;
+  /** Lets rows switch between Text and File values (for multipart/form-data). */
+  allowFile?: boolean;
   /** Lets only the value of secret rows be edited, for read-only shared environments. */
   secretValuesOnly?: boolean;
   /** Hide the header row for borderless / seamless embedded tables */
@@ -66,6 +81,7 @@ export function KvTable({
   readOnly = false,
   allowDescription = false,
   allowSecret = false,
+  allowFile = false,
   secretValuesOnly = false,
   hideHeader = false,
   bare = false,
@@ -178,6 +194,7 @@ export function KvTable({
           readOnly={readOnly}
           allowDescription={allowDescription}
           allowSecret={allowSecret}
+          allowFile={allowFile}
           secretValuesOnly={secretValuesOnly}
           bare={bare}
           cols={cols}
@@ -207,6 +224,7 @@ interface KvRowViewProps {
   readOnly: boolean;
   allowDescription?: boolean;
   allowSecret: boolean;
+  allowFile?: boolean;
   secretValuesOnly: boolean;
   bare: boolean;
   cols: string;
@@ -232,6 +250,7 @@ const KvRowView = memo(function KvRowView({
   readOnly,
   allowDescription = false,
   allowSecret,
+  allowFile = false,
   secretValuesOnly,
   bare,
   cols,
@@ -249,9 +268,31 @@ const KvRowView = memo(function KvRowView({
   const keyLocked = readOnly || secretValuesOnly;
   const valueLocked = readOnly || (secretValuesOnly && !row.secret);
   const [revealed, setRevealed] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveKeyPlaceholder = keyPlaceholder;
   const effectiveDescPlaceholder = descriptionPlaceholder;
+  const isFileRow = allowFile && row.type === "file";
+
+  const pickRowFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_FORM_FILE_BYTES) {
+      toast.error("File too large", `Form files must be 8 MB or smaller (${file.name} is ${formatBytes(file.size)}).`);
+      return;
+    }
+    const buffer = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < buffer.length; i += 0x8000) {
+      binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
+    }
+    onUpdate(index, {
+      type: "file",
+      value: file.name,
+      src: file.name,
+      content_type: file.type || "application/octet-stream",
+      file_data: btoa(binary),
+    });
+  };
 
   return (
     <div
@@ -309,29 +350,127 @@ const KvRowView = memo(function KvRowView({
           className={cellInput}
           spellCheck={false}
         />
-      </div>
-      <div className="relative flex h-full min-w-0 items-center border-l border-line">
-        <VariableInput
-          wrapperClassName="w-full h-full flex items-center"
-          value={row.value}
-          readOnly={valueLocked}
-          type={row.secret && !revealed ? "password" : "text"}
-          placeholder={row.secret && secretValuesOnly ? "Your private value" : valuePlaceholder}
-          onChange={(e) => onUpdate(index, { value: e.target.value })}
-          className={cn(cellInput, row.secret && "pr-30")}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        {row.secret && !isBlank && (
+        {allowFile && !keyLocked && (
           <button
             type="button"
             tabIndex={-1}
-            onClick={() => setRevealed((v) => !v)}
-            title={revealed ? "Hide secret value" : "Reveal secret value"}
-            className="absolute right-5 flex size-18 items-center justify-center rounded text-secondary/60 hover:text-primary transition-colors cursor-pointer"
+            onClick={() =>
+              onUpdate(
+                index,
+                isFileRow
+                  ? { type: "text", src: null, content_type: null, file_data: null, value: "" }
+                  : { type: "file", value: row.src || "" },
+              )
+            }
+            title={isFileRow ? "Switch field to Text" : "Switch field to File upload"}
+            className={cn(
+              "mr-6 inline-flex h-20 shrink-0 cursor-pointer items-center gap-3 rounded px-5 text-[10.5px] font-medium transition-colors",
+              isFileRow
+                ? "bg-action/12 text-action hover:bg-action/20"
+                : "text-secondary/70 hover:bg-subtle hover:text-primary",
+            )}
           >
-            {revealed ? <EyeOff className="size-12" /> : <Eye className="size-12" />}
+            {isFileRow ? <Paperclip className="size-10" /> : null}
+            <span>{isFileRow ? "File" : "Text"}</span>
           </button>
+        )}
+      </div>
+      <div className="relative flex h-full min-w-0 items-center border-l border-line">
+        {isFileRow ? (
+          <div className="flex h-full w-full min-w-0 items-center gap-6 px-8 py-3">
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                void pickRowFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            {row.file_data ? (
+              <div className="flex min-w-0 flex-1 items-center gap-6">
+                <span className="inline-flex min-w-0 flex-1 items-center gap-5 rounded bg-subtle/70 px-7 py-2 text-[11.5px] text-primary">
+                  <FileCheck2 className="size-12 shrink-0 text-emerald-500" />
+                  <span className="truncate font-mono">{row.src || row.value || "file"}</span>
+                  <span className="shrink-0 text-[10.5px] text-secondary tabular-nums">
+                    {formatBytes(Math.floor((row.file_data.length * 3) / 4))}
+                  </span>
+                </span>
+                {!valueLocked && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="shrink-0 cursor-pointer rounded px-5 py-2 text-[11px] font-medium text-secondary hover:bg-subtle hover:text-primary"
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdate(index, { file_data: null, src: null, content_type: null, value: "" })
+                      }
+                      title="Remove attached file"
+                      className="flex size-18 shrink-0 cursor-pointer items-center justify-center rounded text-secondary hover:bg-subtle hover:text-primary"
+                    >
+                      <X className="size-11" />
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={valueLocked}
+                onClick={() => fileInputRef.current?.click()}
+                className={cn(
+                  "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-6 rounded border border-dashed px-8 py-3 text-[11.5px] transition-colors",
+                  row.src
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15"
+                    : "border-line bg-subtle/30 text-secondary hover:border-primary/40 hover:bg-subtle hover:text-primary",
+                )}
+                title={
+                  row.src
+                    ? `Postman file "${row.src}" — select local file to attach bytes`
+                    : "Select file to upload"
+                }
+              >
+                {row.src ? (
+                  <FileWarning className="size-12 shrink-0" />
+                ) : (
+                  <UploadCloud className="size-12 shrink-0" />
+                )}
+                <span className="truncate">
+                  {row.src ? `${row.src.split(/[\\/]/).pop()} (attach file)` : "Select file…"}
+                </span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <VariableInput
+              wrapperClassName="w-full h-full flex items-center"
+              value={row.value}
+              readOnly={valueLocked}
+              type={row.secret && !revealed ? "password" : "text"}
+              placeholder={row.secret && secretValuesOnly ? "Your private value" : valuePlaceholder}
+              onChange={(e) => onUpdate(index, { value: e.target.value })}
+              className={cn(cellInput, row.secret && "pr-30")}
+              spellCheck={false}
+              autoComplete="off"
+            />
+            {row.secret && !isBlank && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setRevealed((v) => !v)}
+                title={revealed ? "Hide secret value" : "Reveal secret value"}
+                className="absolute right-5 flex size-18 items-center justify-center rounded text-secondary/60 hover:text-primary transition-colors cursor-pointer"
+              >
+                {revealed ? <EyeOff className="size-12" /> : <Eye className="size-12" />}
+              </button>
+            )}
+          </>
         )}
       </div>
       {allowDescription && (

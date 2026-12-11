@@ -1,11 +1,19 @@
 import { getSyncClientId } from "./sync-client";
 
+export interface ApiErrorDetails {
+  statusText?: string;
+  body?: string;
+  contentType?: string;
+  headers?: { name: string; value: string }[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
     readonly fields: Record<string, string> = {},
+    readonly details?: ApiErrorDetails,
   ) {
     super(message);
     this.name = "ApiError";
@@ -24,14 +32,57 @@ const jsonHeaders = {
   "x-tester-client": "web",
 } as const;
 
-async function parseJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return {};
+function summarizeNonJsonError(
+  status: number,
+  statusText: string,
+  contentType: string,
+  body: string,
+): string {
+  const trimmed = body.trim();
+  if (trimmed && (contentType.toLowerCase().includes("html") || trimmed.startsWith("<"))) {
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const h1Match = trimmed.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+    const rawHeading = (titleMatch?.[1] || h1Match?.[1] || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (rawHeading) return rawHeading.slice(0, 200);
   }
+  if (trimmed) {
+    const firstLine = trimmed.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    if (firstLine && !firstLine.startsWith("<")) return firstLine.slice(0, 200);
+  }
+  return statusText ? `${status} ${statusText}` : `HTTP ${status} Request failed.`;
+}
+
+async function parseResponsePayload(response: Response): Promise<{
+  data: unknown;
+  rawText: string;
+  contentType: string;
+  headers: { name: string; value: string }[];
+}> {
+  const rawText = await response.text();
+  const contentType = response.headers.get("content-type") ?? "";
+  const headers: { name: string; value: string }[] = [];
+  response.headers.forEach((value, name) => {
+    headers.push({ name, value });
+  });
+
+  const trimmed = rawText.trimStart();
+  if (!trimmed) {
+    return { data: {}, rawText, contentType, headers };
+  }
+
+  const ct = contentType.toLowerCase();
+  const looksJson = ct.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+  if (looksJson && !trimmed.startsWith("<")) {
+    try {
+      return { data: JSON.parse(rawText) as unknown, rawText, contentType, headers };
+    } catch {
+      return { data: null, rawText, contentType, headers };
+    }
+  }
+  return { data: null, rawText, contentType, headers };
 }
 
 function envelopeError(data: unknown): ApiError | null {
@@ -68,15 +119,27 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     throw new NetworkError();
   }
 
-  const data = await parseJson(response);
+  const { data, rawText, contentType, headers } = await parseResponsePayload(response);
+  const details: ApiErrorDetails = {
+    statusText: response.statusText,
+    body: rawText,
+    contentType,
+    headers,
+  };
   if (!response.ok) {
     const apiErr = envelopeError(data);
     if (apiErr) {
-      throw new ApiError(response.status, apiErr.code, apiErr.message, apiErr.fields);
+      throw new ApiError(response.status, apiErr.code, apiErr.message, apiErr.fields, details);
     }
-    throw new ApiError(response.status, "server.error", "Request failed.");
+    throw new ApiError(
+      response.status,
+      `HTTP_${response.status}`,
+      summarizeNonJsonError(response.status, response.statusText, contentType, rawText),
+      {},
+      details,
+    );
   }
-  return data as T;
+  return (data ?? {}) as T;
 }
 
 export function get<T>(path: string): Promise<T> {

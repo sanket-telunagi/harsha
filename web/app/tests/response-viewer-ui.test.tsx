@@ -9,7 +9,7 @@ import {
   maskHeaderValue,
   ResponseTimeline,
 } from "../src/features/api-client/components/response-timeline";
-import type { TimelineEntry } from "../src/features/api-client/model";
+import { detectDefaultFormat, languageFor, type TimelineEntry } from "../src/features/api-client/model";
 
 describe("MarimoJsonViewer & JSONPath formatting", () => {
   test("formats clean JSONPath for identifiers, special header keys, and array indices", () => {
@@ -85,5 +85,49 @@ describe("ResponseTimeline & Network log formatting", () => {
     expect(log).not.toContain("super-secret-token-1234");
     expect(log).toContain("Bearer ••••1234");
     expect(maskHeaderValue("x-api-key", "abcdefghijk")).toBe("abcd••••hijk");
+  });
+});
+
+describe("Dynamic response format & 502 HTML detection", () => {
+  test("auto-identifies HTML 502 error pages even when Content-Type is missing or application/json", () => {
+    const html502 = "<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>";
+    expect(detectDefaultFormat("text/html; charset=utf-8", html502, false)).toBe("html");
+    expect(detectDefaultFormat("application/json", html502, false)).toBe("html");
+    expect(detectDefaultFormat("", html502, false)).toBe("html");
+    expect(languageFor("application/json", html502)).toBe("html");
+
+    expect(detectDefaultFormat("text/plain", '{"ok":true}', false)).toBe("json");
+    expect(detectDefaultFormat("application/xml", "<error><code>502</code></error>", false)).toBe("xml");
+    expect(detectDefaultFormat("application/json", "upstream timeout", false)).toBe("raw");
+  });
+
+  test("api client preserves 502 HTML body and extracts readable error instead of failing JSON parse", async () => {
+    const { ApiError, post } = await import("../src/api/client");
+    const originalFetch = globalThis.fetch;
+    const html502 = "<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>";
+    globalThis.fetch = (async () =>
+      new Response(html502, {
+        status: 502,
+        statusText: "Bad Gateway",
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })) as unknown as typeof fetch;
+
+    try {
+      let caught: unknown = null;
+      try {
+        await post("/api/api-client/send", { method: "GET", url: "https://slow.example" });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ApiError);
+      const apiErr = caught as InstanceType<typeof ApiError>;
+      expect(apiErr.status).toBe(502);
+      expect(apiErr.message).toBe("502 Bad Gateway");
+      expect(apiErr.details?.statusText).toBe("Bad Gateway");
+      expect(apiErr.details?.body).toBe(html502);
+      expect(apiErr.details?.contentType).toContain("text/html");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

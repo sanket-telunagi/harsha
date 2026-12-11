@@ -1,12 +1,7 @@
 import PQueue from "p-queue";
-import type {
-  ScriptInput,
-  ScriptLog,
-  ScriptOutput,
-  ScriptSequenceValue,
-  ScriptTableWriteOp,
-  VariableScope,
-} from "../../api-studio/scripts/types";
+import { ApiError } from "../../../api/client";
+import type { RunScriptOptions } from "../../api-studio/scripts/run";
+import type { ScriptInput, ScriptLog, ScriptOutput, ScriptSequenceValue, ScriptTableWriteOp, VariableScope } from "../../api-studio/scripts/types";
 import type {
   CollectionDetail,
   ExecuteInput,
@@ -14,7 +9,11 @@ import type {
   RequestDetail,
   RequestSummary,
 } from "../api";
-import { applyQueryChanges } from "../model";
+import {
+  applyPreScriptToExecuteInput,
+  createSendRequestBridge,
+  extractResponseCookies,
+} from "../model";
 
 export const DEFAULT_PARALLEL_CONCURRENCY = 5;
 export const MAX_PARALLEL_CONCURRENCY = 50;
@@ -97,6 +96,8 @@ export interface CollectionRunResult {
   requestSnapshot?: RunRequestSnapshot;
   timing?: RunTimingBreakdown;
   attempts?: RunAttemptRecord[];
+  skipped?: boolean;
+  nextRequest?: string | null;
   error: string | null;
 }
 
@@ -163,10 +164,11 @@ export interface CollectionRunOptions {
   activeEnvironmentId: string | null;
   sessionVariables: Record<string, string>;
   environmentVariables: Record<string, string>;
+  vaultVariables?: Record<string, string>;
   signal: AbortSignal;
   loadRequest: (id: string) => Promise<RequestDetail>;
   send: (input: ExecuteInput, signal: AbortSignal) => Promise<ExecuteResponse>;
-  runScript: (input: ScriptInput, timeoutMs?: number) => Promise<ScriptOutput>;
+  runScript: (input: ScriptInput, timeoutMs?: number, options?: RunScriptOptions) => Promise<ScriptOutput>;
   capture: (
     op: ScriptTableWriteOp,
     source: {
@@ -185,6 +187,7 @@ export interface CollectionRunOptions {
 }
 
 export function isResultPassed(result: CollectionRunResult): boolean {
+  if (result.skipped) return result.error === null;
   return (
     result.error === null &&
     result.status !== null &&
@@ -212,8 +215,17 @@ function extractBodyErrorDetail(body: string): string | null {
         null;
       if (msg) return msg.slice(0, 200);
     } catch {
-      // fall through to plain text summary
+      // fall through to HTML / plain text summary
     }
+  }
+  if (trimmed.startsWith("<")) {
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const h1Match = trimmed.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+    const heading = (titleMatch?.[1] || h1Match?.[1] || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (heading) return heading.slice(0, 200);
   }
   const firstLine = trimmed.split(/\r?\n/, 1)[0]?.trim() ?? "";
   return firstLine ? firstLine.slice(0, 160) : null;
@@ -315,22 +327,20 @@ function applyVariableChanges(
   }
 }
 
-function applyHeaderChanges(
-  headers: ExecuteInput["headers"],
-  changes: ScriptOutput["headers"],
-): ExecuteInput["headers"] {
-  const updated = [...headers];
-  for (const [name, value] of Object.entries(changes)) {
-    const index = updated.findIndex((header) => header.name.toLowerCase() === name.toLowerCase());
-    if (value === null) {
-      if (index >= 0) updated.splice(index, 1);
-    } else if (index >= 0) {
-      updated[index] = { ...updated[index]!, value, enabled: true };
-    } else {
-      updated.push({ name, value, enabled: true });
-    }
+function resolveNextRequestIndex(
+  requests: RequestSummary[],
+  nextRequest: string | null | undefined,
+  currentIndex: number,
+): number | "stop" {
+  if (nextRequest === null) return "stop";
+  if (typeof nextRequest === "string") {
+    const target = nextRequest.trim();
+    const matchIdx = requests.findIndex(
+      (r) => r.id === target || r.name === target || r.name.toLowerCase() === target.toLowerCase(),
+    );
+    if (matchIdx >= 0) return matchIdx;
   }
-  return updated;
+  return currentIndex + 1;
 }
 
 function errorText(error: unknown): string {
@@ -489,6 +499,7 @@ async function executeRequestOnce(
   attempt: number,
   runStartedAt: number,
   appliedDelayMs: number,
+  iterationCookies?: Record<string, string>,
 ): Promise<CollectionRunResult> {
   const started = performance.now();
   const startedAtOffsetMs = Math.max(0, Math.round(started - runStartedAt));
@@ -497,12 +508,15 @@ async function executeRequestOnce(
   const persistResponses = options.persistResponses ?? true;
   let detail: RequestDetail | null = null;
   let response: ExecuteResponse | null = null;
+  let method = request.method;
   let url = request.url;
   let headers: ExecuteInput["headers"] = [];
   let bodyType: RequestDetail["data"]["body_type"] = "none";
   let bodyContent: string | null = null;
   let preScript: ScriptOutput | null = null;
   let postScript: ScriptOutput | null = null;
+  let skipped = false;
+  let nextRequest: string | null | undefined;
   let preScriptMs = 0;
   let httpMs = 0;
   let postScriptMs = 0;
@@ -515,11 +529,24 @@ async function executeRequestOnce(
   try {
     detail = await loadDetail(request.id);
     const data = detail.data;
+    method = detail.summary.method;
     url = detail.summary.url;
     headers = data.headers.map((h) => ({ ...h }));
     bodyType = data.body_type;
     bodyContent = data.body_content;
     usedVars = collectUsedTemplateVariables(detail);
+
+    const scriptLocation = [options.collection.summary.name, detail.summary.name].filter(Boolean);
+    const sendBridge = createSendRequestBridge(options.send, options.signal, {
+      environment_id: options.activeEnvironmentId,
+      variables,
+      tunnel_target_id: data.tunnel_target_id,
+      tunnel_id: data.tunnel_id,
+      collection_id: options.collection.summary.id,
+      follow_redirects: data.follow_redirects,
+      tls_verify: data.tls_verify,
+      timeout_seconds: data.timeout_seconds,
+    });
 
     if (data.pre_request_script?.trim()) {
       const preStarted = performance.now();
@@ -529,37 +556,77 @@ async function executeRequestOnce(
           code: data.pre_request_script,
           requestName: detail.summary.name,
           variables,
+          ...(options.vaultVariables ? { vault: options.vaultVariables } : {}),
+          ...(iterationCookies ? { cookies: iterationCookies } : {}),
+          location: scriptLocation,
           ...(options.sequences
             ? { sequences: await options.sequences(data.pre_request_script) }
             : {}),
           request: {
-            method: detail.summary.method,
+            method,
             url,
             headers: headers
               .filter((header) => header.enabled)
               .map(({ name, value }) => [name, value]),
             body: bodyContent,
+            bodyType,
           },
           response: null,
         },
         scriptTimeout,
+        { sendRequest: sendBridge },
       );
       preScriptMs = Math.max(0, Math.round(performance.now() - preStarted));
       recordScriptVariableChanges(variables, preScript, "pre-request", variableEvents);
       applyVariableChanges(variables, preScript.variables, unsetKeys);
+      if (preScript.cookies && iterationCookies) {
+        for (const [ck, cv] of Object.entries(preScript.cookies)) {
+          if (cv === null) delete iterationCookies[ck];
+          else iterationCookies[ck] = cv;
+        }
+      }
+      if (preScript.nextRequest !== undefined) {
+        nextRequest = preScript.nextRequest;
+      }
       if (preScript.error) {
         error = `Pre-request script failed: ${preScript.error}`;
       } else {
-        url = applyQueryChanges(url, preScript.query);
-        headers = applyHeaderChanges(headers, preScript.headers);
+        const mutated = applyPreScriptToExecuteInput(
+          {
+            method,
+            url,
+            headers,
+            params: [],
+            body_type: bodyType,
+            body_content: bodyContent,
+            auth: data.auth,
+            follow_redirects: data.follow_redirects,
+            tls_verify: data.tls_verify,
+            timeout_seconds: data.timeout_seconds,
+            tunnel_target_id: data.tunnel_target_id,
+            tunnel_id: data.tunnel_id,
+            environment_id: options.activeEnvironmentId,
+            collection_id: options.collection.summary.id,
+            request_id: detail.summary.id,
+          },
+          preScript,
+        );
+        method = mutated.method;
+        url = mutated.url;
+        headers = mutated.headers;
+        bodyType = mutated.body_type;
+        bodyContent = mutated.body_content;
+        if (preScript.skipRequest) {
+          skipped = true;
+        }
       }
     }
 
-    if (!error && !options.signal.aborted) {
+    if (!error && !skipped && !options.signal.aborted) {
       const httpStarted = performance.now();
       response = await options.send(
         {
-          method: detail.summary.method,
+          method,
           url,
           headers,
           params: [],
@@ -582,6 +649,10 @@ async function executeRequestOnce(
       httpMs = response.duration_ms ?? Math.max(0, Math.round(performance.now() - httpStarted));
       url = response.url || url;
 
+      if (iterationCookies) {
+        Object.assign(iterationCookies, extractResponseCookies(response.headers));
+      }
+
       if (data.post_request_script?.trim()) {
         const postStarted = performance.now();
         postScript = await options.runScript(
@@ -590,16 +661,20 @@ async function executeRequestOnce(
             code: data.post_request_script,
             requestName: detail.summary.name,
             variables,
+            ...(options.vaultVariables ? { vault: options.vaultVariables } : {}),
+            cookies: { ...(iterationCookies ?? {}), ...extractResponseCookies(response.headers) },
+            location: scriptLocation,
             ...(options.sequences
               ? { sequences: await options.sequences(data.post_request_script) }
               : {}),
             request: {
-              method: detail.summary.method,
+              method,
               url,
               headers: headers
                 .filter((header) => header.enabled)
                 .map(({ name, value }) => [name, value]),
               body: bodyContent,
+              bodyType,
             },
             response: {
               status: response.status,
@@ -612,10 +687,14 @@ async function executeRequestOnce(
             },
           },
           scriptTimeout,
+          { sendRequest: sendBridge },
         );
         postScriptMs = Math.max(0, Math.round(performance.now() - postStarted));
         recordScriptVariableChanges(variables, postScript, "post-response", variableEvents);
         applyVariableChanges(variables, postScript.variables, unsetKeys);
+        if (postScript.nextRequest !== undefined) {
+          nextRequest = postScript.nextRequest;
+        }
         if (postScript.error) error = `Post-response script failed: ${postScript.error}`;
       }
       if (response.status === 0) {
@@ -627,6 +706,23 @@ async function executeRequestOnce(
   } catch (caught) {
     caughtStatus = extractErrorStatus(caught);
     error = errorText(caught);
+    if (caught instanceof ApiError && caught.details?.body && !response) {
+      response = {
+        status: caught.status,
+        status_text: caught.details.statusText || "",
+        headers: caught.details.headers ?? [],
+        body: caught.details.body,
+        body_base64: "",
+        is_binary: false,
+        url,
+        redirected: false,
+        duration_ms: Math.max(0, Math.round(performance.now() - started)),
+        size_bytes: new TextEncoder().encode(caught.details.body).length,
+        history_id: null,
+        error_code: null,
+        error_message: null,
+      };
+    }
   }
 
   const totalElapsedMs = Math.max(0, Math.round(performance.now() - started));
@@ -678,7 +774,7 @@ async function executeRequestOnce(
     responseSizeBytes: response?.size_bytes ?? 0,
     responseHeaders: response?.headers ?? [],
     requestSnapshot: {
-      method: detail?.summary.method ?? request.method,
+      method,
       url: resolvedUrl,
       headers,
       bodyType,
@@ -692,6 +788,8 @@ async function executeRequestOnce(
       delayMs: appliedDelayMs,
       totalMs: Math.max(durationMs, totalElapsedMs),
     },
+    ...(skipped ? { skipped: true } : {}),
+    ...(nextRequest !== undefined ? { nextRequest } : {}),
     error,
   };
 }
@@ -704,6 +802,7 @@ async function executeWithRetries(
   loadDetail: (id: string) => Promise<RequestDetail>,
   runStartedAt: number,
   appliedDelayMs: number,
+  iterationCookies?: Record<string, string>,
 ): Promise<CollectionRunResult> {
   const override = options.requestOverrides?.[request.id];
   const rawRetries = override?.retries ?? options.retries ?? 0;
@@ -720,6 +819,7 @@ async function executeWithRetries(
     attempt,
     runStartedAt,
     appliedDelayMs,
+    iterationCookies,
   );
   const attempts: RunAttemptRecord[] = [
     {
@@ -758,6 +858,54 @@ async function executeWithRetries(
     ...result,
     attempts,
   };
+}
+
+async function runSequentialIterationRequests(
+  options: CollectionRunOptions,
+  combinedOptions: CollectionRunOptions,
+  iteration: number,
+  variables: Record<string, string>,
+  loadCachedDetail: (id: string) => Promise<RequestDetail>,
+  runStartedAt: number,
+  internalAbort: AbortController,
+  isBailed: () => boolean,
+  resolvePreDelayMs: (requestId: string, isVeryFirst: boolean) => number,
+  recordResult: (result: CollectionRunResult, iterVars: Record<string, string>) => void,
+  waitedFirstDelay: boolean,
+): Promise<void> {
+  const iterationCookies: Record<string, string> = Object.create(null);
+  const maxHops = Math.max(options.requests.length * 10, 500);
+  let index = 0;
+  let hops = 0;
+  while (index >= 0 && index < options.requests.length && hops < maxHops) {
+    if (internalAbort.signal.aborted || isBailed()) break;
+    const request = options.requests[index]!;
+    const isVeryFirst =
+      options.requests.length === 1
+        ? iteration === 1 && index === 0
+        : index === 0 && (iteration === 1 || waitedFirstDelay);
+    const appliedDelayMs = resolvePreDelayMs(request.id, isVeryFirst);
+    if (appliedDelayMs > 0) {
+      await sleepAbortable(appliedDelayMs, internalAbort.signal);
+    }
+    if (internalAbort.signal.aborted || isBailed()) break;
+    const result = await executeWithRetries(
+      combinedOptions,
+      request,
+      iteration,
+      variables,
+      loadCachedDetail,
+      runStartedAt,
+      appliedDelayMs,
+      iterationCookies,
+    );
+    recordResult(result, variables);
+    if (isBailed() || (options.stopIterationOnError && !isResultPassed(result))) break;
+    const next = resolveNextRequestIndex(options.requests, result.nextRequest, index);
+    if (next === "stop") break;
+    index = next;
+    hops += 1;
+  }
 }
 
 export async function runCollection(options: CollectionRunOptions): Promise<CollectionRunResult[]> {
@@ -967,29 +1115,19 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
         tasks.push(
           safeQueueAdd(async () => {
             const variables = buildIterationVariables(iteration);
-            for (let index = 0; index < options.requests.length; index++) {
-              if (internalAbort.signal.aborted || bailed) break;
-              const request = options.requests[index]!;
-              // Apply global delay before every request after the first in single-request or multi-request runs
-              const isVeryFirst =
-                options.requests.length === 1 ? iteration === 1 && index === 0 : index === 0;
-              const appliedDelayMs = resolvePreDelayMs(request.id, isVeryFirst);
-              if (appliedDelayMs > 0) {
-                await sleepAbortable(appliedDelayMs, internalAbort.signal);
-              }
-              if (internalAbort.signal.aborted || bailed) break;
-              const result = await executeWithRetries(
-                combinedOptions,
-                request,
-                iteration,
-                variables,
-                loadCachedDetail,
-                runStartedAt,
-                appliedDelayMs,
-              );
-              recordResult(result, variables);
-              if (bailed || (options.stopIterationOnError && !isResultPassed(result))) break;
-            }
+            await runSequentialIterationRequests(
+              options,
+              combinedOptions,
+              iteration,
+              variables,
+              loadCachedDetail,
+              runStartedAt,
+              internalAbort,
+              () => bailed,
+              resolvePreDelayMs,
+              recordResult,
+              false,
+            );
           }),
         );
       }
@@ -999,30 +1137,20 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
       for (let iteration = 1; iteration <= safeIterations; iteration++) {
         if (internalAbort.signal.aborted || bailed) break;
         const variables = buildIterationVariables(iteration);
-        for (let index = 0; index < options.requests.length; index++) {
-          if (internalAbort.signal.aborted || bailed) break;
-          const request = options.requests[index]!;
-          // Wait global delay between every request (unless custom iterationDelayMs already waited before index === 0)
-          const waitedIterationDelay =
-            index === 0 && iteration > 1 && (options.iterationDelayMs ?? 0) > 0;
-          const isVeryFirst = (iteration === 1 && index === 0) || waitedIterationDelay;
-          const appliedDelayMs = resolvePreDelayMs(request.id, isVeryFirst);
-          if (appliedDelayMs > 0) {
-            await sleepAbortable(appliedDelayMs, internalAbort.signal);
-          }
-          if (internalAbort.signal.aborted || bailed) break;
-          const result = await executeWithRetries(
-            combinedOptions,
-            request,
-            iteration,
-            variables,
-            loadCachedDetail,
-            runStartedAt,
-            appliedDelayMs,
-          );
-          recordResult(result, variables);
-          if (bailed || (options.stopIterationOnError && !isResultPassed(result))) break;
-        }
+        const waitedIterationDelay = iteration > 1 && (options.iterationDelayMs ?? 0) > 0;
+        await runSequentialIterationRequests(
+          options,
+          combinedOptions,
+          iteration,
+          variables,
+          loadCachedDetail,
+          runStartedAt,
+          internalAbort,
+          () => bailed,
+          resolvePreDelayMs,
+          recordResult,
+          waitedIterationDelay,
+        );
         if (
           !bailed &&
           (options.iterationDelayMs ?? 0) > 0 &&

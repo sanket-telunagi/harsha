@@ -2,7 +2,16 @@
 // Served with its own Content-Security-Policy (no network, no nested workers); the
 // server and the Vite dev server match this file by its "script-sandbox.worker" name.
 import { type Compiler, defaultCompiler, executeScript } from "./runtime";
-import type { ScriptInput, ScriptOutput } from "./types";
+import type {
+  ScriptInput,
+  ScriptOutput,
+  ScriptResponseInfo,
+  ScriptSendRequestInput,
+} from "./types";
+
+type WorkerInboundMessage =
+  | ScriptInput
+  | { kind: "sendRequestResult"; id: number; response?: ScriptResponseInfo; error?: string };
 
 const BLOCKED_GLOBALS = [
   "fetch",
@@ -144,17 +153,50 @@ function failure(error: string): ScriptOutput {
 }
 
 let started = false;
+let nextRequestId = 1;
+const pendingRequests = new Map<
+  number,
+  { resolve: (res: ScriptResponseInfo) => void; reject: (err: Error) => void }
+>();
 
-self.addEventListener("message", (event: MessageEvent<ScriptInput>) => {
+function bridgeSendRequest(req: ScriptSendRequestInput): Promise<ScriptResponseInfo> {
+  return new Promise((resolve, reject) => {
+    const id = nextRequestId++;
+    pendingRequests.set(id, { resolve, reject });
+    send({ kind: "sendRequest", id, request: req });
+  });
+}
+
+self.addEventListener("message", (event: MessageEvent<WorkerInboundMessage>) => {
+  const payload = event.data;
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "kind" in payload &&
+    payload.kind === "sendRequestResult"
+  ) {
+    const pending = pendingRequests.get(payload.id);
+    if (!pending) return;
+    pendingRequests.delete(payload.id);
+    if (payload.error) {
+      pending.reject(new Error(payload.error));
+    } else if (payload.response) {
+      pending.resolve(payload.response);
+    } else {
+      pending.reject(new Error("Empty response from sendRequest bridge."));
+    }
+    return;
+  }
+
   if (started) return;
   started = true;
-  const input = event.data;
+  const input = payload as ScriptInput;
   const survivors = lockdown();
   if (survivors.length > 0) {
     send(failure(`The script sandbox could not disable: ${survivors.join(", ")}.`));
     return;
   }
-  void executeScript(input, compile).then(
+  void executeScript(input, compile, () => performance.now(), bridgeSendRequest).then(
     (output) => send(output),
     (error: unknown) => send(failure(error instanceof Error ? error.message : String(error))),
   );

@@ -60,6 +60,7 @@ import {
   type EnvironmentSummary,
   type EnvironmentVariable,
   type ExecuteInput,
+  type ExecuteResponse,
   type FolderItem,
   type HistoryEntry,
   type KeyValue,
@@ -74,9 +75,13 @@ import {
   CreateRequestDialog,
   EnvironmentsDialog,
   errorText,
+  LoadScriptDialog,
+  type LoadScriptDialogState,
   PromptDialog,
   type PromptState,
   SaveRequestDialog,
+  TransferRequestDialog,
+  type TransferRequestState,
 } from "./components/dialogs";
 import { ImportCollectionsDialog } from "./components/import-dialog";
 import { RequestEditor, RequestSendBar, type TunnelOption } from "./components/request-editor";
@@ -90,20 +95,27 @@ import {
 import { looksSecret } from "./environment-import";
 import {
   type CollectionExportFormat,
+  downloadTextFile,
   exportOpenApiCollection,
+  exportOpenApiYaml,
   exportPostmanCollection,
+  exportTesterCollection,
+  safeExportFilename,
 } from "./export-service";
 import { generateLoadScript, type LoadScriptTarget } from "./load-generators";
 import {
+  applyPreScriptToExecuteInput,
   applyQueryChanges,
   applyVariableChanges,
   buildEndpointSuggestions,
   clearLegacyRecentUrlsCache,
+  createSendRequestBridge,
   type DraftTab,
   DYNAMIC_VARIABLES,
   dataForSave,
   draftFromDetail,
   emptyData,
+  extractResponseCookies,
   METHOD_COLORS,
   newDraft,
   parseQuery,
@@ -240,6 +252,8 @@ export function ApiClientScreen() {
   const [envDialog, setEnvDialog] = useState(false);
   const [importDialog, setImportDialog] = useState(false);
   const [codeTab, setCodeTab] = useState<DraftTab | null>(null);
+  const [transferState, setTransferState] = useState<TransferRequestState | null>(null);
+  const [loadScriptState, setLoadScriptState] = useState<LoadScriptDialogState | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const sidebarRef = usePanelRef();
 
@@ -801,25 +815,55 @@ export function ApiClientScreen() {
         return preallocatedSeqs;
       };
 
+      const vaultVars: Record<string, string> = Object.create(null);
+      for (const v of activeEnvironmentRef.current?.variables ?? []) {
+        if (v.enabled && v.secret && v.key) vaultVars[v.key] = v.value;
+      }
+      const collectionName = detailsRef.current[tab.collectionId ?? ""]?.summary.name;
+      const scriptLocation = [collectionName, tab.name].filter(
+        (seg): seg is string => Boolean(seg && seg.trim()),
+      );
+      const scriptBridge = createSendRequestBridge(
+        (subInput, sig) => apiClient.send(subInput, sig),
+        controller.signal,
+        {
+          environment_id: envRef.current,
+          variables: overrides,
+          tunnel_target_id: tab.data.tunnel_target_id,
+          tunnel_id: tab.data.tunnel_id,
+          collection_id: tab.collectionId,
+          follow_redirects: tab.data.follow_redirects,
+          tls_verify: tab.data.tls_verify,
+          timeout_seconds: tab.data.timeout_seconds,
+        },
+      );
+
       // 1. Run Pre-request script if configured
       if (tab.data.pre_request_script?.trim()) {
         try {
           const preallocatedSeqs = await preallocateSequencesForScript(tab.data.pre_request_script);
 
-          preScriptResult = await runScript({
-            phase: "pre-request",
-            code: tab.data.pre_request_script,
-            requestName: tab.name,
-            variables: mergedVariables,
-            sequences: preallocatedSeqs,
-            request: {
-              method: tab.method,
-              url: tab.url,
-              headers: tab.data.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
-              body: tab.data.body_content,
+          preScriptResult = await runScript(
+            {
+              phase: "pre-request",
+              code: tab.data.pre_request_script,
+              requestName: tab.name,
+              variables: mergedVariables,
+              vault: vaultVars,
+              location: scriptLocation,
+              sequences: preallocatedSeqs,
+              request: {
+                method: tab.method,
+                url: tab.url,
+                headers: tab.data.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
+                body: tab.data.body_content,
+                bodyType: tab.data.body_type,
+              },
+              response: null,
             },
-            response: null,
-          });
+            undefined,
+            { sendRequest: scriptBridge },
+          );
 
           if (preScriptResult.error) {
             toast.error("Pre-request script error", preScriptResult.error);
@@ -843,22 +887,22 @@ export function ApiClientScreen() {
             }
             persistScriptVariables(preScriptResult.variables, preScopes, tab.collectionId);
           }
-          input.url = applyQueryChanges(input.url, preScriptResult.query ?? {});
+          Object.assign(input, applyPreScriptToExecuteInput(input, preScriptResult));
 
-          // Apply any headers mutated by pre-request script
-          if (preScriptResult.headers && Object.keys(preScriptResult.headers).length > 0) {
-            const modHeaders = [...input.headers];
-            for (const [k, v] of Object.entries(preScriptResult.headers)) {
-              if (v === null) {
-                const idx = modHeaders.findIndex((h) => h.name.toLowerCase() === k.toLowerCase());
-                if (idx >= 0) modHeaders.splice(idx, 1);
-              } else {
-                const idx = modHeaders.findIndex((h) => h.name.toLowerCase() === k.toLowerCase());
-                if (idx >= 0) modHeaders[idx] = { ...modHeaders[idx]!, value: v, enabled: true };
-                else modHeaders.push({ name: k, value: v, enabled: true });
-              }
-            }
-            input.headers = modHeaders;
+          if (preScriptResult.skipRequest) {
+            setRuntime((prev) => ({
+              ...prev,
+              [key]: {
+                response: prev[key]?.response ?? null,
+                error: null,
+                sending: false,
+                preScriptResult,
+                postScriptResult: null,
+                timeline: prev[key]?.timeline ?? [],
+              },
+            }));
+            toast.info("Request skipped", "Skipped by pm.execution.skipRequest() in pre-request script.");
+            return;
           }
         } catch (scriptErr) {
           console.error("Pre-request script error:", scriptErr);
@@ -873,28 +917,37 @@ export function ApiClientScreen() {
         if (tab.data.post_request_script?.trim()) {
           try {
             const postSeqs = await preallocateSequencesForScript(tab.data.post_request_script);
-            postScriptResult = await runScript({
-              phase: "post-response",
-              code: tab.data.post_request_script,
-              requestName: tab.name,
-              variables: mergedVariables,
-              sequences: postSeqs,
-              request: {
-                method: tab.method,
-                url: response.url,
-                headers: input.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
-                body: tab.data.body_content,
+            const responseCookies = extractResponseCookies(response.headers);
+            postScriptResult = await runScript(
+              {
+                phase: "post-response",
+                code: tab.data.post_request_script,
+                requestName: tab.name,
+                variables: mergedVariables,
+                vault: vaultVars,
+                cookies: responseCookies,
+                location: scriptLocation,
+                sequences: postSeqs,
+                request: {
+                  method: input.method,
+                  url: response.url || input.url,
+                  headers: input.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
+                  body: input.body_content,
+                  bodyType: input.body_type,
+                },
+                response: {
+                  status: response.status,
+                  statusText: response.status_text || "",
+                  headers: response.headers.map((h) => [h.name, h.value]),
+                  body: response.body,
+                  bodyTruncated: false,
+                  responseTimeMs: response.duration_ms,
+                  sizeBytes: response.size_bytes,
+                },
               },
-              response: {
-                status: response.status,
-                statusText: response.status_text || "",
-                headers: response.headers.map((h) => [h.name, h.value]),
-                body: response.body,
-                bodyTruncated: false,
-                responseTimeMs: response.duration_ms,
-                sizeBytes: response.size_bytes,
-              },
-            });
+              undefined,
+              { sendRequest: scriptBridge },
+            );
             if (postScriptResult.error) {
               toast.error("Post-request script error", postScriptResult.error);
             }
@@ -1011,6 +1064,27 @@ export function ApiClientScreen() {
           }));
         } else {
           const msg = errorText(err);
+          const apiErr = err instanceof ApiError ? err : null;
+          const errBody = apiErr?.details?.body ?? "";
+          const errHeaders = apiErr?.details?.headers ?? [];
+          const hasResponsePayload = Boolean(apiErr && errBody.trim().length > 0);
+          const syntheticResponse: ExecuteResponse | null = hasResponsePayload && apiErr
+            ? {
+                status: apiErr.status,
+                status_text: apiErr.details?.statusText || "",
+                headers: errHeaders,
+                body: errBody,
+                body_base64: "",
+                is_binary: false,
+                url: input.url,
+                redirected: false,
+                duration_ms: Math.max(0, Date.now() - startedAt),
+                size_bytes: new TextEncoder().encode(errBody).length,
+                history_id: null,
+                error_code: null,
+                error_message: null,
+              }
+            : null;
           const tlErrEntry: TimelineEntry = {
             id: `tl_${startedAt}_${Math.random().toString(36).slice(2, 8)}`,
             timestamp: Date.now(),
@@ -1025,23 +1099,23 @@ export function ApiClientScreen() {
             requestHeaders: [...input.headers],
             requestBody: input.body_content,
             requestBodyType: input.body_type,
-            status: err instanceof ApiError ? err.status : 0,
-            statusText: err instanceof ApiError ? err.code : "Failed",
+            status: apiErr ? apiErr.status : 0,
+            statusText: apiErr ? apiErr.details?.statusText || apiErr.code : "Failed",
             durationMs: Math.max(0, Date.now() - startedAt),
-            sizeBytes: 0,
+            sizeBytes: syntheticResponse ? syntheticResponse.size_bytes : 0,
             redirected: false,
-            responseHeaders: [],
-            responseBody: "",
+            responseHeaders: errHeaders,
+            responseBody: errBody,
             isBinary: false,
-            error: msg,
-            errorCode: err instanceof ApiError ? err.code : null,
+            error: syntheticResponse ? null : msg,
+            errorCode: apiErr ? apiErr.code : null,
           };
           toast.error("Request failed", msg);
           setRuntime((prev) => ({
             ...prev,
             [key]: {
-              response: null,
-              error: msg,
+              response: syntheticResponse,
+              error: syntheticResponse ? null : msg,
               sending: false,
               preScriptResult,
               postScriptResult: null,
@@ -1266,25 +1340,10 @@ export function ApiClientScreen() {
         }),
       duplicateCollection: async (summary) => {
         try {
-          const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
-          const created = await apiClient.createCollection({ name: `${summary.name} copy` });
+          const created = await apiClient.duplicateCollection(summary.id);
           setCollections((prev) => [created.summary, ...(prev ?? [])]);
           setDetails((prev) => ({ ...prev, [created.summary.id]: created }));
           setExpanded((prev) => new Set(prev).add(created.summary.id));
-          if (detail?.requests.length) {
-            for (const r of detail.requests) {
-              const reqDetail = await apiClient.getRequest(r.id);
-              await apiClient.createRequest(created.summary.id, {
-                name: reqDetail.summary.name,
-                method: reqDetail.summary.method,
-                url: reqDetail.summary.url,
-                folder: null,
-                data: reqDetail.data,
-                sort_order: reqDetail.summary.sort_order,
-              });
-            }
-            await loadDetail(created.summary.id, true);
-          }
           toast.success(`Duplicated "${summary.name}"`);
         } catch (err) {
           toast.error("Failed to duplicate collection", errorText(err));
@@ -1294,38 +1353,62 @@ export function ApiClientScreen() {
         try {
           const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
           if (!detail) throw new Error("Collection details are unavailable.");
-          const requests: Awaited<ReturnType<typeof apiClient.getRequest>>[] = [];
-          for (const r of detail?.requests ?? []) {
-            requests.push(await apiClient.getRequest(r.id));
-          }
-          const payload =
-            format === "postman"
-              ? exportPostmanCollection(detail, requests)
-              : format === "openapi"
-                ? exportOpenApiCollection(detail, requests)
-                : {
-                    schema: "tester_rs/collection/v1",
-                    exported_at: new Date().toISOString(),
-                    collection: detail.summary,
-                    folders: detail.content.folders,
-                    requests,
-                  };
+          const fetchedRequests = await Promise.all(
+            (detail.requests ?? []).map((r) => apiClient.getRequest(r.id)),
+          );
+          const openTabsByReqId = new Map(
+            tabsRef.current
+              .filter((t) => t.requestId)
+              .map((t) => [t.requestId!, t]),
+          );
+          const requests = fetchedRequests.map((req) => {
+            const tab = openTabsByReqId.get(req.summary.id);
+            if (!tab) return req;
+            return {
+              summary: {
+                ...req.summary,
+                name: tab.name,
+                method: tab.method,
+                url: tab.url,
+                folder: tab.folder,
+              },
+              data: dataForSave(tab),
+            };
+          });
+          const content =
+            format === "openapi-yaml"
+              ? exportOpenApiYaml(detail, requests)
+              : JSON.stringify(
+                  format === "postman"
+                    ? exportPostmanCollection(detail, requests)
+                    : format === "openapi"
+                      ? exportOpenApiCollection(detail, requests)
+                      : exportTesterCollection(detail, requests),
+                  null,
+                  2,
+                );
           const extension =
             format === "postman"
               ? ".postman_collection.json"
               : format === "openapi"
                 ? ".openapi.json"
-                : ".collection.json";
-          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-          const href = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = href;
-          a.download = `${summary.name.replace(/[^a-z0-9-_]+/gi, "_")}${extension}`;
-          a.click();
-          window.setTimeout(() => URL.revokeObjectURL(href), 1000);
-          toast.success(
-            `Exported "${summary.name}" as ${format === "tester" ? "Tester JSON" : format === "postman" ? "Postman" : "OpenAPI"}`,
+                : format === "openapi-yaml"
+                  ? ".openapi.yaml"
+                  : ".collection.json";
+          downloadTextFile(
+            `${safeExportFilename(summary.name)}${extension}`,
+            content,
+            format === "openapi-yaml" ? "application/yaml;charset=utf-8" : "application/json",
           );
+          const label =
+            format === "tester"
+              ? "Tester JSON"
+              : format === "postman"
+                ? "Postman"
+                : format === "openapi-yaml"
+                  ? "OpenAPI YAML"
+                  : "OpenAPI";
+          toast.success(`Exported "${summary.name}" as ${label}`);
         } catch (err) {
           toast.error("Failed to export collection", errorText(err));
         }
@@ -1425,21 +1508,160 @@ export function ApiClientScreen() {
         }),
       duplicateRequest: async (summary) => {
         try {
-          const detail = await apiClient.getRequest(summary.id);
-          const copy = await apiClient.createRequest(summary.collection_id, {
-            name: `${detail.summary.name} copy`,
-            method: detail.summary.method,
-            url: detail.summary.url,
-            folder: detail.summary.folder,
-            data: detail.data,
-            sort_order: detail.summary.sort_order + 1,
+          const copy = await apiClient.duplicateRequest(summary.id);
+          setDetails((prev) => {
+            const current = prev[summary.collection_id];
+            if (!current) return prev;
+            const nextReqs = [...current.requests, copy.summary].sort(
+              (a, b) => a.sort_order - b.sort_order,
+            );
+            return {
+              ...prev,
+              [summary.collection_id]: {
+                ...current,
+                summary: { ...current.summary, request_count: nextReqs.length },
+                requests: nextReqs,
+              },
+            };
           });
-          await loadDetail(summary.collection_id, true);
+          setCollections(
+            (prev) =>
+              prev?.map((c) =>
+                c.id === summary.collection_id ? { ...c, request_count: c.request_count + 1 } : c,
+              ) ?? prev,
+          );
           openTab(draftFromDetail(copy));
           toast.success(`Cloned "${summary.name}"`);
         } catch (err) {
           toast.error("Failed to clone request", errorText(err));
           setLoadError(errorText(err));
+        }
+      },
+      duplicateRequestTo: (summary) =>
+        setTransferState({ mode: "duplicate", request: summary }),
+      moveRequest: (summary) =>
+        setTransferState({ mode: "move", request: summary }),
+      transferRequest: async ({
+        requestId,
+        sourceCollectionId,
+        targetCollectionId,
+        targetFolder,
+        targetRequestId,
+        side,
+      }) => {
+        const srcDetail = detailsRef.current[sourceCollectionId];
+        const movingSummary = srcDetail?.requests.find((r) => r.id === requestId);
+        if (!movingSummary) return;
+
+        const targetDetail =
+          detailsRef.current[targetCollectionId] ?? (await loadDetail(targetCollectionId));
+        const existingTargetReqs = (targetDetail?.requests ?? []).filter(
+          (r) => r.id !== requestId,
+        );
+        const folderScope = existingTargetReqs.filter(
+          (r) => (r.folder ?? null) === (targetFolder ?? null),
+        );
+        let orderedFolderIds = [...folderScope.map((r) => r.id), requestId];
+        if (targetRequestId) {
+          const base = folderScope.map((r) => r.id);
+          const idx = base.indexOf(targetRequestId);
+          if (idx >= 0) {
+            const insertAt = side === "after" ? idx + 1 : idx;
+            base.splice(insertAt, 0, requestId);
+            orderedFolderIds = base;
+          }
+        }
+        const sortOrder = targetRequestId
+          ? Math.max(0, orderedFolderIds.indexOf(requestId))
+          : existingTargetReqs.length;
+
+        const optimisticMoved: RequestSummary = {
+          ...movingSummary,
+          collection_id: targetCollectionId,
+          folder: targetFolder,
+          sort_order: sortOrder,
+        };
+
+        // Optimistic update across both collections and any open tabs
+        setDetails((prev) => {
+          const next = { ...prev };
+          const src = next[sourceCollectionId];
+          if (src) {
+            const filtered = src.requests.filter((r) => r.id !== requestId);
+            next[sourceCollectionId] = {
+              ...src,
+              summary: { ...src.summary, request_count: filtered.length },
+              requests: filtered,
+            };
+          }
+          const dst = next[targetCollectionId];
+          if (dst) {
+            const updatedTarget = [...dst.requests.filter((r) => r.id !== requestId), optimisticMoved].sort(
+              (a, b) => a.sort_order - b.sort_order,
+            );
+            next[targetCollectionId] = {
+              ...dst,
+              summary: { ...dst.summary, request_count: updatedTarget.length },
+              requests: updatedTarget,
+            };
+          }
+          return next;
+        });
+        setCollections(
+          (prev) =>
+            prev?.map((c) => {
+              if (c.id === sourceCollectionId) {
+                return { ...c, request_count: Math.max(0, c.request_count - 1) };
+              }
+              if (c.id === targetCollectionId) {
+                return { ...c, request_count: c.request_count + 1 };
+              }
+              return c;
+            }) ?? prev,
+        );
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.requestId === requestId
+              ? { ...t, collectionId: targetCollectionId, folder: targetFolder, sortOrder }
+              : t,
+          ),
+        );
+        setExpanded((prev) => new Set(prev).add(targetCollectionId));
+
+        try {
+          const moved = await apiClient.moveRequest(requestId, {
+            target_collection_id: targetCollectionId,
+            folder: targetFolder,
+            sort_order: sortOrder,
+          });
+          if (targetRequestId && orderedFolderIds.length > 1) {
+            const reordered = await apiClient.reorderRequests(
+              targetCollectionId,
+              orderedFolderIds,
+              targetFolder,
+              true,
+            );
+            setDetails((prev) => ({ ...prev, [targetCollectionId]: reordered }));
+          } else {
+            setDetails((prev) => {
+              const dst = prev[targetCollectionId];
+              if (!dst) return prev;
+              return {
+                ...prev,
+                [targetCollectionId]: {
+                  ...dst,
+                  requests: dst.requests
+                    .map((r) => (r.id === requestId ? moved.summary : r))
+                    .sort((a, b) => a.sort_order - b.sort_order),
+                },
+              };
+            });
+          }
+          toast.success(`Moved "${movingSummary.name}"`);
+        } catch (err) {
+          toast.error("Failed to move request", errorText(err));
+          void loadDetail(sourceCollectionId, true);
+          void loadDetail(targetCollectionId, true);
         }
       },
       copyRequest: async (summary, format) => {
@@ -1565,26 +1787,18 @@ export function ApiClientScreen() {
           const reqDetails = await Promise.all(
             detail.requests.map((r) => apiClient.getRequest(r.id)),
           );
-          const actualTarget: LoadScriptTarget = target === "k6-open" ? "k6" : target;
-          const { filename, content } = generateLoadScript(actualTarget, summary.name, reqDetails);
           if (target === "k6-open") {
+            const { content } = generateLoadScript("k6", summary.name, reqDetails);
             sessionStorage.setItem("loadtest_draft_script", content);
             sessionStorage.setItem("loadtest_draft_name", `${summary.name} Load Test`);
             void navigate({ to: "/load-testing" });
             return;
           }
-          await navigator.clipboard.writeText(content).catch(() => undefined);
-          const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = filename;
-          a.click();
-          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-          toast.success(
-            `Generated ${actualTarget.toUpperCase()} script`,
-            `${filename} downloaded & copied to clipboard.`,
-          );
+          setLoadScriptState({
+            title: summary.name,
+            requests: reqDetails,
+            initialTab: target,
+          });
         } catch (err) {
           toast.error("Failed to generate load script", errorText(err));
         }
@@ -1592,26 +1806,18 @@ export function ApiClientScreen() {
       convertRequestToLoad: async (summary, target: LoadScriptTarget | "k6-open") => {
         try {
           const reqDetail = await apiClient.getRequest(summary.id);
-          const actualTarget: LoadScriptTarget = target === "k6-open" ? "k6" : target;
-          const { filename, content } = generateLoadScript(actualTarget, summary.name, [reqDetail]);
           if (target === "k6-open") {
+            const { content } = generateLoadScript("k6", summary.name, [reqDetail]);
             sessionStorage.setItem("loadtest_draft_script", content);
             sessionStorage.setItem("loadtest_draft_name", `${summary.name} Load Test`);
             void navigate({ to: "/load-testing" });
             return;
           }
-          await navigator.clipboard.writeText(content).catch(() => undefined);
-          const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = filename;
-          a.click();
-          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-          toast.success(
-            `Generated ${actualTarget.toUpperCase()} script`,
-            `${filename} downloaded & copied to clipboard.`,
-          );
+          setLoadScriptState({
+            title: summary.name,
+            requests: [reqDetail],
+            initialTab: target,
+          });
         } catch (err) {
           toast.error("Failed to generate load script", errorText(err));
         }
@@ -2275,6 +2481,115 @@ export function ApiClientScreen() {
           }}
         />
         <CodeDialog tab={codeTab} onClose={() => setCodeTab(null)} />
+        <TransferRequestDialog
+          state={transferState}
+          collections={collections ?? []}
+          details={details}
+          loadDetail={requestDetail}
+          onClose={() => setTransferState(null)}
+          onSubmit={async ({ mode, request, targetCollectionId, folder, name }) => {
+            if (mode === "duplicate") {
+              const created = await apiClient.duplicateRequest(request.id, {
+                target_collection_id: targetCollectionId,
+                folder,
+                name,
+              });
+              setDetails((prev) => {
+                const dst = prev[targetCollectionId];
+                if (!dst) return prev;
+                const nextReqs = [...dst.requests, created.summary].sort(
+                  (a, b) => a.sort_order - b.sort_order,
+                );
+                return {
+                  ...prev,
+                  [targetCollectionId]: {
+                    ...dst,
+                    summary: { ...dst.summary, request_count: nextReqs.length },
+                    requests: nextReqs,
+                  },
+                };
+              });
+              setCollections(
+                (prev) =>
+                  prev?.map((c) =>
+                    c.id === targetCollectionId
+                      ? { ...c, request_count: c.request_count + 1 }
+                      : c,
+                  ) ?? prev,
+              );
+              setExpanded((prev) => new Set(prev).add(targetCollectionId));
+              openTab(draftFromDetail(created));
+              toast.success(`Duplicated "${request.name}"`);
+              return;
+            }
+            const sourceCollectionId = request.collection_id;
+            const moved = await apiClient.moveRequest(request.id, {
+              target_collection_id: targetCollectionId,
+              folder,
+            });
+            setDetails((prev) => {
+              const next = { ...prev };
+              const src = next[sourceCollectionId];
+              if (src) {
+                const filtered = src.requests.filter((r) => r.id !== request.id);
+                next[sourceCollectionId] = {
+                  ...src,
+                  summary: { ...src.summary, request_count: filtered.length },
+                  requests: filtered,
+                };
+              }
+              const dst = next[targetCollectionId];
+              if (dst) {
+                const updatedTarget = [
+                  ...dst.requests.filter((r) => r.id !== request.id),
+                  moved.summary,
+                ].sort((a, b) => a.sort_order - b.sort_order);
+                next[targetCollectionId] = {
+                  ...dst,
+                  summary: { ...dst.summary, request_count: updatedTarget.length },
+                  requests: updatedTarget,
+                };
+              }
+              return next;
+            });
+            setCollections(
+              (prev) =>
+                prev?.map((c) => {
+                  if (sourceCollectionId === targetCollectionId) return c;
+                  if (c.id === sourceCollectionId) {
+                    return { ...c, request_count: Math.max(0, c.request_count - 1) };
+                  }
+                  if (c.id === targetCollectionId) {
+                    return { ...c, request_count: c.request_count + 1 };
+                  }
+                  return c;
+                }) ?? prev,
+            );
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.requestId === request.id
+                  ? {
+                      ...t,
+                      collectionId: targetCollectionId,
+                      folder: moved.summary.folder,
+                      sortOrder: moved.summary.sort_order,
+                    }
+                  : t,
+              ),
+            );
+            setExpanded((prev) => new Set(prev).add(targetCollectionId));
+            toast.success(`Moved "${request.name}"`);
+          }}
+        />
+        <LoadScriptDialog
+          state={loadScriptState}
+          onClose={() => setLoadScriptState(null)}
+          onSendToLoadTesting={(title, k6Script) => {
+            sessionStorage.setItem("loadtest_draft_script", k6Script);
+            sessionStorage.setItem("loadtest_draft_name", `${title} Load Test`);
+            void navigate({ to: "/load-testing" });
+          }}
+        />
         {tunnelWizardOpen && tunnelsData && (
           <TunnelWizard
             teams={tunnelsData.teams}
