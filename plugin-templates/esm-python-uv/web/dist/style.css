@@ -1,0 +1,69 @@
+.hp-template-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.hp-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+.hp-kv {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+}
+.hp-kv > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.hp-kv dt {
+  color: var(--color-muted-foreground, #64748b);
+}
+.hp-kv dd {
+  margin: 0;
+  font-weight: 500;
+}
+.hp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hp-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-background, transparent);
+  color: inherit;
+  font-size: 12px;
+}
+.hp-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hp-list-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  font-size: 12px;
+}
+.hp-muted {
+  color: var(--color-muted-foreground, #64748b);
+  font-size: 12px;
+  margin: 0;
+}
+.hp-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}

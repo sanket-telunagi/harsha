@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{PLUGIN_NAME}}</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <div>
+          <h1>{{PLUGIN_NAME}}</h1>
+          <p class="muted">Sandboxed Iframe Plugin (<code>{{PLUGIN_ID}}</code>)</p>
+        </div>
+        <button id="refresh-btn" class="btn">Refresh Info</button>
+      </header>
+      <section class="card">
+        <h2>Backend Worker Response</h2>
+        <pre id="output">Connecting via postMessage bridge...</pre>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

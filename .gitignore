@@ -5,6 +5,8 @@ __pycache__/
 .ruff_cache/
 node_modules/
 dist/
+!plugin-templates/**/dist/
+!plugin-templates/**/dist/**
 *.sqlite3
 *.sqlite3-*
 *.log
