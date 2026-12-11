@@ -1,9 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import {
   generateK6Script,
+  generateLoadRunnerScript,
   generateLoadScriptBundle,
   minifyBody,
   minifyJsonTemplate,
+  toLoadRunnerParams,
+  transpileScriptToLoadRunner,
 } from "../src/features/api-client/load-generators";
 import {
   bulkTextToRows,
@@ -284,5 +287,94 @@ describe("k6 load script generation & payload minification", () => {
     expect(Object.keys(bundle)).toEqual(["k6", "payloads", "jmeter", "loadrunner"]);
     expect(bundle.payloads.filename).toBe("users.payloads.json");
     expect(JSON.parse(bundle.payloads.content).requests["1_create_user"].name).toBe("Create User");
+  });
+});
+
+describe("LoadRunner VuGen conversion", () => {
+  it("maps {{variables}} to LoadRunner {parameters}", () => {
+    expect(toLoadRunnerParams("https://{{host}}/v1/{{ id }}/items")).toBe(
+      "https://{host}/v1/{id}/items",
+    );
+  });
+
+  it("transpiles pm/pw set/get/unset and status assertions", () => {
+    const pre = transpileScriptToLoadRunner(
+      'pm.environment.set("token", "abc");\nconst t = pm.variables.get("token");\npm.env.unset("poll_attempt");',
+      "pre",
+    );
+    expect(pre).toContain('lr_save_string("abc", "token");');
+    expect(pre).toContain('lr_eval_string("{token}")');
+    expect(pre).toContain('lr_save_string("", "poll_attempt");');
+
+    const post = transpileScriptToLoadRunner(
+      'pm.test("Status code is 200", () => {\n  pm.expect(pm.response.code).to.equal(200);\n});',
+      "post",
+    );
+    expect(post).toContain("HTTP_INFO_RETURN_CODE");
+    expect(post).toContain("expected 200");
+  });
+
+  it("emits retries, timeouts, transactions, pre/post scripts, and seeded params", () => {
+    const getReq = {
+      summary: {
+        id: "r1",
+        collection_id: "c1",
+        owner_user_id: "u1",
+        folder: null,
+        name: "Get Order",
+        method: "GET" as const,
+        url: "https://{{base_url}}/orders/{{order_id}}",
+        sort_order: 0,
+        created_at: 0,
+        updated_at: 0,
+      },
+      data: {
+        ...newDraft().data,
+        timeout_seconds: 45,
+        follow_redirects: true,
+        pre_request_script: 'pw.env.set("trace_id", "run-1");',
+        post_request_script:
+          'pw.test("Status code is 2xx", () => {\n  pw.expect(pw.response.status).toBeLevel2xx();\n});',
+      },
+    };
+    const postReq = {
+      summary: {
+        ...getReq.summary,
+        id: "r2",
+        name: "Create Order",
+        method: "POST" as const,
+        url: "https://{{base_url}}/orders",
+      },
+      data: {
+        ...newDraft().data,
+        body_type: "json" as const,
+        body_content: '{\n  "sku": "{{sku}}",\n  "qty": 1\n}',
+        headers: [{ name: "Content-Type", value: "application/json", enabled: true }],
+        auth: { type: "bearer" as const, token: "{{token}}" },
+        timeout_seconds: 30,
+        pre_request_script: null,
+        post_request_script: null,
+      },
+    };
+
+    const script = generateLoadRunnerScript("Orders", [getReq, postReq]);
+    expect(script).toContain("#include \"web_api.h\"");
+    expect(script).toContain("vuser_init()");
+    expect(script).toContain("vuser_end()");
+    expect(script).toContain('lr_save_string("CHANGE_ME", "base_url");');
+    expect(script).toContain('lr_save_string("CHANGE_ME", "order_id");');
+    expect(script).toContain('lr_save_string("CHANGE_ME", "sku");');
+    expect(script).toContain('lr_save_string("CHANGE_ME", "token");');
+    expect(script).toContain("https://{base_url}/orders/{order_id}");
+    expect(script).toContain('web_set_timeouts("45000", "45000", "45000");');
+    expect(script).toContain('web_set_max_retries("3");');
+    expect(script).toContain('web_set_max_retries("0"); /* non-idempotent method');
+    expect(script).toContain('lr_start_transaction("Get Order");');
+    expect(script).toContain('lr_save_string("run-1", "trace_id");');
+    expect(script).toContain("expected 2xx");
+    expect(script).toContain('Authorization", "Bearer {token}"');
+    expect(script).toContain('"Body={\\"sku\\":\\"{sku}\\",\\"qty\\":1}",');
+    expect(script).toContain("web_custom_request");
+    expect(script).toContain("lr_end_transaction");
   });
 });
