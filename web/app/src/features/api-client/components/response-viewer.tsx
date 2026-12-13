@@ -532,198 +532,6 @@ function ResponseBody({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
-      <div className="flex h-32 shrink-0 items-center gap-10 border-b border-line bg-canvas px-10 overflow-x-auto no-scrollbar text-caption">
-        {runtime?.error ? (
-          <Badge variant="bad" className="font-mono text-[10.5px]">
-            {response?.error_code ?? "FAILED"}
-          </Badge>
-        ) : response ? (
-          failed ? (
-            <Badge variant="bad">{response.error_code ?? "Failed"}</Badge>
-          ) : (
-            <Badge
-              variant={statusVariant(response.status)}
-              className="!text-[11px] !py-0.5 !px-6 font-mono tabular-nums shrink-0 font-semibold"
-            >
-              {response.status} {response.status_text}
-            </Badge>
-          )
-        ) : (
-          <span className="text-[11px] font-medium text-secondary">Response cleared</span>
-        )}
-        {response && (
-          <div className="flex shrink-0 items-center gap-12">
-            <Meta
-              icon={<Clock className="size-12" />}
-              text={formatDuration(response.duration_ms)}
-            />
-            <Meta
-              icon={<HardDrive className="size-12" />}
-              text={formatBytes(response.size_bytes)}
-            />
-          </div>
-        )}
-        {response?.redirected && (
-          <span className="flex min-w-0 items-center gap-4 text-caption text-secondary">
-            <Shuffle className="size-12 shrink-0" />
-            <span className="truncate font-mono">{response.url}</span>
-          </span>
-        )}
-        {sending && <Loader2 className="size-13 shrink-0 animate-spin text-secondary" />}
-        <div className="flex-1 min-w-8" />
-
-        {response && !failed && (
-          <div className="flex shrink-0 items-center gap-2">
-            <UiSdkTooltip delay={360}>
-              <UiSdkTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={() => setWordWrap((w) => !w)}
-                    aria-label={wordWrap ? "Disable word wrap" : "Enable word wrap"}
-                    className={cn(
-                      "flex size-24 cursor-pointer items-center justify-center rounded-control transition-colors active:scale-90",
-                      wordWrap
-                        ? "bg-subtle text-action font-semibold shadow-xs"
-                        : "text-secondary hover:bg-subtle/60 hover:text-primary",
-                    )}
-                  >
-                    <WrapText className="size-13" />
-                  </button>
-                }
-              />
-              <UiSdkTooltipContent side="bottom">
-                {wordWrap ? "Disable word wrap" : "Enable word wrap"}
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkTooltip delay={360}>
-              <UiSdkTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (section !== "headers") setSection("headers");
-                      const next = prompt("Filter headers by name or value:", headerFilter);
-                      if (next !== null) setHeaderFilter(next);
-                    }}
-                    aria-label="Filter headers"
-                    className={cn(
-                      "flex size-24 cursor-pointer items-center justify-center rounded-control transition-colors active:scale-90",
-                      headerFilter
-                        ? "bg-action/10 text-action font-semibold"
-                        : "text-secondary hover:bg-subtle/60 hover:text-primary",
-                    )}
-                  >
-                    <Filter className="size-13" />
-                  </button>
-                }
-              />
-              <UiSdkTooltipContent side="bottom">
-                {headerFilter
-                  ? `Filtering headers: "${headerFilter}" (click to edit)`
-                  : "Filter headers"}
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkTooltip delay={360}>
-              <UiSdkTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={download}
-                    aria-label="Download response"
-                    className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
-                  >
-                    <Download className="size-13" />
-                  </button>
-                }
-              />
-              <UiSdkTooltipContent side="bottom">Download response</UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkTooltip delay={360}>
-              <UiSdkTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={() => setSaveToTableOpen(true)}
-                    aria-label="Save response fields to Table"
-                    className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
-                  >
-                    <Table2 className="size-13" />
-                  </button>
-                }
-              />
-              <UiSdkTooltipContent side="bottom">Save response to Table</UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkTooltip delay={360}>
-              <UiSdkTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={() => void copy()}
-                    aria-label="Copy response body"
-                    className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
-                  >
-                    {copied ? (
-                      <Check className="size-13 text-emerald-500" />
-                    ) : (
-                      <Copy className="size-13" />
-                    )}
-                  </button>
-                }
-              />
-              <UiSdkTooltipContent side="bottom">
-                {copied ? "Copied to clipboard!" : "Copy response body"}
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkMenu>
-              <UiSdkMenuTrigger
-                aria-label="More response actions"
-                className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
-              >
-                <MoreHorizontal className="size-13" />
-              </UiSdkMenuTrigger>
-              <UiSdkMenuContent align="end" sideOffset={6} className="w-210 text-caption font-sans">
-                <UiSdkMenuItem
-                  onSelect={() => {
-                    try {
-                      const json = JSON.parse(rawBody);
-                      const schema = {
-                        $schema: "http://json-schema.org/draft-07/schema#",
-                        title: "Generated Response Schema",
-                        ...generateJsonSchema(json),
-                      };
-                      navigator.clipboard.writeText(JSON.stringify(schema, null, 2));
-                      toast.success("JSON Schema generated and copied to clipboard!");
-                    } catch {
-                      toast.error("Response body is not valid JSON to generate schema.");
-                    }
-                  }}
-                >
-                  <Network className="size-14 shrink-0 text-secondary" />
-                  <span>Generate Data Schema</span>
-                </UiSdkMenuItem>
-                {onClearResponse && (
-                  <UiSdkMenuItem
-                    onSelect={() => {
-                      onClearResponse();
-                      toast.info("Response cleared");
-                    }}
-                  >
-                    <Eraser className="size-14 shrink-0 text-secondary" />
-                    <span>Clear Response</span>
-                  </UiSdkMenuItem>
-                )}
-              </UiSdkMenuContent>
-            </UiSdkMenu>
-          </div>
-        )}
-      </div>
-
       <Tabs
         value={section}
         onValueChange={(v) => {
@@ -731,7 +539,7 @@ function ResponseBody({
         }}
         className="min-h-0 flex-auto overflow-hidden flex flex-col"
       >
-        <div className={cn(PANEL_TAB_BAR_CLASS, "h-28 relative z-20 overflow-visible")}>
+        <div className={cn(PANEL_TAB_BAR_CLASS, "relative z-20 overflow-visible")}>
           <TabsList
             aria-label="Response sections"
             className="relative flex h-full w-auto shrink-0 items-center gap-12 overflow-x-auto no-scrollbar"
@@ -986,6 +794,198 @@ function ResponseBody({
                       )}
                     </UiSdkMenuItem>
                   ))}
+                </UiSdkMenuContent>
+              </UiSdkMenu>
+            </div>
+          )}
+        </div>
+
+        <div className="flex h-28 shrink-0 items-center gap-10 border-b border-line bg-canvas px-10 overflow-x-auto no-scrollbar text-caption">
+          {runtime?.error ? (
+            <Badge variant="bad" className="font-mono text-[10.5px]">
+              {response?.error_code ?? "FAILED"}
+            </Badge>
+          ) : response ? (
+            failed ? (
+              <Badge variant="bad">{response.error_code ?? "Failed"}</Badge>
+            ) : (
+              <Badge
+                variant={statusVariant(response.status)}
+                className="!text-[11px] !py-0.5 !px-6 font-mono tabular-nums shrink-0 font-semibold"
+              >
+                {response.status} {response.status_text}
+              </Badge>
+            )
+          ) : (
+            <span className="text-[11px] font-medium text-secondary">Response cleared</span>
+          )}
+          {response && (
+            <div className="flex shrink-0 items-center gap-12">
+              <Meta
+                icon={<Clock className="size-12" />}
+                text={formatDuration(response.duration_ms)}
+              />
+              <Meta
+                icon={<HardDrive className="size-12" />}
+                text={formatBytes(response.size_bytes)}
+              />
+            </div>
+          )}
+          {response?.redirected && (
+            <span className="flex min-w-0 items-center gap-4 text-caption text-secondary">
+              <Shuffle className="size-12 shrink-0" />
+              <span className="truncate font-mono">{response.url}</span>
+            </span>
+          )}
+          {sending && <Loader2 className="size-13 shrink-0 animate-spin text-secondary" />}
+          <div className="flex-1 min-w-8" />
+
+          {response && !failed && (
+            <div className="flex shrink-0 items-center gap-2">
+              <UiSdkTooltip delay={360}>
+                <UiSdkTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => setWordWrap((w) => !w)}
+                      aria-label={wordWrap ? "Disable word wrap" : "Enable word wrap"}
+                      className={cn(
+                        "flex size-24 cursor-pointer items-center justify-center rounded-control transition-colors active:scale-90",
+                        wordWrap
+                          ? "bg-subtle text-action font-semibold shadow-xs"
+                          : "text-secondary hover:bg-subtle/60 hover:text-primary",
+                      )}
+                    >
+                      <WrapText className="size-13" />
+                    </button>
+                  }
+                />
+                <UiSdkTooltipContent side="bottom">
+                  {wordWrap ? "Disable word wrap" : "Enable word wrap"}
+                </UiSdkTooltipContent>
+              </UiSdkTooltip>
+
+              <UiSdkTooltip delay={360}>
+                <UiSdkTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (section !== "headers") setSection("headers");
+                        const next = prompt("Filter headers by name or value:", headerFilter);
+                        if (next !== null) setHeaderFilter(next);
+                      }}
+                      aria-label="Filter headers"
+                      className={cn(
+                        "flex size-24 cursor-pointer items-center justify-center rounded-control transition-colors active:scale-90",
+                        headerFilter
+                          ? "bg-action/10 text-action font-semibold"
+                          : "text-secondary hover:bg-subtle/60 hover:text-primary",
+                      )}
+                    >
+                      <Filter className="size-13" />
+                    </button>
+                  }
+                />
+                <UiSdkTooltipContent side="bottom">
+                  {headerFilter
+                    ? `Filtering headers: "${headerFilter}" (click to edit)`
+                    : "Filter headers"}
+                </UiSdkTooltipContent>
+              </UiSdkTooltip>
+
+              <UiSdkTooltip delay={360}>
+                <UiSdkTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={download}
+                      aria-label="Download response"
+                      className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+                    >
+                      <Download className="size-13" />
+                    </button>
+                  }
+                />
+                <UiSdkTooltipContent side="bottom">Download response</UiSdkTooltipContent>
+              </UiSdkTooltip>
+
+              <UiSdkTooltip delay={360}>
+                <UiSdkTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => setSaveToTableOpen(true)}
+                      aria-label="Save response fields to Table"
+                      className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+                    >
+                      <Table2 className="size-13" />
+                    </button>
+                  }
+                />
+                <UiSdkTooltipContent side="bottom">Save response to Table</UiSdkTooltipContent>
+              </UiSdkTooltip>
+
+              <UiSdkTooltip delay={360}>
+                <UiSdkTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => void copy()}
+                      aria-label="Copy response body"
+                      className="flex size-24 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+                    >
+                      {copied ? (
+                        <Check className="size-13 text-emerald-500" />
+                      ) : (
+                        <Copy className="size-13" />
+                      )}
+                    </button>
+                  }
+                />
+                <UiSdkTooltipContent side="bottom">
+                  {copied ? "Copied to clipboard!" : "Copy response body"}
+                </UiSdkTooltipContent>
+              </UiSdkTooltip>
+
+              <UiSdkMenu>
+                <UiSdkMenuTrigger
+                  aria-label="More response actions"
+                  className="flex size-24 items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-90"
+                >
+                  <MoreHorizontal className="size-13" />
+                </UiSdkMenuTrigger>
+                <UiSdkMenuContent align="end" sideOffset={6} className="w-210 text-caption font-sans">
+                  <UiSdkMenuItem
+                    onSelect={() => {
+                      try {
+                        const json = JSON.parse(rawBody);
+                        const schema = {
+                          $schema: "http://json-schema.org/draft-07/schema#",
+                          title: "Generated Response Schema",
+                          ...generateJsonSchema(json),
+                        };
+                        navigator.clipboard.writeText(JSON.stringify(schema, null, 2));
+                        toast.success("JSON Schema generated and copied to clipboard!");
+                      } catch {
+                        toast.error("Response body is not valid JSON to generate schema.");
+                      }
+                    }}
+                  >
+                    <Network className="size-14 shrink-0 text-secondary" />
+                    <span>Generate Data Schema</span>
+                  </UiSdkMenuItem>
+                  {onClearResponse && (
+                    <UiSdkMenuItem
+                      onSelect={() => {
+                        onClearResponse();
+                        toast.info("Response cleared");
+                      }}
+                    >
+                      <Eraser className="size-14 shrink-0 text-secondary" />
+                      <span>Clear Response</span>
+                    </UiSdkMenuItem>
+                  )}
                 </UiSdkMenuContent>
               </UiSdkMenu>
             </div>

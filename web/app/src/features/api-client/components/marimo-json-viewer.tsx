@@ -280,7 +280,7 @@ const MarimoNode = memo(function MarimoNode({
           <button
             type="button"
             onClick={(e) => void copyText(e, "path")}
-            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
+            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] italic leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
           >
             {copiedMode === "path" ? (
               <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
@@ -361,7 +361,7 @@ const MarimoNode = memo(function MarimoNode({
           <button
             type="button"
             onClick={(e) => void copyText(e, "path")}
-            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
+            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] italic leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
           >
             {copiedMode === "path" ? (
               <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
@@ -507,7 +507,7 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
   return (
     <div className={cn("flex h-full min-h-0 flex-col bg-canvas", className)}>
       {!compact && (
-        <div className={cn(SECTION_BAR_CLASS, "px-10")}>
+        <div className={cn(SECTION_BAR_CLASS, "h-[29px] px-10")}>
           <div className="flex min-w-0 flex-1 items-center gap-6">
             <Search className="size-12 shrink-0 text-secondary" />
             <input

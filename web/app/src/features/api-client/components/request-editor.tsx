@@ -297,7 +297,7 @@ export const RequestSendBar = memo(function RequestSendBar({
   return (
     <div className="w-full shrink-0 bg-canvas">
       {/* Unified Single-Line Request Send & URL Bar */}
-      <div className="@container/toolbar relative z-10 flex w-full min-w-0 shrink-0 flex-nowrap items-center gap-6 border-b border-line bg-canvas px-10 py-6">
+      <div className="@container/toolbar relative z-10 flex w-full min-w-0 shrink-0 flex-nowrap items-center gap-6 bg-canvas px-10 py-6">
         {/* Method + URL + Quick Inline Utilities */}
         <div
           ref={setUrlBarEl}
@@ -366,7 +366,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                     suppressHover={acOpen}
                     onPaste={pasteUrl}
                     placeholder="https://echo.hoppscotch.io/"
-                    className="h-full w-full min-w-0 border-0 bg-transparent px-10 pr-4 font-sans text-[12px] leading-none text-primary outline-none placeholder:text-placeholder"
+                    className="h-full w-full min-w-0 border-0 bg-transparent px-10 pr-4 font-sans text-[14px] leading-none text-primary outline-none placeholder:text-placeholder"
                     spellCheck={false}
                     autoComplete="off"
                     aria-label="Request URL"
@@ -675,17 +675,16 @@ export const RequestSendBar = memo(function RequestSendBar({
           <div className="flex shrink-0 items-center gap-6">
             <UiSdkMenu>
               <div className="inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas text-primary transition-colors">
-                <Button
+                <button
                   type="button"
-                  variant="ghost"
                   onClick={onSave}
                   disabled={!canSave}
                   aria-label="Save request"
-                  className="h-full gap-6 rounded-none px-10 text-[12px] font-medium leading-none text-primary hover:bg-subtle/70"
+                  className="inline-flex h-full cursor-pointer items-center justify-center gap-6 rounded-none px-10 text-[12px] font-medium leading-none text-primary transition-colors hover:bg-subtle/70 active:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Save className="size-14 text-secondary" />
                   <span className="hidden leading-none @[760px]/toolbar:inline">Save</span>
-                </Button>
+                </button>
                 <UiSdkMenuTrigger
                   disabled={!canSave}
                   aria-label="Save options"
@@ -725,24 +724,23 @@ export const RequestSendBar = memo(function RequestSendBar({
               </Button>
             ) : (
               <UiSdkMenu>
-                <div className="btn-gloss-primary inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md text-on-action">
-                  <Button
+                <div className="btn-gloss-primary inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md text-on-action shadow-xs">
+                  <button
                     type="button"
-                    variant="default"
                     aria-label="Send request"
                     onClick={() => {
                       setAcOpen(false);
                       onSend();
                     }}
                     disabled={!tab.url.trim()}
-                    className="h-full justify-center gap-6 rounded-none bg-transparent px-12 text-[12px] font-medium leading-none shadow-none hover:bg-black/10 @[760px]/toolbar:min-w-64"
+                    className="inline-flex h-full cursor-pointer items-center justify-center gap-6 rounded-none px-12 text-[12px] font-semibold leading-none text-on-action transition-colors hover:bg-black/10 active:bg-black/20 disabled:cursor-not-allowed disabled:opacity-50 @[760px]/toolbar:min-w-64"
                   >
                     <Send className="size-14 @[760px]/toolbar:hidden" />
                     <span className="hidden leading-none @[760px]/toolbar:inline">Send</span>
-                  </Button>
+                  </button>
                   <UiSdkMenuTrigger
                     aria-label="Send options"
-                    className="inline-flex h-full w-24 shrink-0 items-center justify-center border-l border-white/20 text-on-action/90 transition-colors hover:bg-black/10 hover:text-on-action"
+                    className="inline-flex h-full w-24 shrink-0 items-center justify-center border-l border-on-action/25 text-on-action transition-colors hover:bg-black/10 hover:text-on-action active:bg-black/20 data-[popup-open]:bg-black/15"
                   >
                     <ChevronDown className="size-13" />
                   </UiSdkMenuTrigger>
