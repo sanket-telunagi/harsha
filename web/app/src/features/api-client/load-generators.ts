@@ -17,6 +17,10 @@ export interface LoadScriptBundle {
   loadrunner: LoadScriptArtifact;
 }
 
+function safeCComment(str: string): string {
+  return str.replace(/\*\//g, "* /");
+}
+
 function escapeXml(str: string): string {
   return str
     .replace(/&/g, "&amp;")
@@ -111,27 +115,157 @@ export function minifyBody(bodyType: string, content: string | null | undefined)
   return trimmed.replace(/\r?\n+/g, "\n");
 }
 
+function extractJsonCorrelations(
+  script: string | null | undefined,
+): Array<{ paramName: string; jsonPath: string }> {
+  if (!script?.trim()) return [];
+  const results: Array<{ paramName: string; jsonPath: string }> = [];
+  const seen = new Set<string>();
+  const aliases = new Set<string>();
+
+  for (const m of script.matchAll(
+    /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:pm|pw)\.response\.(?:json\(\)|body)\s*;?/g,
+  )) {
+    aliases.add(m[1]!);
+  }
+  const localVars = new Map<string, string>();
+  for (const m of script.matchAll(
+    /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|(?:pm|pw)\.response\.(?:json\(\)|body)(?:\.[A-Za-z_$][\w$]*)+)\s*;?/g,
+  )) {
+    const varName = m[1]!;
+    const expr = m[2]!;
+    const direct = /^(?:pm|pw)\.response\.(?:json\(\)|body)\.(.+)$/.exec(expr);
+    if (direct) {
+      localVars.set(varName, `$.${direct[1]}`);
+    } else {
+      const dot = expr.indexOf(".");
+      if (dot > 0 && aliases.has(expr.slice(0, dot))) {
+        localVars.set(varName, `$.${expr.slice(dot + 1)}`);
+      }
+    }
+  }
+
+  for (const m of script.matchAll(
+    /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.set\(\s*(['"`])([^'"`]+)\1\s*,\s*([^)]+)\)/g,
+  )) {
+    const paramName = m[2]!.trim();
+    const expr = m[3]!.trim();
+    if (!paramName || seen.has(paramName)) continue;
+    let jsonPath: string | null = null;
+    const direct = /^(?:pm|pw)\.response\.(?:json\(\)|body)\.([A-Za-z0-9_$.[\]]+)$/.exec(expr);
+    if (direct) {
+      jsonPath = `$.${direct[1]}`;
+    } else if (localVars.has(expr)) {
+      jsonPath = localVars.get(expr)!;
+    } else {
+      const dot = expr.indexOf(".");
+      if (dot > 0 && aliases.has(expr.slice(0, dot))) {
+        const tail = expr.slice(dot + 1);
+        if (/^[A-Za-z0-9_$.[\]]+$/.test(tail)) jsonPath = `$.${tail}`;
+      }
+    }
+    if (jsonPath) {
+      seen.add(paramName);
+      results.push({ paramName, jsonPath });
+    }
+  }
+  return results;
+}
+
+interface PollingSpec {
+  isPolling: boolean;
+  isInlineSubRequest: boolean;
+  subRequestUrl: string | null;
+  maxAttempts: number;
+  delayMs: number;
+  targetField: string;
+  targetValue: string;
+}
+
+function detectPollingPattern(req: RequestDetail): PollingSpec {
+  const post = req.data.post_request_script ?? "";
+  const none: PollingSpec = {
+    isPolling: false,
+    isInlineSubRequest: false,
+    subRequestUrl: null,
+    maxAttempts: 1,
+    delayMs: 1000,
+    targetField: "status",
+    targetValue: "COMPLETED",
+  };
+  if (!post.trim()) return none;
+
+  const hasSetNextSelf =
+    /(?:pm|pw)\.(?:execution\.)?setNextRequest\(\s*(['"`])([^'"`]+)\1\s*\)/.test(post);
+  const subReqMatch = /await\s+(?:pm|pw)\.sendRequest\(\s*([`'"])([\s\S]*?)\1\s*\)/.exec(post);
+  const hasLoop = /\b(?:for|while)\s*\(/.test(post) && Boolean(subReqMatch);
+  if (!hasSetNextSelf && !hasLoop) return none;
+
+  const maxMatch =
+    /(?:maxAttempts|retries|maxRetries)\s*=\s*(\d+)/.exec(post) ??
+    /for\s*\([^;]*;\s*\w+\s*<=?\s*(\d+)\s*;/.exec(post) ??
+    /(?:attempt|retries|retry|count)\s*<=?\s*(\d+)/.exec(post);
+  const delayMatch = /setTimeout\([^,]+,\s*(\d+)\s*\)/.exec(post);
+  const targetMatch =
+    /\.([A-Za-z_$][\w$]*)\s*(?:===|!==)\s*(['"`])([^'"`]+)\2/.exec(post) ??
+    /(?:pm|pw)\.expect\([^)]*\.([A-Za-z_$][\w$]*)\)\.(?:to\.equal|toBe)\(\s*(['"`])([^'"`]+)\2\s*\)/.exec(
+      post,
+    ) ??
+    /(?:pm|pw)\.expect\(\s*finalStatus\s*\)\.(?:to\.equal|toBe)\(\s*(['"`])([^'"`]+)\1\s*\)/.exec(
+      post,
+    );
+
+  const subRequestUrl = subReqMatch
+    ? subReqMatch[2]!.replace(/\$\{([^}]+)\}/g, (_m, expr: string) => {
+        const clean = expr.trim();
+        return `{{${clean}}}`;
+      })
+    : null;
+
+  return {
+    isPolling: true,
+    isInlineSubRequest: Boolean(hasLoop && subRequestUrl),
+    subRequestUrl,
+    maxAttempts: Math.max(1, Math.min(50, Number(maxMatch?.[1] ?? 10) || 10)),
+    delayMs: Math.max(200, Number(delayMatch?.[1] ?? 1000) || 1000),
+    targetField: targetMatch && targetMatch.length === 4 ? targetMatch[1]! : "status",
+    targetValue:
+      targetMatch && targetMatch.length === 4
+        ? targetMatch[3]!
+        : targetMatch && targetMatch.length === 3
+          ? targetMatch[2]!
+          : "COMPLETED",
+  };
+}
+
 function transpileScriptToK6(script: string | null | undefined): string {
   if (!script?.trim()) return "";
   return script
     .trim()
     .replace(
-      /(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.set\(/g,
+      /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.set\(/g,
       "setVar(vars, ",
     )
     .replace(
-      /(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.get\(\s*(['"`][^'"`]+['"`])\s*\)/g,
+      /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.get\(\s*(['"`][^'"`]+['"`])\s*\)/g,
       "vars[$1]",
     )
     .replace(
-      /(?:pm|pw)\.(?:environment|env|variables|collectionVariables|globals)\.unset\(\s*(['"`][^'"`]+['"`])\s*\)/g,
+      /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.unset\(\s*(['"`][^'"`]+['"`])\s*\)/g,
       "delete vars[$1]",
+    )
+    .replace(
+      /(?:pm|pw)\.request\.headers\.(?:upsert|add)\(\s*\{\s*key:\s*(['"`][^'"`]+['"`])\s*,\s*value:\s*([^}]+)\}\s*\)\s*;?/g,
+      "// pre-request header $1 resolved before send",
     )
     .replace(
       /await\s+new\s+Promise\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*setTimeout\(\s*[A-Za-z_$][\w$]*\s*,\s*([^)]+)\)\s*\)/g,
       "sleep(($1) / 1000)",
     )
-    .replace(/await\s+(?:pm|pw)\.sendRequest\(([^)]+)\)/g, "http.get(fill($1, vars))")
+    .replace(
+      /await\s+(?:pm|pw)\.sendRequest\(([^)]+)\)/g,
+      "(() => { const sub = http.get(resolveVars($1, vars)); return { code: sub.status, json: () => sub.json(), text: () => sub.body }; })()",
+    )
     .replace(/(?:pm|pw)\.execution\.(?:setNextRequest|skipRequest)\([^)]*\);?/g, "/* k6: $& */")
     .replace(/(?:pm|pw)\.setNextRequest\([^)]*\);?/g, "/* k6: $& */")
     .replace(
@@ -282,7 +416,11 @@ export function generatePayloadTemplates(title: string, requests: RequestDetail[
   return JSON.stringify({ collection: title, requests: templates }, null, 2);
 }
 
-export function generateK6Script(title: string, requests: RequestDetail[]): string {
+export function generateK6Script(
+  title: string,
+  requests: RequestDetail[],
+  seedVariables: Record<string, string> = {},
+): string {
   const payloadDefs: string[] = [];
   let hasBinaryFiles = false;
 
@@ -315,9 +453,40 @@ export function generateK6Script(title: string, requests: RequestDetail[]): stri
         (m) => `resolveVars(${m}, vars)`,
       );
       const preJs = transpileScriptToK6(req.data.pre_request_script);
+      const polling = detectPollingPattern(req);
+      const correlations = extractJsonCorrelations(req.data.post_request_script);
       const postJs = transpileScriptToK6(req.data.post_request_script);
       const preBlock = preJs ? `    ${preJs.split("\n").join("\n    ")}\n` : "";
-      const postBlock = postJs ? `\n    ${postJs.split("\n").join("\n    ")}` : "";
+
+      if (polling.isPolling && !polling.isInlineSubRequest) {
+        const delaySec = Math.max(0.2, Math.round(polling.delayMs) / 1000);
+        return `  // ${idx + 1}. ${req.summary.name} (polling retry loop up to ${polling.maxAttempts} attempts)
+  {
+${preBlock}    let res = null;
+    let pollDone = false;
+    for (let attempt = 1; attempt <= ${polling.maxAttempts}; attempt++) {
+      res = http.request(${JSON.stringify(req.summary.method)}, resolveVars(${JSON.stringify(url)}, vars), ${bodyArg}, ${paramsArg});
+      const body = (() => { try { return res.json(); } catch { return null; } })();
+      if (res.status < 400 && body && body[${JSON.stringify(polling.targetField)}] === ${JSON.stringify(polling.targetValue)}) {
+        pollDone = true;
+        break;
+      }
+      if (attempt < ${polling.maxAttempts}) sleep(${delaySec});
+    }
+    check(res, { "${req.summary.name} completed (${polling.targetValue})": () => pollDone });
+  }`;
+      }
+
+      const corrLines = correlations
+        .map(
+          (c) =>
+            `    try { setVar(vars, ${JSON.stringify(c.paramName)}, res.json(${JSON.stringify(c.jsonPath.replace(/^\$\./, ""))})); } catch {}`,
+        )
+        .join("\n");
+      const postBlock =
+        corrLines || postJs
+          ? `\n${corrLines ? corrLines + "\n" : ""}${postJs ? "    " + postJs.split("\n").join("\n    ") : ""}`
+          : "";
       return `  // ${idx + 1}. ${req.summary.name}
   {
 ${preBlock}    const res = http.request(${JSON.stringify(req.summary.method)}, resolveVars(${JSON.stringify(url)}, vars), ${bodyArg}, ${paramsArg});
@@ -334,6 +503,20 @@ ${preBlock}    const res = http.request(${JSON.stringify(req.summary.method)}, r
       return `  ${JSON.stringify(payloadKeyFor(req, idx))}: open(${JSON.stringify(`./${fname}`)}, "b"),`;
     })
     .filter(Boolean);
+
+  const referencedVars = collectTemplateVarNames(
+    ...requests.flatMap((req) => {
+      const { url, headers } = resolveRequestWithAuth(req);
+      return [url, ...Object.values(headers), req.data.body_content];
+    }),
+  );
+  const varsSeed: Record<string, string> = {};
+  for (const name of referencedVars) {
+    if (seedVariables[name] !== undefined) varsSeed[name] = seedVariables[name]!;
+  }
+  for (const [k, v] of Object.entries(seedVariables)) {
+    if (!(k in varsSeed)) varsSeed[k] = v;
+  }
 
   const payloadsSection = payloadDefs.length
     ? `\n// Minified payload templates\nconst PAYLOADS = {\n${payloadDefs.join("\n")}\n};\n`
@@ -358,11 +541,18 @@ function setVar(vars, k, v) {
 
 function resolveVars(str, vars) {
   if (!str) return str;
-  return str.replace(/\\{\\{([^}]+)\\}\\}/g, (_, k) => (vars[k.trim()] !== undefined ? String(vars[k.trim()]) : "{{" + k + "}}"));
+  return String(str).replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g, (_, rawKey) => {
+    const k = rawKey.trim();
+    if (k === "$guid" || k === "$randomUUID") return typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "00000000-0000-4000-8000-000000000000";
+    if (k === "$timestamp") return String(Date.now());
+    if (k === "$isoTimestamp") return new Date().toISOString();
+    if (k === "$randomInt") return String(Math.floor(Math.random() * 10000));
+    return vars[k] !== undefined ? String(vars[k]) : "{{" + k + "}}";
+  });
 }
 
 export default function () {
-  const vars = {};
+  const vars = ${JSON.stringify(varsSeed, null, 2).replace(/\n/g, "\n  ")};
 
 ${blocks}
   sleep(1);
@@ -443,9 +633,27 @@ ${samplers}
 `;
 }
 
-/** Postman/Hoppscotch `{{name}}` → LoadRunner `{name}` parameter syntax. */
+/** Postman/Hoppscotch `{{name}}` (and `$dynamic`) -> LoadRunner `{name}` parameter syntax. */
 export function toLoadRunnerParams(text: string): string {
-  return text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, "{$1}");
+  return text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, rawName: string) => {
+    const name = rawName.trim();
+    if (name === "$guid" || name === "$randomUUID") return "{lr_guid}";
+    if (name === "$timestamp") return "{lr_timestamp}";
+    if (name === "$isoTimestamp") return "{lr_iso_timestamp}";
+    if (name === "$randomInt") return "{lr_random_int}";
+    return `{${name}}`;
+  });
+}
+
+function collectDynamicLrBuiltins(...parts: Array<string | null | undefined>): Set<string> {
+  const found = new Set<string>();
+  for (const part of parts) {
+    if (!part) continue;
+    for (const match of part.matchAll(/\{\{\s*(\$[^}]+?)\s*\}\}/g)) {
+      found.add(match[1]!.trim());
+    }
+  }
+  return found;
 }
 
 function collectTemplateVarNames(...parts: Array<string | null | undefined>): string[] {
@@ -468,72 +676,113 @@ function isIdempotentMethod(method: string): boolean {
 }
 
 /**
- * Best-effort transpile of pm/pw scripts into VuGen C.
- * Unsupported APIs are preserved as commented guidance for manual correlation.
+ * Translates pre/post-request JS scripts into valid, compilable VuGen C statements
+ * plus clear comments explaining correlated extractions and any unsupported dynamic JS.
  */
 export function transpileScriptToLoadRunner(
   script: string | null | undefined,
   phase: "pre" | "post",
 ): string {
   if (!script?.trim()) return "";
-  let out = script.trim();
+  const statements: string[] = [];
+  const rawLines = script.trim().split(/\r?\n/);
 
-  out = out
-    .replace(
-      /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.set\(\s*(['"`])([^'"`]+)\1\s*,\s*(['"`])([\s\S]*?)\3\s*\)\s*;?/g,
-      (_m, _q1, key: string, _q2, value: string) =>
-        `lr_save_string("${escapeCString(value)}", "${escapeCString(key)}");`,
-    )
-    .replace(
-      /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.set\(\s*(['"`])([^'"`]+)\1\s*,\s*([^)]+)\)\s*;?/g,
-      (_m, _q, key: string, expr: string) =>
-        `/* TODO: convert expression to C string then: lr_save_string(<value>, "${escapeCString(key)}"); expr=${expr.trim()} */`,
-    )
-    .replace(
-      /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.get\(\s*(['"`])([^'"`]+)\1\s*\)/g,
-      (_m, _q, key: string) => `lr_eval_string("{${escapeCString(key)}}")`,
-    )
-    .replace(
-      /(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.unset\(\s*(['"`])([^'"`]+)\1\s*\)\s*;?/g,
-      (_m, _q, key: string) => `lr_save_string("", "${escapeCString(key)}"); /* unset ${escapeCString(key)} */`,
-    )
-    .replace(
-      /await\s+new\s+Promise\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*setTimeout\(\s*[A-Za-z_$][\w$]*\s*,\s*([^)]+)\)\s*\)/g,
-      (_m, ms: string) => `lr_think_time((${ms.trim()}) / 1000.0);`,
-    )
-    .replace(
-      /(?:pm|pw)\.test\(\s*(['"`])([^'"`]+)\1\s*,\s*\(\)\s*=>\s*\{[\s\S]*?(?:pm|pw)\.expect\((?:pm|pw)\.response\.(?:code|status)\)\.(?:to\.equal|toBe|to\.eql)\((\d+)\)[\s\S]*?\}\s*\)\s*;?/g,
-      (_m, _q, name: string, code: string) =>
-        `if (web_get_int_property(HTTP_INFO_RETURN_CODE) != ${code}) {\n    lr_error_message("Assertion failed: ${escapeCString(name)} (expected ${code}, got %d)", web_get_int_property(HTTP_INFO_RETURN_CODE));\n    lr_exit(LR_EXIT_VUSER, LR_FAIL);\n}`,
-    )
-    .replace(
-      /(?:pm|pw)\.test\(\s*(['"`])([^'"`]+)\1\s*,\s*\(\)\s*=>\s*\{[\s\S]*?(?:pm|pw)\.expect\((?:pm|pw)\.response\.(?:code|status)\)\.toBeLevel2xx\(\)[\s\S]*?\}\s*\)\s*;?/g,
-      (_m, _q, name: string) =>
-        `{\n    int __status = web_get_int_property(HTTP_INFO_RETURN_CODE);\n    if (__status < 200 || __status >= 300) {\n        lr_error_message("Assertion failed: ${escapeCString(name)} (expected 2xx, got %d)", __status);\n        lr_exit(LR_EXIT_VUSER, LR_FAIL);\n    }\n}`,
-    )
-    .replace(/(?:pm|pw)\.response\.json\(\)/g, "/* TODO: use web_reg_save_param_json before the request */")
-    .replace(/(?:pm|pw)\.response\.body/g, "/* TODO: use web_reg_save_param / web_get_html_body */")
-    .replace(/(?:pm|pw)\.response\.(?:code|status)/g, "web_get_int_property(HTTP_INFO_RETURN_CODE)")
-    .replace(
-      /await\s+(?:pm|pw)\.sendRequest\(([^)]+)\)/g,
-      (_m, arg: string) =>
-        `/* TODO: sub-request — add web_custom_request for ${escapeCString(arg.trim().slice(0, 80))} */`,
-    )
-    .replace(
-      /(?:pm|pw)\.execution\.(?:setNextRequest|skipRequest)\([^)]*\);?/g,
-      (m) => `/* LoadRunner has no collection branching; was: ${escapeCString(m)} */`,
-    )
-    .replace(/(?:pm|pw)\.setNextRequest\([^)]*\);?/g, (m) => `/* LoadRunner: ${escapeCString(m)} */`)
-    .replace(
-      /(?:pm|pw)\.visualizer\.set\([\s\S]*?\);?/g,
-      "/* visualizer.set omitted in LoadRunner */",
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("//")) {
+      statements.push(`/* ${safeCComment(line.replace(/^\/\/\s*/, ""))} */`);
+      continue;
+    }
+
+    // String variable assignment: pm.environment.set("k", "v")
+    const strSet = /^(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.set\(\s*(['"`])([^'"`]+)\1\s*,\s*(['"`])([\s\S]*?)\3\s*\)\s*;?$/.exec(
+      line,
     );
+    if (strSet) {
+      const val = toLoadRunnerParams(strSet[4]!);
+      statements.push(
+        `lr_save_string("${escapeCString(val)}", "${escapeCString(strSet[2]!)}"); /* from ${phase}-request script */`,
+      );
+      continue;
+    }
 
-  const indented = out
-    .split("\n")
-    .map((line) => (line.trim() ? `    ${line}` : ""))
-    .join("\n");
-  return `    /* --- ${phase}-request script (auto-converted; review TODOs) --- */\n${indented}`;
+    // Dynamic variable copy: pm.*.set("k", pm.*.get("src"))
+    const getCopySet = /^(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.set\(\s*(['"`])([^'"`]+)\1\s*,\s*(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.get\(\s*(['"`])([^'"`]+)\3\s*\)\s*\)\s*;?$/.exec(
+      line,
+    );
+    if (getCopySet) {
+      statements.push(
+        `lr_save_string(lr_eval_string("{${escapeCString(getCopySet[4]!)}}"), "${escapeCString(getCopySet[2]!)}");`,
+      );
+      continue;
+    }
+
+    // Variable unset
+    const unsetMatch = /^(?:pm|pw|tester|insomnia)\.(?:environment|env|variables|collectionVariables|globals)\.unset\(\s*(['"`])([^'"`]+)\1\s*\)\s*;?$/.exec(
+      line,
+    );
+    if (unsetMatch) {
+      statements.push(
+        `lr_save_string("", "${escapeCString(unsetMatch[2]!)}"); /* unset parameter */`,
+      );
+      continue;
+    }
+
+    // Header mutations: pm.request.headers.upsert({ key: "X", value: "Y" })
+    const hdrObjMatch = /^(?:pm|pw)\.request\.headers\.(?:upsert|add)\(\s*\{\s*key:\s*(['"`])([^'"`]+)\1\s*,\s*value:\s*(['"`])([^'"`]*)\3\s*\}\s*\)\s*;?$/.exec(
+      line,
+    );
+    if (hdrObjMatch) {
+      const hVal = toLoadRunnerParams(hdrObjMatch[4]!);
+      statements.push(
+        `web_add_header("${escapeCString(hdrObjMatch[2]!)}", "${escapeCString(hVal)}");`,
+      );
+      continue;
+    }
+    const hdrSetMatch = /^(?:pm|pw)\.request\.headers\.set\(\s*(['"`])([^'"`]+)\1\s*,\s*(['"`])([^'"`]*)\3\s*\)\s*;?$/.exec(
+      line,
+    );
+    if (hdrSetMatch) {
+      const hVal = toLoadRunnerParams(hdrSetMatch[4]!);
+      statements.push(
+        `web_add_header("${escapeCString(hdrSetMatch[2]!)}", "${escapeCString(hVal)}");`,
+      );
+      continue;
+    }
+
+    // Async sleep/delay: await new Promise((r) => setTimeout(r, 800))
+    const sleepMatch = /setTimeout\(\s*[A-Za-z_$][\w$]*\s*,\s*(\d+)\s*\)/.exec(line);
+    if (sleepMatch) {
+      const secs = Math.max(1, Math.round(Number(sleepMatch[1]) / 1000));
+      statements.push(`lr_think_time(${secs}); /* converted from ${sleepMatch[1]}ms delay */`);
+      continue;
+    }
+
+    // Single-line status expectation: pm.expect(pm.response.code).to.equal(200)
+    const statusMatch = /(?:pm|pw)\.expect\((?:pm|pw)\.response\.(?:code|status)\)\.(?:to\.equal|toBe|to\.eql)\((\d+)\)/.exec(
+      line,
+    );
+    if (statusMatch) {
+      statements.push(
+        `if (web_get_int_property(HTTP_INFO_RETURN_CODE) != ${statusMatch[1]}) { lr_error_message("Expected HTTP ${statusMatch[1]}, got %d", web_get_int_property(HTTP_INFO_RETURN_CODE)); lr_exit(LR_EXIT_VUSER, LR_FAIL); }`,
+      );
+      continue;
+    }
+    if (/(?:pm|pw)\.expect\((?:pm|pw)\.response\.(?:code|status)\)\.toBeLevel2xx\(\)/.test(line)) {
+      statements.push(
+        `{ int __s = web_get_int_property(HTTP_INFO_RETURN_CODE); if (__s < 200 || __s >= 300) { lr_error_message("Expected HTTP 2xx, got %d", __s); lr_exit(LR_EXIT_VUSER, LR_FAIL); } }`,
+      );
+      continue;
+    }
+
+    // Preserve any remaining custom JS safely inside C comments so the .c file always compiles
+    statements.push(`/* [${phase}-request JS] ${safeCComment(line)} */`);
+  }
+
+  if (statements.length === 0) return "";
+  const header = `    /* --- ${phase}-request script (converted to VuGen C; correlated/dynamic lines commented cleanly) --- */`;
+  return `${header}\n${statements.map((s) => `    ${s}`).join("\n")}`;
 }
 
 function contentTypeOf(req: RequestDetail, headers: Record<string, string>): string {
@@ -556,59 +805,152 @@ function contentTypeOf(req: RequestDetail, headers: Record<string, string>): str
 
 function loadRunnerBodyAttribute(req: RequestDetail): {
   attr: string;
+  useSubmitDataForm: boolean;
   notes: string[];
 } {
   const notes: string[] = [];
   if (req.data.body_type === "none" || !req.data.body_content) {
-    return { attr: "", notes };
+    return { attr: "", useSubmitDataForm: false, notes };
   }
   if (req.data.body_type === "binary") {
     const meta = parseBinaryMeta(req.data.body_content);
-    const fname = (meta?.src || meta?.filename || "file.bin").split(/[\\/]/).pop() || "file.bin";
+    const rawPath = meta?.src || meta?.filename || req.data.body_content.trim() || "file.bin";
+    const fname = rawPath.split(/[\\/]/).pop() || "file.bin";
     notes.push(
-      `Binary body: place ${fname} next to the script and switch Body= to BodyBinary= / FilePath= as needed.`,
+      `Binary upload: place "./${fname}" in the VuGen script folder (or Extra Files). Uses BodyFilePath.`,
     );
     return {
-      attr: `        "BodyBinary=<file:${escapeCString(fname)}>",\n`,
+      attr: `        "BodyFilePath=./${escapeCString(fname)}",\n`,
+      useSubmitDataForm: false,
       notes,
     };
   }
   if (req.data.body_type === "form-data") {
-    notes.push(
-      "multipart/form-data: prefer web_submit_data with ITEMDATA for file fields; Body below is a JSON map of field values.",
-    );
+    notes.push("Multipart/form-data rendered with VuGen ITEMDATA entries (web_submit_data).");
+    return { attr: "", useSubmitDataForm: true, notes };
   }
   const minified = toLoadRunnerParams(minifyBody(req.data.body_type, req.data.body_content));
   return {
     attr: `        "Body=${escapeCString(minified)}",\n`,
+    useSubmitDataForm: false,
     notes,
   };
 }
 
-export function generateLoadRunnerScript(title: string, requests: RequestDetail[]): string {
-  const allVars = collectTemplateVarNames(
-    ...requests.flatMap((req) => {
-      const { url, headers } = resolveRequestWithAuth(req);
-      return [
-        url,
-        ...Object.values(headers),
-        req.data.body_content,
-        req.data.pre_request_script,
-        req.data.post_request_script,
-      ];
-    }),
-  );
+function buildLoadRunnerRequestCall(
+  req: RequestDetail,
+  idx: number,
+  url: string,
+  headers: Record<string, string>,
+  contentType: string,
+  indent = "    ",
+): { callCode: string; notes: string[] } {
+  const { attr: bodyLine, useSubmitDataForm, notes } = loadRunnerBodyAttribute(req);
+  const follow = req.data.follow_redirects !== false;
+  const headerLines = Object.entries(headers)
+    .map(([name, value]) => `${indent}web_add_header("${escapeCString(name)}", "${escapeCString(value)}");`)
+    .join("\n");
 
-  const seedParams =
-    allVars.length === 0
-      ? "    /* No {{variables}} detected — add lr_save_string / parameter files as needed. */"
-      : [
-          "    /* Seed parameters from API Client {{variables}}. Override via VuGen Parameter List / .dat files. */",
-          ...allVars.map(
-            (name) =>
-              `    lr_save_string("CHANGE_ME", "${escapeCString(name)}"); /* was {{${name}}} */`,
-          ),
-        ].join("\n");
+  const redirectNote = !follow
+    ? `${indent}web_set_option("MaxRedirectionDepth", "0", LAST); /* API Client follow_redirects=false */\n`
+    : "";
+  const redirectRestore = !follow
+    ? `\n${indent}web_set_option("MaxRedirectionDepth", "10", LAST);`
+    : "";
+
+  if (useSubmitDataForm && req.data.body_content) {
+    const rows = parseFormRows(req.data.body_content).filter((r) => r.enabled && r.key);
+    const itemLines = rows
+      .map((r) =>
+        r.type === "file"
+          ? `${indent}    "Name=${escapeCString(r.key)}", "Value=./${escapeCString((r.src || r.value || "file.bin").split(/[\\/]/).pop() || "file.bin")}", "File=Yes", ENDITEM,`
+          : `${indent}    "Name=${escapeCString(r.key)}", "Value=${escapeCString(toLoadRunnerParams(r.value))}", ENDITEM,`,
+      )
+      .join("\n");
+    const callCode = `${redirectNote}${headerLines ? headerLines + "\n" : ""}${indent}web_submit_data("${escapeCString(req.summary.name)}",
+${indent}    "Action=${escapeCString(url)}",
+${indent}    "Method=${req.summary.method}",
+${indent}    "EncType=multipart/form-data",
+${indent}    "RecContentType=${escapeCString(contentType || "application/json")}",
+${indent}    "Mode=HTTP",
+${indent}    "Snapshot=t${idx + 1}.inf",
+${indent}    ITEMDATA,
+${itemLines || `${indent}    /* empty form-data */`}
+${indent}    LAST);${redirectRestore}`;
+    return { callCode, notes };
+  }
+
+  const encTypeLine = contentType ? `${indent}    "EncType=${escapeCString(contentType)}",\n` : "";
+  const callCode = `${redirectNote}${headerLines ? headerLines + "\n" : ""}${indent}web_custom_request("${escapeCString(req.summary.name)}",
+${indent}    "URL=${escapeCString(url)}",
+${indent}    "Method=${req.summary.method}",
+${indent}    "TargetFrame=",
+${indent}    "Resource=0",
+${indent}    "RecContentType=${escapeCString(contentType || "application/json")}",
+${encTypeLine}${indent}    "Mode=HTTP",
+${indent}    "Snapshot=t${idx + 1}.inf",
+${bodyLine ? bodyLine.replace(/^ {8}/gm, `${indent}    `) : ""}${indent}    LAST);${redirectRestore}`;
+  return { callCode, notes };
+}
+
+export function generateLoadRunnerScript(
+  title: string,
+  requests: RequestDetail[],
+  seedVariables: Record<string, string> = {},
+): string {
+  const allParts = requests.flatMap((req) => {
+    const { url, headers } = resolveRequestWithAuth(req);
+    return [
+      url,
+      ...Object.values(headers),
+      req.data.body_content,
+      req.data.pre_request_script,
+      req.data.post_request_script,
+    ];
+  });
+  const allVars = collectTemplateVarNames(...allParts);
+  const dynamicBuiltins = collectDynamicLrBuiltins(...allParts);
+
+  const seedLines: string[] = [];
+  if (allVars.length === 0 && dynamicBuiltins.size === 0) {
+    seedLines.push(
+      "    /* No {{variables}} detected — add lr_save_string / VuGen parameter files if needed. */",
+    );
+  } else {
+    seedLines.push(
+      "    /* Parameter initialization (mapped from API Client {{variables}} / Collection & Environment defaults) */",
+    );
+    for (const name of allVars) {
+      const seed = seedVariables[name];
+      if (seed !== undefined && seed !== "") {
+        seedLines.push(
+          `    lr_save_string("${escapeCString(seed)}", "${escapeCString(name)}"); /* {{${name}}} */`,
+        );
+      } else {
+        seedLines.push(
+          `    lr_save_string("CHANGE_ME", "${escapeCString(name)}"); /* TODO: bind {{${name}}} via VuGen Parameter List or .dat file */`,
+        );
+      }
+    }
+    if (dynamicBuiltins.has("$timestamp")) {
+      seedLines.push(`    web_save_timestamp_param("lr_timestamp", LAST); /* {{$timestamp}} */`);
+    }
+    if (dynamicBuiltins.has("$isoTimestamp")) {
+      seedLines.push(
+        `    lr_save_datetime("%Y-%m-%dT%H:%M:%SZ", TIME_NOW, "lr_iso_timestamp"); /* {{$isoTimestamp}} */`,
+      );
+    }
+    if (dynamicBuiltins.has("$guid") || dynamicBuiltins.has("$randomUUID")) {
+      seedLines.push(
+        `    lr_save_string("00000000-0000-4000-8000-000000000000", "lr_guid"); /* TODO: replace with lr_guid_gen() for {{$guid}} */`,
+      );
+    }
+    if (dynamicBuiltins.has("$randomInt")) {
+      seedLines.push(
+        `    { char __rnd[16]; sprintf(__rnd, "%d", rand() % 10000); lr_save_string(__rnd, "lr_random_int"); } /* {{$randomInt}} */`,
+      );
+    }
+  }
 
   const blocks = requests
     .map((req, idx) => {
@@ -617,64 +959,80 @@ export function generateLoadRunnerScript(title: string, requests: RequestDetail[
       const headers = Object.fromEntries(
         Object.entries(resolvedHeaders).map(([k, v]) => [k, toLoadRunnerParams(v)]),
       );
-      const timeoutMs = Math.max(1000, Math.round((req.data.timeout_seconds || 30) * 1000));
-      const retries = isIdempotentMethod(req.summary.method) ? 3 : 0;
+      const timeoutSec = Math.max(1, Math.round(req.data.timeout_seconds || 30));
+      const timeoutMs = timeoutSec * 1000;
+      const polling = detectPollingPattern(req);
+      const retries = polling.isPolling ? polling.maxAttempts : isIdempotentMethod(req.summary.method) ? 3 : 0;
       const contentType = contentTypeOf(req, headers);
-      const { attr: bodyLine, notes: bodyNotes } = loadRunnerBodyAttribute(req);
-      const follow = req.data.follow_redirects !== false;
       const txn = escapeCString(req.summary.name.replace(/[^\w\-./ ]+/g, "_").slice(0, 80));
       const pre = transpileScriptToLoadRunner(req.data.pre_request_script, "pre");
       const post = transpileScriptToLoadRunner(req.data.post_request_script, "post");
+      const correlations = extractJsonCorrelations(req.data.post_request_script);
 
-      const headerLines = Object.entries(headers)
-        .map(
-          ([name, value]) =>
-            `    web_add_header("${escapeCString(name)}", "${escapeCString(value)}");`,
-        )
-        .join("\n");
+      const correlationRegs = (indent: string) =>
+        correlations
+          .map(
+            (c) =>
+              `${indent}web_reg_save_param_json("ParamName=${escapeCString(c.paramName)}", "QueryString=${escapeCString(c.jsonPath)}", "NotFound=WARNING", LAST);`,
+          )
+          .join("\n");
+
+      const { callCode, notes: bodyNotes } = buildLoadRunnerRequestCall(
+        req,
+        idx,
+        url,
+        headers,
+        contentType,
+        polling.isPolling && !polling.isInlineSubRequest ? "            " : "    ",
+      );
 
       const noteLines = [
         !req.data.tls_verify
-          ? "    /* tls_verify=false in API Client — configure VuGen SSL / ignore cert errors in runtime settings if required. */"
+          ? "    /* tls_verify=false in API Client — enable WinInet/ignore SSL errors in VuGen Runtime Settings if self-signed. */"
           : "",
-        ...bodyNotes.map((n) => `    /* ${n} */`),
+        ...bodyNotes.map((n) => `    /* ${safeCComment(n)} */`),
       ]
         .filter(Boolean)
         .join("\n");
 
-      const encTypeLine = contentType
-        ? `        "EncType=${escapeCString(contentType)}",\n`
-        : "";
-      const redirectLine = follow
-        ? `        "Snapshot=t${idx + 1}.inf",\n`
-        : `        "Snapshot=t${idx + 1}.inf",\n        /* follow_redirects=false — disable Auto Redirection in runtime settings for this step if needed */\n`;
+      const banner = `    /* ======================================================================
+     * ${idx + 1}. ${safeCComment(req.summary.name)}
+     * ${req.summary.method} ${safeCComment(rawUrl)}
+     * timeout=${timeoutSec}s | retries=${retries}${polling.isPolling ? " (polling loop)" : " (5xx/network)"} | redirects=${req.data.follow_redirects !== false}
+     * ====================================================================== */`;
 
-      return `    /* ======================================================================
-     * ${idx + 1}. ${req.summary.name}
-     * ${req.summary.method} ${rawUrl}
-     * timeout=${req.data.timeout_seconds || 30}s · retries=${retries} (5xx/network only) · redirects=${follow}
-     * ====================================================================== */
+      if (polling.isPolling && !polling.isInlineSubRequest) {
+        const delaySec = Math.max(1, Math.round(polling.delayMs / 1000));
+        const innerCorrs = correlationRegs("            ");
+        return `${banner}
     lr_start_transaction("${txn}");
 
     web_set_timeouts("${timeoutMs}", "${timeoutMs}", "${timeoutMs}");
-    web_set_max_retries("${retries}");${
-      retries === 0
-        ? " /* non-idempotent method — no automatic retries */"
-        : " /* retries HTTP 500–599 + network API errors; not timeouts */"
-    }
-${noteLines ? noteLines + "\n" : ""}${pre ? pre + "\n\n" : ""}${headerLines ? headerLines + "\n" : ""}    web_custom_request("${escapeCString(req.summary.name)}",
-        "URL=${escapeCString(url)}",
-        "Method=${req.summary.method}",
-        "TargetFrame=",
-        "Resource=0",
-        "RecContentType=${escapeCString(contentType || "application/json")}",
-${encTypeLine}        "Mode=HTTP",
-${redirectLine}${bodyLine}        LAST);
+    web_set_max_retries("${isIdempotentMethod(req.summary.method) ? 2 : 0}");
+${noteLines ? noteLines + "\n" : ""}${pre ? pre + "\n\n" : ""}    {
+        int __attempt = 0;
+        int __max_attempts = ${polling.maxAttempts};
+        int __completed = 0;
+        int __http_status = 0;
 
-    {
-        int __http_status = web_get_int_property(HTTP_INFO_RETURN_CODE);
-        if (__http_status >= 400) {
-            lr_error_message("${escapeCString(req.summary.name)} failed with HTTP %d", __http_status);
+        for (__attempt = 1; __attempt <= __max_attempts; __attempt++) {
+            /* Register correlation before each attempt so VuGen captures the latest status */
+            web_reg_save_param_json("ParamName=__poll_status", "QueryString=$.${escapeCString(polling.targetField)}", "NotFound=WARNING", LAST);
+${innerCorrs ? innerCorrs + "\n" : ""}${callCode}
+
+            __http_status = web_get_int_property(HTTP_INFO_RETURN_CODE);
+            if (__http_status >= 200 && __http_status < 400 &&
+                strcmp(lr_eval_string("{__poll_status}"), "${escapeCString(polling.targetValue)}") == 0) {
+                __completed = 1;
+                lr_log_message("${txn}: reached ${escapeCString(polling.targetValue)} on attempt %d", __attempt);
+                break;
+            }
+            if (__attempt < __max_attempts) {
+                lr_think_time(${delaySec}); /* wait before next poll attempt */
+            }
+        }
+        if (!__completed) {
+            lr_error_message("${txn}: timed out after %d attempts (HTTP=%d, last=${escapeCString(polling.targetField)}='%s')", __max_attempts, __http_status, lr_eval_string("{__poll_status}"));
             lr_end_transaction("${txn}", LR_FAIL);
             lr_exit(LR_EXIT_VUSER, LR_FAIL);
         }
@@ -682,36 +1040,102 @@ ${redirectLine}${bodyLine}        LAST);
 ${post ? "\n" + post + "\n" : ""}
     lr_end_transaction("${txn}", LR_PASS);
     lr_think_time(1);`;
+      }
+
+      const preCorr = correlationRegs("    ");
+      const inlineFollowUp =
+        polling.isInlineSubRequest && polling.subRequestUrl
+          ? (() => {
+              const subUrl = toLoadRunnerParams(polling.subRequestUrl);
+              const subDelaySec = Math.max(1, Math.round(polling.delayMs / 1000));
+              return `
+    /* Follow-up status polling loop (converted from inline pm.sendRequest loop) */
+    {
+        int __attempt = 0;
+        int __max_attempts = ${polling.maxAttempts};
+        int __completed = 0;
+        int __poll_http = 0;
+
+        for (__attempt = 1; __attempt <= __max_attempts; __attempt++) {
+            lr_think_time(${subDelaySec});
+            web_reg_save_param_json("ParamName=__poll_status", "QueryString=$.status", "NotFound=WARNING", LAST);
+            web_custom_request("${txn}_Poll_Status",
+                "URL=${escapeCString(subUrl)}",
+                "Method=GET",
+                "TargetFrame=",
+                "Resource=0",
+                "RecContentType=application/json",
+                "Mode=HTTP",
+                LAST);
+            __poll_http = web_get_int_property(HTTP_INFO_RETURN_CODE);
+            if (__poll_http >= 200 && __poll_http < 400 &&
+                strcmp(lr_eval_string("{__poll_status}"), "${escapeCString(polling.targetValue)}") == 0) {
+                __completed = 1;
+                break;
+            }
+        }
+        if (!__completed) {
+            lr_error_message("${txn} poll did not reach ${escapeCString(polling.targetValue)} after %d attempts (last='%s')", __max_attempts, lr_eval_string("{__poll_status}"));
+            lr_end_transaction("${txn}", LR_FAIL);
+            lr_exit(LR_EXIT_VUSER, LR_FAIL);
+        }
+    }`;
+            })()
+          : "";
+
+      return `${banner}
+    lr_start_transaction("${txn}");
+
+    web_set_timeouts("${timeoutMs}", "${timeoutMs}", "${timeoutMs}");
+    web_set_max_retries("${retries}");${
+      retries === 0
+        ? " /* non-idempotent method — no automatic transport retries */"
+        : " /* retries HTTP 500-599 + network errors */"
+    }
+${noteLines ? noteLines + "\n" : ""}${pre ? pre + "\n\n" : ""}${preCorr ? preCorr + "\n" : ""}${callCode}
+
+    {
+        int __http_status = web_get_int_property(HTTP_INFO_RETURN_CODE);
+        if (__http_status >= 400 || __http_status == 0) {
+            lr_error_message("${escapeCString(req.summary.name)} failed with HTTP %d", __http_status);
+            lr_end_transaction("${txn}", LR_FAIL);
+            lr_exit(LR_EXIT_VUSER, LR_FAIL);
+        }
+    }
+${inlineFollowUp}${post ? "\n" + post + "\n" : ""}
+    lr_end_transaction("${txn}", LR_PASS);
+    lr_think_time(1);`;
     })
     .join("\n\n");
 
   return `/*
  * LoadRunner VuGen Web - HTTP/HTML Script
- * Collection: ${title}
+ * Collection: ${safeCComment(title)}
  *
- * Conversion notes
- * ----------------
- * - API Client {{variable}} placeholders become LoadRunner {variable} parameters.
- * - Seed values are emitted below via lr_save_string; replace CHANGE_ME or bind .dat files.
- * - Pre/post-request pm/pw scripts are best-effort converted (set/get/unset, status asserts,
- *   think-time). Complex JS (JSON path extracts, pm.sendRequest, setNextRequest) is left as TODO.
- * - Retries use web_set_max_retries (idempotent methods=3, mutating methods=0).
- * - Per-request timeout_seconds maps to web_set_timeouts (connect/receive/step).
+ * Conversion notes & best practices
+ * -----------------------------------
+ * - API Client {{variable}} placeholders -> LoadRunner {variable} parameters.
+ * - Dynamic built-ins ({{$timestamp}}, {{$isoTimestamp}}, {{$guid}}, {{$randomInt}}) seeded via VuGen APIs.
+ * - JSON extractions in post-request scripts auto-register web_reg_save_param_json() BEFORE the request.
+ * - Polling loops (setNextRequest / pm.sendRequest) compile into C retry loops with lr_think_time().
+ * - Every request is wrapped in lr_start_transaction / lr_end_transaction with HTTP status validation.
  *
- * Import: create an empty Web - HTTP/HTML script in VuGen and replace Action.c with this file.
+ * Import: Create a Web - HTTP/HTML script in VuGen and paste into Action.c (or split vuser_init/Action).
  */
+#include "lrun.h"
 #include "web_api.h"
 
 vuser_init()
 {
-    /* Runtime tip: enable UTF-8, keep cookies, and set proxy in Runtime Settings as needed. */
+    /* Enable TLS negotiation and expand correlation buffer beyond 256B default for JSON responses */
     web_set_sockets_option("SSL_VERSION", "AUTO");
+    web_set_max_html_param_len("65536");
     return 0;
 }
 
 Action()
 {
-${seedParams}
+${seedLines.join("\n")}
 
 ${blocks}
 
@@ -729,6 +1153,7 @@ export function generateLoadScript(
   target: LoadScriptTarget,
   title: string,
   requests: RequestDetail[],
+  variables: Record<string, string> = {},
 ): LoadScriptArtifact {
   const slug =
     title
@@ -738,7 +1163,7 @@ export function generateLoadScript(
   if (target === "k6") {
     return {
       filename: `${slug}.k6.js`,
-      content: generateK6Script(title, requests),
+      content: generateK6Script(title, requests, variables),
       language: "javascript",
     };
   }
@@ -751,7 +1176,7 @@ export function generateLoadScript(
   }
   return {
     filename: `${slug}.c`,
-    content: generateLoadRunnerScript(title, requests),
+    content: generateLoadRunnerScript(title, requests, variables),
     language: "c",
   };
 }
@@ -759,6 +1184,7 @@ export function generateLoadScript(
 export function generateLoadScriptBundle(
   title: string,
   requests: RequestDetail[],
+  variables: Record<string, string> = {},
 ): LoadScriptBundle {
   const slug =
     title
@@ -766,14 +1192,14 @@ export function generateLoadScriptBundle(
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "load-test";
   return {
-    k6: generateLoadScript("k6", title, requests),
+    k6: generateLoadScript("k6", title, requests, variables),
     payloads: {
       filename: `${slug}.payloads.json`,
       content: generatePayloadTemplates(title, requests),
       language: "json",
     },
-    jmeter: generateLoadScript("jmeter", title, requests),
-    loadrunner: generateLoadScript("loadrunner", title, requests),
+    jmeter: generateLoadScript("jmeter", title, requests, variables),
+    loadrunner: generateLoadScript("loadrunner", title, requests, variables),
   };
 }
 

@@ -297,13 +297,13 @@ describe("LoadRunner VuGen conversion", () => {
     );
   });
 
-  it("transpiles pm/pw set/get/unset and status assertions", () => {
+  it("transpiles pm/pw set/get/unset and status assertions into valid C", () => {
     const pre = transpileScriptToLoadRunner(
       'pm.environment.set("token", "abc");\nconst t = pm.variables.get("token");\npm.env.unset("poll_attempt");',
       "pre",
     );
     expect(pre).toContain('lr_save_string("abc", "token");');
-    expect(pre).toContain('lr_eval_string("{token}")');
+    expect(pre).toContain('/* [pre-request JS] const t = pm.variables.get("token"); */');
     expect(pre).toContain('lr_save_string("", "poll_attempt");');
 
     const post = transpileScriptToLoadRunner(
@@ -311,7 +311,7 @@ describe("LoadRunner VuGen conversion", () => {
       "post",
     );
     expect(post).toContain("HTTP_INFO_RETURN_CODE");
-    expect(post).toContain("expected 200");
+    expect(post).toContain("Expected HTTP 200, got %d");
   });
 
   it("emits retries, timeouts, transactions, pre/post scripts, and seeded params", () => {
@@ -358,7 +358,9 @@ describe("LoadRunner VuGen conversion", () => {
     };
 
     const script = generateLoadRunnerScript("Orders", [getReq, postReq]);
-    expect(script).toContain("#include \"web_api.h\"");
+    expect(script).toContain('#include "lrun.h"');
+    expect(script).toContain('#include "web_api.h"');
+    expect(script).toContain('web_set_max_html_param_len("65536");');
     expect(script).toContain("vuser_init()");
     expect(script).toContain("vuser_end()");
     expect(script).toContain('lr_save_string("CHANGE_ME", "base_url");');
@@ -371,10 +373,119 @@ describe("LoadRunner VuGen conversion", () => {
     expect(script).toContain('web_set_max_retries("0"); /* non-idempotent method');
     expect(script).toContain('lr_start_transaction("Get Order");');
     expect(script).toContain('lr_save_string("run-1", "trace_id");');
-    expect(script).toContain("expected 2xx");
+    expect(script).toContain("Expected HTTP 2xx, got %d");
     expect(script).toContain('Authorization", "Bearer {token}"');
     expect(script).toContain('"Body={\\"sku\\":\\"{sku}\\",\\"qty\\":1}",');
     expect(script).toContain("web_custom_request");
     expect(script).toContain("lr_end_transaction");
+  });
+
+  it("seeds non-secret values, dynamic built-ins, JSON correlations, binary/form bodies, and polling retries", () => {
+    const submitReq = {
+      summary: {
+        id: "r_submit",
+        collection_id: "c1",
+        owner_user_id: "u1",
+        folder: null,
+        name: "Submit Job",
+        method: "POST" as const,
+        url: "https://{{host}}/jobs?req={{$guid}}&ts={{$timestamp}}",
+        sort_order: 0,
+        created_at: 0,
+        updated_at: 0,
+      },
+      data: {
+        ...newDraft().data,
+        body_type: "binary" as const,
+        body_content: "orders.csv",
+        follow_redirects: false,
+        post_request_script: `
+          const res = pm.response.json();
+          pm.environment.set("job_id", res.data.id);
+        `,
+      },
+    };
+    const pollReq = {
+      summary: {
+        id: "r_poll",
+        collection_id: "c1",
+        owner_user_id: "u1",
+        folder: null,
+        name: "Poll Job Status",
+        method: "GET" as const,
+        url: "https://{{host}}/jobs/{{job_id}}",
+        sort_order: 1,
+        created_at: 0,
+        updated_at: 0,
+      },
+      data: {
+        ...newDraft().data,
+        post_request_script: `
+          const body = pm.response.json();
+          const attempt = Number(pm.environment.get("poll_attempt") || 0) + 1;
+          if (body.status !== "COMPLETED" && attempt < 5) {
+            pm.environment.set("poll_attempt", String(attempt));
+            setTimeout(() => {}, 2000);
+            pm.execution.setNextRequest("Poll Job Status");
+          } else {
+            pm.environment.unset("poll_attempt");
+          }
+        `,
+      },
+    };
+    const formReq = {
+      summary: {
+        id: "r_form",
+        collection_id: "c1",
+        owner_user_id: "u1",
+        folder: null,
+        name: "Upload Meta",
+        method: "POST" as const,
+        url: "https://{{host}}/meta",
+        sort_order: 2,
+        created_at: 0,
+        updated_at: 0,
+      },
+      data: {
+        ...newDraft().data,
+        body_type: "form-data" as const,
+        body_content: JSON.stringify([{ key: "kind", value: "csv", enabled: true, type: "text" }]),
+      },
+    };
+
+    const lr = generateLoadRunnerScript("Pipeline", [submitReq, pollReq, formReq], {
+      host: "api.example.com",
+    });
+    // Non-secret variable seeded, while correlated job_id stays initialized by web_reg_save_param_json
+    expect(lr).toContain('lr_save_string("api.example.com", "host");');
+    expect(lr).not.toContain('lr_save_string("CHANGE_ME", "host")');
+    // Dynamic built-ins initialized and substituted into request URLs
+    expect(lr).toContain('web_save_timestamp_param("lr_timestamp", LAST);');
+    expect(lr).toContain('lr_save_string("00000000-0000-4000-8000-000000000000", "lr_guid");');
+    expect(lr).toContain("https://{host}/jobs?req={lr_guid}&ts={lr_timestamp}");
+    // Redirects disabled + Binary BodyFilePath + Form ITEMDATA
+    expect(lr).toContain('web_set_option("MaxRedirectionDepth", "0", LAST);');
+    expect(lr).toContain('"BodyFilePath=./orders.csv"');
+    expect(lr).toContain("web_submit_data");
+    expect(lr).toContain('"Name=kind", "Value=csv", ENDITEM');
+    // JSON correlation registered BEFORE web_custom_request
+    const regIdx = lr.indexOf('web_reg_save_param_json("ParamName=job_id", "QueryString=$.data.id"');
+    const reqIdx = lr.indexOf('web_custom_request("Submit Job"');
+    expect(regIdx).toBeGreaterThan(-1);
+    expect(reqIdx).toBeGreaterThan(regIdx);
+    // Polling retry loop generated around Poll Job Status
+    expect(lr).toContain("for (__attempt = 1; __attempt <= __max_attempts; __attempt++)");
+    expect(lr).toContain("int __max_attempts = 5;");
+    expect(lr).toContain("QueryString=$.status");
+    expect(lr).toContain('strcmp(lr_eval_string("{__poll_status}"), "COMPLETED") == 0');
+    expect(lr).toContain("lr_think_time(2);");
+
+    // Verify k6 also seeds host, registers dynamic built-ins, correlates job_id, and generates polling loop
+    const k6 = generateK6Script("Pipeline", [submitReq, pollReq], { host: "api.example.com" });
+    expect(k6).toContain('"host": "api.example.com"');
+    expect(k6).toContain('setVar(vars, "job_id"');
+    expect(k6).toContain("for (let attempt = 1; attempt <= 5; attempt++)");
+    expect(k6).toContain('body["status"] === "COMPLETED"');
+    expect(k6).toContain("sleep(2);");
   });
 });

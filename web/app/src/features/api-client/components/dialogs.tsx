@@ -1883,6 +1883,7 @@ export interface LoadScriptDialogState {
   title: string;
   requests: Parameters<typeof generateLoadScriptBundle>[1];
   initialTab: LoadScriptTab;
+  variables?: Record<string, string>;
 }
 
 const LOAD_TABS: { value: LoadScriptTab; label: string }[] = [
@@ -1912,7 +1913,10 @@ export function LoadScriptDialog({
   }, [state]);
 
   const bundle = useMemo(
-    () => (state ? generateLoadScriptBundle(state.title, state.requests) : null),
+    () =>
+      state
+        ? generateLoadScriptBundle(state.title, state.requests, state.variables)
+        : null,
     [state],
   );
   const current = bundle ? bundle[tab] : null;

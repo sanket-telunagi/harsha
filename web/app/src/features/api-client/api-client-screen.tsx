@@ -133,6 +133,25 @@ const MAX_TABS = 24;
 const MAX_PERSISTED_BODY = 256 * 1024;
 const PREFETCH_CONCURRENCY = 4;
 
+/** Gather enabled non-secret collection + active environment variables for load-script generation. */
+function collectNonSecretLoadVars(
+  collection: CollectionDetail | undefined,
+  environment: EnvironmentDetail | null | undefined,
+): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const v of collection?.content.variables ?? []) {
+    if (v.enabled && v.key && !looksSecret(v.key)) {
+      vars[v.key] = v.value;
+    }
+  }
+  for (const v of environment?.variables ?? []) {
+    if (v.enabled && v.key && !v.secret && !looksSecret(v.key)) {
+      vars[v.key] = v.value;
+    }
+  }
+  return vars;
+}
+
 export type ResponseLayout = "horizontal" | "vertical";
 
 function loadResponseLayout(): ResponseLayout {
@@ -1863,8 +1882,9 @@ export function ApiClientScreen() {
           const reqDetails = await Promise.all(
             detail.requests.map((r) => apiClient.getRequest(r.id)),
           );
+          const variables = collectNonSecretLoadVars(detail, activeEnvironmentRef.current);
           if (target === "k6-open") {
-            const { content } = generateLoadScript("k6", summary.name, reqDetails);
+            const { content } = generateLoadScript("k6", summary.name, reqDetails, variables);
             sessionStorage.setItem("loadtest_draft_script", content);
             sessionStorage.setItem("loadtest_draft_name", `${summary.name} Load Test`);
             void navigate({ to: "/load-testing" });
@@ -1874,6 +1894,7 @@ export function ApiClientScreen() {
             title: summary.name,
             requests: reqDetails,
             initialTab: target,
+            variables,
           });
         } catch (err) {
           toast.error("Failed to generate load script", errorText(err));
@@ -1881,9 +1902,18 @@ export function ApiClientScreen() {
       },
       convertRequestToLoad: async (summary, target: LoadScriptTarget | "k6-open") => {
         try {
-          const reqDetail = await apiClient.getRequest(summary.id);
+          const [reqDetail, detail] = await Promise.all([
+            apiClient.getRequest(summary.id),
+            summary.collection_id
+              ? loadDetail(summary.collection_id, true)
+              : Promise.resolve(undefined),
+          ]);
+          const variables = collectNonSecretLoadVars(
+            detail ?? (summary.collection_id ? detailsRef.current[summary.collection_id] : undefined),
+            activeEnvironmentRef.current,
+          );
           if (target === "k6-open") {
-            const { content } = generateLoadScript("k6", summary.name, [reqDetail]);
+            const { content } = generateLoadScript("k6", summary.name, [reqDetail], variables);
             sessionStorage.setItem("loadtest_draft_script", content);
             sessionStorage.setItem("loadtest_draft_name", `${summary.name} Load Test`);
             void navigate({ to: "/load-testing" });
@@ -1893,6 +1923,7 @@ export function ApiClientScreen() {
             title: summary.name,
             requests: [reqDetail],
             initialTab: target,
+            variables,
           });
         } catch (err) {
           toast.error("Failed to generate load script", errorText(err));

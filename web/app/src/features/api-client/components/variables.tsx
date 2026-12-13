@@ -208,13 +208,13 @@ const BACKDROP_STYLE: React.CSSProperties = {
   alignItems: "center",
 };
 
-const VAR_CHIP_BASE = "inline-block rounded-[4px] py-[3px] leading-[1.2]";
+const VAR_CHIP_BASE = "inline-block rounded-[4px] py-[2px] leading-[1.35]";
 const VAR_CHIP_SET =
-  "bg-[color-mix(in_srgb,#3b82f6_15%,var(--color-canvas,#ffffff))] shadow-[0_0_0_2.5px_color-mix(in_srgb,#3b82f6_15%,var(--color-canvas,#ffffff))]";
+  "bg-[color-mix(in_srgb,#2563eb_12%,var(--color-canvas,#ffffff))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,#2563eb_28%,transparent)]";
 const VAR_CHIP_DYNAMIC =
-  "bg-[color-mix(in_srgb,#7c3aed_14%,var(--color-canvas,#ffffff))] shadow-[0_0_0_2.5px_color-mix(in_srgb,#7c3aed_14%,var(--color-canvas,#ffffff))]";
+  "bg-[color-mix(in_srgb,#7c3aed_12%,var(--color-canvas,#ffffff))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,#7c3aed_28%,transparent)]";
 const VAR_CHIP_MISSING =
-  "bg-[color-mix(in_srgb,#ef4444_15%,var(--color-canvas,#ffffff))] shadow-[0_0_0_2.5px_color-mix(in_srgb,#ef4444_15%,var(--color-canvas,#ffffff)),inset_0_-1.5px_0_#dc2626]";
+  "bg-[color-mix(in_srgb,#dc2626_12%,var(--color-canvas,#ffffff))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,#dc2626_32%,transparent)]";
 
 function HighlightedInput({
   value,
