@@ -19,6 +19,7 @@ PluginMarimoMode = Literal["run", "edit"]
 PluginVisibility = Literal["authenticated", "team", "admin"]
 PluginTeamRole = Literal["viewer", "member", "editor", "owner"]
 PluginStatus = Literal["disabled", "stopped", "starting", "running", "error", "ui-only"]
+PluginScope = Literal["global", "user"]
 
 _TEAM_ROLE_ORDER: dict[str, int] = {
     "viewer": 0,
@@ -115,6 +116,8 @@ class PluginSummary(msgspec.Struct, rename="camel", frozen=True):
     last_error: str | None = None
     has_dev_url: bool = False
     capabilities: list[str] = msgspec.field(default_factory=list)
+    scope: PluginScope = "global"
+    owner_user_id: str | None = None
 
 
 class PluginDetail(msgspec.Struct, rename="camel", frozen=True):
@@ -143,6 +146,8 @@ class PluginDetail(msgspec.Struct, rename="camel", frozen=True):
     effective_ui_entry_url: str | None = None
     effective_ui_css_url: str | None = None
     ui_asset_token: str | None = None
+    scope: PluginScope = "global"
+    owner_user_id: str | None = None
 
 
 class LibraryDirectoryInfo(msgspec.Struct, rename="camel", frozen=True):

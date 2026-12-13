@@ -42,7 +42,11 @@ from server.database.connection import open_connection
 from server.database.writer import DatabaseWriter
 from server.datasets.routes import dataset_handlers
 from server.datasets.service import DatasetService
+from server.email_templates.routes import email_template_handlers
+from server.email_templates.service import EmailTemplateService
 from server.errors import ApiErrorDetail, ApiErrorEnvelope, TesterError
+from server.ide.routes import ide_handlers
+from server.ide.service import IdeService
 from server.k8s_flags import K8sFlagsService, k8s_flags_handlers
 from server.loadtest.routes import loadtest_handlers
 from server.loadtest.service import LoadTestService
@@ -586,6 +590,7 @@ async def on_startup(app: Litestar) -> None:
     app.state.sequences = sequences
     tables = TableService(writer)
     app.state.tables = tables
+    app.state.email_templates = EmailTemplateService(writer, tables, settings)
     api_client = ApiClientService(
         writer,
         TunnelVault(data_key, "api client vault encryption"),
@@ -633,6 +638,9 @@ async def on_startup(app: Litestar) -> None:
     plugins = PluginService(settings, api_url=f"http://127.0.0.1:{settings.port}")
     app.state.plugins = plugins
     await plugins.start()
+
+    ide = IdeService(writer, plugins, settings)
+    app.state.ide = ide
 
     scheduler = SchedulerService(
         writer,
@@ -741,9 +749,11 @@ def create_app() -> Litestar:
         *scheduler_handlers,
         *notebook_handlers,
         *plugin_handlers,
+        *ide_handlers,
         *ai_handlers,
         *sequence_handlers,
         *table_handlers,
+        *email_template_handlers,
         *dataset_handlers,
         *sync_handlers,
     ]

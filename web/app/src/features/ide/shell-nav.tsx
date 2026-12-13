@@ -182,7 +182,8 @@ export function IdeShellNav({
           ],
           [
             { id: "close-editor", label: "Close Editor", shortcut: "⌥W" },
-            { id: "reset-workspace", label: "Reset Demo Workspace" },
+            { id: "delete-file", label: "Delete Active File" },
+            { id: "refresh-workspace", label: "Reload Files from Disk" },
           ],
         ],
       },
@@ -231,6 +232,8 @@ export function IdeShellNav({
           [
             { id: "terminal-help", label: "Terminal Commands" },
             { id: "run-active", label: "Run Active File", shortcut: "⌘↵" },
+            { id: "build-ui", label: "Build Plugin UI" },
+            { id: "deploy-plugin", label: "Build & Use as Private Plugin" },
             { id: "about-ide", label: "About Harsha IDE" },
           ],
         ],

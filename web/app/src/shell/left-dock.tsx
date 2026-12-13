@@ -8,6 +8,7 @@ import {
   Inbox,
   LayoutGrid,
   LogOut,
+  Mail,
   Pin,
   PinOff,
   Route,
@@ -389,6 +390,28 @@ export function LeftDock({
                     />
                     <TooltipContent side="right">
                       <p>Code IDE</p>
+                    </TooltipContent>
+                  </Tooltip>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <Tooltip className="w-full">
+                    <TooltipTrigger
+                      render={
+                        <SidebarMenuButton
+                          isActive={
+                            currentPath === "/email-builder" ||
+                            currentPath.startsWith("/email-builder/")
+                          }
+                          icon={<Mail className="size-16" />}
+                          onClick={() => go("/email-builder", workspaceSearch)}
+                          title=""
+                        >
+                          Email Builder
+                        </SidebarMenuButton>
+                      }
+                    />
+                    <TooltipContent side="right">
+                      <p>Email Builder</p>
                     </TooltipContent>
                   </Tooltip>
                 </SidebarMenuItem>

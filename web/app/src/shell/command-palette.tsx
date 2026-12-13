@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Code2, Settings as SettingsIcon } from "lucide-react";
+import { Code2, Mail, Settings as SettingsIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { invalidateAuthStatus } from "@/features/auth";
 import { post } from "../api/client";
@@ -149,6 +149,17 @@ export function CommandPalette({ open, onClose, isPlatformAdmin = false }: Comma
       run: () => {
         onClose();
         void navigate({ to: "/databases/tables" });
+      },
+    },
+    {
+      id: "email-builder",
+      title: "Email Builder - Templates & Reports",
+      category: "Suggestions",
+      icon: <Mail className="size-16" />,
+      keywords: ["email", "builder", "mjml", "outlook", "template", "report", "newsletter"],
+      run: () => {
+        onClose();
+        void navigate({ to: "/email-builder" });
       },
     },
     {

@@ -8,11 +8,26 @@ import {
   ensurePluginExternals,
   HarshaPluginContext,
   type HarshaPluginContextValue,
+  type PluginApiEvent,
 } from "./sdk-bridge";
 
 type LoadedComponent = React.ComponentType<Record<string, unknown>>;
 
-export function PluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
+export interface PluginHostProps {
+  plugin: ExternalPluginDetail;
+  apiBaseUrlOverride?: string;
+  iframeSrcOverride?: string;
+  onApiEvent?: (evt: PluginApiEvent) => void;
+  onConsoleEvent?: (level: string, message: string) => void;
+}
+
+export function PluginHost({
+  plugin,
+  apiBaseUrlOverride,
+  iframeSrcOverride,
+  onApiEvent,
+  onConsoleEvent,
+}: PluginHostProps) {
   if (plugin.ui.mode === "none") {
     return (
       <div
@@ -22,21 +37,37 @@ export function PluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
         <p className="font-semibold text-foreground mb-4">{plugin.name} is a backend-only plugin</p>
         <p>
           Proxied API base:{" "}
-          <code className="font-mono text-foreground">/api/plugins/{plugin.id}/api/</code>
+          <code className="font-mono text-foreground">
+            {apiBaseUrlOverride ?? `/api/plugins/${plugin.id}/api/`}
+          </code>
         </p>
       </div>
     );
   }
 
   if (plugin.ui.mode === "iframe") {
-    return <IframePluginHost plugin={plugin} />;
+    return (
+      <IframePluginHost
+        plugin={plugin}
+        apiBaseUrlOverride={apiBaseUrlOverride}
+        iframeSrcOverride={iframeSrcOverride}
+        onApiEvent={onApiEvent}
+        onConsoleEvent={onConsoleEvent}
+      />
+    );
   }
 
   if (plugin.ui.mode === "marimo") {
     return <MarimoPluginHost plugin={plugin} />;
   }
 
-  return <EsmPluginHost plugin={plugin} />;
+  return (
+    <EsmPluginHost
+      plugin={plugin}
+      apiBaseUrlOverride={apiBaseUrlOverride}
+      onApiEvent={onApiEvent}
+    />
+  );
 }
 
 function MarimoPluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
@@ -51,22 +82,35 @@ function MarimoPluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
   );
 }
 
-function EsmPluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
+function EsmPluginHost({
+  plugin,
+  apiBaseUrlOverride,
+  onApiEvent,
+}: {
+  plugin: ExternalPluginDetail;
+  apiBaseUrlOverride?: string;
+  onApiEvent?: (evt: PluginApiEvent) => void;
+}) {
   const [Component, setComponent] = useState<LoadedComponent | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const api = useMemo(
+    () => createPluginApi(plugin.id, { baseUrlOverride: apiBaseUrlOverride, onEvent: onApiEvent }),
+    [plugin.id, apiBaseUrlOverride, onApiEvent],
+  );
+
   const contextValue = useMemo<HarshaPluginContextValue>(
     () => ({
       plugin,
-      api: createPluginApi(plugin.id),
+      api,
       toast: {
         success: (msg) => toast.success(msg),
         error: (msg) => toast.error(msg),
         info: (msg) => toast.info(msg),
       },
     }),
-    [plugin],
+    [plugin, api],
   );
 
   useEffect(() => {
@@ -158,11 +202,29 @@ function EsmPluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
   );
 }
 
-function IframePluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
+function IframePluginHost({
+  plugin,
+  apiBaseUrlOverride,
+  iframeSrcOverride,
+  onApiEvent,
+  onConsoleEvent,
+}: {
+  plugin: ExternalPluginDetail;
+  apiBaseUrlOverride?: string;
+  iframeSrcOverride?: string;
+  onApiEvent?: (evt: PluginApiEvent) => void;
+  onConsoleEvent?: (level: string, message: string) => void;
+}) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const api = useMemo(() => createPluginApi(plugin.id), [plugin.id]);
+  const api = useMemo(
+    () => createPluginApi(plugin.id, { baseUrlOverride: apiBaseUrlOverride, onEvent: onApiEvent }),
+    [plugin.id, apiBaseUrlOverride, onApiEvent],
+  );
 
   const iframeSrc = useMemo(() => {
+    if (iframeSrcOverride) {
+      return iframeSrcOverride;
+    }
     if (plugin.ui.devUrl) {
       return plugin.ui.devUrl;
     }
@@ -171,7 +233,7 @@ function IframePluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
       return `/api/plugins/${encodeURIComponent(plugin.id)}/ui-t/${encodeURIComponent(plugin.uiAssetToken)}/${cleanHtml}`;
     }
     return plugin.effectiveUiEntryUrl || "";
-  }, [plugin]);
+  }, [plugin, iframeSrcOverride]);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -189,6 +251,14 @@ function IframePluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
       if (event.source !== iframeRef.current?.contentWindow) return;
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
+
+      if (msg.type === "harsha:console" && onConsoleEvent) {
+        onConsoleEvent(
+          typeof msg.level === "string" ? msg.level : "log",
+          typeof msg.message === "string" ? msg.message : JSON.stringify(msg.message),
+        );
+        return;
+      }
 
       if (msg.type === "harsha:fetch" && typeof msg.id === "number") {
         const path = typeof msg.path === "string" ? msg.path : "/";
@@ -229,7 +299,7 @@ function IframePluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
       observer.disconnect();
       window.removeEventListener("message", onMessage);
     };
-  }, [api]);
+  }, [api, onConsoleEvent]);
 
   const sandboxAttr = plugin.ui.allowIframeSameOrigin
     ? "allow-scripts allow-same-origin allow-forms"

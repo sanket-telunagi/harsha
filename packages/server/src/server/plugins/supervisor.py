@@ -82,23 +82,24 @@ class PluginSupervisor:
     """Manages isolated out-of-tree plugin worker subprocesses."""
 
     def __init__(self) -> None:
-        self._workers: dict[str, PluginWorker] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._errors: dict[str, str] = {}
-        self._log_tasks: dict[str, list[asyncio.Task[None]]] = {}
+        self._workers: dict[tuple[str, str], PluginWorker] = {}
+        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._errors: dict[tuple[str, str], str] = {}
+        self._log_tasks: dict[tuple[str, str], list[asyncio.Task[None]]] = {}
 
-    def get_worker(self, plugin_id: str) -> PluginWorker | None:
-        worker = self._workers.get(plugin_id)
+    def get_worker(
+        self, plugin_id: str, scope_key: str = "global"
+    ) -> PluginWorker | None:
+        key = (scope_key, plugin_id)
+        worker = self._workers.get(key)
         if worker is not None and not worker.is_alive():
-            self._workers.pop(plugin_id, None)
-            self._errors[plugin_id] = (
-                f"Worker exited with code {worker.process.returncode}"
-            )
+            self._workers.pop(key, None)
+            self._errors[key] = f"Worker exited with code {worker.process.returncode}"
             return None
         return worker
 
-    def get_error(self, plugin_id: str) -> str | None:
-        return self._errors.get(plugin_id)
+    def get_error(self, plugin_id: str, scope_key: str = "global") -> str | None:
+        return self._errors.get((scope_key, plugin_id))
 
     async def ensure_worker(
         self,
@@ -107,6 +108,8 @@ class PluginSupervisor:
         settings: Settings,
         api_url: str,
         marimo_mode: PluginMarimoMode | None = None,
+        marimo_base_url_override: str | None = None,
+        data_dir_override: Path | None = None,
     ) -> PluginWorker:
         if (
             record.manifest.backend.runtime == "none"
@@ -117,14 +120,14 @@ class PluginSupervisor:
                 f"Plugin '{record.manifest.id}' does not define a backend worker.",
                 400,
             )
-        plugin_id = record.manifest.id
-        lock = self._locks.setdefault(plugin_id, asyncio.Lock())
+        key = (record.worker_scope_key, record.manifest.id)
+        lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            existing = self.get_worker(plugin_id)
+            existing = self.get_worker(record.manifest.id, record.worker_scope_key)
             if existing is not None:
                 if marimo_mode is not None and existing.marimo_mode != marimo_mode:
-                    self._workers.pop(plugin_id, None)
-                    await self._terminate_worker(existing)
+                    self._workers.pop(key, None)
+                    await self._terminate_worker(key, existing)
                 else:
                     existing.touch()
                     return existing
@@ -133,6 +136,8 @@ class PluginSupervisor:
                 settings=settings,
                 api_url=api_url,
                 marimo_mode=marimo_mode,
+                marimo_base_url_override=marimo_base_url_override,
+                data_dir_override=data_dir_override,
             )
 
     async def restart_worker(
@@ -142,30 +147,35 @@ class PluginSupervisor:
         settings: Settings,
         api_url: str,
         marimo_mode: PluginMarimoMode | None = None,
+        marimo_base_url_override: str | None = None,
+        data_dir_override: Path | None = None,
     ) -> PluginWorker:
-        plugin_id = record.manifest.id
-        lock = self._locks.setdefault(plugin_id, asyncio.Lock())
+        key = (record.worker_scope_key, record.manifest.id)
+        lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            existing = self._workers.pop(plugin_id, None)
+            existing = self._workers.pop(key, None)
             if existing is not None:
-                await self._terminate_worker(existing)
+                await self._terminate_worker(key, existing)
             return await self._spawn_worker(
                 record,
                 settings=settings,
                 api_url=api_url,
                 marimo_mode=marimo_mode,
+                marimo_base_url_override=marimo_base_url_override,
+                data_dir_override=data_dir_override,
             )
 
-    async def stop_worker(self, plugin_id: str) -> None:
-        lock = self._locks.setdefault(plugin_id, asyncio.Lock())
+    async def stop_worker(self, plugin_id: str, scope_key: str = "global") -> None:
+        key = (scope_key, plugin_id)
+        lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            worker = self._workers.pop(plugin_id, None)
+            worker = self._workers.pop(key, None)
             if worker is not None:
-                await self._terminate_worker(worker)
+                await self._terminate_worker(key, worker)
 
     async def close(self) -> None:
-        for plugin_id in list(self._workers.keys()):
-            await self.stop_worker(plugin_id)
+        for scope_key, plugin_id in list(self._workers.keys()):
+            await self.stop_worker(plugin_id, scope_key)
 
     def _is_marimo_plugin(self, record: PluginRecord) -> bool:
         return (
@@ -180,6 +190,7 @@ class PluginSupervisor:
         port: int,
         marimo_mode: PluginMarimoMode,
         settings: Settings,
+        marimo_base_url_override: str | None = None,
     ) -> list[str]:
         backend = record.manifest.backend
         if self._is_marimo_plugin(record) and not backend.command:
@@ -190,7 +201,9 @@ class PluginSupervisor:
                     f"Marimo notebook file not found: {nb_path}",
                     404,
                 )
-            base_url = f"/api/plugins/{record.manifest.id}/marimo"
+            base_url = (
+                marimo_base_url_override or f"/api/plugins/{record.manifest.id}/marimo"
+            )
             origins = list(
                 dict.fromkeys(
                     [
@@ -278,25 +291,43 @@ class PluginSupervisor:
         settings: Settings,
         api_url: str,
         marimo_mode: PluginMarimoMode | None = None,
+        marimo_base_url_override: str | None = None,
+        data_dir_override: Path | None = None,
     ) -> PluginWorker:
         manifest = record.manifest
         backend = manifest.backend
         plugin_id = manifest.id
+        scope_key = record.worker_scope_key
+        key = (scope_key, plugin_id)
         is_marimo = self._is_marimo_plugin(record)
         effective_marimo_mode: PluginMarimoMode = marimo_mode or manifest.ui.marimo_mode
         port = _free_loopback_port()
         worker_secret = secrets.token_urlsafe(32)
         working_dir = (record.root_dir / backend.working_dir).resolve()
-        data_dir = plugin_runtime_data_dir(plugin_id)
-        base_path = f"/api/plugins/{plugin_id}/marimo" if is_marimo else ""
+        if data_dir_override is not None:
+            data_dir = data_dir_override
+            data_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            data_dir = plugin_runtime_data_dir(
+                plugin_id, owner_user_id=record.owner_user_id
+            )
+        base_path = (
+            (marimo_base_url_override or f"/api/plugins/{plugin_id}/marimo")
+            if is_marimo
+            else ""
+        )
 
+        allow_external = backend.inherit_external_libs and (
+            record.scope == "global"
+            or settings.ide.allow_external_libs_for_user_plugins
+        )
         env = os.environ.copy()
         pythonpath_entries = build_pythonpath_entries(
             plugin_root=record.root_dir,
             working_dir=working_dir,
             settings=settings,
             inherit_internal_libs=backend.inherit_internal_libs,
-            inherit_external_libs=backend.inherit_external_libs,
+            inherit_external_libs=allow_external,
             existing_pythonpath=env.get("PYTHONPATH"),
         )
         if (
@@ -324,9 +355,14 @@ class PluginSupervisor:
             port=port,
             marimo_mode=effective_marimo_mode,
             settings=settings,
+            marimo_base_url_override=marimo_base_url_override,
         )
         logger.info(
-            "Starting plugin worker %s on 127.0.0.1:%s: %s", plugin_id, port, cmd
+            "Starting plugin worker %s (%s) on 127.0.0.1:%s: %s",
+            plugin_id,
+            scope_key,
+            port,
+            cmd,
         )
 
         try:
@@ -346,7 +382,7 @@ class PluginSupervisor:
                 process.stdin.close()
         except OSError as exc:
             msg = f"Failed to start plugin '{plugin_id}': {exc}"
-            self._errors[plugin_id] = msg
+            self._errors[key] = msg
             raise TesterError("plugins.start_failed", msg, 502) from exc
 
         worker = PluginWorker(
@@ -358,7 +394,7 @@ class PluginSupervisor:
             base_path=base_path,
             marimo_mode=effective_marimo_mode if is_marimo else None,
         )
-        self._log_tasks[plugin_id] = [
+        self._log_tasks[key] = [
             asyncio.create_task(
                 self._drain_stream(plugin_id, process.stdout, worker.recent_logs)
             ),
@@ -394,14 +430,14 @@ class PluginSupervisor:
                         f"Plugin '{plugin_id}' exited early (code {process.returncode})"
                         + (f": {tail}" if tail else "")
                     )
-                    await self._terminate_worker(worker)
-                    self._errors[plugin_id] = msg
+                    await self._terminate_worker(key, worker)
+                    self._errors[key] = msg
                     raise TesterError("plugins.start_failed", msg, 502)
                 try:
                     resp = await client.get(health_url, headers=probe_headers)
                     if resp.status_code < 500:
-                        self._workers[plugin_id] = worker
-                        self._errors.pop(plugin_id, None)
+                        self._workers[key] = worker
+                        self._errors.pop(key, None)
                         return worker
                     last_exc = f"HTTP {resp.status_code}"
                 except httpx.HTTPError as exc:
@@ -413,12 +449,14 @@ class PluginSupervisor:
             f"Plugin '{plugin_id}' failed healthcheck {health_url} within "
             f"{timeout_ms}ms ({last_exc})" + (f": {tail}" if tail else "")
         )
-        await self._terminate_worker(worker)
-        self._errors[plugin_id] = msg
+        await self._terminate_worker(key, worker)
+        self._errors[key] = msg
         raise TesterError("plugins.start_timeout", msg, 504)
 
-    async def _terminate_worker(self, worker: PluginWorker) -> None:
-        tasks = self._log_tasks.pop(worker.plugin_id, [])
+    async def _terminate_worker(
+        self, key: tuple[str, str], worker: PluginWorker
+    ) -> None:
+        tasks = self._log_tasks.pop(key, [])
         if worker.process.pid and worker.is_alive():
             await asyncio.to_thread(_kill_process_tree, worker.process.pid)
         with contextlib.suppress(Exception):

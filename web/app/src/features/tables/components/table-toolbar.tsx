@@ -1,4 +1,10 @@
 import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
+import { Separator } from "@ui-sdk/react/separator";
+import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -19,9 +25,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import {
   UiSdkMenu,
   UiSdkMenuContent,
@@ -35,6 +40,7 @@ import {
   UiSdkPopoverContent,
   UiSdkPopoverTrigger,
 } from "@/components/ui-sdk/popover";
+import { UiSdkSwitch } from "@/components/ui-sdk/switch";
 import {
   UiSdkTabs,
   UiSdkTabsIndicator,
@@ -79,6 +85,8 @@ export interface TableToolbarProps {
   onDuplicateTable: () => void;
   onDeleteTable: () => void;
   sequences?: SequenceSpec[];
+  headerLeft?: ReactNode;
+  headerRight?: ReactNode;
 }
 
 export function getViewLayoutIcon(layout?: ViewLayoutType) {
@@ -133,6 +141,8 @@ export function TableToolbar({
   onDuplicateTable,
   onDeleteTable,
   sequences = [],
+  headerLeft,
+  headerRight,
 }: TableToolbarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [newViewOpen, setNewViewOpen] = useState(false);
@@ -161,9 +171,11 @@ export function TableToolbar({
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-8 border-b border-[var(--notion-border,var(--color-line))] px-16 py-6 select-none">
-      {/* Left: View Switcher Tabs (@ui-sdk/react Tabs) */}
-      <div className="flex items-center gap-4 min-w-0 overflow-x-auto scrollbar-none">
+    <div className="flex h-40 shrink-0 flex-nowrap items-center justify-between gap-8 border-b border-[var(--notion-border,var(--color-line))] bg-canvas px-12 select-none">
+      {/* Left: Navigation Slot + View Switcher Tabs */}
+      <div className="flex min-w-0 flex-1 items-center gap-6 overflow-x-auto scrollbar-none">
+        {headerLeft}
+        {headerLeft && <span className="h-16 w-px shrink-0 bg-line/80" />}
         <UiSdkTabs
           value={currentViewId}
           onValueChange={(viewId) => {
@@ -178,7 +190,7 @@ export function TableToolbar({
                   key={v.id}
                   value={v.id}
                   className={cn(
-                    "relative z-10 inline-flex h-28 items-center gap-5 px-8 text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer rounded-md",
+                    "relative z-10 inline-flex h-26 items-center gap-4 px-7 text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer rounded-md",
                     isActive ? "text-primary font-semibold" : "text-secondary hover:text-primary",
                   )}
                 >
@@ -409,86 +421,117 @@ export function TableToolbar({
           >
             <Settings2 className="size-13" />
           </UiSdkPopoverTrigger>
-          <UiSdkPopoverContent align="end" className="w-[260px] p-12 bg-popover">
-            <div className="flex flex-col gap-10">
+          <UiSdkPopoverContent
+            align="end"
+            className="min-w-[272px] w-[272px] p-10 bg-popover"
+          >
+            <div className="flex flex-col gap-6">
               <div>
-                <div className="mb-6 text-[10px] font-semibold uppercase tracking-wider text-secondary">
-                  Properties
+                <div className="mb-4 flex items-center justify-between px-8 py-2">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+                    Properties
+                  </span>
+                  {hiddenColumnIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onHiddenColumnsChange([])}
+                      className="text-[11px] font-medium text-[#2383e2] hover:underline cursor-pointer"
+                    >
+                      Show all
+                    </button>
+                  )}
                 </div>
-                <div className="flex flex-col gap-4 max-h-[160px] overflow-y-auto">
+                <div className="flex flex-col gap-1 max-h-[200px] overflow-y-auto">
                   {table.columns.map((c) => {
                     const shown = !hiddenColumnIds.includes(c.id);
+                    const isLastVisible =
+                      shown && hiddenColumnIds.length >= table.columns.length - 1;
                     return (
-                      <div key={c.id} className="flex items-center justify-between gap-8 py-2">
-                        <span className="flex items-center gap-6 text-caption text-primary truncate">
-                          <PropertyTypeIcon type={c.type} className="size-12 text-secondary" />
+                      <label
+                        key={c.id}
+                        className="flex items-center justify-between gap-12 rounded-md px-8 py-5 hover:bg-subtle/70 transition-colors cursor-pointer"
+                      >
+                        <span className="flex min-w-0 flex-1 items-center gap-7 text-[12.5px] text-primary">
+                          <PropertyTypeIcon
+                            type={c.type}
+                            className="size-13 shrink-0 text-secondary"
+                          />
                           <span className="truncate">{c.name}</span>
                         </span>
-                        <Switch
+                        <UiSdkSwitch
                           checked={shown}
+                          disabled={isLastVisible}
                           onCheckedChange={() => {
                             if (shown) {
-                              if (hiddenColumnIds.length >= table.columns.length - 1) return;
+                              if (isLastVisible) return;
                               onHiddenColumnsChange([...hiddenColumnIds, c.id]);
                             } else {
                               onHiddenColumnsChange(hiddenColumnIds.filter((id) => id !== c.id));
                             }
                           }}
                         />
-                      </div>
+                      </label>
                     );
                   })}
                 </div>
                 <button
                   type="button"
                   onClick={onAddColumn}
-                  className="mt-6 flex w-full items-center gap-5 rounded-md px-6 py-4 text-caption font-medium text-secondary hover:bg-subtle hover:text-primary cursor-pointer"
+                  className="mt-4 flex w-full items-center gap-7 rounded-md px-8 py-5 text-[12.5px] font-medium text-secondary hover:bg-subtle/70 hover:text-primary transition-colors cursor-pointer"
                 >
-                  <Plus className="size-12" />
+                  <Plus className="size-13 shrink-0" />
                   <span>New property</span>
                 </button>
               </div>
 
-              <div className="h-px bg-line/60" />
+              {(activeLayout === "table" ||
+                activeLayout === "gallery" ||
+                (activeLayout === "calendar" && dateCols.length > 0)) && (
+                <Separator className="my-2 h-px w-full bg-line/70" />
+              )}
 
               {activeLayout === "table" && (
-                <div className="flex flex-col gap-8">
-                  <div className="flex items-center justify-between text-caption">
-                    <span>Wrap all columns</span>
-                    <Switch checked={wrapCells} onCheckedChange={onToggleWrapCells} />
+                <div className="flex flex-col gap-1">
+                  <div className="mb-2 px-8 py-2 text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+                    Layout
                   </div>
-                  <div className="flex items-center justify-between text-caption">
-                    <span>Vertical lines</span>
-                    <Switch checked={verticalLines} onCheckedChange={onToggleVerticalLines} />
-                  </div>
+                  <label className="flex items-center justify-between gap-12 rounded-md px-8 py-5 text-[12.5px] text-primary hover:bg-subtle/70 transition-colors cursor-pointer">
+                    <span className="truncate">Wrap all columns</span>
+                    <UiSdkSwitch checked={wrapCells} onCheckedChange={onToggleWrapCells} />
+                  </label>
+                  <label className="flex items-center justify-between gap-12 rounded-md px-8 py-5 text-[12.5px] text-primary hover:bg-subtle/70 transition-colors cursor-pointer">
+                    <span className="truncate">Vertical lines</span>
+                    <UiSdkSwitch checked={verticalLines} onCheckedChange={onToggleVerticalLines} />
+                  </label>
                 </div>
               )}
 
               {activeLayout === "gallery" && (
-                <div className="flex items-center justify-between text-caption">
+                <div className="flex items-center justify-between gap-12 px-8 py-4 text-[12.5px] text-primary">
                   <span>Card size</span>
-                  <div className="flex items-center gap-2">
+                  <SegmentedControl
+                    value={activeView.cardSize ?? "medium"}
+                    onValueChange={(val) =>
+                      onUpdateView({ cardSize: val as "small" | "medium" | "large" })
+                    }
+                    className="relative inline-flex items-center gap-2 rounded-md bg-subtle p-2"
+                  >
+                    <SegmentedControlIndicator className="rounded bg-canvas shadow-2xs" />
                     {(["small", "medium", "large"] as const).map((sz) => (
-                      <button
+                      <SegmentedControlItem
                         key={sz}
-                        type="button"
-                        onClick={() => onUpdateView({ cardSize: sz })}
-                        className={cn(
-                          "rounded px-6 py-2 text-[10px] capitalize cursor-pointer",
-                          (activeView.cardSize ?? "medium") === sz
-                            ? "bg-[#2383e2] text-white"
-                            : "bg-subtle text-secondary",
-                        )}
+                        value={sz}
+                        className="relative z-10 rounded px-7 py-2 text-[11px] font-medium capitalize text-secondary data-[checked]:text-primary cursor-pointer"
                       >
                         {sz}
-                      </button>
+                      </SegmentedControlItem>
                     ))}
-                  </div>
+                  </SegmentedControl>
                 </div>
               )}
 
               {activeLayout === "calendar" && dateCols.length > 0 && (
-                <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-6 px-8 py-4">
                   <span className="text-[11px] font-medium text-secondary">Show calendar by</span>
                   <div className="flex flex-wrap gap-4">
                     {dateCols.map((dc) => (
@@ -497,10 +540,10 @@ export function TableToolbar({
                         type="button"
                         onClick={() => onUpdateView({ dateColumnId: dc.id })}
                         className={cn(
-                          "rounded px-6 py-3 text-[11px] cursor-pointer",
+                          "rounded-md px-8 py-3 text-[11.5px] font-medium transition-colors cursor-pointer",
                           (activeView.dateColumnId ?? dateCols[0]?.id) === dc.id
                             ? "bg-[#2383e2] text-white"
-                            : "bg-subtle text-secondary",
+                            : "bg-subtle text-secondary hover:text-primary",
                         )}
                       >
                         {dc.name}
@@ -539,8 +582,9 @@ export function TableToolbar({
         </UiSdkMenu>
 
         {/* Add a row to the active database view */}
+        {headerRight}
         {activeLayout !== "page" && (
-          <div className="inline-flex h-28 items-center overflow-hidden rounded-md bg-[#2383e2] text-white shadow-2xs">
+          <div className="inline-flex h-26 items-center overflow-hidden rounded-md bg-[#2383e2] text-white shadow-2xs">
             <button
               type="button"
               onClick={onAddRow}

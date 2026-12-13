@@ -74,6 +74,9 @@ export function isAllowedTeamlessPath(pathname: string, status: AuthStatus): boo
   if (pathname === "/ide" || pathname.startsWith("/ide/")) {
     return true;
   }
+  if (pathname === "/email-builder" || pathname.startsWith("/email-builder/")) {
+    return true;
+  }
   if (pathname === "/tunnels" || pathname.startsWith("/tunnels/")) {
     return false;
   }
@@ -146,7 +149,9 @@ function isTeamFlowPath(pathname: string): boolean {
     pathname === "/tools" ||
     pathname.startsWith("/tools/") ||
     pathname === "/ide" ||
-    pathname.startsWith("/ide/")
+    pathname.startsWith("/ide/") ||
+    pathname === "/email-builder" ||
+    pathname.startsWith("/email-builder/")
   );
 }
 

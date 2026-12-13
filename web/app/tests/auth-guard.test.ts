@@ -120,7 +120,14 @@ describe("guardRedirect", () => {
     expect(guardRedirect(fullStatus, "/tunnels")).toBeNull();
     expect(guardRedirect(fullStatus, "/api-studio")).toBeNull();
     expect(guardRedirect(fullStatus, "/ide")).toBeNull();
+    expect(guardRedirect(fullStatus, "/email-builder")).toBeNull();
     expect(guardRedirect(fullStatus, "/api-client")).toBeNull();
     expect(guardRedirect(fullStatus, "/settings")).toBeNull();
+
+    const teamlessStatus: AuthStatus = {
+      ...fullStatus,
+      team: null,
+    };
+    expect(guardRedirect(teamlessStatus, "/email-builder")).toBeNull();
   });
 });

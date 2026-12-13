@@ -12,12 +12,12 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useServerChanges } from "@/api/live-sync";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  UiSdkMenu,
+  UiSdkMenuContent,
+  UiSdkMenuItem,
+  UiSdkMenuSeparator,
+  UiSdkMenuTrigger,
+} from "@/components/ui-sdk/menu";
 import { toast } from "@/components/ui/toast";
 import { AppLayout } from "../../shell/app-layout";
 import { CreateTableDialog } from "./components/create-table-dialog";
@@ -320,137 +320,126 @@ export function TablesScreen() {
     }
   };
 
+  const navigationLeft = (
+    <div className="flex min-w-0 shrink-0 items-center gap-6 text-caption text-secondary">
+      <UiSdkMenu>
+        <UiSdkMenuTrigger
+          title={currentTable?.description || "Private Database"}
+          className="flex h-26 max-w-[190px] items-center gap-5 rounded-md px-7 font-medium text-primary hover:bg-subtle outline-none transition-colors border border-transparent hover:border-line cursor-pointer"
+        >
+          <IconLock className="size-12 shrink-0 text-secondary/75" />
+          <span className="truncate text-[12px] font-semibold">
+            {currentTable ? currentTable.name : "No Table"}
+          </span>
+          <IconChevronDown className="size-12 text-secondary opacity-70 shrink-0" />
+        </UiSdkMenuTrigger>
+        <UiSdkMenuContent align="start" className="w-[240px] p-4">
+          <div className="px-8 py-4 text-eyebrow font-semibold text-secondary uppercase tracking-wider">
+            Tables
+          </div>
+          {tables.map((t) => (
+            <UiSdkMenuItem
+              key={t.id}
+              onSelect={() => {
+                handleSelectTable(t.id);
+                setActiveTab("tables");
+                setActiveDataset(null);
+              }}
+              className="flex items-center justify-between gap-8 py-5 cursor-pointer"
+            >
+              <span className="truncate text-caption font-medium text-primary">{t.name}</span>
+              {t.id === currentTable?.id && (
+                <IconCheck className="size-13 text-[#2383e2] shrink-0" />
+              )}
+            </UiSdkMenuItem>
+          ))}
+          {tables.length === 0 && (
+            <div className="px-8 py-6 text-caption text-secondary text-center">No tables yet</div>
+          )}
+          <UiSdkMenuSeparator />
+          <UiSdkMenuItem
+            onSelect={() => setCreateDialogOpen(true)}
+            className="gap-6 py-5 cursor-pointer text-caption text-primary"
+          >
+            <IconPlus className="size-13" />
+            <span>Create Table...</span>
+          </UiSdkMenuItem>
+        </UiSdkMenuContent>
+      </UiSdkMenu>
+
+      <div className="flex shrink-0 items-center gap-2 rounded-lg border border-line/60 bg-subtle/80 p-2">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("tables");
+            setActiveDataset(null);
+          }}
+          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[11.5px] transition-all cursor-pointer ${
+            activeTab === "tables"
+              ? "bg-canvas text-primary font-semibold shadow-2xs border border-line/60"
+              : "text-secondary hover:text-primary"
+          }`}
+        >
+          <IconTable className="size-12 shrink-0" />
+          <span>Tables</span>
+          <span className="rounded-full pastel-pill-cyan px-4 py-0 text-[10px] font-semibold">
+            {tables.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("sequences")}
+          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[11.5px] transition-all cursor-pointer ${
+            activeTab === "sequences"
+              ? "bg-canvas text-primary font-semibold shadow-2xs border border-line/60"
+              : "text-secondary hover:text-primary"
+          }`}
+        >
+          <IconHash className="size-12 shrink-0" />
+          <span>Sequences</span>
+        </button>
+        <button
+          type="button"
+          onClick={openDatasets}
+          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[11.5px] transition-all cursor-pointer ${
+            activeTab === "datasets"
+              ? "bg-canvas text-primary font-semibold shadow-2xs border border-line/60"
+              : "text-secondary hover:text-primary"
+          }`}
+        >
+          <IconDatabase className="size-12 shrink-0" />
+          <span>Datasets</span>
+          <span className="rounded-full pastel-pill-lavender px-4 py-0 text-[10px] font-semibold">
+            {datasetsLoaded ? datasets.length : "—"}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const syncAction = (
+    <button
+      type="button"
+      onClick={handleManualSync}
+      disabled={syncing}
+      className="inline-flex size-26 items-center justify-center rounded-md text-secondary hover:bg-[var(--notion-hover)] hover:text-primary transition-colors cursor-pointer shrink-0"
+      title="Sync captured tables from server"
+      aria-label="Sync tables"
+    >
+      <IconRefresh className={`size-13 ${syncing ? "animate-spin" : ""}`} />
+    </button>
+  );
+
+  const showUnifiedTableToolbar = activeTab === "tables" && Boolean(currentTable);
+
   return (
     <AppLayout flush wide>
       <div className="flex h-[calc(100dvh-40px)] flex-col bg-canvas text-primary font-sans antialiased overflow-hidden">
-        {/* Top Header / Breadcrumb navigation bar */}
-        <header className="flex h-40 shrink-0 items-center justify-between border-b border-line bg-canvas px-16 select-none">
-          <div className="flex min-w-0 items-center gap-6 text-caption text-secondary">
-            <DropdownMenu>
-              <DropdownMenuTrigger className="flex items-center gap-4 rounded-control px-6 py-2 font-medium text-primary hover:bg-subtle outline-none transition-colors border border-transparent hover:border-line cursor-pointer">
-                <span className="font-mono text-caption">
-                  {currentTable ? currentTable.name.toLowerCase().replace(/\s+/g, "-") : "no-table"}
-                </span>
-                <IconChevronDown className="size-12 text-secondary opacity-70 shrink-0" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-260 p-4">
-                <div className="px-8 py-4 text-eyebrow font-semibold text-secondary uppercase tracking-wider">
-                  Tables
-                </div>
-                {tables.map((t) => (
-                  <DropdownMenuItem
-                    key={t.id}
-                    onClick={() => handleSelectTable(t.id)}
-                    className="flex items-center justify-between gap-8 py-4 cursor-pointer"
-                  >
-                    <span className="truncate text-caption font-medium text-primary">{t.name}</span>
-                    {t.id === currentTable?.id && (
-                      <IconCheck className="size-13 text-primary shrink-0" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-                {tables.length === 0 && (
-                  <div className="px-8 py-6 text-caption text-secondary text-center">
-                    No tables yet
-                  </div>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => setCreateDialogOpen(true)}
-                  className="gap-6 cursor-pointer text-caption text-primary"
-                >
-                  <IconPlus className="size-13" />
-                  <span>Create Table...</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <span className="mx-2 h-16 w-px shrink-0 bg-line/80" />
-
-            <div className="flex min-w-0 items-center gap-2 overflow-x-auto rounded-xl border border-line/60 bg-subtle/80 p-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("tables");
-                  setActiveDataset(null);
-                }}
-                className={`flex items-center gap-5 rounded-lg px-8 py-2 text-caption transition-all cursor-pointer ${
-                  activeTab === "tables"
-                    ? "bg-canvas text-primary font-semibold shadow-xs border border-line/60"
-                    : "text-secondary hover:text-primary"
-                }`}
-              >
-                <IconTable className="size-13 shrink-0" />
-                <span>Tables</span>
-                <span className="rounded-full pastel-pill-cyan px-5 py-0.5 text-eyebrow font-semibold shadow-2xs">
-                  {tables.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("sequences")}
-                className={`flex items-center gap-5 rounded-lg px-8 py-2 text-caption transition-all cursor-pointer ${
-                  activeTab === "sequences"
-                    ? "bg-canvas text-primary font-semibold shadow-xs border border-line/60"
-                    : "text-secondary hover:text-primary"
-                }`}
-              >
-                <IconHash className="size-13 shrink-0" />
-                <span>Sequences</span>
-              </button>
-              <button
-                type="button"
-                onClick={openDatasets}
-                className={`flex items-center gap-5 rounded-lg px-8 py-2 text-caption transition-all cursor-pointer ${
-                  activeTab === "datasets"
-                    ? "bg-canvas text-primary font-semibold shadow-xs border border-line/60"
-                    : "text-secondary hover:text-primary"
-                }`}
-              >
-                <IconDatabase className="size-13 shrink-0" />
-                <span>Datasets</span>
-                <span className="rounded-full pastel-pill-lavender px-5 py-0.5 text-eyebrow font-semibold shadow-2xs">
-                  {datasetsLoaded ? datasets.length : "—"}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="ml-8 flex shrink-0 items-center">
-            <button
-              type="button"
-              onClick={handleManualSync}
-              disabled={syncing}
-              className="inline-flex h-26 items-center gap-4 rounded-control border border-line bg-canvas px-8 text-caption text-secondary hover:bg-subtle hover:text-primary transition-colors cursor-pointer"
-              title="Refresh captured tables from server"
-            >
-              <IconRefresh className={`size-12 ${syncing ? "animate-spin" : ""}`} />
-              <span>Sync</span>
-            </button>
-          </div>
-        </header>
-
-        {/* Title & Metadata Section matching reference */}
-        {activeTab === "tables" && currentTable && (
-          <div className="px-16 pt-12 pb-8 shrink-0">
-            {/* Category / Badge: Private Database */}
-            <div className="flex items-center gap-4 text-eyebrow font-medium text-secondary mb-2">
-              <IconLock className="size-12 text-secondary" />
-              <span>Private Database</span>
-            </div>
-
-            {/* Big Title */}
-            <h1 className="text-brand font-bold tracking-tight text-primary">
-              {currentTable.name}
-            </h1>
-
-            {/* Subtitle / Description */}
-            {currentTable.description && (
-              <p className="mt-2 text-caption text-secondary max-w-3xl truncate">
-                {currentTable.description}
-              </p>
-            )}
-          </div>
+        {!showUnifiedTableToolbar && (
+          <header className="flex h-40 shrink-0 items-center justify-between border-b border-line bg-canvas px-12 select-none">
+            {navigationLeft}
+            <div className="ml-8 flex shrink-0 items-center">{syncAction}</div>
+          </header>
         )}
 
         {/* Content Body */}
@@ -486,6 +475,8 @@ export function TablesScreen() {
               onDeleteTable={handleDeleteTable}
               onDuplicateTable={handleDuplicateTable}
               onCreateTable={handleCreateTable}
+              headerLeft={navigationLeft}
+              headerRight={syncAction}
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-12 text-secondary p-24 text-center">

@@ -1,5 +1,7 @@
 import type { TableColumn, TableFilter, TableRow, TableSort } from "../types";
 
+const NUMERIC_COLLATOR = new Intl.Collator(undefined, { numeric: true });
+
 export function processTableRows(
   rows: TableRow[],
   columns: TableColumn[],
@@ -84,9 +86,15 @@ export function processTableRows(
   }
 
   if (sorts.length > 0) {
+    const colById = new Map(columns.map((c) => [c.id, c]));
+    const resolvedSorts = sorts.map((s) => ({
+      columnId: s.columnId,
+      direction: s.direction,
+      type: colById.get(s.columnId)?.type,
+    }));
+
     result = [...result].sort((a, b) => {
-      for (const sort of sorts) {
-        const col = columns.find((c) => c.id === sort.columnId);
+      for (const sort of resolvedSorts) {
         const valA = a.cells[sort.columnId];
         const valB = b.cells[sort.columnId];
 
@@ -95,18 +103,22 @@ export function processTableRows(
         if (valB === null || valB === undefined || valB === "") return -1;
 
         let cmp = 0;
-        if (col?.type === "number" || col?.type === "rating" || col?.type === "progress") {
+        if (sort.type === "number" || sort.type === "rating" || sort.type === "progress") {
           cmp = Number(valA) - Number(valB);
-        } else if (col?.type === "checkbox") {
+        } else if (sort.type === "checkbox") {
           cmp = (valA ? 1 : 0) - (valB ? 1 : 0);
         } else {
-          cmp = String(valA).localeCompare(String(valB), undefined, { numeric: true });
+          cmp = NUMERIC_COLLATOR.compare(String(valA), String(valB));
         }
 
         if (cmp !== 0) return sort.direction === "asc" ? cmp : -cmp;
       }
       return 0;
     });
+  } else if (result.length > 1) {
+    result = [...result].sort((a, b) =>
+      b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0,
+    );
   }
 
   return result;

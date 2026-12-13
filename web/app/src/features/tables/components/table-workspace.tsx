@@ -1,5 +1,5 @@
 import { IconPlus } from "@tabler/icons-react";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { reorderVisibleColumns } from "../lib/column-layout";
 import { processTableRows } from "../lib/query-rows";
@@ -44,6 +44,8 @@ export interface TableWorkspaceProps {
   onDeleteTable: (id: string) => void;
   onDuplicateTable: (id: string) => void;
   onCreateTable: (table: UserTable) => void;
+  headerLeft?: ReactNode;
+  headerRight?: ReactNode;
 }
 
 export function TableWorkspace({
@@ -53,6 +55,8 @@ export function TableWorkspace({
   onDeleteTable,
   onDuplicateTable,
   onCreateTable,
+  headerLeft,
+  headerRight,
 }: TableWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -305,7 +309,17 @@ export function TableWorkspace({
       else if (c.type === "multiSelect") cells[c.id] = [];
       else cells[c.id] = "";
     }
-    Object.assign(cells, initialCells);
+    if (
+      initialCells &&
+      typeof initialCells === "object" &&
+      !("nativeEvent" in initialCells)
+    ) {
+      for (const c of currentTable.columns) {
+        if (Object.prototype.hasOwnProperty.call(initialCells, c.id)) {
+          cells[c.id] = initialCells[c.id];
+        }
+      }
+    }
 
     const newRow: TableRow = {
       id: newRowId,
@@ -440,7 +454,7 @@ export function TableWorkspace({
         verticalLines={verticalLines}
         onToggleVerticalLines={handleToggleVerticalLines}
         onUpdateView={handleUpdateView}
-        onAddRow={handleAddRow}
+        onAddRow={() => handleAddRow()}
         onAddColumn={() => setColumnDialogOpen(true)}
         onOpenExport={() => setExportDialogOpen(true)}
         onDuplicateTable={() => onDuplicateTable(currentTable.id)}
@@ -448,6 +462,8 @@ export function TableWorkspace({
         onSelectView={handleSelectView}
         onCreateView={handleCreateView}
         onDeleteView={handleDeleteView}
+        headerLeft={headerLeft}
+        headerRight={headerRight}
       />
 
       <Suspense fallback={<div className="flex-1 animate-pulse bg-subtle/30" />}>
@@ -469,7 +485,7 @@ export function TableWorkspace({
             hiddenColumnIds={currentHiddenCols}
             cardSize={activeView.cardSize}
             onOpenRow={(row) => setSelectedRowId(row.id)}
-            onAddRow={handleAddRow}
+            onAddRow={() => handleAddRow()}
             onUpdateCell={handleUpdateCell}
             onUpdateColumn={handleUpdateColumn}
           />
@@ -479,7 +495,7 @@ export function TableWorkspace({
             rows={processedRows}
             hiddenColumnIds={currentHiddenCols}
             onOpenRow={(row) => setSelectedRowId(row.id)}
-            onAddRow={handleAddRow}
+            onAddRow={() => handleAddRow()}
             onUpdateCell={handleUpdateCell}
             onUpdateColumn={handleUpdateColumn}
           />
@@ -519,7 +535,7 @@ export function TableWorkspace({
             wrapCells={wrapCells}
             verticalLines={verticalLines}
             onUpdateCell={handleUpdateCell}
-            onAddRow={handleAddRow}
+            onAddRow={() => handleAddRow()}
             onDuplicateRow={handleDuplicateRow}
             onDeleteRow={handleDeleteRow}
             onDeleteRows={handleDeleteRows}

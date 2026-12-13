@@ -5,6 +5,17 @@ import * as ReactDOM from "react-dom";
 import { toast } from "@/components/ui/sonner";
 import type { ExternalPluginDetail } from "./api";
 
+export interface PluginApiEvent {
+  id: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  ok: boolean;
+  error?: string;
+  timestamp: string;
+}
+
 export interface PluginApiClient {
   baseUrl: string;
   request<T = unknown>(path: string, init?: RequestInit): Promise<T>;
@@ -35,12 +46,21 @@ export function useHarshaPlugin(): HarshaPluginContextValue {
   return ctx;
 }
 
-export function createPluginApi(pluginId: string): PluginApiClient {
-  const baseUrl = `/api/plugins/${encodeURIComponent(pluginId)}/api`;
+export function createPluginApi(
+  pluginId: string,
+  options?: {
+    baseUrlOverride?: string;
+    onEvent?: (evt: PluginApiEvent) => void;
+  },
+): PluginApiClient {
+  const baseUrl = (
+    options?.baseUrlOverride ?? `/api/plugins/${encodeURIComponent(pluginId)}/api`
+  ).replace(/\/+$/, "");
 
   async function request<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
     const normalizedPath = path.startsWith("/") ? path : `/${path}`;
     const url = `${baseUrl}${normalizedPath}`;
+    const method = (init.method || "GET").toUpperCase();
     const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
     const headers: Record<string, string> = {
       "x-tester-client": "web",
@@ -48,6 +68,7 @@ export function createPluginApi(pluginId: string): PluginApiClient {
       ...(init.headers as Record<string, string> | undefined),
     };
 
+    const t0 = performance.now();
     const res = await fetch(url, {
       ...init,
       credentials: "same-origin",
@@ -63,13 +84,34 @@ export function createPluginApi(pluginId: string): PluginApiClient {
         parsed = text;
       }
     }
+    const durationMs = Math.round(performance.now() - t0);
     if (!res.ok) {
       const errObj =
         parsed && typeof parsed === "object" && "error" in parsed
           ? (parsed as { error?: { message?: string } }).error
           : undefined;
-      throw new Error(errObj?.message || `Plugin API failed (${res.status})`);
+      const errMsg = errObj?.message || `Plugin API failed (${res.status})`;
+      options?.onEvent?.({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        method,
+        path: normalizedPath,
+        status: res.status,
+        durationMs,
+        ok: false,
+        error: errMsg,
+        timestamp: new Date().toLocaleTimeString(),
+      });
+      throw new Error(errMsg);
     }
+    options?.onEvent?.({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      method,
+      path: normalizedPath,
+      status: res.status,
+      durationMs,
+      ok: true,
+      timestamp: new Date().toLocaleTimeString(),
+    });
     return parsed as T;
   }
 
@@ -194,11 +236,16 @@ declare global {
 }
 
 export function ensurePluginExternals(): void {
+  const jsxDevRuntimeFallback = {
+    ...ReactJsxDevRuntime,
+    Fragment: ReactJsxDevRuntime.Fragment ?? ReactJsxRuntime.Fragment,
+    jsxDEV: ReactJsxDevRuntime.jsxDEV ?? ReactJsxRuntime.jsx,
+  };
   globalThis.__HARSHA_PLUGIN_EXTERNALS__ = {
     react: React,
     "react-dom": ReactDOM,
     "react/jsx-runtime": ReactJsxRuntime,
-    "react/jsx-dev-runtime": ReactJsxDevRuntime,
+    "react/jsx-dev-runtime": jsxDevRuntimeFallback,
     "@harsha/plugin-sdk": sdkExports,
   };
 }

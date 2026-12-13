@@ -5,6 +5,7 @@ export type PluginLaunchMode = "page" | "modal" | "new_tab";
 export type PluginBackendRuntime = "uv" | "python" | "marimo" | "custom" | "none";
 export type PluginMarimoMode = "run" | "edit";
 export type PluginStatus = "disabled" | "stopped" | "starting" | "running" | "error" | "ui-only";
+export type PluginScope = "global" | "user";
 
 export interface ExternalPluginSummary {
   id: string;
@@ -26,6 +27,8 @@ export interface ExternalPluginSummary {
   lastError?: string | null;
   hasDevUrl?: boolean;
   capabilities: string[];
+  scope?: PluginScope;
+  ownerUserId?: string | null;
 }
 
 export interface ExternalPluginDetail {
@@ -69,6 +72,8 @@ export interface ExternalPluginDetail {
   effectiveUiEntryUrl?: string | null;
   effectiveUiCssUrl?: string | null;
   uiAssetToken?: string | null;
+  scope?: PluginScope;
+  ownerUserId?: string | null;
 }
 
 export interface LibraryDirectoryInfo {

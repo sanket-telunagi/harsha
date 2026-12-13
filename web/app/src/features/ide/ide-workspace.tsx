@@ -30,6 +30,8 @@ import {
 import { monaco } from "@/features/databases/monaco-setup";
 import { useEditorPreferences } from "@/lib/editor-settings";
 import { useDarkMode } from "@/lib/use-dark-mode";
+import type { IdePreviewStatus, IdeProjectSummary, IdeTaskName, IdeTaskResult } from "./api";
+import { IdePreviewPanel } from "./ide-preview";
 import { type BottomPanelTab, IdeBottomPanel } from "./ide-terminal";
 import {
   analyzeFileMetrics,
@@ -82,6 +84,27 @@ function ensureIdeMonacoLibs() {
     declare module "@astryxdesign/core/Layout" {
       export function Layout(props: Record<string, any>): any;
       export function LayoutContent(props: Record<string, any>): any;
+    }
+    declare module "@harsha/plugin-sdk" {
+      export interface PluginApiClient {
+        baseUrl: string;
+        request<T = unknown>(path: string, init?: RequestInit): Promise<T>;
+        get<T = unknown>(path: string): Promise<T>;
+        post<T = unknown>(path: string, body?: unknown): Promise<T>;
+        put<T = unknown>(path: string, body?: unknown): Promise<T>;
+        patch<T = unknown>(path: string, body?: unknown): Promise<T>;
+        del<T = unknown>(path: string): Promise<T>;
+      }
+      export function useHarshaPlugin(): {
+        plugin: { id: string; name: string; version: string; description: string };
+        api: PluginApiClient;
+        toast: { success(m: string): void; error(m: string): void; info(m: string): void };
+      };
+      export function createPluginApi(pluginId: string): PluginApiClient;
+      export function PluginHeader(props: { title: string; subtitle?: string; right?: any }): any;
+      export function PluginCard(props: { title?: string; children?: any; className?: string }): any;
+      export function PluginButton(props: any): any;
+      export function PluginBadge(props: { children?: any }): any;
     }`,
     "file:///node_modules/@types/harsha-ide-ambient/index.d.ts",
   );
@@ -220,6 +243,10 @@ export interface IdeWorkspaceHandle {
 
 export interface IdeWorkspaceProps {
   ref?: Ref<IdeWorkspaceHandle>;
+  project: IdeProjectSummary;
+  preview: IdePreviewStatus;
+  shellAllowed: boolean;
+  previewBusy: boolean;
   files: IdeFile[];
   openTabPaths: string[];
   activeFilePath: string | null;
@@ -229,11 +256,20 @@ export interface IdeWorkspaceProps {
   onCloseTab: (path: string) => void;
   onCloseOtherTabs: (path: string) => void;
   onUpdateFileContent: (path: string, content: string) => void;
-  onSaveFile: (path: string) => void;
-  onSaveAllFiles: () => void;
-  onCreateFile: (path: string) => { ok: boolean; error?: string };
-  onDeleteFile: (path: string) => void;
-  onResetWorkspace: () => void;
+  onSaveFile: (path: string) => Promise<void> | void;
+  onSaveAllFiles: () => Promise<void> | void;
+  onCreateFile: (
+    path: string,
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
+  onDeleteFile: (path: string) => Promise<void> | void;
+  onRefreshWorkspace: () => Promise<void> | void;
+  onRunTask: (
+    task: IdeTaskName,
+    options?: { filePath?: string; args?: string[]; command?: string },
+  ) => Promise<IdeTaskResult>;
+  onRefreshPreview: () => Promise<void>;
+  onStopPreview: () => Promise<void>;
+  onDeployPlugin: () => Promise<void>;
   onToggleExplorer: () => void;
   onToggleInspector: () => void;
   onToggleTerminal: () => void;
@@ -258,6 +294,10 @@ function makeLine(kind: IdeTerminalLine["kind"], text: string): IdeTerminalLine 
 
 export function IdeWorkspace({
   ref,
+  project,
+  preview,
+  shellAllowed,
+  previewBusy,
   files,
   openTabPaths,
   activeFilePath,
@@ -270,11 +310,16 @@ export function IdeWorkspace({
   onSaveFile,
   onSaveAllFiles,
   onCreateFile,
+  onDeleteFile,
+  onRefreshWorkspace,
+  onRunTask,
+  onRefreshPreview,
+  onStopPreview,
+  onDeployPlugin,
   onToggleExplorer,
   onToggleInspector,
   onToggleTerminal,
   onToggleZen,
-  onResetWorkspace,
 }: IdeWorkspaceProps) {
   const showToast = useToast();
   const dark = useDarkMode();
@@ -283,29 +328,32 @@ export function IdeWorkspace({
 
   const editorRef = useRef<MonacoEditorInstance | null>(null);
   const [activeTermTab, setActiveTermTab] = useState<BottomPanelTab>("terminal");
-  const [activePropertiesTab, setActivePropertiesTab] = useState<"properties" | "history">(
-    "properties",
-  );
+  const [activePropertiesTab, setActivePropertiesTab] = useState<
+    "preview" | "properties" | "history"
+  >("preview");
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const [problems, setProblems] = useState<IdeProblem[]>([]);
   const [history, setHistory] = useState<IdeHistoryEntry[]>([
-    { id: "init-1", label: "Opened src/components/Counter.tsx", time: "Session start" },
+    { id: "init-1", label: `Opened ${project.slug}`, time: "Session start" },
   ]);
   const [terminalLines, setTerminalLines] = useState<IdeTerminalLine[]>([
-    makeLine("info", "Harsha IDE Terminal ready. Type 'help' or press Ctrl/Cmd+Enter to run."),
+    makeLine(
+      "info",
+      "Harsha Private IDE Terminal ready. Type 'help' (or validate, build, run, test, test-ui, git, preview, deploy).",
+    ),
   ]);
   const [outputLines, setOutputLines] = useState<IdeTerminalLine[]>([
-    makeLine("info", `[${formatNowTime()}] Monaco TypeScript & JSON workers initialized.`),
+    makeLine("info", `[${formatNowTime()}] Private workspace '${project.slug}' ready.`),
   ]);
 
   const [newFileDialogOpen, setNewFileDialogOpen] = useState(false);
-  const [newFilePath, setNewFilePath] = useState("src/utils/example.ts");
+  const [newFilePath, setNewFilePath] = useState("web/src/components/Panel.tsx");
   const [newFileError, setNewFileError] = useState<string | null>(null);
 
   const endPanel = useResizable({
-    defaultSize: 296,
-    minSize: 200,
-    maxSize: 460,
+    defaultSize: 480,
+    minSize: 300,
+    maxSize: 960,
     collapsible: true,
     collapsedSize: 48,
   });
@@ -387,6 +435,26 @@ export function IdeWorkspace({
     return () => sub.dispose();
   }, [syncMarkers]);
 
+  const logTaskResult = useCallback(
+    (res: IdeTaskResult) => {
+      if (res.stdout.trim()) {
+        for (const line of res.stdout.replace(/\r\n/g, "\n").split("\n")) {
+          if (line.length > 0) appendTerminal(makeLine("stdout", line));
+        }
+      }
+      if (res.stderr.trim()) {
+        for (const line of res.stderr.replace(/\r\n/g, "\n").split("\n")) {
+          if (line.length > 0) appendTerminal(makeLine("stderr", line));
+        }
+      }
+      const statusKind = res.ok ? "success" : "stderr";
+      const summary = `${res.task} exited with ${res.exitCode} (${res.durationMs}ms)`;
+      appendTerminal(makeLine(statusKind, summary));
+      appendOutput(statusKind, summary);
+    },
+    [appendOutput, appendTerminal],
+  );
+
   const runFile = useCallback(
     async (targetFile: IdeFile | null) => {
       if (!targetFile) {
@@ -395,113 +463,33 @@ export function IdeWorkspace({
       }
       if (!showTerminal) onToggleTerminal();
       setActiveTermTab("terminal");
+      if (targetFile.content !== targetFile.savedContent) {
+        await onSaveFile(targetFile.path);
+      }
       appendTerminal(makeLine("command", `$ run ${targetFile.path}`));
-      appendOutput("info", `Running ${targetFile.path}…`);
+      appendOutput("info", `Running ${targetFile.path} on server…`);
       appendHistory(`Ran ${targetFile.name}`);
 
-      const lang = languageForPath(targetFile.path);
-      if (lang === "json") {
-        try {
-          const parsed = JSON.parse(targetFile.content) as unknown;
-          const summary = Array.isArray(parsed)
-            ? `Valid JSON array (${parsed.length} items)`
-            : typeof parsed === "object" && parsed !== null
-              ? `Valid JSON object (${Object.keys(parsed).length} keys: ${Object.keys(parsed).join(", ")})`
-              : `Valid JSON value (${typeof parsed})`;
-          appendTerminal(makeLine("success", summary));
-          appendOutput("success", `${targetFile.path}: ${summary}`);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          appendTerminal(makeLine("stderr", `JSON syntax error: ${msg}`));
-          appendOutput("stderr", `${targetFile.path}: ${msg}`);
-        }
-        return;
-      }
-
-      if (lang === "markdown") {
-        const headings = (targetFile.content.match(/^#{1,6}\s+.+$/gm) ?? []).length;
-        const words = targetFile.content.trim().split(/\s+/).filter(Boolean).length;
-        const msg = `Markdown preview ready: ${headings} headings, ${words} words.`;
-        appendTerminal(makeLine("success", msg));
-        appendOutput("info", msg);
-        return;
-      }
-
-      if (lang !== "typescript" && lang !== "javascript") {
-        appendTerminal(
-          makeLine("info", `No local runtime for ${lang} files; syntax highlighting is active.`),
-        );
-        return;
-      }
-
       try {
-        let runnableJs = targetFile.content;
-        if (lang === "typescript") {
-          const getWorker = await monaco.typescript.getTypeScriptWorker();
-          const uri = monaco.Uri.parse(`file:///${targetFile.path}`);
-          const client = await getWorker(uri);
-          const emit = await client.getEmitOutput(uri.toString());
-          const jsFile = emit.outputFiles.find(
-            (f: { name: string; text: string }) =>
-              f.name.endsWith(".js") || f.name.endsWith(".mjs") || f.name.endsWith(".jsx"),
-          );
-          if (jsFile) {
-            runnableJs = jsFile.text;
-          }
-        }
-
-        // Strip module import/export wrappers so standalone scripts & snippets execute in-browser.
-        const stripped = runnableJs
-          .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
-          .replace(/^\s*import\s+["'][^"']+["'];?\s*$/gm, "")
-          .replace(/^\s*export\s+default\s+/gm, "")
-          .replace(/^\s*export\s+(?=(const|let|var|function|class|async)\b)/gm, "")
-          .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, "");
-
-        const logs: IdeTerminalLine[] = [];
-        const formatVal = (v: unknown) => {
-          if (typeof v === "string") return v;
-          try {
-            return JSON.stringify(v);
-          } catch {
-            return String(v);
-          }
-        };
-
-        const sandboxConsole = {
-          log: (...args: unknown[]) => logs.push(makeLine("stdout", args.map(formatVal).join(" "))),
-          info: (...args: unknown[]) => logs.push(makeLine("info", args.map(formatVal).join(" "))),
-          warn: (...args: unknown[]) =>
-            logs.push(makeLine("info", `[warn] ${args.map(formatVal).join(" ")}`)),
-          error: (...args: unknown[]) =>
-            logs.push(makeLine("stderr", args.map(formatVal).join(" "))),
-        };
-
-        const t0 = performance.now();
-        const fn = new Function("console", stripped) as (c: typeof sandboxConsole) => unknown;
-        const result = fn(sandboxConsole);
-        const elapsed = (performance.now() - t0).toFixed(1);
-
-        if (logs.length === 0 && result === undefined) {
-          logs.push(
-            makeLine(
-              "info",
-              "Compiled & evaluated cleanly (no console output; add console.log(...) to inspect values).",
-            ),
-          );
-        } else if (result !== undefined) {
-          logs.push(makeLine("stdout", `=> ${formatVal(result)}`));
-        }
-        logs.push(makeLine("success", `Done in ${elapsed}ms.`));
-        appendTerminal(...logs);
-        appendOutput("success", `Executed ${targetFile.path} in ${elapsed}ms.`);
+        const res = await onRunTask("run-file", { filePath: targetFile.path });
+        logTaskResult(res);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        appendTerminal(makeLine("stderr", `Runtime error: ${msg}`));
+        appendTerminal(makeLine("stderr", `Run error: ${msg}`));
         appendOutput("stderr", `Run failed for ${targetFile.path}: ${msg}`);
       }
     },
-    [appendHistory, appendOutput, appendTerminal, onToggleTerminal, showTerminal, showToast],
+    [
+      appendHistory,
+      appendOutput,
+      appendTerminal,
+      logTaskResult,
+      onRunTask,
+      onSaveFile,
+      onToggleTerminal,
+      showTerminal,
+      showToast,
+    ],
   );
 
   const downloadActiveFile = useCallback(() => {
@@ -529,17 +517,19 @@ export function IdeWorkspace({
         }
         case "save": {
           if (!activeFile) return;
-          onSaveFile(activeFile.path);
-          appendHistory(`Saved ${activeFile.name}`);
-          appendOutput("success", `Saved ${activeFile.path}`);
-          showToast({ body: `Saved ${activeFile.name}`, uniqueID: "ide-save" });
+          void Promise.resolve(onSaveFile(activeFile.path)).then(() => {
+            appendHistory(`Saved ${activeFile.name}`);
+            appendOutput("success", `Saved ${activeFile.path}`);
+            showToast({ body: `Saved ${activeFile.name}`, uniqueID: "ide-save" });
+          });
           return;
         }
         case "save-all": {
-          onSaveAllFiles();
-          appendHistory("Saved all files");
-          appendOutput("success", "Saved all modified files.");
-          showToast({ body: "All workspace files saved", uniqueID: "ide-save-all" });
+          void Promise.resolve(onSaveAllFiles()).then(() => {
+            appendHistory("Saved all files");
+            appendOutput("success", "Saved all modified files.");
+            showToast({ body: "All workspace files saved", uniqueID: "ide-save-all" });
+          });
           return;
         }
         case "download-file": {
@@ -628,11 +618,33 @@ export function IdeWorkspace({
           onToggleZen();
           return;
         }
-        case "reset-workspace": {
-          onResetWorkspace();
-          appendOutput("info", "Workspace reset to default Astryx demo files.");
-          appendHistory("Reset demo workspace");
-          showToast({ body: "Demo workspace reset", uniqueID: "ide-reset" });
+        case "delete-file": {
+          if (!activeFile) return;
+          void Promise.resolve(onDeleteFile(activeFile.path)).then(() => {
+            appendHistory(`Deleted ${activeFile.name}`);
+            appendOutput("info", `Deleted ${activeFile.path}`);
+          });
+          return;
+        }
+        case "refresh-workspace": {
+          void Promise.resolve(onRefreshWorkspace()).then(() => {
+            appendOutput("info", "Reloaded workspace files from private project directory.");
+          });
+          return;
+        }
+        case "build-ui": {
+          if (!showTerminal) onToggleTerminal();
+          setActiveTermTab("terminal");
+          appendTerminal(makeLine("command", "$ build-ui"));
+          void onRunTask("build-ui")
+            .then(logTaskResult)
+            .catch((err) =>
+              appendTerminal(makeLine("stderr", err instanceof Error ? err.message : String(err))),
+            );
+          return;
+        }
+        case "deploy-plugin": {
+          void onDeployPlugin();
           return;
         }
         case "terminal-help": {
@@ -641,7 +653,7 @@ export function IdeWorkspace({
           appendTerminal(
             makeLine(
               "info",
-              "Commands: help, ls, cat <path>, open <path>, new <path>, run [path], status, pwd, echo <text>, clear",
+              "Commands: help, ls, cat <path>, open <path>, new <path>, rm <path>, validate, build, run [path], test, test-ui, git <cmd>, preview start|stop, deploy, status, clear",
             ),
           );
           return;
@@ -662,9 +674,13 @@ export function IdeWorkspace({
       appendOutput,
       appendTerminal,
       downloadActiveFile,
+      logTaskResult,
       onCloseOtherTabs,
       onCloseTab,
-      onResetWorkspace,
+      onDeleteFile,
+      onDeployPlugin,
+      onRefreshWorkspace,
+      onRunTask,
       onSaveAllFiles,
       onSaveFile,
       onSelectFile,
@@ -738,7 +754,7 @@ export function IdeWorkspace({
     });
   };
 
-  const handleRunCommand = (rawCommand: string) => {
+  const handleRunCommand = async (rawCommand: string) => {
     const parts = rawCommand.trim().split(/\s+/);
     const cmd = (parts[0] ?? "").toLowerCase();
     const arg = parts.slice(1).join(" ");
@@ -754,14 +770,14 @@ export function IdeWorkspace({
       appendTerminal(
         makeLine(
           "info",
-          "Available commands: help, ls, cat <path>, open <path>, new <path>, run [path], status, pwd, echo <text>, clear",
+          "Commands: help, ls, cat <path>, open <path>, new <path>, rm <path>, validate, build, run [path], test, test-ui, git <subcmd>, preview start|stop, deploy, status, clear",
         ),
       );
       return;
     }
 
     if (cmd === "pwd") {
-      appendTerminal(makeLine("stdout", "/workspace/harsha-ide"));
+      appendTerminal(makeLine("stdout", `/users/private/ide_projects/${project.slug}`));
       return;
     }
 
@@ -804,13 +820,25 @@ export function IdeWorkspace({
     }
 
     if (cmd === "new") {
-      const res = onCreateFile(arg);
+      const res = await Promise.resolve(onCreateFile(arg));
       if (!res.ok) {
         appendTerminal(makeLine("stderr", res.error ?? "Could not create file"));
       } else {
         appendTerminal(makeLine("success", `Created ${normalizeWorkspacePath(arg)}`));
         appendHistory(`Created ${normalizeWorkspacePath(arg)}`);
       }
+      return;
+    }
+
+    if (cmd === "rm") {
+      const normalized = normalizeWorkspacePath(arg);
+      const found = files.find((f) => f.path === normalized);
+      if (!found) {
+        appendTerminal(makeLine("stderr", `rm: ${arg || "<missing path>"}: No such file`));
+        return;
+      }
+      await Promise.resolve(onDeleteFile(found.path));
+      appendTerminal(makeLine("success", `Deleted ${found.path}`));
       return;
     }
 
@@ -822,7 +850,7 @@ export function IdeWorkspace({
       appendTerminal(
         makeLine(
           "info",
-          `Files: ${files.length} | Open tabs: ${openTabPaths.length} | Modified: ${dirtyCount}${dirtyPaths ? ` (${dirtyPaths})` : ""} | Problems: ${problems.length}`,
+          `Project: ${project.slug} | Files: ${files.length} | Modified: ${dirtyCount}${dirtyPaths ? ` (${dirtyPaths})` : ""} | Preview: ${preview.status} | Deployed: ${project.deployedPluginId ?? "none"}`,
         ),
       );
       return;
@@ -837,17 +865,73 @@ export function IdeWorkspace({
         appendTerminal(makeLine("stderr", `run: ${arg || "no active file"}: File not found`));
         return;
       }
-      void runFile(target);
+      await runFile(target);
+      return;
+    }
+
+    if (cmd === "validate" || cmd === "build" || cmd === "test" || cmd === "test-ui") {
+      const taskMap = {
+        validate: "validate",
+        build: "build-ui",
+        test: "test-backend",
+        "test-ui": "test-ui",
+      } as const;
+      try {
+        const res = await onRunTask(taskMap[cmd], { args: parts.slice(1) });
+        logTaskResult(res);
+      } catch (err) {
+        appendTerminal(makeLine("stderr", err instanceof Error ? err.message : String(err)));
+      }
+      return;
+    }
+
+    if (cmd === "git") {
+      try {
+        const res = await onRunTask("git", { args: parts.slice(1) });
+        logTaskResult(res);
+      } catch (err) {
+        appendTerminal(makeLine("stderr", err instanceof Error ? err.message : String(err)));
+      }
+      return;
+    }
+
+    if (cmd === "preview") {
+      if (arg === "stop") {
+        await onStopPreview();
+        appendTerminal(makeLine("info", "Preview worker stopped."));
+      } else {
+        await onRefreshPreview();
+        appendTerminal(makeLine("success", "Preview built and started."));
+      }
+      return;
+    }
+
+    if (cmd === "deploy") {
+      await onDeployPlugin();
+      appendTerminal(makeLine("success", "Deployed project as personal private plugin."));
+      return;
+    }
+
+    if (shellAllowed) {
+      try {
+        const res = await onRunTask("shell", { command: rawCommand });
+        logTaskResult(res);
+      } catch (err) {
+        appendTerminal(makeLine("stderr", err instanceof Error ? err.message : String(err)));
+      }
       return;
     }
 
     appendTerminal(
-      makeLine("stderr", `Unknown command: '${cmd}'. Type 'help' for built-in commands.`),
+      makeLine(
+        "stderr",
+        `Unknown command: '${cmd}'. Type 'help' for built-in commands (arbitrary shell disabled by policy).`,
+      ),
     );
   };
 
-  const handleConfirmNewFile = () => {
-    const res = onCreateFile(newFilePath);
+  const handleConfirmNewFile = async () => {
+    const res = await Promise.resolve(onCreateFile(newFilePath));
     if (!res.ok) {
       setNewFileError(res.error ?? "Invalid file path");
       return;
@@ -1052,18 +1136,29 @@ export function IdeWorkspace({
                           <SegmentedControl
                             value={activePropertiesTab}
                             onChange={(val) =>
-                              setActivePropertiesTab(val as "properties" | "history")
+                              setActivePropertiesTab(val as "preview" | "properties" | "history")
                             }
                             label="Inspector view"
                             size="sm"
                             layout="fill"
                           >
+                            <SegmentedControlItem value="preview" label="Preview & Test" />
                             <SegmentedControlItem value="properties" label="Properties" />
                             <SegmentedControlItem value="history" label="History" />
                           </SegmentedControl>
 
                           <div {...stylex.props(styles.propertiesContent)}>
-                            {activePropertiesTab === "properties" ? (
+                            {activePropertiesTab === "preview" ? (
+                              <IdePreviewPanel
+                                project={project}
+                                preview={preview}
+                                busy={previewBusy}
+                                onRefreshPreview={onRefreshPreview}
+                                onStopPreview={onStopPreview}
+                                onDeployPlugin={onDeployPlugin}
+                                onRunTests={(kind) => onRunTask(kind)}
+                              />
+                            ) : activePropertiesTab === "properties" ? (
                               <Stack direction="vertical" gap={3} xstyle={styles.contentFill}>
                                 <Stack direction="vertical" gap={1}>
                                   <Heading level={4}>

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from server.config import Settings
 from server.errors import TesterError
-from server.paths import get_plugins_dir
+from server.paths import get_plugins_dir, get_user_plugins_dir
 from server.plugins.models import (
     PLUGIN_MANIFEST_FILE,
     PluginDiscoveryError,
@@ -23,10 +24,21 @@ class PluginRecord:
     enabled: bool = True
     dev_ui_url_override: str | None = None
     extra_env: dict[str, str] = field(default_factory=dict)
+    scope: Literal["global", "user"] = "global"
+    owner_user_id: str | None = None
+    scope_key_override: str | None = None
 
     @property
     def effective_dev_url(self) -> str | None:
         return self.dev_ui_url_override or self.manifest.ui.dev_url
+
+    @property
+    def worker_scope_key(self) -> str:
+        if self.scope_key_override:
+            return self.scope_key_override
+        if self.scope == "user" and self.owner_user_id:
+            return f"user:{self.owner_user_id}"
+        return "global"
 
 
 class PluginRegistry:
@@ -158,6 +170,41 @@ class PluginRegistry:
                 dev_ui_url_override=cfg_link.dev_ui_url,
                 extra_env=cfg_link.env,
                 override_existing=True,
+            )
+
+        return plugins, errors
+
+    def discover_user_plugins(
+        self, user_id: str, settings: Settings
+    ) -> tuple[dict[str, PluginRecord], list[PluginDiscoveryError]]:
+        plugins: dict[str, PluginRecord] = {}
+        errors: list[PluginDiscoveryError] = []
+        disabled_ids = set(settings.plugins.disabled)
+        user_plugins_dir = get_user_plugins_dir(user_id)
+        if not user_plugins_dir.is_dir():
+            return plugins, errors
+
+        for child in sorted(user_plugins_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            manifest_path = child / PLUGIN_MANIFEST_FILE
+            if not manifest_path.is_file():
+                continue
+            try:
+                manifest = load_plugin_manifest(manifest_path)
+            except TesterError as exc:
+                detail = f"{exc.message} ({exc.fields})" if exc.fields else exc.message
+                errors.append(
+                    PluginDiscoveryError(path=str(manifest_path), message=detail)
+                )
+                continue
+            plugins[manifest.id] = PluginRecord(
+                manifest=manifest,
+                root_dir=child.resolve(),
+                source="user",
+                enabled=manifest.id not in disabled_ids,
+                scope="user",
+                owner_user_id=user_id,
             )
 
         return plugins, errors

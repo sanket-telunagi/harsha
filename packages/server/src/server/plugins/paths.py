@@ -14,6 +14,7 @@ from server.paths import (
     get_plugin_data_dir,
     get_plugin_templates_dir,
     get_plugins_dir,
+    get_user_plugin_data_dir,
 )
 from server.plugins.models import PLUGIN_ID_RE, PluginLinkRecord
 
@@ -90,9 +91,13 @@ def validate_plugin_id(plugin_id: str) -> str:
     return plugin_id
 
 
-def plugin_runtime_data_dir(plugin_id: str) -> Path:
+def plugin_runtime_data_dir(plugin_id: str, owner_user_id: str | None = None) -> Path:
     safe_id = validate_plugin_id(plugin_id)
-    root = get_plugin_data_dir()
+    root = (
+        get_user_plugin_data_dir(owner_user_id)
+        if owner_user_id
+        else get_plugin_data_dir()
+    )
     root.mkdir(parents=True, exist_ok=True)
     target = root / safe_id
     target.mkdir(parents=True, exist_ok=True)

@@ -359,9 +359,23 @@ async def get_plugin(
     return service.get_detail(actor, plugin_id)
 
 
+def _require_plugin_manager(
+    actor: Actor, service: PluginService, plugin_id: str
+) -> None:
+    record = service.get_record(actor, plugin_id)
+    if record.scope == "user" and record.owner_user_id == actor.user_id:
+        return
+    if actor.platform_role != "admin":
+        raise TesterError(
+            "auth.forbidden",
+            "Platform administrator access is required to manage global plugins.",
+            403,
+        )
+
+
 @post(
     "/api/plugins/{plugin_id:str}/start",
-    guards=[web_client_guard, require_platform_admin],
+    guards=[web_client_guard, require_actor],
     status_code=200,
 )
 async def start_plugin(
@@ -370,6 +384,7 @@ async def start_plugin(
     marimo_mode: FromQuery[PluginMarimoMode | None] = None,
 ) -> PluginDetail:
     actor, service, _ = _ctx(request)
+    _require_plugin_manager(actor, service, plugin_id)
     record = service.get_record(actor, plugin_id)
     if record.manifest.backend.runtime != "none" or record.manifest.ui.mode == "marimo":
         await service.ensure_worker(
@@ -383,7 +398,7 @@ async def start_plugin(
 
 @post(
     "/api/plugins/{plugin_id:str}/restart",
-    guards=[web_client_guard, require_platform_admin],
+    guards=[web_client_guard, require_actor],
     status_code=200,
 )
 async def restart_plugin(
@@ -392,6 +407,7 @@ async def restart_plugin(
     marimo_mode: FromQuery[PluginMarimoMode | None] = None,
 ) -> PluginDetail:
     actor, service, _ = _ctx(request)
+    _require_plugin_manager(actor, service, plugin_id)
     return await service.restart_plugin(
         actor,
         plugin_id,
@@ -402,13 +418,14 @@ async def restart_plugin(
 
 @post(
     "/api/plugins/{plugin_id:str}/stop",
-    guards=[web_client_guard, require_platform_admin],
+    guards=[web_client_guard, require_actor],
     status_code=200,
 )
 async def stop_plugin(
     request: Request[Any, Any, Any], plugin_id: FromPath[str]
 ) -> PluginDetail:
     actor, service, _ = _ctx(request)
+    _require_plugin_manager(actor, service, plugin_id)
     return await service.stop_plugin(actor, plugin_id)
 
 

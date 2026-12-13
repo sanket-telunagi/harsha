@@ -166,3 +166,39 @@ def send_join_request_notification_email(
             logger.exception("Join request notification email delivery failed")
 
     threading.Thread(target=_worker, daemon=True).start()
+
+
+def send_html_email(
+    mail_settings: MailSettings,
+    to_emails: list[str],
+    *,
+    subject: str,
+    html_body: str,
+    text_body: str,
+) -> int:
+    """Send a multipart/alternative (plain-text + HTML) email synchronously via SMTP."""
+    recipients = [addr.strip() for addr in to_emails if addr and addr.strip()]
+    if not recipients:
+        raise ValueError("At least one recipient email address is required.")
+    if not mail_settings.host:
+        raise ValueError("SMTP mail host is not configured.")
+
+    messages: list[EmailMessage] = []
+    for recipient in recipients:
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = mail_settings.sender or "noreply@tester.local"
+        msg["To"] = recipient
+        msg.set_content(text_body or "Open this message in an HTML-capable email client.")
+        msg.add_alternative(html_body, subtype="html")
+        messages.append(msg)
+
+    with smtplib.SMTP(mail_settings.host, mail_settings.port, timeout=15) as server:
+        if mail_settings.tls:
+            server.starttls()
+        if mail_settings.username and mail_settings.password:
+            server.login(mail_settings.username, mail_settings.password)
+        for msg in messages:
+            server.send_message(msg)
+
+    return len(messages)

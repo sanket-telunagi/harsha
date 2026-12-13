@@ -30,6 +30,7 @@ dependencies = [
   "segno>=1.6",
   "uuid-utils>=0.11",
   "marimo>=0.26.0",
+  "mrml>=0.2.5",
   "websockets>=17.4",
 ]
 

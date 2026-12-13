@@ -52,6 +52,14 @@ class PluginsSettings(msgspec.Struct, rename="camel"):
     links: list[PluginLinkSettings] = msgspec.field(default_factory=list)
 
 
+class IdeSettings(msgspec.Struct, rename="camel"):
+    shell_mode: Literal["admin", "all", "off"] = "admin"
+    max_projects_per_user: int = 50
+    allow_external_libs_for_user_plugins: bool = True
+    allow_user_plugin_deploy: bool = True
+    task_timeout_seconds: int = 120
+
+
 class Settings(msgspec.Struct, rename="camel"):
     host: str = "127.0.0.1"
     port: int = 8787
@@ -64,6 +72,7 @@ class Settings(msgspec.Struct, rename="camel"):
     mail: MailSettings | None = None
     argon2: Argon2Settings = Argon2Settings()
     plugins: PluginsSettings = msgspec.field(default_factory=PluginsSettings)
+    ide: IdeSettings = msgspec.field(default_factory=IdeSettings)
 
     @property
     def resolved_totp_mode(self) -> TotpMode:

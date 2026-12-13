@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
+  Code2,
   FolderTree,
   Plug,
   Puzzle,
@@ -114,6 +115,15 @@ export function PluginsTab({ searchQuery = "" }: PluginsTabProps) {
           <span className="font-mono text-foreground">lib/external/</span>.
         </p>
         <div className="flex items-center gap-8">
+          <button
+            type="button"
+            onClick={() => void navigate({ to: "/ide" })}
+            data-testid="open-ide-studio-btn"
+            className="inline-flex items-center gap-6 h-32 px-12 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition cursor-pointer"
+          >
+            <Code2 className="size-13" />
+            Build in IDE Studio
+          </button>
           <button
             type="button"
             onClick={() => setShowDirs((prev) => !prev)}
@@ -275,7 +285,7 @@ export function PluginsTab({ searchQuery = "" }: PluginsTabProps) {
                   backend:{plugin.backendRuntime}
                 </span>
                 <span className="text-[11px] font-mono px-6 py-2 rounded-md bg-subtle text-muted-foreground border border-line">
-                  {plugin.source}
+                  {plugin.scope === "user" ? "my-private" : plugin.source}
                 </span>
               </div>
 

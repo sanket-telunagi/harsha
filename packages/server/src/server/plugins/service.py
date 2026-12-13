@@ -55,8 +55,17 @@ class PluginService:
         self._registry = PluginRegistry()
         self._supervisor = PluginSupervisor()
         self._plugins: dict[str, PluginRecord] = {}
+        self._user_plugins: dict[str, dict[str, PluginRecord]] = {}
         self._errors: list[PluginDiscoveryError] = []
         self._ui_hmac_key = secrets.token_bytes(32)
+
+    @property
+    def supervisor(self) -> PluginSupervisor:
+        return self._supervisor
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
 
     async def start(self) -> None:
         ensure_plugin_directories()
@@ -98,15 +107,44 @@ class PluginService:
                 or new_rec.root_dir != old_rec.root_dir
                 or new_rec.manifest.backend != old_rec.manifest.backend
             ):
-                await self._supervisor.stop_worker(old_id)
+                await self._supervisor.stop_worker(old_id, "global")
 
         self._plugins = new_plugins
         self._errors = new_errors
+        for uid in list(self._user_plugins.keys()):
+            await self.reload_user_plugins(uid)
         return [self._to_summary(rec) for rec in self._plugins.values()]
+
+    async def reload_user_plugins(self, user_id: str) -> list[PluginSummary]:
+        new_user, _ = self._registry.discover_user_plugins(user_id, self._settings)
+        old_user = self._user_plugins.get(user_id, {})
+        scope_key = f"user:{user_id}"
+        for old_id, old_rec in old_user.items():
+            new_rec = new_user.get(old_id)
+            if (
+                new_rec is None
+                or not new_rec.enabled
+                or new_rec.root_dir != old_rec.root_dir
+                or new_rec.manifest.backend != old_rec.manifest.backend
+                or new_rec.manifest.version != old_rec.manifest.version
+            ):
+                await self._supervisor.stop_worker(old_id, scope_key)
+        self._user_plugins[user_id] = new_user
+        return [self._to_summary(rec) for rec in new_user.values()]
+
+    def _get_user_plugins(self, user_id: str) -> dict[str, PluginRecord]:
+        cached = self._user_plugins.get(user_id)
+        if cached is not None:
+            return cached
+        discovered, _ = self._registry.discover_user_plugins(user_id, self._settings)
+        self._user_plugins[user_id] = discovered
+        return discovered
 
     def can_access(self, actor: Actor, record: PluginRecord) -> bool:
         if not record.enabled:
             return False
+        if record.scope == "user":
+            return record.owner_user_id == actor.user_id
         access = record.manifest.access
         if actor.platform_role == "admin":
             return True
@@ -131,6 +169,9 @@ class PluginService:
         return True
 
     def get_record(self, actor: Actor, plugin_id: str) -> PluginRecord:
+        user_rec = self._get_user_plugins(actor.user_id).get(plugin_id)
+        if user_rec is not None and self.can_access(actor, user_rec):
+            return user_rec
         record = self._plugins.get(plugin_id)
         if record is None or not self.can_access(actor, record):
             raise TesterError(
@@ -139,12 +180,16 @@ class PluginService:
         return record
 
     def list_visible(self, actor: Actor) -> list[PluginSummary]:
-        out = [
-            self._to_summary(rec)
-            for rec in self._plugins.values()
+        merged: dict[str, PluginRecord] = {
+            pid: rec
+            for pid, rec in self._plugins.items()
             if self.can_access(actor, rec)
-        ]
-        out.sort(key=lambda p: p.name.lower())
+        }
+        for pid, rec in self._get_user_plugins(actor.user_id).items():
+            if self.can_access(actor, rec):
+                merged[pid] = rec
+        out = [self._to_summary(rec) for rec in merged.values()]
+        out.sort(key=lambda p: (0 if p.scope == "user" else 1, p.name.lower()))
         return out
 
     def issue_ui_asset_token(
@@ -174,6 +219,9 @@ class PluginService:
         ).hexdigest()
         if not hmac.compare_digest(sig, expected):
             return None
+        user_rec = self._get_user_plugins(user_id).get(plugin_id)
+        if user_rec is not None and user_rec.enabled:
+            return user_rec
         record = self._plugins.get(plugin_id)
         if record is None or not record.enabled:
             return None
@@ -181,7 +229,7 @@ class PluginService:
 
     def get_detail(self, actor: Actor, plugin_id: str) -> PluginDetail:
         rec = self.get_record(actor, plugin_id)
-        worker = self._supervisor.get_worker(plugin_id)
+        worker = self._supervisor.get_worker(plugin_id, rec.worker_scope_key)
         status = self._status_for(rec, worker)
         manifest = rec.manifest
 
@@ -224,10 +272,12 @@ class PluginService:
             status=status,
             port=worker.port if worker else None,
             pid=worker.process.pid if worker else None,
-            last_error=self._supervisor.get_error(manifest.id),
+            last_error=self._supervisor.get_error(manifest.id, rec.worker_scope_key),
             effective_ui_entry_url=ui_entry_url,
             effective_ui_css_url=ui_css_url,
             ui_asset_token=self.issue_ui_asset_token(actor, manifest.id),
+            scope=rec.scope,
+            owner_user_id=rec.owner_user_id,
         )
 
     async def ensure_worker(
@@ -269,8 +319,8 @@ class PluginService:
         return self.get_detail(actor, plugin_id)
 
     async def stop_plugin(self, actor: Actor, plugin_id: str) -> PluginDetail:
-        self.get_record(actor, plugin_id)
-        await self._supervisor.stop_worker(plugin_id)
+        record = self.get_record(actor, plugin_id)
+        await self._supervisor.stop_worker(plugin_id, record.worker_scope_key)
         return self.get_detail(actor, plugin_id)
 
     def directories_info(self) -> PluginDirectoriesInfo:
@@ -365,12 +415,12 @@ class PluginService:
             return "ui-only"
         if worker is not None:
             return "running"
-        if self._supervisor.get_error(rec.manifest.id):
+        if self._supervisor.get_error(rec.manifest.id, rec.worker_scope_key):
             return "error"
         return "stopped"
 
     def _to_summary(self, rec: PluginRecord) -> PluginSummary:
-        worker = self._supervisor.get_worker(rec.manifest.id)
+        worker = self._supervisor.get_worker(rec.manifest.id, rec.worker_scope_key)
         m = rec.manifest
         return PluginSummary(
             id=m.id,
@@ -389,7 +439,9 @@ class PluginService:
             status=self._status_for(rec, worker),
             port=worker.port if worker else None,
             pid=worker.process.pid if worker else None,
-            last_error=self._supervisor.get_error(m.id),
+            last_error=self._supervisor.get_error(m.id, rec.worker_scope_key),
             has_dev_url=bool(rec.effective_dev_url),
             capabilities=list(m.capabilities),
+            scope=rec.scope,
+            owner_user_id=rec.owner_user_id,
         )

@@ -57,7 +57,11 @@ export default defineConfig({
     strictPort: false,
     // Pre-transform the app shell so React dep URLs are ready before the browser requests them.
     warmup: {
-      clientFiles: ["./index.html", "./src/main.tsx"],
+      clientFiles: [
+        "./index.html",
+        "./src/main.tsx",
+        "./src/features/email-builder/email-builder-screen.tsx",
+      ],
     },
     proxy: {
       "/api": {
@@ -84,6 +88,7 @@ export default defineConfig({
       "react-dom/client",
       "react/jsx-dev-runtime",
       "react-aria-components",
+      "@puckeditor/core",
     ],
     // Exclude DuckDB-WASM and SQLite-WASM from dependency pre-bundling since they contain
     // WASM binaries and Web Worker scripts that must be loaded separately.

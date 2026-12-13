@@ -130,3 +130,31 @@ def get_plugin_templates_dir() -> Path:
     if getattr(sys, "frozen", False):
         return get_bundle_dir() / "plugin-templates"
     return Path(__file__).resolve().parents[4] / "plugin-templates"
+
+
+def get_users_dir() -> Path:
+    """Root directory for strictly per-user private workspaces and plugins."""
+    override = os.environ.get("HARSHA_USERS_DIR") or os.environ.get("TESTER_USERS_DIR")
+    if override:
+        return Path(override)
+    return get_data_dir() / "users"
+
+
+def get_user_root_dir(user_id: str) -> Path:
+    return get_users_dir() / user_id
+
+
+def get_user_ide_projects_dir(user_id: str) -> Path:
+    return get_user_root_dir(user_id) / "ide_projects"
+
+
+def get_user_plugins_dir(user_id: str) -> Path:
+    return get_user_root_dir(user_id) / "plugins"
+
+
+def get_user_plugin_data_dir(user_id: str) -> Path:
+    return get_user_root_dir(user_id) / "plugin_data"
+
+
+def get_user_ide_preview_data_dir(user_id: str) -> Path:
+    return get_user_root_dir(user_id) / "ide_preview_data"

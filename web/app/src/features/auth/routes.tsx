@@ -198,6 +198,16 @@ export const ideRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/ide/ide-screen"), "IdeScreen"),
 });
 
+export const emailBuilderRoute = createRoute({
+  getParentRoute: parent,
+  path: "/email-builder",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/email-builder/email-builder-screen"),
+    "EmailBuilderScreen",
+  ),
+});
+
 export const accountRoute = createRoute({
   getParentRoute: parent,
   path: "/account",
@@ -254,6 +264,7 @@ export const authRoutes = [
   toolEditRoute,
   pluginDetailRoute,
   ideRoute,
+  emailBuilderRoute,
   createRoute({ getParentRoute: parent, path: "/reset-password", component: ResetPasswordScreen }),
   createRoute({ getParentRoute: parent, path: "/reset-password/sent", component: ResetSentScreen }),
   createRoute({
