@@ -23,7 +23,8 @@
  * design system are 10–12px, which is too small for keys, values, and results.
  * These overrides stay on `.api-client` so the rest of the product is unchanged.
  */
-.api-client {
+.api-client,
+.loadtesting {
   --text-body: 12px;
   --text-body--line-height: 1.35;
   --text-body-small: 11.5px;
@@ -249,4 +250,53 @@ input::-ms-clear {
   padding-left: 6px;
   padding-right: 10px;
   box-sizing: border-box;
+}
+
+/* Show scrollbar only on hover or active scroll, then ease out */
+.scroll-fade {
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 0.35s ease-out;
+}
+.scroll-fade:hover,
+.scroll-fade.is-scrolling {
+  scrollbar-color: color-mix(in srgb, var(--color-primary) 26%, transparent) transparent;
+}
+.scroll-fade::-webkit-scrollbar-thumb {
+  background: transparent;
+  transition: background-color 0.35s ease-out;
+}
+.scroll-fade:hover::-webkit-scrollbar-thumb,
+.scroll-fade.is-scrolling::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-primary) 24%, transparent);
+}
+
+/* Smooth light <-> dark theme transition */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-transition *,
+.theme-transition *::before,
+.theme-transition *::after {
+  transition:
+    background-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+@keyframes panel-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.panel-slide-in-right {
+  animation: panel-slide-in-right 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

@@ -39,7 +39,10 @@ function refreshAccessibleResources(): Promise<void> {
   const now = Date.now();
   if (now - cacheFetchedAt < RESOURCE_CACHE_TTL_MS) return Promise.resolve();
   if (inflightRefresh) return inflightRefresh;
-  inflightRefresh = Promise.allSettled([sequencesApi.list(), tablesApi.list()])
+  inflightRefresh = Promise.allSettled([
+    sequencesApi.list(),
+    tablesApi.list({ includeRows: false }),
+  ])
     .then(([seqRes, tblRes]) => {
       if (seqRes.status === "fulfilled") cachedSequences = seqRes.value;
       if (tblRes.status === "fulfilled") cachedTables = tblRes.value;
@@ -289,8 +292,8 @@ export const CodeEditor = memo(function CodeEditor({
   const { settings: fontSettings, activeMonoFont } = useFontSettings();
   const effectiveFontSize = fontSize ?? fontSettings.editorFontSize;
   const effectiveLineHeight = Math.max(15, Math.round(effectiveFontSize * 1.45));
-  const actions = useRef({ onSend, onSave });
-  actions.current = { onSend, onSave };
+  const actions = useRef({ onSend, onSave, onReady });
+  actions.current = { onSend, onSave, onReady };
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const readOnlyRef = useRef(readOnly);
@@ -342,7 +345,7 @@ export const CodeEditor = memo(function CodeEditor({
   );
 
   // Sync external value changes (tab switches, Clear, Insert Snippet, Beautify, new response)
-  // without round-tripping editor.getValue() on every user keystroke.
+  // without interrupting active typing or pushing the cursor to the end.
   useEffect(() => {
     if (value === lastSyncedValueRef.current) return;
     if (changeTimerRef.current !== null) {
@@ -355,6 +358,7 @@ export const CodeEditor = memo(function CodeEditor({
     if (!editor) return;
     const model = editor.getModel();
     if (!model || editor.getValue() === value) return;
+    const prevSelections = editor.getSelections();
     suppressChangeRef.current = true;
     try {
       if (readOnlyRef.current) {
@@ -364,10 +368,10 @@ export const CodeEditor = memo(function CodeEditor({
           {
             range: model.getFullModelRange(),
             text: value,
-            forceMoveMarkers: true,
           },
         ]);
         editor.pushUndoStop();
+        if (prevSelections?.length) editor.setSelections(prevSelections);
       }
     } finally {
       suppressChangeRef.current = false;
@@ -471,9 +475,9 @@ export const CodeEditor = memo(function CodeEditor({
         contentSub.dispose();
         blurSub.dispose();
       });
-      onReady?.(editor);
+      actions.current.onReady?.(editor);
     },
-    [flushPendingChange, onReady, syncGutterIfNeeded],
+    [flushPendingChange, syncGutterIfNeeded],
   );
 
   return (

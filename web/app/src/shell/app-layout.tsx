@@ -289,7 +289,7 @@ export function AppLayout({
                   maxSize="52%"
                   className="flex min-h-0 min-w-0 flex-col overflow-hidden"
                 >
-                  <div className="flex h-full min-h-0 w-full flex-col border-l border-line bg-canvas">
+                  <div className="panel-slide-in-right flex h-full min-h-0 w-full flex-col border-l border-line bg-canvas">
                     {assistantPane}
                   </div>
                 </ResizablePanel>
@@ -297,7 +297,7 @@ export function AppLayout({
             ) : (
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {mainPane}
-                <div className="absolute inset-y-0 right-0 z-30 h-full w-full max-w-[min(100%,420px)] border-l border-line bg-canvas shadow-xl">
+                <div className="panel-slide-in-right absolute inset-y-0 right-0 z-30 h-full w-full max-w-[min(100%,420px)] border-l border-line bg-canvas shadow-xl">
                   {assistantPane}
                 </div>
               </div>

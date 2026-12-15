@@ -10,11 +10,13 @@ import {
 } from "../src/features/api-client/load-generators";
 import {
   bulkTextToRows,
+  formatJsonWithTemplates,
   mergeParams,
   newDraft,
   parseCurl,
   parseFormRows,
   parseQuery,
+  prettyFormatMarkup,
   rowsToBulkText,
   serializeFormRows,
   toSnippet,
@@ -487,5 +489,21 @@ describe("LoadRunner VuGen conversion", () => {
     expect(k6).toContain("for (let attempt = 1; attempt <= 5; attempt++)");
     expect(k6).toContain('body["status"] === "COMPLETED"');
     expect(k6).toContain("sleep(2);");
+  });
+});
+
+describe("code formatting helpers", () => {
+  it("formats JSON with unquoted {{variables}}, trailing commas, and comments", () => {
+    const raw = `{"id":{{nextId}},"name":"{{user}}","items":[{{a}},{{nextId}},], // note\n}`;
+    expect(formatJsonWithTemplates(raw)).toBe(
+      `{\n  "id": {{nextId}},\n  "name": "{{user}}",\n  "items": [\n    {{a}},\n    {{nextId}}\n  ]\n}`,
+    );
+    expect(formatJsonWithTemplates("   ")).toBe("");
+  });
+
+  it("pretty-formats HTML and XML markup", () => {
+    expect(prettyFormatMarkup("<root><item id='1'><name>Ada</name></item></root>")).toBe(
+      `<root>\n  <item id='1'>\n    <name>Ada</name>\n  </item>\n</root>`,
+    );
   });
 });

@@ -102,19 +102,6 @@ export function CompactTopBar({
           harsha
         </button>
 
-        <span aria-hidden="true" className="mx-2 h-16 w-px bg-line" />
-
-        {/* Command Search Trigger */}
-        <button
-          type="button"
-          onClick={onOpenSearch}
-          className={cn(iconButton, "border-transparent")}
-          aria-label="Search"
-          title="Search (Ctrl/Command+K)"
-        >
-          <Search aria-hidden="true" className="size-16" />
-        </button>
-
         {centerContent && (
           <>
             <span aria-hidden="true" className="mx-2 h-16 w-px bg-line" />
@@ -126,6 +113,17 @@ export function CompactTopBar({
       {/* Right Controls & Account Menu */}
       <div className="flex shrink-0 items-center gap-4">
         {rightExtra && <div className="flex items-center gap-6 mr-6">{rightExtra}</div>}
+
+        {/* Command Search Trigger */}
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          className={cn(iconButton, "border-transparent")}
+          aria-label="Search"
+          title="Search (Ctrl/Command+K)"
+        >
+          <Search aria-hidden="true" className="size-16" />
+        </button>
 
         {/* Navigation Sidebar Pin/Collapse Toggle */}
         <button

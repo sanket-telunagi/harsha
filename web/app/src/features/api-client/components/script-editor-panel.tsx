@@ -1,11 +1,20 @@
-import { Check, Copy, ExternalLink, HelpCircle, Sparkles, Trash2, WrapText } from "lucide-react";
-import { memo, useCallback, useState } from "react";
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  HelpCircle,
+  Sparkles,
+  Trash2,
+  Wand2,
+  WrapText,
+} from "lucide-react";
+import { memo, useCallback, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compactEditorFontSize, useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
-import { CodeEditor } from "./code-editor";
+import { CodeEditor, type CodeEditorProps } from "./code-editor";
 import { SECTION_BAR_CLASS } from "./panel-chrome";
 
 export interface ScriptSnippet {
@@ -155,6 +164,7 @@ export const ScriptEditorPanel = memo(function ScriptEditorPanel({
   const [showSnippets, setShowSnippets] = useState(true);
   const [copied, setCopied] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
+  const editorRef = useRef<Parameters<NonNullable<CodeEditorProps["onReady"]>>[0] | null>(null);
 
   const isPre = type === "pre-request";
   const title = "JavaScript Code";
@@ -179,6 +189,33 @@ export const ScriptEditorPanel = memo(function ScriptEditorPanel({
     onChange("");
     toast.success("Script cleared");
   }, [value, onChange]);
+
+  const handleFormat = useCallback(async () => {
+    const editor = editorRef.current;
+    if (!editor || !editor.getValue().trim()) return;
+    const sel = editor.getSelection();
+    const hasSelection = Boolean(sel && !sel.isEmpty());
+    const action = editor.getAction(
+      hasSelection ? "editor.action.formatSelection" : "editor.action.formatDocument",
+    );
+    if (action) {
+      await action.run();
+    }
+    // TypeScript's built-in formatter preserves extra empty lines; collapse 2+ blank lines cleanly.
+    const model = editor.getModel();
+    if (model && !hasSelection) {
+      const current = editor.getValue();
+      const collapsed = current.replace(/\r?\n(?:[ \t]*\r?\n){2,}/g, "\n\n").replace(/^\r?\n+/, "");
+      if (collapsed !== current) {
+        const prevSel = editor.getSelections();
+        editor.executeEdits("format", [{ range: model.getFullModelRange(), text: collapsed }]);
+        editor.pushUndoStop();
+        if (prevSel?.length) editor.setSelections(prevSel);
+      }
+    }
+    onChange(editor.getValue());
+    toast.success(hasSelection ? "Selection formatted" : "Script formatted");
+  }, [onChange]);
 
   const handleInsertSnippet = useCallback(
     (code: string) => {
@@ -264,6 +301,26 @@ export const ScriptEditorPanel = memo(function ScriptEditorPanel({
             <TooltipTrigger
               render={
                 <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={!value?.trim()}
+                  onClick={() => void handleFormat()}
+                  aria-label="Format JavaScript"
+                  className="text-secondary hover:text-primary transition-colors"
+                >
+                  <Wand2 className="size-15" />
+                </Button>
+              }
+            />
+            <TooltipContent side="bottom" sideOffset={6}>
+              <p>Format code</p>
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
                   variant={wordWrap ? "secondary" : "ghost"}
                   size="icon-xs"
                   onClick={() => setWordWrap((w) => !w)}
@@ -317,6 +374,9 @@ export const ScriptEditorPanel = memo(function ScriptEditorPanel({
               onChange={onChange}
               onSend={onSend}
               onSave={onSave}
+              onReady={(ed) => {
+                editorRef.current = ed;
+              }}
             />
           </div>
         </div>

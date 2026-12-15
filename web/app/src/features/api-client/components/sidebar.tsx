@@ -229,72 +229,77 @@ export const Sidebar = memo(function Sidebar({
 
       {panelExpanded ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex flex-col gap-8 border-b border-line px-12 py-10">
-            <div className="flex items-center gap-6 text-caption text-secondary">
-              <span className="truncate">Workspace</span>
-              <ChevronRight className="size-11 shrink-0 opacity-50" />
-              <span className="truncate font-medium text-primary">
-                {view === "collections"
-                  ? "Collections"
-                  : view === "history"
-                    ? "History"
-                    : view === "runner"
-                      ? "Runner"
-                      : "Settings"}
-              </span>
+          <div className="flex flex-col gap-4 border-b border-line px-10 py-6">
+            <div className="flex items-center justify-between gap-6 min-h-22">
+              <div className="flex min-w-0 items-center gap-4 text-[11px] text-secondary">
+                <span className="truncate">Workspace</span>
+                <ChevronRight className="size-10 shrink-0 opacity-50" />
+                <span className="truncate font-medium text-primary">
+                  {view === "collections"
+                    ? "Collections"
+                    : view === "history"
+                      ? "History"
+                      : view === "runner"
+                        ? "Runner"
+                        : "Settings"}
+                </span>
+              </div>
+
+              {view === "collections" ? (
+                <div className="flex shrink-0 items-center gap-4">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      className="inline-flex h-20 items-center justify-center gap-3 rounded-control border border-line bg-canvas px-6 text-[11px] font-medium text-primary hover:bg-subtle cursor-pointer"
+                      title="Create new collection or request"
+                    >
+                      <Plus className="size-11" />
+                      <span>New</span>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-180 text-caption">
+                      <DropdownMenuItem onClick={actions.newCollection}>
+                        <FolderPlus className="mr-6 size-12" /> Collection
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={actions.newBlankRequest}>
+                        <Plus className="mr-6 size-12" /> Request
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    className="h-20 gap-3 px-6 text-[11px]"
+                    onClick={actions.openImport}
+                    title="Import collections (Postman, OpenAPI, Insomnia, Hoppscotch, HAR, cURL)"
+                  >
+                    <Import className="size-11" />
+                    <span>Import</span>
+                  </Button>
+                </div>
+              ) : view === "history" ? (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="h-20 gap-3 px-6 text-[11px]"
+                  onClick={actions.clearHistory}
+                  disabled={!history?.length}
+                >
+                  <Trash2 className="size-11" />
+                  <span>Clear</span>
+                </Button>
+              ) : null}
             </div>
 
             {view !== "settings" && view !== "runner" && (
-              <>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-0 top-1/2 size-13 -translate-y-1/2 text-secondary/70" />
-                  <Input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search"
-                    className="h-28 border-0 bg-transparent pl-22 shadow-none focus-visible:ring-0"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-6">
-                  {view === "collections" ? (
-                    <div className="flex items-center gap-6">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger className="inline-flex h-24 items-center justify-center gap-4 rounded-control border border-line bg-canvas px-8 text-caption font-medium text-primary hover:bg-subtle">
-                          <Plus className="size-12" /> New
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" className="w-180 text-caption">
-                          <DropdownMenuItem onClick={actions.newCollection}>
-                            <FolderPlus className="mr-6 size-12" /> Collection
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={actions.newBlankRequest}>
-                            <Plus className="mr-6 size-12" /> Request
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        className="h-24 gap-4 px-8 text-caption"
-                        onClick={actions.openImport}
-                        title="Import collections (Postman, OpenAPI, Insomnia, Hoppscotch, HAR, cURL)"
-                      >
-                        <Import className="size-12" /> Import
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      onClick={actions.clearHistory}
-                      disabled={!history?.length}
-                    >
-                      <Trash2 /> Clear
-                    </Button>
-                  )}
-                </div>
-              </>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-0 top-1/2 size-12 -translate-y-1/2 text-secondary/70" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search"
+                  className="h-22 border-0 bg-transparent pl-18 pr-4 text-[11.5px] shadow-none focus-visible:ring-0"
+                />
+              </div>
             )}
           </div>
 

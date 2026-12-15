@@ -1307,3 +1307,87 @@ export function unresolvedVariables(texts: string[], known: Set<string>): string
   }
   return [...missing];
 }
+
+/**
+ * Pretty-prints JSON even when unquoted `{{variable}}` placeholders or trailing commas are present.
+ */
+export function formatJsonWithTemplates(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+  } catch {
+    const placeholders: string[] = [];
+    let masked = "";
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const ch = trimmed[i]!;
+      if (inString) {
+        masked += ch;
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        masked += ch;
+        continue;
+      }
+      if (ch === "/" && trimmed[i + 1] === "/") {
+        while (i < trimmed.length && trimmed[i] !== "\n") i += 1;
+        continue;
+      }
+      if (ch === "{" && trimmed[i + 1] === "{") {
+        const end = trimmed.indexOf("}}", i + 2);
+        if (end !== -1) {
+          const token = trimmed.slice(i, end + 2);
+          const idx = placeholders.length;
+          placeholders.push(token);
+          masked += `"__TPL_VAR_${idx}__"`;
+          i = end + 1;
+          continue;
+        }
+      }
+      masked += ch;
+    }
+    const cleaned = masked.replace(/,(\s*[}\]])/g, "$1");
+    const parsed = JSON.parse(cleaned) as unknown;
+    let formatted = JSON.stringify(parsed, null, 2);
+    for (let idx = 0; idx < placeholders.length; idx += 1) {
+      formatted = formatted.replace(`"__TPL_VAR_${idx}__"`, placeholders[idx]!);
+    }
+    return formatted;
+  }
+}
+
+/** Pretty-prints HTML/XML markup with 2-space tag indentation. */
+export function prettyFormatMarkup(markup: string): string {
+  const trimmed = markup.trim();
+  if (!trimmed || trimmed.length > 512 * 1024) return markup;
+  const tokens = trimmed.replace(/>\s*</g, ">\n<").split("\n");
+  const lines: string[] = [];
+  let indent = 0;
+  for (const raw of tokens) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^<\/[^>]+>/.test(line)) {
+      indent = Math.max(0, indent - 1);
+    }
+    lines.push(`${"  ".repeat(indent)}${line}`);
+    if (
+      /^<[^!?/][^>]*>$/.test(line) &&
+      !/\/>$/.test(line) &&
+      !/^<(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)\b/i.test(line) &&
+      !/<\/[^>]+>$/.test(line)
+    ) {
+      indent += 1;
+    }
+  }
+  return lines.join("\n");
+}

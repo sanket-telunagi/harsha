@@ -2148,7 +2148,7 @@ export function ApiClientScreen() {
           </div>
         }
       >
-        <div className="api-client flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-canvas text-body">
+        <div className="api-client flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas text-body">
           {loadError && (
             <div className="flex items-center gap-8 border-b border-line bg-[#B42318]/8 px-12 py-5 text-caption text-[#B42318]">
               <span className="flex-1">{loadError}</span>

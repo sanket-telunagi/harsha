@@ -107,6 +107,7 @@ import {
   type EndpointSuggestions,
   formatBytes,
   formatDuration,
+  formatJsonWithTemplates,
   looksLikeCurl,
   METHOD_COLORS,
   mergeParams,
@@ -114,6 +115,7 @@ import {
   parseCurl,
   parseFormRows,
   parseQuery,
+  prettyFormatMarkup,
   relativeTime,
   STATUS_TEXT,
   serializeBinaryMeta,
@@ -122,7 +124,7 @@ import {
   toSnippet,
   urlWithParams,
 } from "../model";
-import { CodeEditor } from "./code-editor";
+import { CodeEditor, type CodeEditorProps } from "./code-editor";
 import { KvSection } from "./kv-section";
 import { type KvRow, KvTable } from "./kv-table";
 import {
@@ -1541,6 +1543,7 @@ function BodyEditor({
   onSave: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const bodyEditorRef = useRef<Parameters<NonNullable<CodeEditorProps["onReady"]>>[0] | null>(null);
   const [binaryDragActive, setBinaryDragActive] = useState(false);
   const [jsonError, setJsonError] = useState<string | null>(null);
 
@@ -1644,12 +1647,53 @@ function BodyEditor({
     );
   };
 
-  const beautify = () => {
-    try {
-      onChange({ body_content: JSON.stringify(JSON.parse(data.body_content || "null"), null, 2) });
+  const bodyLanguage =
+    activeOption.monacoLang || (data.body_type === "json" ? "json" : "plaintext");
+  const canBeautify =
+    data.body_type === "json" ||
+    (data.body_type === "raw" &&
+      ["json", "xml", "html", "javascript", "css"].includes(bodyLanguage));
+
+  const applyFormattedBody = (formatted: string) => {
+    const editor = bodyEditorRef.current;
+    const model = editor?.getModel();
+    if (editor && model && editor.getValue() !== formatted) {
+      editor.executeEdits("beautify", [{ range: model.getFullModelRange(), text: formatted }]);
+      editor.pushUndoStop();
+    }
+    onChange({ body_content: formatted });
+    setJsonError(null);
+  };
+
+  const beautify = async () => {
+    const editor = bodyEditorRef.current;
+    const live = editor?.getValue() ?? data.body_content ?? "";
+    if (!live.trim()) {
       setJsonError(null);
-    } catch (err) {
-      setJsonError(err instanceof Error ? err.message : "Invalid JSON");
+      return;
+    }
+    if (bodyLanguage === "json") {
+      try {
+        applyFormattedBody(formatJsonWithTemplates(live));
+        toast.success("Formatted JSON body");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Invalid JSON";
+        setJsonError(msg);
+        toast.error("Could not format JSON", msg);
+      }
+      return;
+    }
+    if (bodyLanguage === "xml" || bodyLanguage === "html") {
+      applyFormattedBody(prettyFormatMarkup(live));
+      toast.success(`Formatted ${bodyLanguage.toUpperCase()} body`);
+      return;
+    }
+    const action = editor?.getAction("editor.action.formatDocument");
+    if (editor && action) {
+      await action.run();
+      onChange({ body_content: editor.getValue() });
+      setJsonError(null);
+      toast.success("Formatted request body");
     }
   };
 
@@ -1809,15 +1853,15 @@ function BodyEditor({
           )}
         </div>
 
-        {(data.body_type === "json" || activeOption.monacoLang === "json") && (
+        {canBeautify && (
           <div className="flex shrink-0 items-center">
             <UiSdkTooltip delay={360}>
               <UiSdkTooltipTrigger
                 render={
                   <button
                     type="button"
-                    onClick={beautify}
-                    aria-label="Format JSON body"
+                    onClick={() => void beautify()}
+                    aria-label={`Format ${bodyLanguage.toUpperCase()} body`}
                     className="inline-flex h-22 shrink-0 cursor-pointer items-center gap-5 whitespace-nowrap rounded-control px-8 text-[11px] font-medium text-secondary transition-colors hover:bg-subtle/60 hover:text-primary active:scale-95"
                   >
                     <Sparkles className="size-12 shrink-0" />
@@ -1825,7 +1869,9 @@ function BodyEditor({
                   </button>
                 }
               />
-              <UiSdkTooltipContent side="bottom">Format JSON body</UiSdkTooltipContent>
+              <UiSdkTooltipContent side="bottom">
+                Format {bodyLanguage.toUpperCase()} body
+              </UiSdkTooltipContent>
             </UiSdkTooltip>
           </div>
         )}
@@ -1839,14 +1885,18 @@ function BodyEditor({
           <div className="absolute inset-0 min-h-180">
             <CodeEditor
               value={data.body_content ?? ""}
-              language={
-                activeOption.monacoLang || (data.body_type === "json" ? "json" : "plaintext")
-              }
-              onChange={(body_content) => onChange({ body_content })}
+              language={bodyLanguage}
+              onChange={(body_content) => {
+                setJsonError(null);
+                onChange({ body_content });
+              }}
               ariaLabel="Request body"
               variables
               onSend={onSend}
               onSave={onSave}
+              onReady={(ed) => {
+                bodyEditorRef.current = ed;
+              }}
             />
           </div>
         )}

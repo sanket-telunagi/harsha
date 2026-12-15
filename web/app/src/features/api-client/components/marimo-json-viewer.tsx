@@ -215,25 +215,25 @@ const MarimoNode = memo(function MarimoNode({
         className="group/jsonrow flex min-h-[21px] items-baseline gap-5 rounded-[3px] pr-8 transition-colors hover:bg-subtle/65"
       >
         {label !== undefined && (
-          <span className="shrink-0 select-text text-primary/85">
-            "{renderHighlighted(label, query)}"<span className="text-secondary/75">:</span>
+          <span className="shrink-0 select-text font-medium text-[#1d5b9c] dark:text-primary/90">
+            "{renderHighlighted(label, query)}"<span className="text-secondary">:</span>
           </span>
         )}
         {arrayIndex !== undefined && label === undefined && (
-          <span className="shrink-0 select-none text-[10.5px] text-secondary/55">
+          <span className="shrink-0 select-none text-[10.5px] text-secondary/80">
             {arrayIndex}:
           </span>
         )}
 
         <span className="min-w-0 break-all select-text">
           {value === null ? (
-            <span className="italic text-secondary/75">{renderHighlighted("null", query)}</span>
+            <span className="italic text-[#8b2c6b] dark:text-secondary">{renderHighlighted("null", query)}</span>
           ) : typeof value === "boolean" ? (
-            <span className="font-medium text-[#1d4ed8] dark:text-[#93c5fd]">
+            <span className="font-medium text-[#b44c18] dark:text-[#93c5fd]">
               {renderHighlighted(String(value), query)}
             </span>
           ) : typeof value === "number" ? (
-            <span className="text-[#0369a1] dark:text-[#38bdf8]">
+            <span className="text-[#b44c18] dark:text-[#38bdf8]">
               {renderHighlighted(String(value), query)}
             </span>
           ) : (
@@ -244,7 +244,7 @@ const MarimoNode = memo(function MarimoNode({
                   : undefined
               }
               className={cn(
-                "text-[#b45309] dark:text-[#fb923c]",
+                "text-[#1f7a6c] dark:text-[#fb923c]",
                 strVal.length > STRING_PREVIEW_LIMIT && "cursor-pointer",
               )}
             >
@@ -582,7 +582,16 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
       )}
 
       <div
-        className="min-h-0 flex-1 overflow-auto px-10 py-8"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          el.classList.add("is-scrolling");
+          const prev = Number(el.dataset.scrollTimer || 0);
+          if (prev) window.clearTimeout(prev);
+          el.dataset.scrollTimer = String(
+            window.setTimeout(() => el.classList.remove("is-scrolling"), 900),
+          );
+        }}
+        className="scroll-fade min-h-0 flex-1 overflow-auto px-10 py-8"
         style={{
           fontFamily: activeMonoFont.family,
           fontSize: `${monoSize}px`,

@@ -55,6 +55,7 @@ import {
   formatBytes,
   formatDuration,
   languageFor,
+  prettyFormatMarkup,
   statusVariant,
   type TabRuntime,
 } from "../model";
@@ -116,31 +117,6 @@ function toHexDump(text: string, isBinary: boolean, base64Str: string): string {
     if (lines.length >= 1000) {
       lines.push("... (truncated for performance)");
       break;
-    }
-  }
-  return lines.join("\n");
-}
-
-function prettyFormatMarkup(markup: string): string {
-  const trimmed = markup.trim();
-  if (!trimmed || trimmed.length > 512 * 1024) return markup;
-  const tokens = trimmed.replace(/>\s+</g, ">\n<").split("\n");
-  const lines: string[] = [];
-  let indent = 0;
-  for (const raw of tokens) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (/^<\/[^>]+>/.test(line)) {
-      indent = Math.max(0, indent - 1);
-    }
-    lines.push(`${"  ".repeat(indent)}${line}`);
-    if (
-      /^<[^!?/][^>]*>$/.test(line) &&
-      !/\/>$/.test(line) &&
-      !/^<(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)\b/i.test(line) &&
-      !/<\/[^>]+>$/.test(line)
-    ) {
-      indent += 1;
     }
   }
   return lines.join("\n");
@@ -637,7 +613,7 @@ function ResponseBody({
                     toast.success("Copied headers as JSON");
                   }}
                 >
-                  <Copy className="size-12 text-secondary" />
+                  <Code className="size-13 text-[#2563eb] dark:text-[#60a5fa]" />
                   <span>Copy as JSON</span>
                 </UiSdkMenuItem>
                 <UiSdkMenuItem
@@ -647,7 +623,7 @@ function ResponseBody({
                     toast.success("Copied headers as Raw HTTP");
                   }}
                 >
-                  <Copy className="size-12 text-secondary" />
+                  <FileText className="size-13 text-[#047857] dark:text-[#34d399]" />
                   <span>Copy as Raw HTTP</span>
                 </UiSdkMenuItem>
                 <UiSdkMenuItem
@@ -657,7 +633,7 @@ function ResponseBody({
                     toast.success("Copied headers as Key=Value");
                   }}
                 >
-                  <Copy className="size-12 text-secondary" />
+                  <Table2 className="size-13 text-[#7c3aed] dark:text-[#a78bfa]" />
                   <span>Copy as Key=Value</span>
                 </UiSdkMenuItem>
                 <UiSdkMenuItem
@@ -669,7 +645,7 @@ function ResponseBody({
                     toast.success("Copied headers as cURL -H flags");
                   }}
                 >
-                  <Terminal className="size-12 text-secondary" />
+                  <Terminal className="size-13 text-[#d97706] dark:text-[#fbbf24]" />
                   <span>Copy as cURL (-H)</span>
                 </UiSdkMenuItem>
               </UiSdkMenuContent>
