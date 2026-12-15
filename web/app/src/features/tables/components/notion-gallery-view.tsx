@@ -4,6 +4,7 @@ import type { SequenceSpec } from "../sequences-api";
 import type { TableCellData, TableColumn, TableRow } from "../types";
 import { getColorDef, NOTION_COVER_PRESETS, resolveCoverBackground } from "./color-utils";
 import { NotionCellRenderer } from "./notion-cell-renderer";
+import { type ControlledPagination, TablePaginationBar, usePagination } from "./table-pagination";
 
 export interface NotionGalleryViewProps {
   columns: TableColumn[];
@@ -13,6 +14,7 @@ export interface NotionGalleryViewProps {
   readOnly?: boolean;
   isDark?: boolean;
   sequences?: SequenceSpec[];
+  pagination?: ControlledPagination;
   onOpenRow: (row: TableRow) => void;
   onAddRow: () => void;
   onUpdateCell: (rowId: string, columnId: string, value: TableCellData) => void;
@@ -27,6 +29,7 @@ export function NotionGalleryView({
   readOnly = false,
   isDark = false,
   sequences = [],
+  pagination,
   onOpenRow,
   onAddRow,
   onUpdateCell,
@@ -36,6 +39,16 @@ export function NotionGalleryView({
   const visibleProps = columns.filter(
     (c) => c.id !== titleCol?.id && !hiddenColumnIds.includes(c.id),
   );
+  const localPagination = usePagination(rows);
+  const page = pagination ? pagination.page : localPagination.page;
+  const pageSize = pagination ? pagination.pageSize : localPagination.pageSize;
+  const totalItems = pagination ? pagination.totalItems : localPagination.totalItems;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const startIdx = pagination ? (page - 1) * pageSize : localPagination.startIdx;
+  const endIdx = pagination ? Math.min(startIdx + rows.length, totalItems) : localPagination.endIdx;
+  const paginatedRows = pagination ? rows : localPagination.pageItems;
+  const onPageChange = pagination ? pagination.onPageChange : localPagination.setPage;
+  const onPageSizeChange = pagination ? pagination.onPageSizeChange : localPagination.setPageSize;
 
   const gridClass =
     cardSize === "small"
@@ -45,9 +58,10 @@ export function NotionGalleryView({
         : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4";
 
   return (
-    <div className="flex-1 overflow-y-auto p-16">
-      <div className={cn("grid gap-14", gridClass)}>
-        {rows.map((row, idx) => {
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex-1 overflow-y-auto p-16">
+        <div className={cn("grid gap-14", gridClass)}>
+          {paginatedRows.map((row, idx) => {
           const title = titleCol ? String(row.cells[titleCol.id] ?? "") : "";
           const fallbackPreset = NOTION_COVER_PRESETS[idx % NOTION_COVER_PRESETS.length];
           const coverBg = resolveCoverBackground(row.cover) ?? fallbackPreset?.css;
@@ -135,7 +149,19 @@ export function NotionGalleryView({
             <span>New row</span>
           </button>
         )}
+        </div>
       </div>
+      <TablePaginationBar
+        page={page}
+        pageSize={pageSize}
+        totalPages={totalPages}
+        totalItems={totalItems}
+        startIdx={startIdx}
+        endIdx={endIdx}
+        loading={Boolean(pagination?.loading)}
+        onPageChange={onPageChange}
+        onPageSizeChange={onPageSizeChange}
+      />
     </div>
   );
 }

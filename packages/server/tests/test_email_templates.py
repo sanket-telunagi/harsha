@@ -314,3 +314,246 @@ def test_compile_all_prebuilt_sections_and_presets() -> None:
     assert "Footer" in out["html"]
 
 
+def test_compile_directory_table_format() -> None:
+    puck_data = {
+        "root": {"props": {"subjectTemplate": "User Directory", "canvasWidth": 640}},
+        "content": [
+            {
+                "type": "DirectoryTablePreset",
+                "props": {
+                    "id": "dir-sec",
+                    "backgroundColor": "#f8fafc",
+                    "content": [
+                        {
+                            "type": "DirectoryTableBlock",
+                            "props": {
+                                "id": "dir-1",
+                                "title": "All Users",
+                                "actionLabel": "View Directory",
+                                "actionHref": "https://example.com/users",
+                                "columns": [
+                                    {
+                                        "key": "name",
+                                        "label": "User Details",
+                                        "secondaryKey": "email",
+                                        "format": "user_profile",
+                                    },
+                                    {"key": "ip_address", "label": "IP Address", "format": "mono"},
+                                    {"key": "email_status", "label": "Email Status", "format": "verified_pill"},
+                                    {"key": "account_status", "label": "Account Status", "format": "outline_status_pill"},
+                                    {"key": "registered", "label": "Registered", "format": "date"},
+                                ],
+                            },
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    rows = [
+        {
+            "name": "Vernon Rolfson",
+            "email": "serenity@example.com",
+            "ip_address": "19.4.206.172",
+            "email_status": "Verified",
+            "account_status": "Active",
+            "registered": "January 16, 2026",
+        },
+        {
+            "name": "Tamara Ritchie<script>",
+            "email": "benjamin@example.com",
+            "ip_address": "147.5.226.79",
+            "email_status": "Unverified",
+            "account_status": "Inactive",
+            "registered": "October 31, 2026",
+        },
+    ]
+    out = compile_puck_email(puck_data, rows_override=rows)
+    assert out["warnings"] == []
+    assert out["resolved_row_count"] == 2
+    assert "Vernon Rolfson" in out["html"]
+    assert "serenity@example.com" in out["html"]
+    assert "19.4.206.172" in out["html"]
+    assert "Verified" in out["html"]
+    assert "Active" in out["html"]
+    assert "Unverified" in out["html"]
+    assert "Inactive" in out["html"]
+    assert "<script>" not in out["html"]
+    assert "if mso | IE" in out["html"]
+
+
+def test_compile_semantic_tag_variants_and_tag_group() -> None:
+    puck_data = {
+        "root": {"props": {"subjectTemplate": "Tag Variants", "canvasWidth": 600}},
+        "content": [
+            {
+                "type": "Section",
+                "props": {
+                    "id": "sec-dark",
+                    "backgroundColor": "#09090b",
+                    "content": [
+                        {
+                            "type": "StatusBadge",
+                            "props": {
+                                "id": "sb-solid",
+                                "text": "Blocked",
+                                "tone": "red",
+                                "variant": "solid",
+                                "surface": "dark",
+                                "icon": "block",
+                            },
+                        },
+                        {
+                            "type": "TagGroupBlock",
+                            "props": {
+                                "id": "tg-1",
+                                "variant": "outlined",
+                                "surface": "dark",
+                                "tags": [
+                                    {"text": "Verified", "tone": "indigo", "variant": "soft", "icon": "check"},
+                                    {"text": "Active", "tone": "green", "variant": "outlined", "icon": "check"},
+                                    {"text": "Inactive", "tone": "neutral", "variant": "outlined", "icon": "minus"},
+                                    {"text": "Unverified", "tone": "amber", "variant": "solid", "icon": "spinner"},
+                                ],
+                            },
+                        },
+                    ],
+                },
+            }
+        ],
+    }
+    out = compile_puck_email(puck_data)
+    assert out["warnings"] == []
+    assert "Blocked" in out["html"]
+    assert "#dc2626" in out["html"]
+    assert "#1e1b4b" in out["html"]
+    assert "#052e16" in out["html"]
+    assert "#ea580c" in out["html"]
+    assert "if mso | IE" in out["html"]
+
+
+def test_compile_ledger_bento_and_dark_table() -> None:
+    puck_data = {
+        "root": {
+            "props": {
+                "subjectTemplate": "FY 2026 Ledger ({{table.row_count}})",
+                "bodyBackgroundColor": "#09090b",
+                "canvasWidth": 640,
+            }
+        },
+        "content": [
+            {
+                "type": "LedgerSummaryPreset",
+                "props": {
+                    "id": "ldg-sec",
+                    "backgroundColor": "#111111",
+                    "content": [
+                        {
+                            "type": "LedgerBentoBlock",
+                            "props": {
+                                "id": "bento-1",
+                                "primaryLabel": "GROSS OPERATING OUTFLOW",
+                                "primaryTag": "Receipts ({{table.row_count}})",
+                                "primaryValue": "US$ 711,862",
+                                "leftLabel": "GROSS OPERATING INFLOW",
+                                "leftValue": "{{table.row_count}}",
+                                "rightLabel": "RECONCILED",
+                                "rightValue": "5",
+                            },
+                        },
+                        {
+                            "type": "LedgerTableBlock",
+                            "props": {
+                                "id": "ldg-tbl-1",
+                                "title": "LEDGER ENTRIES",
+                                "badgeText": "ENTRIES ({{table.row_count}})",
+                                "columns": [
+                                    {"key": "entry_id", "label": "ENTRY", "format": "mono"},
+                                    {"key": "status", "label": "STATUS", "format": "tag_soft"},
+                                    {"key": "amount", "label": "AMOUNT", "align": "right", "format": "currency"},
+                                ],
+                            },
+                        },
+                    ],
+                },
+            }
+        ],
+    }
+    rows = [
+        {"entry_id": "LDG-096", "status": "Verified", "amount": 21200},
+        {"entry_id": "LDG-095", "status": "Blocked", "amount": 3190},
+    ]
+    out = compile_puck_email(puck_data, rows_override=rows)
+    assert out["warnings"] == []
+    assert out["subject"] == "FY 2026 Ledger (2)"
+    assert "#f0ef56" in out["html"]
+    assert "#fdb5e4" in out["html"]
+    assert "#ff5a26" in out["html"]
+    assert "LDG-096" in out["html"]
+    assert "$21,200.00" in out["html"]
+    assert "if mso | IE" in out["html"]
+
+
+def test_compile_multiple_webfonts_and_block_overrides() -> None:
+    puck_data = {
+        "root": {
+            "props": {
+                "subjectTemplate": "Multi-Font Check",
+                "fontFamily": "'Inter', 'Segoe UI', Arial, sans-serif",
+            }
+        },
+        "content": [
+            {
+                "type": "Section",
+                "props": {
+                    "id": "s1",
+                    "content": [
+                        {
+                            "type": "RichText",
+                            "props": {
+                                "id": "rt0",
+                                "content": "<p>Inherited root Inter copy</p>",
+                            },
+                        },
+                        {
+                            "type": "Heading",
+                            "props": {
+                                "id": "h1",
+                                "text": "Serif Headline",
+                                "fontFamily": "'Merriweather', Georgia, serif",
+                            },
+                        },
+                        {
+                            "type": "RichText",
+                            "props": {
+                                "id": "rt1",
+                                "content": "<p>Monospace note</p>",
+                                "fontFamily": "'JetBrains Mono', Consolas, 'Courier New', monospace",
+                            },
+                        },
+                        {
+                            "type": "Button",
+                            "props": {
+                                "id": "b1",
+                                "label": "Space Button",
+                                "href": "https://example.com",
+                                "fontFamily": "'Space Grotesk', Arial, Helvetica, sans-serif",
+                            },
+                        },
+                    ],
+                },
+            }
+        ],
+    }
+    out = compile_puck_email(puck_data)
+    assert out["warnings"] == []
+    assert '<mj-font name="Inter"' in out["mjml"]
+    assert '<mj-font name="Merriweather"' in out["mjml"]
+    assert '<mj-font name="JetBrains Mono"' in out["mjml"]
+    assert '<mj-font name="Space Grotesk"' in out["mjml"]
+    assert "Inter" in out["html"]
+    assert "Merriweather" in out["html"]
+    assert "JetBrains Mono" in out["html"]
+    assert "Space Grotesk" in out["html"]
+
+

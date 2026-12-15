@@ -1,24 +1,29 @@
-import { Gauge, Loader2, Play, Server, SlidersHorizontal, Square } from "lucide-react";
+import {
+  Columns2,
+  Gauge,
+  HelpCircle,
+  Keyboard,
+  Loader2,
+  PanelRightClose,
+  PanelRightOpen,
+  Rows2,
+  Server,
+  ShieldCheck,
+  Terminal,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useServerChanges } from "@/api/live-sync";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { toast } from "@/components/ui/toast";
 import {
-  UiSdkPopover,
-  UiSdkPopoverContent,
-  UiSdkPopoverTrigger,
-} from "@/components/ui-sdk/popover";
-import {
-  UiSdkSelect,
-  UiSdkSelectContent,
-  UiSdkSelectItem,
-  UiSdkSelectTrigger,
-  UiSdkSelectValue,
-} from "@/components/ui-sdk/select";
+  UiSdkTooltip,
+  UiSdkTooltipContent,
+  UiSdkTooltipTrigger,
+} from "@/components/ui-sdk/tooltip";
 import { fetchAuthStatus } from "@/features/auth";
+import { cn } from "@/lib/utils";
 import { AppLayout } from "../../shell/app-layout";
 import {
   type CreateScheduleRequest,
@@ -38,7 +43,6 @@ import {
   startRun,
   toggleSchedule,
 } from "./api";
-import { BottomPanel, type BottomTab } from "./components/bottom-panel";
 import {
   ConfirmDialog,
   NewFileDialog,
@@ -46,21 +50,36 @@ import {
   type ProjectFormValue,
   RenameDialog,
 } from "./components/dialogs";
-import { type Buffer, EditorPane, type SaveState } from "./components/editor-pane";
-import { ProjectExplorer } from "./components/project-explorer";
+import { type Buffer, EditorPane, type EditorTab, type SaveState } from "./components/editor-pane";
+import { LoadTestSidebar, type LoadTestSidebarView } from "./components/loadtest-sidebar";
 import { type ReadyInfo, RunPanel, type RunPanelTab } from "./components/run-panel";
 import { errorMessage, isLive } from "./components/run-status";
 import { RunnersDialog } from "./components/runners-dialog";
+import { ScenarioRunBar } from "./components/scenario-run-bar";
+import { LoadTestTabStrip } from "./components/tab-strip";
 import { formatSeconds, readLoadProfile } from "./k6-options";
 import "./loadtesting.css";
 import { useRunMonitor } from "./use-run-monitor";
 
 const PROJECT_KEY = "loadtest_last_project";
+const LAYOUT_KEY = "loadtest_results_layout_v1";
 const DRAFT_SCRIPT = "loadtest_draft_script";
 const DRAFT_NAME = "loadtest_draft_name";
 
 const runnerKey = (id: string) => `loadtest_runner_${id}`;
 const envKey = (id: string) => `loadtest_env_${id}`;
+
+type ResultsLayout = "vertical" | "horizontal";
+
+function loadResultsLayout(): ResultsLayout {
+  try {
+    const saved = localStorage.getItem(LAYOUT_KEY);
+    if (saved === "vertical" || saved === "horizontal") return saved;
+  } catch {
+    // fall through
+  }
+  return "vertical";
+}
 
 function readDraft(): string | null {
   try {
@@ -188,9 +207,13 @@ export function LoadTestingScreen() {
   const [schedules, setSchedules] = useState<ScheduleView[]>(() => memoryCache.schedules);
   const [schedulesLoading, setSchedulesLoading] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<RunPanelTab>("run");
-  const [bottomTab, setBottomTab] = useState<BottomTab>("environment");
-  const [bottomCollapsed, setBottomCollapsed] = useState(false);
+
+  const [editorTab, setEditorTab] = useState<EditorTab>("script");
+  const [resultsTab, setResultsTab] = useState<RunPanelTab>("overview");
+  const [resultsLayout, setResultsLayout] = useState<ResultsLayout>(loadResultsLayout);
+  const [sidebarView, setSidebarView] = useState<LoadTestSidebarView>("files");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [activeLaunch, setActiveLaunch] = useState<{ runId: string; fileId: string } | null>(null);
@@ -205,7 +228,7 @@ export function LoadTestingScreen() {
   const writeChain = useRef(new Map<string, Promise<void>>());
   const openedFor = useRef<string | null>(null);
   const draftedFor = useRef<string | null>(null);
-  const bottomRef = usePanelRef();
+  const sidebarRef = usePanelRef();
   buffersRef.current = buffers;
   projectIdRef.current = projectId;
 
@@ -215,6 +238,27 @@ export function LoadTestingScreen() {
       buffersRef.current = next;
       return next;
     });
+  }, []);
+
+  const toggleSidebarPanel = useCallback(() => {
+    const panel = sidebarRef.current;
+    if (!panel) return;
+    if (panel.isCollapsed()) {
+      panel.expand();
+      setSidebarOpen(true);
+    } else {
+      panel.collapse();
+      setSidebarOpen(false);
+    }
+  }, [sidebarRef]);
+
+  const handleSetResultsLayout = useCallback((layout: ResultsLayout) => {
+    setResultsLayout(layout);
+    try {
+      localStorage.setItem(LAYOUT_KEY, layout);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const reloadRunners = useCallback(() => {
@@ -270,7 +314,6 @@ export function LoadTestingScreen() {
     }
   }, [detail]);
 
-  // Concurrent boot fetch
   useEffect(() => {
     let cancel = false;
     setBootError(null);
@@ -363,6 +406,7 @@ export function LoadTestingScreen() {
 
   const openFile = useCallback(
     async (project: string, file: ProjectFileView) => {
+      setEditorTab("script");
       if (buffersRef.current.some((buffer) => buffer.id === file.id)) {
         setActiveId(file.id);
         return;
@@ -471,6 +515,7 @@ export function LoadTestingScreen() {
           },
         ]);
         setActiveId(file.id);
+        setEditorTab("script");
         toast.success("Imported from API Studio", file.path);
       })
       .catch((err) =>
@@ -616,18 +661,18 @@ export function LoadTestingScreen() {
     const known = file ?? buffersRef.current.find((buffer) => buffer.id === id);
     if (known && known.kind !== "scenario") {
       setLaunchError("Only a scenario can be launched.");
-      setRightTab("run");
+      setResultsTab("overview");
       return;
     }
     if (!runnerId) {
       setLaunchError("Choose a runner first.");
-      setRightTab("run");
+      setResultsTab("overview");
       setRunnersOpen(runners.length === 0);
       return;
     }
     setLaunching(true);
     setLaunchError(null);
-    setRightTab("run");
+    setResultsTab("overview");
     try {
       if (!buffersRef.current.some((buffer) => buffer.id === id) && file) {
         await openFile(project, file);
@@ -654,8 +699,7 @@ export function LoadTestingScreen() {
       setSelectedRunId(run.id);
       setActiveLaunch({ runId: run.id, fileId: fresh.id });
       setRuns((prev) => [run, ...prev.filter((item) => item.id !== run.id)]);
-      setBottomTab("output");
-      if (bottomRef.current?.isCollapsed()) bottomRef.current.expand();
+      setResultsTab("overview");
     } catch (err) {
       setLaunchError(errorMessage(err, "Couldn't start the run."));
     } finally {
@@ -696,6 +740,45 @@ export function LoadTestingScreen() {
       { id: file.id, path: file.path, kind: file.kind, content: file.content, saved: file.content },
     ]);
     setActiveId(file.id);
+    setEditorTab("script");
+  };
+
+  const duplicateFile = (file: ProjectFileView) => {
+    if (!detail) return;
+    void (async () => {
+      const source = buffersRef.current.find((buffer) => buffer.id === file.id);
+      const content =
+        source?.content ?? (await projectsApi.file(detail.project.id, file.id)).content;
+      const path = copyPath(file.path, new Set(detail.files.map((item) => item.path)));
+      const created = await projectsApi.createFile(detail.project.id, {
+        path,
+        kind: file.kind,
+        content,
+      });
+      const view: ProjectFileView = {
+        id: created.id,
+        path: created.path,
+        kind: created.kind,
+        size: created.content.length,
+        updatedAt: created.updatedAt,
+      };
+      setDetail((current) => (current ? { ...current, files: [...current.files, view] } : current));
+      setBufferState((prev) => [
+        ...prev,
+        {
+          id: created.id,
+          path: created.path,
+          kind: created.kind,
+          content: created.content,
+          saved: created.content,
+        },
+      ]);
+      setActiveId(created.id);
+      setEditorTab("script");
+      toast.success("File duplicated", created.path);
+    })().catch((err) =>
+      toast.error("Duplicate failed", errorMessage(err, "Couldn't duplicate the file.")),
+    );
   };
 
   const handleCreateSchedule = async (
@@ -745,141 +828,53 @@ export function LoadTestingScreen() {
     }
   };
 
-  const runnerOptions = useMemo(
-    () =>
-      runners.map((item) => ({
-        value: item.id,
-        label: item.enabled ? item.name : `${item.name} (disabled)`,
-      })),
-    [runners],
+  const closeBuffer = (id: string) => {
+    void writeFile(id)
+      .catch(() => {})
+      .finally(() => {
+        setBufferState((prev) => {
+          const idx = prev.findIndex((b) => b.id === id);
+          const next = prev.filter((buffer) => buffer.id !== id);
+          setActiveId((current) => {
+            if (current !== id) return current;
+            return next[Math.min(idx, next.length - 1)]?.id ?? null;
+          });
+          return next;
+        });
+      });
+  };
+
+  const activeFileView = useMemo(
+    () => detail?.files.find((f) => f.id === activeId) ?? null,
+    [detail?.files, activeId],
   );
 
-  const envOptions = useMemo(
-    () => [
-      { value: "none", label: "No environment" },
-      ...(detail?.environments ?? []).map((item) => ({
-        value: item.id,
-        label: item.name,
-      })),
-    ],
-    [detail?.environments],
-  );
+  const breadcrumb = detail?.project.name
+    ? active
+      ? `${detail.project.name} / ${active.path}`
+      : detail.project.name
+    : "…";
 
   return (
-    <AppLayout wide flush>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-40 shrink-0 min-w-0 items-center gap-8 border-b border-line bg-canvas px-10">
-          <Gauge className="size-14 shrink-0 text-secondary" />
-          <span className="hidden text-caption text-secondary sm:inline">Load testing</span>
-          <span className="hidden text-secondary sm:inline">/</span>
-          <span className="min-w-0 max-w-200 truncate text-label text-primary">
-            {detail?.project.name ?? "…"}
-          </span>
-
-          <div className="ml-auto flex min-w-0 items-center gap-6">
-            <div className="w-150 shrink-0">
-              <UiSdkSelect
-                value={runnerId}
-                placeholder="Select runner"
-                items={runnerOptions}
-                onValueChange={(id) => {
-                  setRunnerId(id);
-                  if (projectId) localStorage.setItem(runnerKey(projectId), id);
-                }}
-              >
-                <UiSdkSelectTrigger className="h-28 text-caption" aria-label="Runner">
-                  <UiSdkSelectValue placeholder="Runner" />
-                </UiSdkSelectTrigger>
-                <UiSdkSelectContent className="w-200">
-                  {runnerOptions.length === 0 ? (
-                    <div className="px-10 py-6 text-caption text-secondary">No runners yet</div>
-                  ) : (
-                    runnerOptions.map((option) => (
-                      <UiSdkSelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </UiSdkSelectItem>
-                    ))
-                  )}
-                </UiSdkSelectContent>
-              </UiSdkSelect>
-            </div>
-
-            <div className="hidden w-150 shrink-0 sm:block">
-              <UiSdkSelect
-                value={environmentId ?? "none"}
-                placeholder="Environment"
-                items={envOptions}
-                onValueChange={(id) => {
-                  const next = id === "none" ? null : id;
-                  setEnvironmentId(next);
-                  if (projectId) localStorage.setItem(envKey(projectId), next ?? "");
-                  setBottomTab("environment");
-                  if (bottomRef.current?.isCollapsed()) bottomRef.current.expand();
-                }}
-              >
-                <UiSdkSelectTrigger className="h-28 text-caption" aria-label="Environment">
-                  <UiSdkSelectValue placeholder="Environment" />
-                </UiSdkSelectTrigger>
-                <UiSdkSelectContent className="w-180">
-                  {envOptions.map((option) => (
-                    <UiSdkSelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </UiSdkSelectItem>
-                  ))}
-                </UiSdkSelectContent>
-              </UiSdkSelect>
-            </div>
-
-            <LimitPopover
-              summary={profile.summary}
-              custom={limit !== null}
-              initial={profile}
-              onFollowScript={() => setLimit(null)}
-              onApply={setLimit}
-            />
-
-            {launchLive && activeLaunch ? (
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => {
-                  const run = runs.find((item) => item.id === activeLaunch.runId);
-                  if (run)
-                    void cancelRun(run.id).catch((err) =>
-                      setLaunchError(errorMessage(err, "Couldn't stop the run.")),
-                    );
-                }}
-              >
-                <Square className="size-12" /> Stop
-              </Button>
-            ) : (
-              <Button
-                variant="run"
-                size="sm"
-                disabled={launching || active?.kind !== "scenario"}
-                onClick={() => void launch()}
-              >
-                {launching ? (
-                  <Loader2 className="size-13 animate-spin" />
-                ) : (
-                  <Play className="size-13" />
-                )}
-                Run
-              </Button>
-            )}
-
-            <Button variant="outline" size="sm" onClick={() => setRunnersOpen(true)}>
-              <Server className="size-13" />
-              <span className="hidden md:inline">Runners</span>
-              {runners.length > 0 && (
-                <span className="hidden rounded-full bg-subtle px-5 py-1 font-mono text-[10px] text-secondary md:inline">
-                  {runners.length}
-                </span>
-              )}
-            </Button>
+    <AppLayout
+      wide
+      flush
+      topBarCenter={
+        <div className="flex min-w-0 items-center gap-8">
+          <div className="flex size-20 shrink-0 items-center justify-center rounded-control bg-primary text-on-action shadow-xs">
+            <Gauge className="size-11" />
           </div>
-        </header>
-
+          <span className="text-caption font-semibold tracking-tight text-primary">
+            Load Testing
+          </span>
+          <span className="text-caption text-secondary/60">/</span>
+          <span className="max-w-320 truncate text-caption font-medium text-secondary">
+            {breadcrumb}
+          </span>
+        </div>
+      }
+    >
+      <div className="loadtesting flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas text-body">
         {bootError ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-10">
             <p className="text-label text-primary">{bootError}</p>
@@ -897,14 +892,238 @@ export function LoadTestingScreen() {
             orientation="horizontal"
             className="min-h-0 min-w-0 flex-1 overflow-hidden"
           >
+            {/* Left/Main Workbench Area (matching API Client) */}
+            <ResizablePanel id="loadtest-main" defaultSize="78%" minSize="42%">
+              <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+                <LoadTestTabStrip
+                  buffers={buffers}
+                  activeId={activeId}
+                  environments={detail.environments}
+                  activeEnvId={environmentId}
+                  runningFileId={launchLive ? (activeLaunch?.fileId ?? null) : null}
+                  canCreateFile={Boolean(detail.project)}
+                  onSelectEnvironment={(next) => {
+                    setEnvironmentId(next);
+                    if (projectId) localStorage.setItem(envKey(projectId), next ?? "");
+                  }}
+                  onManageEnvironments={() => setEditorTab("environment")}
+                  onSelect={(id) => {
+                    setActiveId(id);
+                    setEditorTab("script");
+                  }}
+                  onClose={closeBuffer}
+                  onNewFile={(kind) => setNewFile({ kind })}
+                />
+
+                <ScenarioRunBar
+                  files={detail.files}
+                  activeBuffer={active}
+                  saveState={saveState}
+                  runners={runners}
+                  runnerId={runnerId}
+                  profile={profile}
+                  customLimit={limit}
+                  launching={launching}
+                  launchLive={launchLive}
+                  launchError={launchError}
+                  problems={problems}
+                  onSelectFile={(file) => void openFile(detail.project.id, file)}
+                  onSelectRunner={(id) => {
+                    setRunnerId(id);
+                    if (projectId) localStorage.setItem(runnerKey(projectId), id);
+                  }}
+                  onOpenRunners={() => setRunnersOpen(true)}
+                  onFollowScriptLimit={() => setLimit(null)}
+                  onApplyLimit={setLimit}
+                  onSave={() => {
+                    if (activeId) void writeFile(activeId).catch(() => {});
+                  }}
+                  onRenameActive={() => {
+                    if (activeFileView) setRename(activeFileView);
+                  }}
+                  onDuplicateActive={() => {
+                    if (activeFileView) duplicateFile(activeFileView);
+                  }}
+                  onNewFile={(kind) => setNewFile({ kind })}
+                  onRun={() => void launch()}
+                  onStop={() => {
+                    if (!activeLaunch) return;
+                    const run = runs.find((item) => item.id === activeLaunch.runId);
+                    if (run) {
+                      void cancelRun(run.id).catch((err) =>
+                        setLaunchError(errorMessage(err, "Couldn't stop the run.")),
+                      );
+                    }
+                  }}
+                  onSchedule={() => {
+                    if (!sidebarOpen) {
+                      sidebarRef.current?.expand();
+                      setSidebarOpen(true);
+                    }
+                    setSidebarView("schedules");
+                    reloadSchedules();
+                  }}
+                  onDismissLaunchError={() => setLaunchError(null)}
+                />
+
+                <ResizablePanelGroup
+                  key={resultsLayout}
+                  id={`loadtest-editor-group-${resultsLayout}`}
+                  orientation={resultsLayout === "vertical" ? "horizontal" : "vertical"}
+                  className="min-h-0 flex-1"
+                >
+                  <ResizablePanel
+                    id="loadtest-editor"
+                    defaultSize="52%"
+                    minSize="25%"
+                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                  >
+                    <EditorPane
+                      buffers={buffers}
+                      activeId={activeId}
+                      activeTab={editorTab}
+                      onTabChange={setEditorTab}
+                      saveState={saveState}
+                      canRun={active?.kind === "scenario" && Boolean(runnerId)}
+                      running={launching || launchLive}
+                      scriptProfile={scriptProfile}
+                      customLimit={limit}
+                      onFollowScriptLimit={() => setLimit(null)}
+                      onApplyLimit={setLimit}
+                      environment={{
+                        environments: detail.environments,
+                        activeId: environmentId,
+                        onSelect: (id) => {
+                          setEnvironmentId(id);
+                          if (projectId) localStorage.setItem(envKey(projectId), id ?? "");
+                        },
+                        onCreate: async (name) => {
+                          const created = await projectsApi.createEnvironment(detail.project.id, {
+                            name,
+                            variables: [],
+                          });
+                          setDetail((current) =>
+                            current
+                              ? { ...current, environments: [...current.environments, created] }
+                              : current,
+                          );
+                          setEnvironmentId(created.id);
+                          toast.success("Environment created", created.name);
+                        },
+                        onSave: async (id, name, variables) => {
+                          const saved = await projectsApi.updateEnvironment(detail.project.id, id, {
+                            name,
+                            variables,
+                          });
+                          setDetail((current) =>
+                            current
+                              ? {
+                                  ...current,
+                                  environments: current.environments.map((item) =>
+                                    item.id === id ? saved : item,
+                                  ),
+                                }
+                              : current,
+                          );
+                          toast.success("Environment saved", saved.name);
+                        },
+                        onDelete: (env) =>
+                          setConfirm({
+                            title: `Delete ${env.name}?`,
+                            description:
+                              "Variables in this environment are removed. Stored secrets cannot be recovered.",
+                            confirmLabel: "Delete environment",
+                            run: async () => {
+                              await projectsApi.deleteEnvironment(detail.project.id, env.id);
+                              const rest = detail.environments.filter((item) => item.id !== env.id);
+                              setDetail((current) =>
+                                current ? { ...current, environments: rest } : current,
+                              );
+                              if (environmentId === env.id) setEnvironmentId(rest[0]?.id ?? null);
+                              toast.success("Environment deleted", env.name);
+                            },
+                          }),
+                      }}
+                      onChange={(id, content) =>
+                        setBufferState((prev) =>
+                          prev.map((buffer) =>
+                            buffer.id === id ? { ...buffer, content } : buffer,
+                          ),
+                        )
+                      }
+                      onSave={() => {
+                        if (activeId) void writeFile(activeId).catch(() => {});
+                      }}
+                      onRun={() => void launch()}
+                      onNewFile={(kind) => setNewFile({ kind })}
+                    />
+                  </ResizablePanel>
+
+                  <ResizableHandle withHandle />
+
+                  <ResizablePanel
+                    id="loadtest-results"
+                    defaultSize="48%"
+                    minSize="20%"
+                    maxSize="75%"
+                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                  >
+                    <RunPanel
+                      tab={resultsTab}
+                      onTabChange={setResultsTab}
+                      runs={runs}
+                      selectedRunId={selectedRunId}
+                      onSelectRun={setSelectedRunId}
+                      detail={monitor.detail}
+                      samples={monitor.samples}
+                      monitorError={monitor.error}
+                      ready={ready}
+                      launching={launching}
+                      launchError={launchError}
+                      onRun={() => void launch()}
+                      onStop={async (run) => {
+                        await cancelRun(run.id);
+                      }}
+                      onOpenRunners={() => setRunnersOpen(true)}
+                      onOpenSchedules={() => {
+                        if (!sidebarOpen) {
+                          sidebarRef.current?.expand();
+                          setSidebarOpen(true);
+                        }
+                        setSidebarView("schedules");
+                        reloadSchedules();
+                      }}
+                    />
+                  </ResizablePanel>
+                </ResizablePanelGroup>
+              </div>
+            </ResizablePanel>
+
+            <ResizableHandle withHandle />
+
+            {/* Right-Hand File Explorer & Tools Sidebar (matching API Client Sidebar) */}
             <ResizablePanel
-              id="loadtest-explorer"
-              defaultSize="18%"
-              minSize="12%"
-              maxSize="34%"
-              className="min-w-0 min-h-0 overflow-hidden"
+              id="loadtest-sidebar"
+              panelRef={sidebarRef}
+              collapsible
+              collapsedSize="40px"
+              defaultSize="22%"
+              minSize="15%"
+              maxSize="36%"
+              onResize={() => setSidebarOpen(!(sidebarRef.current?.isCollapsed() ?? false))}
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
             >
-              <ProjectExplorer
+              <LoadTestSidebar
+                panelExpanded={sidebarOpen}
+                onExpand={() => {
+                  sidebarRef.current?.expand();
+                  setSidebarOpen(true);
+                }}
+                view={sidebarView}
+                onViewChange={(nextView) => {
+                  setSidebarView(nextView);
+                  if (nextView === "schedules") reloadSchedules();
+                }}
                 projects={projects}
                 project={detail.project}
                 files={detail.files}
@@ -935,50 +1154,7 @@ export function LoadTestingScreen() {
                 onOpenFile={(file) => void openFile(detail.project.id, file)}
                 onNewFile={(kind, folder) => setNewFile({ kind, folder })}
                 onRenameFile={setRename}
-                onDuplicateFile={(file) => {
-                  void (async () => {
-                    const source = buffersRef.current.find((buffer) => buffer.id === file.id);
-                    const content =
-                      source?.content ??
-                      (await projectsApi.file(detail.project.id, file.id)).content;
-                    const path = copyPath(
-                      file.path,
-                      new Set(detail.files.map((item) => item.path)),
-                    );
-                    const created = await projectsApi.createFile(detail.project.id, {
-                      path,
-                      kind: file.kind,
-                      content,
-                    });
-                    const view: ProjectFileView = {
-                      id: created.id,
-                      path: created.path,
-                      kind: created.kind,
-                      size: created.content.length,
-                      updatedAt: created.updatedAt,
-                    };
-                    setDetail((current) =>
-                      current ? { ...current, files: [...current.files, view] } : current,
-                    );
-                    setBufferState((prev) => [
-                      ...prev,
-                      {
-                        id: created.id,
-                        path: created.path,
-                        kind: created.kind,
-                        content: created.content,
-                        saved: created.content,
-                      },
-                    ]);
-                    setActiveId(created.id);
-                    toast.success("File duplicated", created.path);
-                  })().catch((err) =>
-                    toast.error(
-                      "Duplicate failed",
-                      errorMessage(err, "Couldn't duplicate the file."),
-                    ),
-                  );
-                }}
+                onDuplicateFile={duplicateFile}
                 onDeleteFile={(file) =>
                   setConfirm({
                     title: `Delete ${file.path}?`,
@@ -1002,177 +1178,152 @@ export function LoadTestingScreen() {
                   })
                 }
                 onRunFile={(file) => void launch(file)}
-              />
-            </ResizablePanel>
-
-            <ResizableHandle withHandle />
-
-            <ResizablePanel
-              id="loadtest-center"
-              defaultSize="52%"
-              minSize="34%"
-              className="min-w-0 min-h-0 overflow-hidden"
-            >
-              <ResizablePanelGroup
-                id="loadtest-editor-group"
-                orientation="vertical"
-                className="min-h-0 min-w-0 overflow-hidden"
-              >
-                <ResizablePanel
-                  id="loadtest-editor"
-                  defaultSize="70%"
-                  minSize="30%"
-                  className="min-w-0 min-h-0 overflow-hidden"
-                >
-                  <EditorPane
-                    buffers={buffers}
-                    activeId={activeId}
-                    saveState={saveState}
-                    canRun={active?.kind === "scenario" && Boolean(runnerId)}
-                    running={launching || launchLive}
-                    onSelect={setActiveId}
-                    onClose={(id) => {
-                      void writeFile(id)
-                        .catch(() => {})
-                        .finally(() => {
-                          setBufferState((prev) => prev.filter((buffer) => buffer.id !== id));
-                          setActiveId((current) => (current === id ? null : current));
-                        });
-                    }}
-                    onChange={(id, content) =>
-                      setBufferState((prev) =>
-                        prev.map((buffer) => (buffer.id === id ? { ...buffer, content } : buffer)),
-                      )
-                    }
-                    onSave={() => {
-                      if (activeId) void writeFile(activeId).catch(() => {});
-                    }}
-                    onRun={() => void launch()}
-                  />
-                </ResizablePanel>
-
-                <ResizableHandle withHandle />
-
-                <ResizablePanel
-                  id="loadtest-bottom"
-                  panelRef={bottomRef}
-                  collapsible
-                  collapsedSize="36px"
-                  defaultSize="30%"
-                  minSize="140px"
-                  onResize={() => setBottomCollapsed(bottomRef.current?.isCollapsed() ?? false)}
-                  className="min-w-0 min-h-0 overflow-hidden"
-                >
-                  <BottomPanel
-                    tab={bottomTab}
-                    onTabChange={setBottomTab}
-                    collapsed={bottomCollapsed}
-                    onToggleCollapsed={() => {
-                      const panel = bottomRef.current;
-                      if (!panel) return;
-                      if (panel.isCollapsed()) panel.expand();
-                      else panel.collapse();
-                    }}
-                    environment={{
-                      environments: detail.environments,
-                      activeId: environmentId,
-                      onSelect: (id) => {
-                        setEnvironmentId(id);
-                        if (projectId) localStorage.setItem(envKey(projectId), id ?? "");
-                      },
-                      onCreate: async (name) => {
-                        const created = await projectsApi.createEnvironment(detail.project.id, {
-                          name,
-                          variables: [],
-                        });
-                        setDetail((current) =>
-                          current
-                            ? { ...current, environments: [...current.environments, created] }
-                            : current,
-                        );
-                        setEnvironmentId(created.id);
-                        toast.success("Environment created", created.name);
-                      },
-                      onSave: async (id, name, variables) => {
-                        const saved = await projectsApi.updateEnvironment(detail.project.id, id, {
-                          name,
-                          variables,
-                        });
-                        setDetail((current) =>
-                          current
-                            ? {
-                                ...current,
-                                environments: current.environments.map((item) =>
-                                  item.id === id ? saved : item,
-                                ),
-                              }
-                            : current,
-                        );
-                        toast.success("Environment saved", saved.name);
-                      },
-                      onDelete: (env) =>
-                        setConfirm({
-                          title: `Delete ${env.name}?`,
-                          description:
-                            "Variables in this environment are removed. Stored secrets cannot be recovered.",
-                          confirmLabel: "Delete environment",
-                          run: async () => {
-                            await projectsApi.deleteEnvironment(detail.project.id, env.id);
-                            const rest = detail.environments.filter((item) => item.id !== env.id);
-                            setDetail((current) =>
-                              current ? { ...current, environments: rest } : current,
-                            );
-                            if (environmentId === env.id) setEnvironmentId(rest[0]?.id ?? null);
-                            toast.success("Environment deleted", env.name);
-                          },
-                        }),
-                    }}
-                    detail={selectedRunId ? monitor.detail : null}
-                    selectedRunId={selectedRunId}
-                  />
-                </ResizablePanel>
-              </ResizablePanelGroup>
-            </ResizablePanel>
-
-            <ResizableHandle withHandle />
-
-            <ResizablePanel
-              id="loadtest-run"
-              defaultSize="30%"
-              minSize="22%"
-              maxSize="46%"
-              className="min-w-0 min-h-0 overflow-hidden"
-            >
-              <RunPanel
-                tab={rightTab}
-                onTabChange={(nextTab) => {
-                  setRightTab(nextTab);
-                  if (nextTab === "schedules") reloadSchedules();
-                }}
                 runs={runs}
                 selectedRunId={selectedRunId}
-                onSelectRun={setSelectedRunId}
-                detail={monitor.detail}
-                samples={monitor.samples}
-                monitorError={monitor.error}
-                ready={ready}
-                launching={launching}
-                launchError={launchError}
-                onRun={() => void launch()}
-                onStop={async (run) => {
-                  await cancelRun(run.id);
+                onSelectRun={(id) => {
+                  setSelectedRunId(id);
+                  setResultsTab("overview");
                 }}
-                onOpenRunners={() => setRunnersOpen(true)}
                 schedules={schedules}
                 schedulesLoading={schedulesLoading}
-                activeScript={active?.content}
+                ready={ready}
                 onCreateSchedule={handleCreateSchedule}
                 onToggleSchedule={handleToggleSchedule}
                 onDeleteSchedule={handleDeleteSchedule}
+                runners={runners}
+                activeRunnerId={runnerId}
+                onSelectRunner={(id) => {
+                  setRunnerId(id);
+                  if (projectId) localStorage.setItem(runnerKey(projectId), id);
+                }}
+                onOpenRunners={() => setRunnersOpen(true)}
               />
             </ResizablePanel>
           </ResizablePanelGroup>
         )}
+
+        {/* Bottom Status / Utility Bar (matching API Client) */}
+        <div className="flex h-28 shrink-0 items-center justify-between border-t border-line bg-canvas px-12 text-caption text-secondary select-none">
+          <div className="flex items-center gap-6">
+            <UiSdkTooltip>
+              <UiSdkTooltipTrigger
+                aria-label={sidebarOpen ? "Collapse right sidebar" : "Expand right sidebar"}
+                onClick={toggleSidebarPanel}
+                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
+              >
+                {sidebarOpen ? (
+                  <PanelRightClose className="size-13 text-secondary hover:text-primary" />
+                ) : (
+                  <PanelRightOpen className="size-13 text-primary" />
+                )}
+              </UiSdkTooltipTrigger>
+              <UiSdkTooltipContent side="top" sideOffset={6}>
+                {sidebarOpen ? "Collapse explorer sidebar" : "Expand explorer sidebar"}
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
+
+            <UiSdkTooltip>
+              <UiSdkTooltipTrigger
+                aria-label="Environment & secrets"
+                onClick={() => setEditorTab("environment")}
+                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
+              >
+                <ShieldCheck className="size-13 text-emerald-600 dark:text-emerald-400" />
+              </UiSdkTooltipTrigger>
+              <UiSdkTooltipContent side="top" sideOffset={6}>
+                Environment variables &amp; secrets
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
+
+            <UiSdkTooltip>
+              <UiSdkTooltipTrigger
+                aria-label="k6 Live Output"
+                onClick={() => setResultsTab("output")}
+                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
+              >
+                <Terminal className="size-13 text-secondary hover:text-primary" />
+              </UiSdkTooltipTrigger>
+              <UiSdkTooltipContent side="top" sideOffset={6}>
+                k6 Output Terminal
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
+
+            <div className="flex h-20 items-center gap-4 px-6 text-caption font-medium text-emerald-600 dark:text-emerald-400">
+              <span className="size-6 rounded-full bg-emerald-500" />
+              <span>Auto-save</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <UiSdkTooltip>
+              <UiSdkTooltipTrigger
+                aria-label="Manage runners"
+                onClick={() => setRunnersOpen(true)}
+                className="flex h-20 cursor-pointer items-center gap-4 rounded-control px-6 transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
+              >
+                <Server className="size-12" />
+                <span className="text-caption font-medium">Runners ({runners.length})</span>
+              </UiSdkTooltipTrigger>
+              <UiSdkTooltipContent side="top" sideOffset={6}>
+                Configure local &amp; remote SSH k6 runners
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
+
+            <UiSdkTooltip>
+              <UiSdkTooltipTrigger
+                aria-label="k6 Documentation"
+                onClick={() => window.open("https://grafana.com/docs/k6/latest/", "_blank")}
+                className="hidden h-20 cursor-pointer items-center gap-4 rounded-control px-6 transition-all duration-150 ease-out hover:bg-subtle hover:text-primary sm:flex"
+              >
+                <HelpCircle className="size-13" />
+                <span className="text-caption font-medium">k6 Docs</span>
+              </UiSdkTooltipTrigger>
+              <UiSdkTooltipContent side="top" sideOffset={6}>
+                Open Grafana k6 Documentation
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
+
+            <UiSdkTooltip>
+              <UiSdkTooltipTrigger
+                aria-label="Keyboard shortcuts"
+                onClick={() => {
+                  window.dispatchEvent(
+                    new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+                  );
+                }}
+                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
+              >
+                <Keyboard className="size-13" />
+              </UiSdkTooltipTrigger>
+              <UiSdkTooltipContent side="top" sideOffset={6}>
+                Command Palette (Ctrl+K) · Save (Ctrl+S) · Run (Ctrl+↵)
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
+
+            <UiSdkTooltip>
+              <UiSdkTooltipTrigger
+                aria-label="Toggle split layout"
+                onClick={() =>
+                  handleSetResultsLayout(resultsLayout === "horizontal" ? "vertical" : "horizontal")
+                }
+                className={cn(
+                  "flex size-20 cursor-pointer items-center justify-center rounded-control text-secondary transition-all duration-150 ease-out hover:bg-subtle hover:text-primary active:scale-90",
+                )}
+              >
+                {resultsLayout === "vertical" ? (
+                  <Columns2 className="size-13 text-primary" />
+                ) : (
+                  <Rows2 className="size-13 text-primary" />
+                )}
+              </UiSdkTooltipTrigger>
+              <UiSdkTooltipContent side="top" sideOffset={6}>
+                {resultsLayout === "vertical"
+                  ? "Side-by-side layout (click for two-row layout)"
+                  : "Two-row layout (click for side-by-side layout)"}
+              </UiSdkTooltipContent>
+            </UiSdkTooltip>
+          </div>
+        </div>
       </div>
 
       <RunnersDialog
@@ -1263,95 +1414,5 @@ export function LoadTestingScreen() {
         }}
       />
     </AppLayout>
-  );
-}
-
-function LimitPopover({
-  summary,
-  custom,
-  initial,
-  onFollowScript,
-  onApply,
-}: {
-  summary: string;
-  custom: boolean;
-  initial: { vus: number; durationSeconds: number };
-  onFollowScript: () => void;
-  onApply: (value: { vus: number; durationSeconds: number }) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [vus, setVus] = useState(String(initial.vus));
-  const [seconds, setSeconds] = useState(String(initial.durationSeconds));
-
-  useEffect(() => {
-    if (!custom) {
-      setVus(String(initial.vus));
-      setSeconds(String(initial.durationSeconds));
-    }
-  }, [custom, initial.vus, initial.durationSeconds]);
-
-  return (
-    <UiSdkPopover open={open} onOpenChange={setOpen}>
-      <UiSdkPopoverTrigger
-        className="hidden h-28 max-w-220 items-center gap-6 rounded-control border border-line px-8 text-caption text-primary hover:bg-subtle md:flex"
-        title="Configure VU cap and hard-stop duration"
-      >
-        <SlidersHorizontal className="size-12 shrink-0 text-secondary" />
-        <span className="truncate">{custom ? summary : `Script · ${summary}`}</span>
-      </UiSdkPopoverTrigger>
-      <UiSdkPopoverContent align="end" className="w-280">
-        <div className="flex flex-col gap-10">
-          <p className="text-caption text-secondary">
-            k6 follows the script. A cap only limits the runner and sets when Tester stops the run.
-          </p>
-          <Button
-            variant={!custom ? "secondary" : "outline"}
-            size="xs"
-            onClick={() => {
-              onFollowScript();
-              setOpen(false);
-            }}
-            className="justify-start"
-          >
-            Follow the script
-          </Button>
-          <div className="flex flex-col gap-8 border-t border-line pt-8">
-            <label className="flex items-center justify-between gap-8 text-caption text-secondary">
-              VU cap
-              <Input
-                value={vus}
-                onChange={(e) => setVus(e.target.value)}
-                className="h-26 w-80 text-caption"
-                inputMode="numeric"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-8 text-caption text-secondary">
-              Hard stop (seconds)
-              <Input
-                value={seconds}
-                onChange={(e) => setSeconds(e.target.value)}
-                className="h-26 w-80 text-caption"
-                inputMode="numeric"
-              />
-            </label>
-            <Button
-              size="xs"
-              onClick={() => {
-                onApply({
-                  vus: Math.max(1, Math.round(Number(vus) || initial.vus)),
-                  durationSeconds: Math.max(
-                    1,
-                    Math.round(Number(seconds) || initial.durationSeconds),
-                  ),
-                });
-                setOpen(false);
-              }}
-            >
-              Use this cap
-            </Button>
-          </div>
-        </div>
-      </UiSdkPopoverContent>
-    </UiSdkPopover>
   );
 }

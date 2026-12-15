@@ -71,15 +71,23 @@ export function TablesScreen() {
   const [activeDataset, setActiveDataset] = useState<GeneratedDataset | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [loadingTableId, setLoadingTableId] = useState<string | null>(null);
+  const [serverTableIds, setServerTableIds] = useState<Set<string>>(() => new Set());
+  const [serverSyncVersion, setServerSyncVersion] = useState(0);
   const saveTimers = useRef(new Map<string, number>());
   const pendingSaves = useRef(new Map<string, UserTable>());
   const tableSaveQueue = useRef(new TableSaveQueue());
   const serverTableRefs = useRef(new Set<string>());
+  const serverVersionsRef = useRef(new Map<string, string>());
+  const inflightTableLoads = useRef(new Map<string, Promise<void>>());
   const localDatasetCache = useRef(new Map<string, GeneratedDataset>());
   const serverDatasetIds = useRef(new Set<string>());
   const datasetLoadStarted = useRef(false);
 
   const persistTable = useCallback((table: UserTable) => {
+    if (table.rowsLoaded === false) {
+      return Promise.resolve();
+    }
     return tableSaveQueue.current.enqueue(table.id, async () => {
       try {
         await tablesApi.upsert(table);
@@ -91,18 +99,62 @@ export function TablesScreen() {
     });
   }, []);
 
+  const fetchTableFull = useCallback(async (tableId: string) => {
+    if (!tableId) return;
+    const existing = inflightTableLoads.current.get(tableId);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      setLoadingTableId(tableId);
+      try {
+        const fullSpec = await tablesApi.get(tableId);
+        const mapped = pendingSaves.current.get(fullSpec.id) ?? fromServerTable(fullSpec, { rowsLoaded: true });
+        setTables((prev) =>
+          prev.map((t) => (t.id === mapped.id ? mapped : t)),
+        );
+      } catch (error) {
+        console.error(`Failed to load rows for table "${tableId}"`, error);
+      } finally {
+        inflightTableLoads.current.delete(tableId);
+        setLoadingTableId((curr) => (curr === tableId ? null : curr));
+      }
+    })();
+
+    inflightTableLoads.current.set(tableId, promise);
+    return promise;
+  }, []);
+
   const syncFromServer = useCallback(async (showToast = false) => {
     setSyncing(true);
     try {
-      const serverList = await tablesApi.list();
-      const mapped = serverList.map(
-        (item) => pendingSaves.current.get(item.id) ?? fromServerTable(item),
-      );
+      const serverList = await tablesApi.list({ includeRows: false });
       const currentServerRefs = new Set(
-        mapped.flatMap((table) => [table.id, table.name.toLowerCase()]),
+        serverList.flatMap((table) => [table.id, table.name.toLowerCase()]),
       );
+      const nextServerIds = new Set(serverList.map((table) => table.id));
       const previousServerRefs = serverTableRefs.current;
+
       setTables((prev) => {
+        const prevById = new Map(prev.map((t) => [t.id, t]));
+        const mapped = serverList.map((item) => {
+          const pending = pendingSaves.current.get(item.id);
+          if (pending) return pending;
+          const prevTable = prevById.get(item.id);
+          const itemUpdatedIso = new Date(item.updated_at).toISOString();
+          const canReuseLoadedRows =
+            prevTable?.rowsLoaded &&
+            prevTable.updatedAt === itemUpdatedIso &&
+            (item.row_count === undefined || prevTable.rows.length === item.row_count);
+          if (canReuseLoadedRows) {
+            return prevTable;
+          }
+          const shell = fromServerTable(item, { rowsLoaded: (item.row_count ?? 0) === 0 });
+          if (prevTable?.rowsLoaded && prevTable.rows.length > 0 && shell.rows.length === 0) {
+            return { ...shell, rows: prevTable.rows, rowsLoaded: false };
+          }
+          return shell;
+        });
+
         const byId = new Map(mapped.map((t) => [t.id, t]));
         const byName = new Map(mapped.map((t) => [t.name.toLowerCase(), t]));
         const localOnly = prev.filter(
@@ -114,9 +166,25 @@ export function TablesScreen() {
         );
         return [...mapped, ...localOnly];
       });
+      const nextVersions = new Map(
+        serverList.map((t) => [t.id, `${t.updated_at}:${t.row_count ?? 0}`]),
+      );
+      const hadPreviousSync = serverVersionsRef.current.size > 0;
+      const anyTableChanged =
+        hadPreviousSync &&
+        (nextVersions.size !== serverVersionsRef.current.size ||
+          serverList.some(
+            (t) => serverVersionsRef.current.get(t.id) !== nextVersions.get(t.id),
+          ));
+      serverVersionsRef.current = nextVersions;
       serverTableRefs.current = currentServerRefs;
+      setServerTableIds(nextServerIds);
+      if (showToast || anyTableChanged) {
+        setServerSyncVersion((v) => v + 1);
+      }
+
       if (showToast) {
-        toast.success(`Synced ${mapped.length} server table(s)`);
+        toast.success(`Synced ${serverList.length} server table(s)`);
       }
     } catch (error) {
       console.error("Failed to sync tables from server", error);
@@ -240,7 +308,17 @@ export function TablesScreen() {
   };
 
   const handleUpdateTable = (updated: UserTable) => {
+    const prevTable = tables.find((t) => t.id === updated.id);
+    const metaOnly =
+      serverTableRefs.current.has(updated.id) &&
+      (updated.rowsLoaded === false || updated.rows === prevTable?.rows);
     setTables((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    if (metaOnly) {
+      void tablesApi.updateMeta(updated.id, updated).catch((error) => {
+        console.error("Failed to save table metadata", error);
+      });
+      return;
+    }
     queueTableSave(updated);
   };
 
@@ -471,6 +549,10 @@ export function TablesScreen() {
             <TableWorkspace
               tables={tables}
               activeTableId={currentTable.id}
+              isServerBacked={serverTableIds.has(currentTable.id)}
+              serverSyncVersion={serverSyncVersion}
+              isLoadingRows={loadingTableId === currentTable.id && currentTable.rowsLoaded === false}
+              onRequestFullTable={(id) => void fetchTableFull(id)}
               onUpdateTable={handleUpdateTable}
               onDeleteTable={handleDeleteTable}
               onDuplicateTable={handleDuplicateTable}

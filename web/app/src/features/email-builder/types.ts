@@ -16,7 +16,22 @@ export interface DataTableColumnDef {
   key: string;
   label: string;
   align: "left" | "center" | "right";
-  format: "text" | "number" | "currency" | "date" | "status_pill" | "link";
+  format:
+    | "text"
+    | "number"
+    | "currency"
+    | "date"
+    | "status_pill"
+    | "tag_soft"
+    | "tag_outlined"
+    | "tag_solid"
+    | "verified_pill"
+    | "outline_status_pill"
+    | "mono"
+    | "user_profile"
+    | "link";
+  secondaryKey?: string;
+  avatarKey?: string;
   widthPx?: number;
 }
 

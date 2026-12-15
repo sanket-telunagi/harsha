@@ -239,7 +239,9 @@ export function RunnersDialog({
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-foreground truncate">{headerTitle}</h2>
-                <p className="text-[11px] text-muted-foreground truncate mt-0.5">{headerSubtitle}</p>
+                <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                  {headerSubtitle}
+                </p>
               </div>
             </div>
           </div>
@@ -251,7 +253,11 @@ export function RunnersDialog({
               className="flex size-26 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer transition"
               title={isMaximized ? "Restore size" : "Maximize"}
             >
-              {isMaximized ? <IconMinimize className="size-14" /> : <IconMaximize className="size-14" />}
+              {isMaximized ? (
+                <IconMinimize className="size-14" />
+              ) : (
+                <IconMaximize className="size-14" />
+              )}
             </button>
             <button
               type="button"
@@ -612,7 +618,9 @@ function RunnerCard({
           <IconRefresh className={cn("mr-4 size-11", pf?.loading && "animate-spin")} />
           Check preflight
         </Button>
-        <span className="text-[10px] text-muted-foreground">Added {formatWhen(runner.createdAt)}</span>
+        <span className="text-[10px] text-muted-foreground">
+          Added {formatWhen(runner.createdAt)}
+        </span>
       </div>
     </article>
   );
@@ -736,7 +744,9 @@ function RunnerForm({
   }, [createdTargetId, targets, allTunnels]);
 
   const global = runner ? runner.teamId === null : scope === "everyone";
-  const policies: RunPolicy[] = global ? ["managers", "everyone"] : ["managers", "team", "everyone"];
+  const policies: RunPolicy[] = global
+    ? ["managers", "everyone"]
+    : ["managers", "team", "everyone"];
   const policy = policies.includes(runPolicy) ? runPolicy : "managers";
 
   const runCheck = async () => {
@@ -802,7 +812,8 @@ function RunnerForm({
       );
       const { targets: updated } = await onReloadTargets();
       const newTcp = updated.find(
-        (t) => t.protocol === "tcp" && (t.tunnelName === currentTunnel.name || t.name === targetName),
+        (t) =>
+          t.protocol === "tcp" && (t.tunnelName === currentTunnel.name || t.name === targetName),
       );
       if (newTcp) setTargetId(newTcp.id);
     } catch (err) {
@@ -947,7 +958,9 @@ function RunnerForm({
                   >
                     {opt.title}
                   </span>
-                  <span className="text-[11px] text-muted-foreground leading-snug">{opt.subtitle}</span>
+                  <span className="text-[11px] text-muted-foreground leading-snug">
+                    {opt.subtitle}
+                  </span>
                 </button>
               );
             })}
@@ -1002,8 +1015,8 @@ function RunnerForm({
             {allTunnels.length === 0 ? (
               <div className="flex flex-col items-center gap-10 rounded-lg border border-dashed border-border p-16 text-center">
                 <p className="text-xs text-muted-foreground max-w-xs">
-                  No tunnels configured yet. A tunnel securely routes SSH traffic to private machines
-                  without opening inbound firewall ports.
+                  No tunnels configured yet. A tunnel securely routes SSH traffic to private
+                  machines without opening inbound firewall ports.
                 </p>
                 <Button size="sm" onClick={onOpenWizard}>
                   <IconPlus className="mr-4 size-13" /> Create your first tunnel
@@ -1258,7 +1271,7 @@ function RunnerForm({
             <IconInfoCircle className="mt-0.5 size-14 shrink-0" />
             <span>
               {connection === "local"
-                ? "Specify the k6 binary command or full path on this machine. The default \"k6\" assumes it is on your PATH."
+                ? 'Specify the k6 binary command or full path on this machine. The default "k6" assumes it is on your PATH.'
                 : "Tester will SSH into the remote machine and look for k6 at the path you specify. It will also upload and execute test scripts in the working directory. Make sure k6 is installed on the remote machine, or use the preflight check to install it automatically."}
             </span>
           </div>
@@ -1348,10 +1361,7 @@ function RunnerForm({
               <Label htmlFor="runner-policy" className="text-xs font-medium">
                 Who can run tests
               </Label>
-              <UiSdkSelect
-                value={policy}
-                onValueChange={(val) => setRunPolicy(val as RunPolicy)}
-              >
+              <UiSdkSelect value={policy} onValueChange={(val) => setRunPolicy(val as RunPolicy)}>
                 <UiSdkSelectTrigger id="runner-policy" className="h-32 text-xs">
                   <UiSdkSelectValue />
                 </UiSdkSelectTrigger>
@@ -1507,5 +1517,3 @@ function HostKeyCard({
     </div>
   );
 }
-
-

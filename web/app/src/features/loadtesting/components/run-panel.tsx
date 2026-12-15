@@ -1,30 +1,45 @@
+import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
+  Copy,
   Download,
+  Eraser,
   FileCode,
   FileDown,
   FileSpreadsheet,
   FileText,
   Gauge,
-  History,
   Loader2,
   Play,
-  Plus,
   RotateCcw,
+  Search,
+  Server,
   Square,
-  Trash2,
+  Terminal,
   Users,
+  WrapText,
+  X,
   XCircle,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { Progress } from "@/components/ui/progress";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import {
   UiSdkMenu,
@@ -33,28 +48,30 @@ import {
   UiSdkMenuTrigger,
 } from "@/components/ui-sdk/menu";
 import {
-  UiSdkTabs,
-  UiSdkTabsIndicator,
-  UiSdkTabsList,
-  UiSdkTabsTab,
-} from "@/components/ui-sdk/tabs";
+  UiSdkTooltip,
+  UiSdkTooltipContent,
+  UiSdkTooltipTrigger,
+} from "@/components/ui-sdk/tooltip";
+import {
+  PANEL_TAB_BAR_CLASS,
+  PANEL_TAB_CLASS,
+  TAB_INDICATOR_CLASS,
+} from "@/features/api-client/components/panel-chrome";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "../../../lib/format";
 import {
-  type CreateScheduleRequest,
   getExportCsvUrl,
   getExportHtmlUrl,
   getExportJsonUrl,
   type RunDetailResponse,
   type RunView,
   type SampleView,
-  type ScheduleView,
 } from "../api";
 import { formatSeconds, type LoadProfile } from "../k6-options";
 import { errorMessage, formatElapsed, formatWhen, isLive, RunStateBadge } from "./run-status";
 import { UPlotChart } from "./uplot-chart";
 
-export type RunPanelTab = "run" | "history" | "schedules";
+export type RunPanelTab = "overview" | "output" | "thresholds" | "script";
 
 export interface ReadyInfo {
   scenarioPath: string | null;
@@ -80,182 +97,45 @@ export interface RunPanelProps {
   onRun: () => void;
   onStop: (run: RunView) => Promise<void>;
   onOpenRunners: () => void;
-  schedules: ScheduleView[];
-  schedulesLoading?: boolean;
-  activeScript?: string;
-  onCreateSchedule: (data: Omit<CreateScheduleRequest, "runnerId" | "script" | "vus" | "durationSeconds">) => Promise<void>;
-  onToggleSchedule: (id: string, enabled: boolean) => Promise<void>;
-  onDeleteSchedule: (id: string) => Promise<void>;
+  onOpenSchedules: () => void;
 }
-
-const TAB_CLASS =
-  "relative inline-flex h-34 shrink-0 cursor-pointer select-none items-center gap-6 whitespace-nowrap px-4 font-sans text-label font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:font-semibold data-[selected]:text-primary";
 
 export function RunPanel(props: RunPanelProps) {
-  const { tab, onTabChange, runs, schedules } = props;
-  const liveCount = runs.filter((r) => isLive(r.state)).length;
-  const enabledSchedules = schedules.filter((s) => s.enabled).length;
+  const {
+    tab,
+    onTabChange,
+    selectedRunId,
+    onSelectRun,
+    detail,
+    samples,
+    monitorError,
+    launching,
+    onRun,
+    onStop,
+  } = props;
 
-  return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
-      <div className="shrink-0 border-b border-line px-12 pt-4">
-        <UiSdkTabs
-          value={tab}
-          onValueChange={(v) => {
-            if (v) onTabChange(v as RunPanelTab);
-          }}
-        >
-          <UiSdkTabsList className="relative flex h-34 items-center gap-14 overflow-x-auto no-scrollbar">
-            <UiSdkTabsTab value="run" className={TAB_CLASS}>
-              <Activity className="size-13 shrink-0" />
-              <span>Execution</span>
-              {liveCount > 0 && <span className="loadtest-pulse size-6 rounded-full bg-[#16a34a]" />}
-            </UiSdkTabsTab>
-            <UiSdkTabsTab value="history" className={TAB_CLASS}>
-              <History className="size-13 shrink-0" />
-              <span>History</span>
-              <span className="text-caption text-secondary">{runs.length}</span>
-            </UiSdkTabsTab>
-            <UiSdkTabsTab value="schedules" className={TAB_CLASS}>
-              <CalendarClock className="size-13 shrink-0" />
-              <span>Schedules</span>
-              {enabledSchedules > 0 && (
-                <span className="rounded-full bg-primary/10 px-6 py-1 text-[10px] font-mono text-primary">
-                  {enabledSchedules}
-                </span>
-              )}
-            </UiSdkTabsTab>
-            <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-all duration-150" />
-          </UiSdkTabsList>
-        </UiSdkTabs>
-      </div>
-
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-        {tab === "history" ? (
-          <RunHistory {...props} />
-        ) : tab === "schedules" ? (
-          <SchedulesView {...props} />
-        ) : props.selectedRunId ? (
-          <RunDetail {...props} />
-        ) : (
-          <ReadyCard {...props} />
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ReadyCard({
-  ready,
-  launching,
-  launchError,
-  onRun,
-  onOpenRunners,
-  onTabChange,
-}: RunPanelProps) {
-  const rows: Array<[string, ReactNode]> = [
-    [
-      "Scenario",
-      ready.scenarioPath ? <code className="font-mono">{ready.scenarioPath}</code> : "—",
-    ],
-    [
-      "Runner",
-      ready.runnerName ? (
-        <button
-          type="button"
-          onClick={onOpenRunners}
-          className="text-primary underline-offset-2 hover:underline cursor-pointer"
-          title="Configure runners"
-        >
-          {ready.runnerName}
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={onOpenRunners}
-          className="text-action underline-offset-2 hover:underline cursor-pointer"
-        >
-          Configure runner…
-        </button>
-      ),
-    ],
-    ["Environment", ready.environmentName ?? "None"],
-    ["Load", ready.profile?.summary ?? "—"],
-  ];
-
-  return (
-    <div className="flex flex-col gap-16 p-16">
-      <div className="flex flex-col gap-4">
-        <span className="text-label-strong text-primary">Ready to run</span>
-        <span className="text-caption text-secondary">
-          The scenario runs on the runner with the environment&apos;s variables and secrets. Live
-          metrics stream here.
-        </span>
-      </div>
-      <dl className="flex flex-col divide-y divide-line rounded-control border border-line">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex items-baseline justify-between gap-12 px-12 py-8">
-            <dt className="text-caption text-secondary shrink-0">{label}</dt>
-            <dd className="min-w-0 truncate text-right text-label text-primary">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {ready.problems.map((problem) => (
-        <p
-          key={problem}
-          className="flex gap-8 rounded-control border border-[#f59e0b]/30 bg-[#f59e0b]/10 px-10 py-8 text-caption text-primary"
-        >
-          <AlertTriangle className="mt-1 size-13 shrink-0 text-[#d97706]" />
-          <span>{problem}</span>
-        </p>
-      ))}
-      {launchError && (
-        <p className="rounded-control border border-[#B42318]/25 bg-[#B42318]/10 px-10 py-8 text-caption text-[#B42318]">
-          {launchError}
-        </p>
-      )}
-      <div className="flex flex-col gap-8">
-        <Button variant="run" onClick={onRun} disabled={launching || !ready.scenarioPath}>
-          {launching ? <Loader2 className="size-14 animate-spin" /> : <Play className="size-14" />}
-          {launching ? "Starting…" : "Run scenario"}
-        </Button>
-        {ready.scenarioPath && ready.runnerId && (
-          <Button variant="outline" size="sm" onClick={() => onTabChange("schedules")}>
-            <CalendarClock className="size-13" /> Schedule recurring run
-          </Button>
-        )}
-      </div>
-      <p className="text-center text-caption text-secondary">
-        Tip: <kbd className="font-mono">Ctrl+Enter</kbd> runs from the editor.
-      </p>
-    </div>
-  );
-}
-
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [active]);
-  return now;
-}
-
-function RunDetail({
-  detail,
-  samples,
-  monitorError,
-  onSelectRun,
-  onStop,
-  onRun,
-  launching,
-}: RunPanelProps) {
   const [stopping, setStopping] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
-  const run = detail?.run;
+
+  const run = detail?.run ?? null;
   const live = run ? isLive(run.state) : false;
   const now = useNow(live);
+
+  const { thresholds, checks } = useMemo(() => readSummary(detail), [detail]);
+  const passedThresholds = thresholds.filter((t) => t.ok).length;
+  const passedChecks = checks.filter((c) => c.fails === 0).length;
+  const totalRules = thresholds.length + checks.length;
+  const passedRules = passedThresholds + passedChecks;
+  const hasRuleFailure = totalRules > 0 && passedRules < totalRules;
+
+  const logLinesCount = useMemo(() => {
+    const raw = [detail?.run.errorMessage, detail?.logTail].filter(Boolean).join("\n\n");
+    return raw ? raw.split(/\r?\n/).length : 0;
+  }, [detail?.run.errorMessage, detail?.logTail]);
+
+  const started = run ? (run.startedAt ?? run.createdAt) : 0;
+  const ended = run ? (run.finishedAt ?? now) : 0;
+  const elapsed = run ? Math.max(0, ended - started) : 0;
 
   const handleExportPdf = async () => {
     if (!detail) return;
@@ -281,97 +161,82 @@ function RunDetail({
     }
   };
 
-  if (!run) {
-    return (
-      <div className="flex items-center justify-center gap-8 p-24 text-caption text-secondary">
-        {monitorError ?? (
-          <>
-            <Loader2 className="size-14 animate-spin" /> Connecting to the run…
-          </>
-        )}
-      </div>
-    );
-  }
-
-  const latest = samples[samples.length - 1] ?? run.latest;
-  const started = run.startedAt ?? run.createdAt;
-  const ended = run.finishedAt ?? now;
-  const elapsed = Math.max(0, ended - started);
-  const total = run.durationSeconds * 1000;
-  const progress = Math.min(100, (elapsed / total) * 100);
-  const errorPct = latest ? latest.failedRate * 100 : 0;
-  const ms = (v: number | null | undefined) =>
-    v == null ? "—" : `${v.toFixed(v < 10 ? 1 : 0)} ms`;
-
   return (
-    <div className="flex flex-col gap-14 p-14">
-      <div className="flex flex-col gap-8">
-        <div className="flex items-start justify-between gap-8">
-          <div className="flex min-w-0 flex-col gap-4">
-            <span className="truncate text-label-strong text-primary" title={run.name}>
-              {run.name}
-            </span>
-            <span className="truncate text-caption text-secondary">
-              {run.runnerName ?? "Runner"} · {run.createdByName ?? "you"} ·{" "}
-              {formatWhen(run.createdAt)}
-            </span>
-          </div>
-          <RunStateBadge run={run} />
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="h-4 overflow-hidden rounded-full bg-subtle">
-            <div
-              className={cn(
-                "h-full rounded-full transition-[width] duration-700",
-                run.state === "failed" || run.state === "lost" || run.thresholdsFailed
-                  ? "bg-[#ef4444]"
-                  : live
-                    ? "bg-[#16a34a]"
-                    : "bg-secondary",
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
+      <Tabs
+        value={tab}
+        onValueChange={(v) => {
+          if (v) onTabChange(v as RunPanelTab);
+        }}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        {/* Tab Strip matching API Client ResponseViewer */}
+        <div className={cn(PANEL_TAB_BAR_CLASS, "relative z-20 overflow-visible")}>
+          <TabsList
+            aria-label="Execution and telemetry sections"
+            className="relative flex h-full w-auto shrink-0 items-center gap-12 overflow-x-auto no-scrollbar"
+          >
+            <TabsTab value="overview" className={PANEL_TAB_CLASS}>
+              <span>Overview</span>
+              {live && <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />}
+            </TabsTab>
+            <TabsTab value="output" data-tab="loadtest-output" className={PANEL_TAB_CLASS}>
+              <span>Output</span>
+              {live ? (
+                <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />
+              ) : logLinesCount > 0 ? (
+                <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full border border-line bg-subtle px-5 font-mono text-[10px] tabular-nums text-secondary leading-none">
+                  {logLinesCount}
+                </span>
+              ) : null}
+            </TabsTab>
+            <TabsTab value="thresholds" className={PANEL_TAB_CLASS}>
+              <span>Thresholds</span>
+              {totalRules > 0 && (
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded border px-5 py-1 font-mono text-[10.5px] font-semibold tabular-nums leading-none",
+                    hasRuleFailure
+                      ? "border-rose-500/30 bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                      : "border-emerald-500/30 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+                  )}
+                >
+                  {passedRules}/{totalRules}
+                </span>
               )}
-              style={{ width: `${live ? progress : 100}%` }}
-            />
-          </div>
-          <div className="flex justify-between font-mono text-caption text-secondary">
-            <span>{formatElapsed(elapsed)}</span>
-            <span>
-              {live
-                ? `${formatSeconds(Math.max(0, (total - elapsed) / 1000))} left`
-                : formatSeconds(run.durationSeconds)}
-            </span>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-6">
-          {live && run.canCancel && (
-            <Button
-              variant="destructive"
-              size="xs"
-              disabled={stopping || run.state === "stopping"}
-              onClick={async () => {
-                setStopping(true);
-                try {
-                  await onStop(run);
-                } finally {
-                  setStopping(false);
-                }
-              }}
-            >
-              <Square className="size-11" />
-              {run.state === "stopping" ? "Stopping…" : "Stop"}
-            </Button>
-          )}
-          {!live && (
-            <Button variant="outline" size="xs" onClick={onRun} disabled={launching}>
-              <RotateCcw className="size-11" /> Run again
-            </Button>
-          )}
-          {!live && (
+            </TabsTab>
+            {detail?.script && (
+              <TabsTab value="script" className={PANEL_TAB_CLASS}>
+                <span>Run Script</span>
+              </TabsTab>
+            )}
+            <TabsIndicator className={TAB_INDICATOR_CLASS} />
+          </TabsList>
+
+          {run && !live && (
             <UiSdkMenu>
-              <UiSdkMenuTrigger className="inline-flex h-24 items-center gap-4 rounded-control border border-line px-8 text-caption text-primary hover:bg-subtle">
-                <Download className="size-11" /> Export{" "}
-                <ChevronDown className="size-10 text-secondary" />
-              </UiSdkMenuTrigger>
-              <UiSdkMenuContent align="start" className="w-180">
+              <div className="inline-flex h-24 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas shadow-2xs">
+                <button
+                  type="button"
+                  onClick={handleExportPdf}
+                  disabled={exportingPdf}
+                  className="inline-flex h-24 cursor-pointer items-center gap-5 border-r border-line px-8 text-[11px] font-medium leading-none text-primary transition-colors hover:bg-subtle disabled:opacity-50"
+                >
+                  {exportingPdf ? (
+                    <Loader2 className="size-11 animate-spin" />
+                  ) : (
+                    <Download className="size-11 text-secondary" />
+                  )}
+                  <span>Export</span>
+                </button>
+                <UiSdkMenuTrigger
+                  aria-label="Export run formats"
+                  className="flex h-24 w-22 items-center justify-center text-secondary transition-colors hover:bg-subtle hover:text-primary"
+                >
+                  <ChevronDown className="size-11" />
+                </UiSdkMenuTrigger>
+              </div>
+              <UiSdkMenuContent align="end" sideOffset={6} className="w-190 text-caption font-sans">
                 <UiSdkMenuItem onSelect={handleExportPdf} disabled={exportingPdf}>
                   {exportingPdf ? (
                     <Loader2 className="size-13 animate-spin text-[#ef4444]" />
@@ -395,19 +260,358 @@ function RunDetail({
               </UiSdkMenuContent>
             </UiSdkMenu>
           )}
-          <Button variant="ghost" size="xs" onClick={() => onSelectRun(null)} className="ml-auto">
-            New run
+        </div>
+
+        {/* Sub-header Status & Telemetry Strip matching ResponseViewer */}
+        {selectedRunId && (
+          <div className="flex h-28 shrink-0 items-center gap-10 overflow-x-auto border-b border-line bg-canvas px-10 text-caption no-scrollbar">
+            {run ? (
+              <>
+                <RunStateBadge run={run} className="!py-0.5 !px-6 font-mono text-[10.5px]" />
+                <span className="inline-flex shrink-0 items-center gap-4 text-secondary">
+                  <Clock className="size-11" />
+                  <span className="font-mono tabular-nums text-primary">
+                    {formatElapsed(elapsed)}
+                  </span>
+                  <span className="text-secondary/60">/</span>
+                  <span className="font-mono tabular-nums">
+                    {formatSeconds(run.durationSeconds)}
+                  </span>
+                </span>
+                <span className="hidden shrink-0 items-center gap-4 text-secondary sm:inline-flex">
+                  <Users className="size-11" />
+                  <span className="font-mono tabular-nums">{run.vus} VUs</span>
+                </span>
+                {run.runnerName && (
+                  <span className="hidden min-w-0 items-center gap-4 text-secondary md:inline-flex">
+                    <Server className="size-11 shrink-0" />
+                    <span className="truncate">{run.runnerName}</span>
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-6 text-secondary">
+                <Loader2 className="size-12 animate-spin" />
+                <span>{monitorError ?? "Connecting to run…"}</span>
+              </span>
+            )}
+
+            <div className="flex-1 min-w-8" />
+
+            {run && (
+              <div className="flex shrink-0 items-center gap-4">
+                {live && run.canCancel && (
+                  <Button
+                    variant="destructive"
+                    size="xs"
+                    disabled={stopping || run.state === "stopping"}
+                    onClick={async () => {
+                      setStopping(true);
+                      try {
+                        await onStop(run);
+                      } finally {
+                        setStopping(false);
+                      }
+                    }}
+                    className="h-22 px-8"
+                  >
+                    <Square className="size-10 fill-current" />
+                    {run.state === "stopping" ? "Stopping…" : "Stop"}
+                  </Button>
+                )}
+
+                {!live && (
+                  <UiSdkTooltip delay={300}>
+                    <UiSdkTooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          onClick={onRun}
+                          disabled={launching}
+                          aria-label="Run scenario again"
+                          className="inline-flex h-22 cursor-pointer items-center gap-4 rounded-control border border-line bg-canvas px-8 text-[11px] font-medium text-primary transition-colors hover:bg-subtle disabled:opacity-50"
+                        >
+                          <RotateCcw className="size-11 text-secondary" />
+                          <span>Re-run</span>
+                        </button>
+                      }
+                    />
+                    <UiSdkTooltipContent side="bottom">Run scenario again</UiSdkTooltipContent>
+                  </UiSdkTooltip>
+                )}
+
+                <UiSdkTooltip delay={300}>
+                  <UiSdkTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={() => onSelectRun(null)}
+                        aria-label="Clear run view"
+                        className="flex size-22 cursor-pointer items-center justify-center rounded-control text-secondary transition-colors hover:bg-subtle hover:text-primary"
+                      >
+                        <Eraser className="size-12" />
+                      </button>
+                    }
+                  />
+                  <UiSdkTooltipContent side="bottom">Return to Ready view</UiSdkTooltipContent>
+                </UiSdkTooltip>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div data-slot="stack">
+          <TabsPanel
+            value="overview"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+          >
+            {selectedRunId ? (
+              <RunOverview
+                detail={detail}
+                samples={samples}
+                monitorError={monitorError}
+                now={now}
+              />
+            ) : (
+              <ReadyCard {...props} />
+            )}
+          </TabsPanel>
+
+          <TabsPanel
+            value="output"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <OutputView detail={detail} isSelected={Boolean(selectedRunId)} />
+          </TabsPanel>
+
+          <TabsPanel
+            value="thresholds"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+          >
+            <ThresholdsTabView detail={detail} />
+          </TabsPanel>
+
+          {detail?.script && (
+            <TabsPanel
+              value="script"
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            >
+              <RunScriptSnapshot script={detail.script} runName={detail.run.name} />
+            </TabsPanel>
+          )}
+        </div>
+      </Tabs>
+    </div>
+  );
+}
+
+function ReadyCard({
+  ready,
+  launching,
+  launchError,
+  onRun,
+  onOpenRunners,
+  onOpenSchedules,
+}: RunPanelProps) {
+  const rows: Array<[string, ReactNode]> = [
+    [
+      "Scenario",
+      ready.scenarioPath ? (
+        <code className="font-mono text-caption text-primary">{ready.scenarioPath}</code>
+      ) : (
+        <span className="text-secondary">No scenario open</span>
+      ),
+    ],
+    [
+      "Runner",
+      ready.runnerName ? (
+        <button
+          type="button"
+          onClick={onOpenRunners}
+          className="cursor-pointer font-medium text-primary underline-offset-2 hover:underline"
+          title="Configure runners"
+        >
+          {ready.runnerName}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onOpenRunners}
+          className="cursor-pointer font-medium text-action underline-offset-2 hover:underline"
+        >
+          Configure runner…
+        </button>
+      ),
+    ],
+    ["Environment", ready.environmentName ?? "None"],
+    ["Load profile", ready.profile?.summary ?? "—"],
+  ];
+
+  return (
+    <div className="mx-auto flex w-full max-w-520 flex-col gap-14 p-16">
+      <div className="flex items-start gap-10">
+        <span className="flex size-32 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle/60 text-primary">
+          <Gauge className="size-15" />
+        </span>
+        <div className="flex flex-col gap-2">
+          <span className="text-label-strong font-semibold text-primary">Ready to run</span>
+          <span className="text-caption text-secondary">
+            Runs k6 on the selected runner with your active environment variables and encrypted
+            secrets. Live charts and logs stream directly here.
+          </span>
+        </div>
+      </div>
+
+      <dl className="flex flex-col divide-y divide-line overflow-hidden rounded-lg border border-line bg-field">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex items-baseline justify-between gap-12 px-12 py-8">
+            <dt className="shrink-0 text-caption text-secondary">{label}</dt>
+            <dd className="min-w-0 truncate text-right text-caption font-medium text-primary">
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {ready.problems.map((problem) => (
+        <p
+          key={problem}
+          className="flex items-start gap-8 rounded-lg border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-12 py-8 text-caption text-primary"
+        >
+          <AlertTriangle className="mt-1 size-13 shrink-0 text-[#d97706]" />
+          <span>{problem}</span>
+        </p>
+      ))}
+
+      {launchError && (
+        <p className="rounded-lg border border-[#B42318]/30 bg-[#B42318]/10 px-12 py-8 text-caption text-[#B42318] dark:text-rose-400">
+          {launchError}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-8">
+        <Button
+          variant="run"
+          size="sm"
+          onClick={onRun}
+          disabled={launching || !ready.scenarioPath}
+          className="flex-1"
+        >
+          {launching ? <Loader2 className="size-13 animate-spin" /> : <Play className="size-13" />}
+          {launching ? "Starting…" : "Run scenario"}
+        </Button>
+        {ready.scenarioPath && ready.runnerId && (
+          <Button variant="outline" size="sm" onClick={onOpenSchedules} className="border-line">
+            <CalendarClock className="size-13" /> Schedule
           </Button>
+        )}
+      </div>
+
+      <p className="text-center text-caption text-secondary">
+        Tip:{" "}
+        <kbd className="rounded border border-line bg-subtle px-5 py-1 font-mono">Ctrl+Enter</kbd>{" "}
+        runs the active scenario from the editor.
+      </p>
+    </div>
+  );
+}
+
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+function RunOverview({
+  detail,
+  samples,
+  monitorError,
+  now,
+}: {
+  detail: RunDetailResponse | null;
+  samples: SampleView[];
+  monitorError: string | null;
+  now: number;
+}) {
+  const run = detail?.run;
+
+  if (!run) {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-8 p-24 text-caption text-secondary">
+        {monitorError ?? (
+          <>
+            <Loader2 className="size-14 animate-spin" /> Connecting to the run…
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const live = isLive(run.state);
+  const latest = samples[samples.length - 1] ?? run.latest;
+  const started = run.startedAt ?? run.createdAt;
+  const ended = run.finishedAt ?? now;
+  const elapsed = Math.max(0, ended - started);
+  const total = run.durationSeconds * 1000;
+  const progress = Math.min(100, (elapsed / Math.max(1, total)) * 100);
+  const errorPct = latest ? latest.failedRate * 100 : 0;
+  const ms = (v: number | null | undefined) =>
+    v == null ? "—" : `${v.toFixed(v < 10 ? 1 : 0)} ms`;
+
+  return (
+    <div className="flex flex-col gap-12 p-12">
+      {/* Run header & progress card (1px border) */}
+      <div className="flex flex-col gap-8 rounded-lg border border-line bg-field p-12">
+        <div className="flex items-start justify-between gap-8">
+          <div className="flex min-w-0 flex-col gap-2">
+            <span
+              className="truncate text-label-strong font-semibold text-primary"
+              title={run.name}
+            >
+              {run.name}
+            </span>
+            <span className="truncate text-caption text-secondary">
+              {run.runnerName ?? "Runner"} · {run.createdByName ?? "you"} ·{" "}
+              {formatWhen(run.createdAt)}
+            </span>
+          </div>
+          <RunStateBadge run={run} />
+        </div>
+
+        <Progress
+          value={live ? progress : 100}
+          className={cn(
+            "h-5 border border-line/60 bg-subtle",
+            run.state === "failed" || run.state === "lost" || run.thresholdsFailed
+              ? "[&>div]:bg-[#ef4444]"
+              : live
+                ? "[&>div]:bg-[#16a34a]"
+                : "[&>div]:bg-secondary",
+          )}
+        />
+
+        <div className="flex justify-between font-mono text-caption text-secondary">
+          <span>{formatElapsed(elapsed)} elapsed</span>
+          <span>
+            {live
+              ? `${formatSeconds(Math.max(0, (total - elapsed) / 1000))} remaining`
+              : `${formatSeconds(run.durationSeconds)} target`}
+          </span>
         </div>
       </div>
 
       {run.errorMessage && (
-        <p className="rounded-control border border-[#B42318]/25 bg-[#B42318]/10 px-10 py-8 text-caption text-[#B42318]">
+        <p className="rounded-lg border border-[#B42318]/30 bg-[#B42318]/10 px-12 py-8 text-caption text-[#B42318] dark:text-rose-400">
           {run.errorMessage}
         </p>
       )}
 
-      <div className="grid grid-cols-2 gap-6">
+      {/* 4 KPI Cards with crisp 1px borders */}
+      <div className="grid grid-cols-2 gap-8 xl:grid-cols-4">
         <Kpi
           icon={<Activity className="size-12" />}
           label="Throughput"
@@ -437,14 +641,14 @@ function RunDetail({
         />
       </div>
 
-      <ChartBlock title="Throughput and VUs">
-        <UPlotChart kind="traffic" samples={samples} startedAt={run.startedAt} height={130} />
+      <ChartBlock title="Throughput & Virtual Users">
+        <UPlotChart kind="traffic" samples={samples} startedAt={run.startedAt} height={135} />
       </ChartBlock>
-      <ChartBlock title="Response time">
-        <UPlotChart kind="latency" samples={samples} startedAt={run.startedAt} height={130} />
+      <ChartBlock title="Response Latency Percentiles">
+        <UPlotChart kind="latency" samples={samples} startedAt={run.startedAt} height={135} />
       </ChartBlock>
-      <ChartBlock title="Error rate">
-        <UPlotChart kind="errors" samples={samples} startedAt={run.startedAt} height={90} />
+      <ChartBlock title="Error Rate">
+        <UPlotChart kind="errors" samples={samples} startedAt={run.startedAt} height={95} />
       </ChartBlock>
 
       <SummaryChecks detail={detail} />
@@ -468,17 +672,17 @@ function Kpi({
   return (
     <div
       className={cn(
-        "glass-card gloss-specular flex min-w-0 flex-col gap-4 rounded-xl border border-line/70 px-12 py-10 shadow-2xs transition-all hover:border-line hover:shadow-xs",
-        tone === "bad" && "pastel-pill-blush border-pastel-blush-border/80",
+        "flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-field px-12 py-10 transition-colors hover:border-line-focus/50",
+        tone === "bad" && "pastel-pill-blush border-pastel-blush-border",
       )}
     >
       <span className="flex items-center gap-6 text-caption text-secondary">
         {icon}
-        {label}
+        <span className="truncate">{label}</span>
       </span>
       <span
         className={cn(
-          "font-mono text-label-strong",
+          "font-mono text-[15px] leading-tight tabular-nums",
           tone === "bad" ? "text-pastel-blush-text font-bold" : "text-primary font-semibold",
         )}
       >
@@ -491,9 +695,11 @@ function Kpi({
 
 function ChartBlock({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="glass-card gloss-specular flex flex-col gap-4 rounded-xl border border-line/70 px-10 pb-8 pt-8 shadow-2xs">
-      <span className="px-4 text-caption font-medium text-secondary">{title}</span>
-      {children}
+    <section className="flex flex-col overflow-hidden rounded-lg border border-line bg-field">
+      <div className="flex items-center justify-between border-b border-line bg-subtle/25 px-10 py-6">
+        <span className="text-caption font-semibold text-primary">{title}</span>
+      </div>
+      <div className="pb-6">{children}</div>
     </section>
   );
 }
@@ -541,333 +747,363 @@ function readSummary(detail: RunDetailResponse | null): {
 function SummaryChecks({ detail }: { detail: RunDetailResponse | null }) {
   const { thresholds, checks } = useMemo(() => readSummary(detail), [detail]);
   if (!thresholds.length && !checks.length) return null;
+
   return (
-    <section className="flex flex-col gap-8">
+    <div className="flex flex-col gap-10">
       {thresholds.length > 0 && (
-        <div className="flex flex-col gap-4">
-          <span className="text-eyebrow uppercase tracking-wider text-secondary">Thresholds</span>
-          {thresholds.map((t) => (
-            <div
-              key={`${t.metric}-${t.expression}`}
-              className="flex items-center gap-8 text-caption"
-            >
-              {t.ok ? (
-                <CheckCircle2 className="size-13 shrink-0 text-[#16a34a]" />
-              ) : (
-                <XCircle className="size-13 shrink-0 text-[#ef4444]" />
-              )}
-              <span className="truncate font-mono text-primary">{t.metric}</span>
-              <span className="ml-auto shrink-0 font-mono text-secondary">{t.expression}</span>
-            </div>
-          ))}
+        <div className="overflow-hidden rounded-lg border border-line bg-field">
+          <div className="border-b border-line bg-subtle/30 px-10 py-6 text-eyebrow uppercase tracking-wider text-secondary">
+            Thresholds ({thresholds.filter((t) => t.ok).length}/{thresholds.length})
+          </div>
+          <Table className="table-fixed border-collapse">
+            <TableBody>
+              {thresholds.map((t) => (
+                <TableRow key={`${t.metric}-${t.expression}`} className="h-28 border-b border-line">
+                  <TableCell className="w-28 border-r border-line px-8 py-0 text-center">
+                    {t.ok ? (
+                      <CheckCircle2 className="inline size-13 text-[#16a34a]" />
+                    ) : (
+                      <XCircle className="inline size-13 text-[#ef4444]" />
+                    )}
+                  </TableCell>
+                  <TableCell className="truncate border-r border-line px-10 py-4 font-mono text-caption text-primary">
+                    {t.metric}
+                  </TableCell>
+                  <TableCell className="px-10 py-4 text-right font-mono text-caption text-secondary">
+                    {t.expression}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </div>
       )}
+
       {checks.length > 0 && (
-        <div className="flex flex-col gap-4">
-          <span className="text-eyebrow uppercase tracking-wider text-secondary">Checks</span>
-          {checks.map((c) => {
-            const total = c.passes + c.fails;
-            const rate = total ? (c.passes / total) * 100 : 100;
-            return (
-              <div key={c.name} className="flex items-center gap-8 text-caption">
-                {c.fails === 0 ? (
-                  <CheckCircle2 className="size-13 shrink-0 text-[#16a34a]" />
-                ) : (
-                  <XCircle className="size-13 shrink-0 text-[#ef4444]" />
-                )}
-                <span className="truncate text-primary">{c.name}</span>
-                <span className="ml-auto shrink-0 font-mono text-secondary">
-                  {rate.toFixed(rate === 100 ? 0 : 2)}%
-                </span>
-              </div>
-            );
-          })}
+        <div className="overflow-hidden rounded-lg border border-line bg-field">
+          <div className="border-b border-line bg-subtle/30 px-10 py-6 text-eyebrow uppercase tracking-wider text-secondary">
+            Checks ({checks.filter((c) => c.fails === 0).length}/{checks.length})
+          </div>
+          <Table className="table-fixed border-collapse">
+            <TableBody>
+              {checks.map((c) => {
+                const total = c.passes + c.fails;
+                const rate = total ? (c.passes / total) * 100 : 100;
+                return (
+                  <TableRow key={c.name} className="h-28 border-b border-line">
+                    <TableCell className="w-28 border-r border-line px-8 py-0 text-center">
+                      {c.fails === 0 ? (
+                        <CheckCircle2 className="inline size-13 text-[#16a34a]" />
+                      ) : (
+                        <XCircle className="inline size-13 text-[#ef4444]" />
+                      )}
+                    </TableCell>
+                    <TableCell className="truncate border-r border-line px-10 py-4 text-caption text-primary">
+                      {c.name}
+                    </TableCell>
+                    <TableCell className="w-80 px-10 py-4 text-right font-mono text-caption text-secondary">
+                      {rate.toFixed(rate === 100 ? 0 : 2)}%
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
-function RunHistory({ runs, selectedRunId, onSelectRun, onTabChange }: RunPanelProps) {
-  if (runs.length === 0) {
+function ThresholdsTabView({ detail }: { detail: RunDetailResponse | null }) {
+  const { thresholds, checks } = useMemo(() => readSummary(detail), [detail]);
+  if (!detail) {
     return (
-      <div className="flex flex-col items-center gap-6 p-24 text-center">
-        <History className="size-18 text-secondary" />
-        <span className="text-label text-primary">No runs yet</span>
-        <span className="text-caption text-secondary">
-          Runs of this project&apos;s scenarios show up here.
-        </span>
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 p-24 text-center text-caption text-secondary">
+        <CheckCircle2 className="size-18 text-secondary/50" />
+        <span>Select or execute a run to inspect k6 thresholds and check assertions.</span>
+      </div>
+    );
+  }
+  if (!thresholds.length && !checks.length) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 p-24 text-center text-caption text-secondary">
+        <CheckCircle2 className="size-18 text-secondary/50" />
+        <span>No thresholds or check assertions recorded for this run yet.</span>
       </div>
     );
   }
   return (
-    <ul className="flex flex-col p-6">
-      {runs.map((run) => {
-        const duration =
-          run.finishedAt && run.startedAt ? (run.finishedAt - run.startedAt) / 1000 : null;
-        return (
-          <li key={run.id}>
-            <button
-              type="button"
-              onClick={() => {
-                onSelectRun(run.id);
-                onTabChange("run");
-              }}
-              className={cn(
-                "flex w-full flex-col gap-4 rounded-control px-8 py-8 text-left hover:bg-subtle cursor-pointer",
-                run.id === selectedRunId && "bg-subtle",
-              )}
-            >
-              <span className="flex items-center gap-8">
-                <span className="min-w-0 flex-1 truncate text-label text-primary">{run.name}</span>
-                <RunStateBadge run={run} />
-              </span>
-              <span className="flex gap-10 font-mono text-footer text-secondary">
-                <span>{formatWhen(run.createdAt)}</span>
-                {duration !== null && <span>{formatSeconds(duration)}</span>}
-                {run.latest && <span>{run.latest.rps.toFixed(1)}/s</span>}
-                {run.latest?.p95Ms != null && <span>p95 {run.latest.p95Ms.toFixed(0)}ms</span>}
-                <span className="ml-auto truncate">{run.runnerName}</span>
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="p-12">
+      <SummaryChecks detail={detail} />
+    </div>
   );
 }
 
-const CRON_PRESETS = [
-  { label: "Every 15 min", expr: "*/15 * * * *" },
-  { label: "Hourly", expr: "0 * * * *" },
-  { label: "Daily (00:00)", expr: "0 0 * * *" },
-  { label: "Weekdays 09:00", expr: "0 9 * * 1-5" },
-];
+function RunScriptSnapshot({ script, runName }: { script: string; runName: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-canvas">
+      <div className="flex h-28 shrink-0 items-center justify-between border-b border-line bg-subtle/25 px-12 text-caption">
+        <span className="truncate font-mono text-secondary">Snapshot · {runName}</span>
+        <Button
+          variant="outline"
+          size="xs"
+          className="h-22 border-line"
+          onClick={async () => {
+            await navigator.clipboard.writeText(script);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1200);
+          }}
+        >
+          {copied ? <Check className="size-11 text-emerald-500" /> : <Copy className="size-11" />}
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <pre className="min-h-0 flex-1 overflow-auto p-12 font-mono text-[12px] leading-relaxed text-primary">
+        {script}
+      </pre>
+    </div>
+  );
+}
 
-function SchedulesView({
-  ready,
-  schedules,
-  schedulesLoading,
-  onCreateSchedule,
-  onToggleSchedule,
-  onDeleteSchedule,
-}: RunPanelProps) {
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState(ready.scenarioPath ? `${ready.scenarioPath} schedule` : "");
-  const [cronExpr, setCronExpr] = useState("0 * * * *");
-  const [busy, setBusy] = useState(false);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+function lineStyle(line: string): string {
+  if (line.includes("✓") || line.includes("[OK]") || line.includes("passes")) {
+    return "text-emerald-400 font-medium";
+  }
+  if (
+    line.includes("✗") ||
+    line.includes("FAIL") ||
+    line.includes("ERRO") ||
+    line.toLowerCase().includes("threshold failed")
+  ) {
+    return "text-rose-400 font-semibold";
+  }
+  if (line.includes("WARN") || line.includes("warning")) {
+    return "text-amber-400";
+  }
+  if (
+    line.startsWith("running") ||
+    line.startsWith("execution:") ||
+    line.startsWith("scenarios:") ||
+    line.includes("k6.io")
+  ) {
+    return "text-sky-300 font-medium";
+  }
+  return "text-slate-300";
+}
+
+function OutputView({
+  detail,
+  isSelected,
+}: {
+  detail: RunDetailResponse | null;
+  isSelected: boolean;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [wrap, setWrap] = useState(true);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+
+  const rawText = [detail?.run.errorMessage, detail?.logTail].filter(Boolean).join("\n\n");
+  const live = detail ? isLive(detail.run.state) : false;
+
+  const lines = useMemo(() => {
+    if (!rawText) return [];
+    return rawText.split(/\r?\n/);
+  }, [rawText]);
+
+  const filteredLines = useMemo(() => {
+    if (!filter.trim()) return lines;
+    const lower = filter.toLowerCase();
+    return lines.filter((l) => l.toLowerCase().includes(lower));
+  }, [lines, filter]);
 
   useEffect(() => {
-    if (ready.scenarioPath && !creating) {
-      setName(ready.scenarioPath.replace(/^scenarios\//, ""));
+    if (!autoScroll) return;
+    const el = containerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
     }
-  }, [ready.scenarioPath, creating]);
+  }, [rawText, autoScroll]);
 
-  const canCreate = Boolean(ready.scenarioPath && ready.runnerId);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !cronExpr.trim()) return;
-    setBusy(true);
-    try {
-      await onCreateSchedule({
-        name: name.trim(),
-        cronExpression: cronExpr.trim(),
-        enabled: true,
-      });
-      setCreating(false);
-    } finally {
-      setBusy(false);
+  const onScroll = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distance > 35) {
+      if (autoScroll) setAutoScroll(false);
+      setIsScrolledUp(true);
+    } else {
+      setIsScrolledUp(false);
     }
   };
 
-  return (
-    <div className="flex flex-col gap-12 p-14">
-      <div className="flex items-center justify-between gap-8">
-        <div>
-          <h3 className="text-label-strong text-primary">Scheduled Runs</h3>
-          <p className="text-caption text-secondary">
-            Automated recurring k6 load tests on your runners.
-          </p>
+  const jumpToBottom = () => {
+    const el = containerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      setAutoScroll(true);
+      setIsScrolledUp(false);
+    }
+  };
+
+  if (!detail) {
+    if (isSelected) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-8 text-caption text-secondary">
+          <Loader2 className="size-16 animate-spin text-primary" />
+          <span>Connecting to live run stream…</span>
         </div>
-        {!creating && (
-          <Button
-            size="xs"
-            disabled={!canCreate}
-            title={
-              canCreate
-                ? "Schedule the open scenario on the selected runner"
-                : "Open a scenario and pick a runner first"
-            }
-            onClick={() => setCreating(true)}
-          >
-            <Plus className="size-12" /> Schedule
-          </Button>
-        )}
+      );
+    }
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-6 p-24 text-center text-caption text-secondary">
+        <Terminal className="size-18 text-secondary/50" />
+        <span>Select or start a run to view real-time k6 output.</span>
       </div>
+    );
+  }
 
-      {creating && (
-        <form
-          onSubmit={handleSubmit}
-          className="flex flex-col gap-10 rounded-xl border border-border bg-card p-12 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-foreground">
-              Schedule {ready.scenarioPath}
+  return (
+    <div className="loadtest-terminal relative flex h-full min-h-0 flex-col bg-[#090d16] text-[#e2e8f0]">
+      {/* Terminal Top Control Bar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-8 border-b border-white/10 bg-[#0d131f] px-10 py-6 text-caption">
+        <div className="flex items-center gap-8">
+          {live ? (
+            <span className="flex items-center gap-5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-8 py-2 text-[10px] font-semibold text-emerald-400">
+              <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />
+              STREAMING LIVE
             </span>
-            <span className="font-mono text-[10px] text-muted-foreground">
-              {ready.runnerName} · {ready.profile?.vus ?? 1} VUs
+          ) : detail.run.state === "completed" ? (
+            <span className="rounded-full border border-blue-500/30 bg-blue-500/15 px-8 py-2 text-[10px] font-semibold text-blue-400">
+              FINISHED
             </span>
-          </div>
+          ) : (
+            <span className="rounded-full border border-rose-500/30 bg-rose-500/15 px-8 py-2 text-[10px] font-semibold text-rose-400">
+              {detail.run.state.toUpperCase()}
+            </span>
+          )}
 
-          <div className="flex flex-col gap-4">
-            <Label htmlFor="schedule-name" className="text-xs">
-              Name
-            </Label>
-            <Input
-              id="schedule-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Nightly smoke test"
-              className="h-28 text-xs"
-            />
-          </div>
-
-          <div className="flex flex-col gap-4">
-            <Label htmlFor="schedule-cron" className="text-xs">
-              Cron Expression (UTC)
-            </Label>
-            <Input
-              id="schedule-cron"
-              value={cronExpr}
-              onChange={(e) => setCronExpr(e.target.value)}
-              placeholder="0 * * * *"
-              className="h-28 font-mono text-xs"
-              spellCheck={false}
-            />
-            <div className="flex flex-wrap gap-4 pt-2">
-              {CRON_PRESETS.map((preset) => (
-                <button
-                  key={preset.expr}
-                  type="button"
-                  onClick={() => setCronExpr(preset.expr)}
-                  className={cn(
-                    "rounded border px-6 py-2 text-[10px] transition cursor-pointer",
-                    cronExpr === preset.expr
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-muted/50 text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-6 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => setCreating(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" size="xs" disabled={busy || !name.trim() || !cronExpr.trim()}>
-              {busy && <Loader2 className="size-12 animate-spin" />}
-              Create schedule
-            </Button>
-          </div>
-        </form>
-      )}
-
-      {schedulesLoading && schedules.length === 0 ? (
-        <div className="flex items-center justify-center gap-6 py-24 text-caption text-secondary">
-          <Loader2 className="size-14 animate-spin" /> Loading schedules…
-        </div>
-      ) : schedules.length === 0 ? (
-        <div className="flex flex-col items-center gap-6 rounded-xl border border-dashed border-line p-24 text-center">
-          <Clock className="size-18 text-secondary" />
-          <span className="text-label text-primary">No scheduled runs</span>
-          <span className="text-caption text-secondary">
-            Open a scenario and click Schedule to automate recurring k6 tests.
+          <span className="text-[11px] text-slate-400">
+            {lines.length} lines {filter && `(${filteredLines.length} matched)`}
           </span>
         </div>
-      ) : (
-        <div className="flex flex-col gap-8">
-          {schedules.map((sched) => (
-            <article
-              key={sched.id}
-              className="flex flex-col gap-6 rounded-xl border border-line bg-card p-10"
+
+        <div className="flex items-center gap-6">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-6 size-11 text-slate-400" />
+            <input
+              type="text"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter log..."
+              className="h-22 w-120 rounded border border-white/15 bg-white/5 pl-20 pr-18 text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-blue-400 focus:outline-none"
+            />
+            {filter && (
+              <button
+                type="button"
+                onClick={() => setFilter("")}
+                className="absolute right-4 cursor-pointer text-slate-400 hover:text-white"
+              >
+                <X className="size-10" />
+              </button>
+            )}
+          </div>
+
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => setWrap((w) => !w)}
+            className={cn(
+              "h-22 border border-transparent px-6 text-[10px] text-slate-300 hover:bg-white/10 hover:text-white",
+              wrap && "border-white/15 bg-white/10 font-medium text-white",
+            )}
+            title="Toggle word wrap"
+          >
+            <WrapText className="size-11" /> Wrap
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              if (!autoScroll) jumpToBottom();
+              else setAutoScroll(false);
+            }}
+            className={cn(
+              "h-22 border border-transparent px-6 text-[10px] text-slate-300 hover:bg-white/10 hover:text-white",
+              autoScroll && "border-emerald-500/30 bg-emerald-500/20 font-medium text-emerald-300",
+            )}
+            title="Auto-scroll on incoming output"
+          >
+            <ArrowDown className="size-11" /> Auto-scroll
+          </Button>
+
+          {rawText && (
+            <Button
+              variant="outline"
+              size="xs"
+              className="h-22 border-white/15 bg-white/5 px-8 text-[10px] text-slate-200 hover:bg-white/10 hover:text-white"
+              onClick={async () => {
+                await navigator.clipboard.writeText(rawText);
+                setCopied(true);
+                toast.success("Copied output to clipboard");
+                window.setTimeout(() => setCopied(false), 1500);
+              }}
             >
-              <div className="flex items-center justify-between gap-8">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-6">
-                    <span className="truncate text-label font-medium text-primary">
-                      {sched.name}
-                    </span>
-                    <span className="rounded bg-subtle px-5 py-1 font-mono text-[10px] text-secondary">
-                      {sched.cronExpression ?? "one-shot"}
-                    </span>
-                  </div>
-                  <p className="truncate font-mono text-[11px] text-secondary">
-                    {sched.runnerName} · {sched.vus} VUs · {formatSeconds(sched.durationSeconds)}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-6 shrink-0">
-                  {sched.canManage && (
-                    <>
-                      <Switch
-                        checked={sched.enabled}
-                        disabled={togglingId === sched.id}
-                        aria-label={`Toggle ${sched.name}`}
-                        onCheckedChange={async (checked) => {
-                          setTogglingId(sched.id);
-                          try {
-                            await onToggleSchedule(sched.id, checked);
-                          } finally {
-                            setTogglingId(null);
-                          }
-                        }}
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={deletingId === sched.id}
-                        aria-label={`Delete ${sched.name}`}
-                        onClick={async () => {
-                          setDeletingId(sched.id);
-                          try {
-                            await onDeleteSchedule(sched.id);
-                          } finally {
-                            setDeletingId(null);
-                          }
-                        }}
-                      >
-                        <Trash2 className="size-13 text-destructive/80 hover:text-destructive" />
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {(sched.nextRunAt || sched.lastRunAt) && (
-                <div className="flex items-center justify-between border-t border-line/60 pt-4 text-[10px] text-secondary">
-                  <span>
-                    {sched.lastRunAt ? `Last run: ${formatWhen(sched.lastRunAt)}` : "Never run yet"}
-                  </span>
-                  {sched.nextRunAt && sched.enabled && (
-                    <span>Next: {new Date(sched.nextRunAt).toLocaleString()}</span>
-                  )}
-                </div>
+              {copied ? (
+                <>
+                  <Check className="size-11 text-emerald-400" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="size-11" /> Copy
+                </>
               )}
-            </article>
-          ))}
+            </Button>
+          )}
         </div>
-      )}
+      </div>
+
+      {/* Terminal Output Area */}
+      <div
+        ref={containerRef}
+        onScroll={onScroll}
+        className={cn(
+          "relative flex-1 overflow-auto px-12 py-10 font-mono text-[11px] leading-relaxed",
+          wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre",
+        )}
+      >
+        {filteredLines.length > 0 ? (
+          filteredLines.map((line, idx) => (
+            <div key={idx} className={cn("hover:bg-white/[0.04]", lineStyle(line))}>
+              {line || "\u00A0"}
+            </div>
+          ))
+        ) : (
+          <div className="flex h-full items-center justify-center text-slate-500">
+            {filter
+              ? `No logs matching "${filter}"`
+              : live
+                ? "Connecting to runner and waiting for initial k6 output…"
+                : "No output captured for this run."}
+          </div>
+        )}
+
+        {isScrolledUp && (
+          <button
+            type="button"
+            onClick={jumpToBottom}
+            className="absolute bottom-12 right-16 flex cursor-pointer items-center gap-5 rounded-full border border-blue-400/40 bg-blue-600/90 px-10 py-4 text-[10px] font-semibold text-white shadow-lg backdrop-blur-sm transition-all hover:bg-blue-500"
+          >
+            <ArrowDown className="size-11" />
+            Resume Auto-scroll
+          </button>
+        )}
+      </div>
     </div>
   );
 }

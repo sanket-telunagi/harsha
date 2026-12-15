@@ -1,6 +1,14 @@
 import type { Config } from "@puckeditor/core";
 import type { EmailRootProps } from "../types";
-import { DataTableBlock, KeyValueCardBlock, RecordListBlock } from "./blocks/data-blocks";
+import { EMAIL_FONT_OPTIONS } from "../utils/fonts";
+import {
+  DataTableBlock,
+  DirectoryTableBlock,
+  KeyValueCardBlock,
+  LedgerBentoBlock,
+  LedgerTableBlock,
+  RecordListBlock,
+} from "./blocks/data-blocks";
 import {
   SectionBlock,
   ThreeColumnSectionBlock,
@@ -14,14 +22,17 @@ import {
   RichTextBlock,
   SpacerBlock,
   StatusBadgeBlock,
+  TagGroupBlock,
 } from "./blocks/primitive-blocks";
 import {
   AlertCalloutPreset,
   CapturedTableReportPreset,
+  DirectoryTablePreset,
   FooterPreset,
   HeaderLogoBarPreset,
   HeroBannerPreset,
   KpiRowPreset,
+  LedgerSummaryPreset,
 } from "./presets/section-presets";
 
 export const emailPuckConfig: Config<{
@@ -36,13 +47,8 @@ export const emailPuckConfig: Config<{
       bodyBackgroundColor: { type: "text", label: "Outer Canvas Background" },
       fontFamily: {
         type: "select",
-        label: "Outlook-Safe Font Stack",
-        options: [
-          { label: "Arial / Helvetica", value: "Arial, Helvetica, sans-serif" },
-          { label: "Segoe UI / Arial", value: "'Segoe UI', Arial, Helvetica, sans-serif" },
-          { label: "Verdana / Geneva", value: "Verdana, Geneva, sans-serif" },
-          { label: "Georgia / Times", value: "Georgia, 'Times New Roman', serif" },
-        ],
+        label: "Email Font Stack (Web + Outlook Fallback)",
+        options: EMAIL_FONT_OPTIONS,
       },
       globalTextColor: { type: "text", label: "Default Text Color" },
     },
@@ -85,6 +91,8 @@ export const emailPuckConfig: Config<{
         "HeroBannerPreset",
         "KpiRowPreset",
         "CapturedTableReportPreset",
+        "DirectoryTablePreset",
+        "LedgerSummaryPreset",
         "AlertCalloutPreset",
         "FooterPreset",
       ],
@@ -92,7 +100,16 @@ export const emailPuckConfig: Config<{
     },
     data: {
       title: "Collected Data Blocks",
-      components: ["DataTableBlock", "KeyValueCardBlock", "RecordListBlock", "StatusBadge"],
+      components: [
+        "DataTableBlock",
+        "DirectoryTableBlock",
+        "LedgerBentoBlock",
+        "LedgerTableBlock",
+        "KeyValueCardBlock",
+        "RecordListBlock",
+        "StatusBadge",
+        "TagGroupBlock",
+      ],
       defaultExpanded: true,
     },
     content: {
@@ -112,13 +129,19 @@ export const emailPuckConfig: Config<{
     HeroBannerPreset,
     KpiRowPreset,
     CapturedTableReportPreset,
+    DirectoryTablePreset,
+    LedgerSummaryPreset,
     AlertCalloutPreset,
     FooterPreset,
     // Collected data blocks
     DataTableBlock,
+    DirectoryTableBlock,
+    LedgerBentoBlock,
+    LedgerTableBlock,
     KeyValueCardBlock,
     RecordListBlock,
     StatusBadge: StatusBadgeBlock,
+    TagGroupBlock,
     // Content primitives
     Heading: HeadingBlock,
     RichText: RichTextBlock,

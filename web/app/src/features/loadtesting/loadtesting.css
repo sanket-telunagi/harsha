@@ -15,11 +15,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  padding: 4px 6px 8px 6px;
+  padding: 6px 10px;
   font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: 11px;
   border-bottom: 1px solid var(--color-line);
-  margin-bottom: 6px;
+  background: color-mix(in srgb, var(--color-subtle) 30%, transparent);
 }
 
 .loadtest-legend-item {

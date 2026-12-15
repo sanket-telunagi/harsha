@@ -13,7 +13,10 @@ export function CustomPropertyInspector({ children }: { children: ReactNode }) {
   const { tables, activeTableRef } = useEmailBuilderData();
   const [copiedVar, setCopiedVar] = useState<string | null>(null);
 
-  const isDataTable = selectedItem?.type === "DataTableBlock";
+  const isDataTable =
+    selectedItem?.type === "DataTableBlock" ||
+    selectedItem?.type === "DirectoryTableBlock" ||
+    selectedItem?.type === "LedgerTableBlock";
   const isRecordList = selectedItem?.type === "RecordListBlock";
   const currentTableRef =
     (typeof selectedItem?.props?.tableRef === "string" && selectedItem.props.tableRef) ||
@@ -44,16 +47,24 @@ export function CustomPropertyInspector({ children }: { children: ReactNode }) {
     if (!boundTable) return;
     const cols: DataTableColumnDef[] = boundTable.columns.map((c) => ({
       key: c.name,
-      label: c.name,
+      label: selectedItem?.type === "LedgerTableBlock" ? c.name.toUpperCase() : c.name,
       align: c.type === "number" ? "right" : "left",
       format:
         c.type === "status"
-          ? "status_pill"
+          ? selectedItem?.type === "DirectoryTableBlock"
+            ? "outline_status_pill"
+            : selectedItem?.type === "LedgerTableBlock"
+              ? "tag_soft"
+              : "status_pill"
           : c.type === "url"
             ? "link"
             : c.type === "number"
-              ? "number"
-              : "text",
+              ? selectedItem?.type === "LedgerTableBlock"
+                ? "currency"
+                : "number"
+              : selectedItem?.type === "LedgerTableBlock"
+                ? "mono"
+                : "text",
     }));
     updateSelectedProps({ tableRef: boundTable.name, columns: cols });
     toast.success(`Synced ${cols.length} columns from "${boundTable.name}"`);

@@ -38,9 +38,10 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { type ControlledPagination, TablePaginationBar, usePagination } from "./table-pagination";
 import {
   Dialog,
   DialogContent,
@@ -114,6 +115,7 @@ export interface TableGridProps {
   onSetSort?: (columnId: string, direction: "asc" | "desc") => void;
   onUpdateCalculation?: (columnId: string, calcKey: string | null) => void;
   onFillSequenceColumn?: (column: TableColumn, targetRowIds?: string[]) => void;
+  pagination?: ControlledPagination;
 }
 
 const gridFeatures = tableFeatures({
@@ -131,7 +133,7 @@ const tableCollisionDetection: CollisionDetection = (args) => {
   return closestCenter({ ...args, droppableContainers: candidates });
 };
 
-function SortableNotionRow({
+const SortableNotionRow = memo(function SortableNotionRow({
   row,
   canDrag,
   verticalLines,
@@ -159,7 +161,7 @@ function SortableNotionRow({
   columns: TableColumn[];
   selectedColumnIds: ReadonlySet<string>;
   isSelected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: (rowId: string) => void;
   onOpenRow?: (row: ITableRow) => void;
   onDuplicateRow?: (rowId: string) => void;
   onDeleteRow?: (rowId: string) => void;
@@ -211,7 +213,7 @@ function SortableNotionRow({
           )}
           <Checkbox
             checked={isSelected}
-            onCheckedChange={onToggleSelect}
+            onCheckedChange={() => onToggleSelect(row.id)}
             aria-label={`Select row ${row.id}`}
             className="size-14 rounded-[3px] border-line-strong/40 data-[state=checked]:bg-[#2383e2] data-[state=checked]:border-[#2383e2] cursor-pointer"
           />
@@ -312,7 +314,7 @@ function SortableNotionRow({
       </td>
     </tr>
   );
-}
+});
 
 function SortableColumnHeader({
   column,
@@ -387,6 +389,7 @@ export function TableGrid({
   onSetSort,
   onUpdateCalculation,
   onFillSequenceColumn,
+  pagination,
 }: TableGridProps) {
   const [editingColumn, setEditingColumn] = useState<TableColumn | null>(null);
   const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
@@ -426,11 +429,23 @@ export function TableGrid({
     return sizes;
   }, [columns]);
 
+  const localPagination = usePagination(rows, undefined, tableName);
+  const page = pagination ? pagination.page : localPagination.page;
+  const pageSize = pagination ? pagination.pageSize : localPagination.pageSize;
+  const totalItems = pagination ? pagination.totalItems : localPagination.totalItems;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const startIdx = pagination ? (page - 1) * pageSize : localPagination.startIdx;
+  const endIdx = pagination ? Math.min(startIdx + rows.length, totalItems) : localPagination.endIdx;
+  const paginatedRows = pagination ? rows : localPagination.pageItems;
+  const onPageChange = pagination ? pagination.onPageChange : localPagination.setPage;
+  const onPageSizeChange = pagination ? pagination.onPageSizeChange : localPagination.setPageSize;
+  const isPageLoading = Boolean(pagination?.loading);
+
   // TanStack Table v9 instance for state, column sizing, visibility, and row selection
   const table = useTable<typeof gridFeatures, ITableRow>({
     features: gridFeatures,
     columns: tanstackColumns,
-    data: rows,
+    data: paginatedRows,
     getRowId: (row) => row.id,
     enableRowSelection: true,
     columnResizeMode: "onChange",
@@ -442,19 +457,19 @@ export function TableGrid({
     onRowSelectionChange: setRowSelection,
   });
 
+  const rowIdSet = useMemo(() => new Set(rows.map((r) => r.id)), [rows]);
   const selectedIds = useMemo(
-    () => Object.keys(rowSelection).filter((id) => rows.some((r) => r.id === id)),
-    [rowSelection, rows],
+    () => Object.keys(rowSelection).filter((id) => rowIdSet.has(id)),
+    [rowSelection, rowIdSet],
   );
+  const paginatedRowIds = useMemo(() => paginatedRows.map((r) => r.id), [paginatedRows]);
   const selectedColumnIds = useMemo(
     () => visibleColumns.filter((column) => columnSelection[column.id]).map((column) => column.id),
     [visibleColumns, columnSelection],
   );
   const selectedColumnIdSet = useMemo(() => new Set(selectedColumnIds), [selectedColumnIds]);
-  const copySelection = useMemo(
-    () => getTableCopySelection(visibleColumns, rows, selectedColumnIds, selectedIds),
-    [visibleColumns, rows, selectedColumnIds, selectedIds],
-  );
+  const effectiveCopyColumnCount =
+    selectedColumnIds.length > 0 ? selectedColumnIds.length : visibleColumns.length;
   const allSelected = rows.length > 0 && selectedIds.length === rows.length;
   const someSelected = selectedIds.length > 0 && selectedIds.length < rows.length;
 
@@ -500,7 +515,7 @@ export function TableGrid({
     }
   };
 
-  const handleToggleOne = (id: string) => {
+  const handleToggleOne = useCallback((id: string) => {
     setRowSelection((prev) => {
       const next = { ...prev };
       if (next[id]) {
@@ -510,7 +525,7 @@ export function TableGrid({
       }
       return next;
     });
-  };
+  }, []);
 
   const handleToggleColumn = (id: string, checked: boolean) => {
     setColumnSelection((prev) => {
@@ -522,7 +537,12 @@ export function TableGrid({
   };
 
   const handleCopyFormat = async (format: CopyFormat) => {
-    const { columns: copyColumns, rows: copyRows } = copySelection;
+    const { columns: copyColumns, rows: copyRows } = getTableCopySelection(
+      visibleColumns,
+      rows,
+      selectedColumnIds,
+      selectedIds,
+    );
     if (copyColumns.length === 0 || copyRows.length === 0) return;
 
     const { text, html } = formatTableCopy(format, tableName, copyColumns, copyRows);
@@ -645,7 +665,7 @@ export function TableGrid({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-240">
                 {TABLE_COPY_FORMATS.map(({ format, label }) =>
-                  format === "json-kv" && copySelection.columns.length !== 2 ? null : (
+                  format === "json-kv" && effectiveCopyColumnCount !== 2 ? null : (
                     <DropdownMenuItem
                       key={format}
                       onClick={() => void handleCopyFormat(format)}
@@ -877,10 +897,10 @@ export function TableGrid({
                 </tr>
               ) : (
                 <SortableContext
-                  items={rows.map((r) => r.id)}
+                  items={paginatedRowIds}
                   strategy={verticalListSortingStrategy}
                 >
-                  {rows.map((row) => (
+                  {paginatedRows.map((row) => (
                     <SortableNotionRow
                       key={row.id}
                       row={row}
@@ -893,7 +913,7 @@ export function TableGrid({
                       columns={visibleColumns}
                       selectedColumnIds={selectedColumnIdSet}
                       isSelected={Boolean(rowSelection[row.id])}
-                      onToggleSelect={() => handleToggleOne(row.id)}
+                      onToggleSelect={handleToggleOne}
                       onOpenRow={onOpenRow}
                       onDuplicateRow={onDuplicateRow}
                       onDeleteRow={onDeleteRow}
@@ -929,7 +949,7 @@ export function TableGrid({
                 <td
                   className={`px-4 py-6 text-center text-[11px] font-mono text-secondary/70 ${borderClass}`}
                 >
-                  {rows.length}
+                  {totalItems}
                 </td>
                 {visibleColumns.map((col) => {
                   const calcKey = calculations?.[col.id];
@@ -1000,6 +1020,18 @@ export function TableGrid({
           </table>
         </DndContext>
       </div>
+
+      <TablePaginationBar
+        page={page}
+        pageSize={pageSize}
+        totalPages={totalPages}
+        totalItems={totalItems}
+        startIdx={startIdx}
+        endIdx={endIdx}
+        loading={isPageLoading}
+        onPageChange={onPageChange}
+        onPageSizeChange={onPageSizeChange}
+      />
 
       <ColumnManagerDialog
         open={Boolean(editingColumn)}

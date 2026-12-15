@@ -34,7 +34,11 @@ const ALLOW_ALL_CONTENT = [
   "Divider",
   "Spacer",
   "StatusBadge",
+  "TagGroupBlock",
   "DataTableBlock",
+  "DirectoryTableBlock",
+  "LedgerBentoBlock",
+  "LedgerTableBlock",
   "KeyValueCardBlock",
   "RecordListBlock",
 ];

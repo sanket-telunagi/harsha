@@ -157,6 +157,8 @@ export interface UserTable {
   updatedAt: string;
   columns: TableColumn[];
   rows: TableRow[];
+  rowCount?: number;
+  rowsLoaded?: boolean;
   views: TableView[];
   activeViewId: string;
 }

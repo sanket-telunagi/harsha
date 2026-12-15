@@ -1,4 +1,13 @@
 import type { ComponentConfig, RichText } from "@puckeditor/core";
+import { EMAIL_BLOCK_FONT_OPTIONS } from "../../utils/fonts";
+import {
+  resolveTagVisual,
+  type TagChipItem,
+  type TagIcon,
+  type TagSurface,
+  type TagTone,
+  type TagVariant,
+} from "../../utils/tag-styles";
 
 export type HeadingProps = {
   text: string;
@@ -6,6 +15,7 @@ export type HeadingProps = {
   color: string;
   align: "left" | "center" | "right";
   fontSize?: number;
+  fontFamily?: string;
 };
 
 export type RichTextBlockProps = {
@@ -13,6 +23,7 @@ export type RichTextBlockProps = {
   color: string;
   align: "left" | "center" | "right";
   fontSize: number;
+  fontFamily?: string;
 };
 
 export type ButtonBlockProps = {
@@ -25,6 +36,7 @@ export type ButtonBlockProps = {
   paddingY: number;
   paddingX: number;
   fontSize: number;
+  fontFamily?: string;
 };
 
 export type ImageBlockProps = {
@@ -47,8 +59,20 @@ export type SpacerBlockProps = {
 
 export type StatusBadgeProps = {
   text: string;
+  tone: TagTone;
+  variant: TagVariant;
+  surface: TagSurface;
+  icon: TagIcon;
   backgroundColor: string;
   color: string;
+  align: "left" | "center" | "right";
+};
+
+export type TagGroupBlockProps = {
+  tags: TagChipItem[];
+  variant: TagVariant;
+  surface: TagSurface;
+  gap: number;
   align: "left" | "center" | "right";
 };
 
@@ -74,14 +98,16 @@ export const HeadingBlock: ComponentConfig<HeadingProps> = {
     color: { type: "text", label: "Text Color" },
     align: { type: "radio", label: "Alignment", options: ALIGN_OPTIONS },
     fontSize: { type: "number", label: "Override Font Size (px)", min: 12, max: 48 },
+    fontFamily: { type: "select", label: "Font Family", options: EMAIL_BLOCK_FONT_OPTIONS },
   },
   defaultProps: {
     text: "Section Heading",
     level: "h2",
     color: "#0f172a",
     align: "left",
+    fontFamily: "",
   },
-  render: ({ text, level, color, align, fontSize }) => {
+  render: ({ text, level, color, align, fontSize, fontFamily }) => {
     const defaultSize = level === "h1" ? 26 : level === "h3" ? 16 : 20;
     const size = fontSize || defaultSize;
     return (
@@ -91,6 +117,7 @@ export const HeadingBlock: ComponentConfig<HeadingProps> = {
           textAlign: align || "left",
           fontSize: `${size}px`,
           lineHeight: `${size + 8}px`,
+          fontFamily: fontFamily || undefined,
           fontWeight: 700,
           padding: "4px 0",
           margin: 0,
@@ -117,6 +144,7 @@ export const RichTextBlock: ComponentConfig<RichTextBlockProps> = {
     color: { type: "text", label: "Text Color" },
     align: { type: "radio", label: "Alignment", options: ALIGN_OPTIONS },
     fontSize: { type: "number", label: "Font Size (px)", min: 11, max: 28 },
+    fontFamily: { type: "select", label: "Font Family", options: EMAIL_BLOCK_FONT_OPTIONS },
   },
   defaultProps: {
     content:
@@ -124,14 +152,16 @@ export const RichTextBlock: ComponentConfig<RichTextBlockProps> = {
     color: "#334155",
     align: "left",
     fontSize: 14,
+    fontFamily: "",
   },
-  render: ({ content, color, align, fontSize }) => {
+  render: ({ content, color, align, fontSize, fontFamily }) => {
     const size = fontSize || 14;
     const style: React.CSSProperties = {
       color: color || "#334155",
       textAlign: align || "left",
       fontSize: `${size}px`,
       lineHeight: `${size + 8}px`,
+      fontFamily: fontFamily || undefined,
       padding: "4px 0",
       maxWidth: "100%",
       overflowWrap: "anywhere",
@@ -168,6 +198,7 @@ export const ButtonBlock: ComponentConfig<ButtonBlockProps> = {
     paddingY: { type: "number", label: "Padding Y (px)", min: 4, max: 32 },
     paddingX: { type: "number", label: "Padding X (px)", min: 8, max: 64 },
     fontSize: { type: "number", label: "Font Size (px)", min: 11, max: 24 },
+    fontFamily: { type: "select", label: "Font Family", options: EMAIL_BLOCK_FONT_OPTIONS },
   },
   defaultProps: {
     label: "View Full Report",
@@ -179,6 +210,7 @@ export const ButtonBlock: ComponentConfig<ButtonBlockProps> = {
     paddingY: 10,
     paddingX: 20,
     fontSize: 14,
+    fontFamily: "",
   },
   render: ({
     label,
@@ -189,6 +221,7 @@ export const ButtonBlock: ComponentConfig<ButtonBlockProps> = {
     paddingY,
     paddingX,
     fontSize,
+    fontFamily,
   }) => (
     <div style={{ textAlign: align || "left", padding: "8px 0" }}>
       <span
@@ -201,6 +234,7 @@ export const ButtonBlock: ComponentConfig<ButtonBlockProps> = {
           borderRadius: `${borderRadius ?? 6}px`,
           padding: `${paddingY ?? 10}px ${paddingX ?? 20}px`,
           fontSize: `${fontSize ?? 14}px`,
+          fontFamily: fontFamily || undefined,
           fontWeight: 600,
           lineHeight: 1.2,
           textDecoration: "none",
@@ -301,37 +335,161 @@ export const SpacerBlock: ComponentConfig<SpacerBlockProps> = {
   ),
 };
 
+const TONE_OPTIONS = [
+  { label: "Auto (from text)", value: "auto" },
+  { label: "Indigo (Verified)", value: "indigo" },
+  { label: "Green (Active)", value: "green" },
+  { label: "Amber (Unverified)", value: "amber" },
+  { label: "Red (Blocked)", value: "red" },
+  { label: "Neutral (Inactive)", value: "neutral" },
+];
+
+const VARIANT_OPTIONS = [
+  { label: "Soft Tinted", value: "soft" },
+  { label: "Outlined Border", value: "outlined" },
+  { label: "Solid Fill", value: "solid" },
+];
+
+const ICON_OPTIONS = [
+  { label: "Auto (from tone)", value: "auto" },
+  { label: "Check (✓)", value: "check" },
+  { label: "Blocked (⊘)", value: "block" },
+  { label: "Inactive (⊖)", value: "minus" },
+  { label: "Pending (✺)", value: "spinner" },
+  { label: "None", value: "none" },
+];
+
+const SURFACE_OPTIONS = [
+  { label: "Light Email Section", value: "light" },
+  { label: "Dark Email Section", value: "dark" },
+];
+
+function renderTagPillSpan(
+  text: string,
+  tone: TagTone,
+  variant: TagVariant,
+  surface: TagSurface,
+  icon: TagIcon,
+  bgOverride?: string,
+  fgOverride?: string,
+) {
+  const { bg, fg, border, symbol } = resolveTagVisual(text, tone, variant, surface, icon);
+  const finalBg = bgOverride?.trim() ? bgOverride : bg;
+  const finalFg = fgOverride?.trim() ? fgOverride : fg;
+  const hasBorder = border !== "transparent";
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        padding: hasBorder ? "2px 9px" : "3px 10px",
+        backgroundColor: finalBg,
+        border: hasBorder ? `1px solid ${border}` : undefined,
+        color: finalFg,
+        fontSize: "11px",
+        lineHeight: "16px",
+        fontWeight: 600,
+        borderRadius: "999px",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {symbol ? `${symbol} ` : ""}
+      {text}
+    </span>
+  );
+}
+
 export const StatusBadgeBlock: ComponentConfig<StatusBadgeProps> = {
-  label: "Status Badge",
+  label: "Status Tag Pill",
   fields: {
-    text: { type: "text", label: "Badge Text", contentEditable: true },
-    backgroundColor: { type: "text", label: "Background Override" },
-    color: { type: "text", label: "Text Color Override" },
+    text: { type: "text", label: "Tag Label", contentEditable: true },
+    tone: { type: "select", label: "Semantic Tone", options: TONE_OPTIONS },
+    variant: { type: "radio", label: "Style Variant", options: VARIANT_OPTIONS },
+    icon: { type: "select", label: "Leading Icon", options: ICON_OPTIONS },
+    surface: { type: "radio", label: "Background Surface", options: SURFACE_OPTIONS },
+    backgroundColor: { type: "text", label: "Custom BG Override (optional)" },
+    color: { type: "text", label: "Custom Text Override (optional)" },
     align: { type: "radio", label: "Alignment", options: ALIGN_OPTIONS },
   },
   defaultProps: {
-    text: "PASSED",
-    backgroundColor: "#dcfce7",
-    color: "#166534",
+    text: "Verified",
+    tone: "auto",
+    variant: "soft",
+    icon: "auto",
+    surface: "light",
+    backgroundColor: "",
+    color: "",
     align: "left",
   },
-  render: ({ text, backgroundColor, color, align }) => (
-    <div style={{ textAlign: align || "left", padding: "4px 0" }}>
-      <span
-        style={{
-          display: "inline-block",
-          padding: "4px 10px",
-          backgroundColor: backgroundColor || "#dcfce7",
-          color: color || "#166534",
-          fontSize: "11px",
-          fontWeight: 700,
-          letterSpacing: "0.04em",
-          textTransform: "uppercase",
-          borderRadius: "999px",
-        }}
-      >
-        {text}
-      </span>
+  render: ({ text, tone, variant, surface, icon, backgroundColor, color, align }) => (
+    <div style={{ textAlign: align || "left", padding: "4px 0", maxWidth: "100%" }}>
+      {renderTagPillSpan(
+        text || "Verified",
+        tone || "auto",
+        variant || "soft",
+        surface || "light",
+        icon || "auto",
+        backgroundColor,
+        color,
+      )}
+    </div>
+  ),
+};
+
+export const TagGroupBlock: ComponentConfig<TagGroupBlockProps> = {
+  label: "Tag Pill Group",
+  fields: {
+    tags: {
+      type: "array",
+      label: "Tags",
+      getItemSummary: (item) => item.text || "Tag",
+      arrayFields: {
+        text: { type: "text", label: "Label" },
+        tone: { type: "select", label: "Tone", options: TONE_OPTIONS },
+        variant: { type: "select", label: "Variant", options: VARIANT_OPTIONS },
+        icon: { type: "select", label: "Icon", options: ICON_OPTIONS },
+      },
+    },
+    variant: { type: "radio", label: "Default Variant", options: VARIANT_OPTIONS },
+    surface: { type: "radio", label: "Background Surface", options: SURFACE_OPTIONS },
+    gap: { type: "number", label: "Spacing (px)", min: 2, max: 24 },
+    align: { type: "radio", label: "Alignment", options: ALIGN_OPTIONS },
+  },
+  defaultProps: {
+    tags: [
+      { text: "Verified", tone: "indigo", variant: "soft", icon: "check" },
+      { text: "Active", tone: "green", variant: "outlined", icon: "check" },
+      { text: "Unverified", tone: "amber", variant: "soft", icon: "spinner" },
+      { text: "Blocked", tone: "red", variant: "soft", icon: "block" },
+      { text: "Inactive", tone: "neutral", variant: "outlined", icon: "minus" },
+    ],
+    variant: "soft",
+    surface: "light",
+    gap: 8,
+    align: "left",
+  },
+  render: ({ tags, variant, surface, gap, align }) => (
+    <div
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: `${gap ?? 8}px`,
+        justifyContent:
+          align === "center" ? "center" : align === "right" ? "flex-end" : "flex-start",
+        padding: "4px 0",
+        maxWidth: "100%",
+      }}
+    >
+      {(tags || []).map((item, idx) => (
+        <span key={`${item.text}-${idx}`}>
+          {renderTagPillSpan(
+            item.text || "Tag",
+            item.tone || "auto",
+            item.variant || variant || "soft",
+            surface || "light",
+            item.icon || "auto",
+          )}
+        </span>
+      ))}
     </div>
   ),
 };

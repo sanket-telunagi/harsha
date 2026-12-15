@@ -8,7 +8,11 @@ const ALLOW_INNER = [
   "Divider",
   "Spacer",
   "StatusBadge",
+  "TagGroupBlock",
   "DataTableBlock",
+  "DirectoryTableBlock",
+  "LedgerBentoBlock",
+  "LedgerTableBlock",
   "KeyValueCardBlock",
   "RecordListBlock",
 ];
@@ -337,6 +341,166 @@ export const CapturedTableReportPreset: ComponentConfig<SingleSlotPresetProps> =
   },
   render: ({ backgroundColor, paddingY, paddingX, content: ContentSlot }) => (
     <div style={{ backgroundColor, padding: `${paddingY}px ${paddingX}px` }}>
+      <ContentSlot />
+    </div>
+  ),
+};
+
+export const DirectoryTablePreset: ComponentConfig<SingleSlotPresetProps> = {
+  label: "Directory Table Card",
+  fields: {
+    backgroundColor: { type: "text", label: "Background Color" },
+    paddingY: { type: "number", label: "Vertical Padding (px)" },
+    paddingX: { type: "number", label: "Horizontal Padding (px)" },
+    content: { type: "slot", allow: ALLOW_INNER },
+  },
+  defaultProps: {
+    backgroundColor: "#f8fafc",
+    paddingY: 20,
+    paddingX: 20,
+    content: [
+      {
+        type: "Heading",
+        props: {
+          id: uid("dir-h"),
+          text: "{{table.name}} Directory",
+          level: "h2",
+          color: "#0f172a",
+          align: "left",
+        },
+      },
+      {
+        type: "RichText",
+        props: {
+          id: uid("dir-p"),
+          content: "<p>Latest account &amp; verification records synced as of {{now}}.</p>",
+          color: "#475569",
+          align: "left",
+          fontSize: 13,
+        },
+      },
+      {
+        type: "DirectoryTableBlock",
+        props: {
+          id: uid("dir-tbl"),
+          title: "All Users",
+          actionLabel: "View Directory",
+          actionHref: "https://example.com/databases/tables",
+          tableRef: "",
+          columns: [
+            {
+              key: "name",
+              label: "User Details",
+              secondaryKey: "email",
+              align: "left",
+              format: "user_profile",
+            },
+            { key: "ip_address", label: "IP Address", align: "left", format: "mono" },
+            { key: "email_status", label: "Email Status", align: "left", format: "verified_pill" },
+            {
+              key: "account_status",
+              label: "Account Status",
+              align: "left",
+              format: "outline_status_pill",
+            },
+            { key: "registered", label: "Registered", align: "left", format: "date" },
+          ],
+          maxRows: 15,
+          borderColor: "#e2e8f0",
+          accentColor: "#6366f1",
+          emptyStateText: "No directory records captured yet.",
+        },
+      },
+    ],
+  },
+  render: ({ backgroundColor, paddingY, paddingX, content: ContentSlot }) => (
+    <div style={{ backgroundColor, padding: `${paddingY}px ${paddingX}px`, overflow: "hidden" }}>
+      <ContentSlot />
+    </div>
+  ),
+};
+
+export const LedgerSummaryPreset: ComponentConfig<SingleSlotPresetProps> = {
+  label: "Ledger Bento + Dark Table",
+  fields: {
+    backgroundColor: { type: "text", label: "Background Color" },
+    paddingY: { type: "number", label: "Vertical Padding (px)" },
+    paddingX: { type: "number", label: "Horizontal Padding (px)" },
+    content: { type: "slot", allow: ALLOW_INNER },
+  },
+  defaultProps: {
+    backgroundColor: "#111111",
+    paddingY: 24,
+    paddingX: 20,
+    content: [
+      {
+        type: "RichText",
+        props: {
+          id: uid("ldg-eyebrow"),
+          content: "<p><strong>EXPENSES YEAR · FINANCE STORY · {{now}}</strong></p>",
+          color: "#a1a1aa",
+          align: "left",
+          fontSize: 11,
+        },
+      },
+      {
+        type: "Heading",
+        props: {
+          id: uid("ldg-h"),
+          text: "{{table.name}}: {{table.row_count}} ledger entries.",
+          level: "h1",
+          fontSize: 24,
+          color: "#ffffff",
+          align: "left",
+        },
+      },
+      {
+        type: "LedgerBentoBlock",
+        props: {
+          id: uid("ldg-bento"),
+          primaryLabel: "GROSS OPERATING OUTFLOW",
+          primaryTag: "Rows ({{table.row_count}})",
+          primaryValue: "US$ 711,862",
+          primaryBgColor: "#f0ef56",
+          leftLabel: "GROSS OPERATING INFLOW",
+          leftTag: "Entries",
+          leftValue: "{{table.row_count}}",
+          leftBgColor: "#fdb5e4",
+          rightLabel: "RECONCILED",
+          rightValue: "5",
+          rightBgColor: "#ff5a26",
+        },
+      },
+      {
+        type: "Spacer",
+        props: { id: uid("ldg-sp"), height: 12 },
+      },
+      {
+        type: "LedgerTableBlock",
+        props: {
+          id: uid("ldg-tbl"),
+          title: "LEDGER ENTRIES",
+          badgeText: "ENTRIES ({{table.row_count}})",
+          tableRef: "",
+          columns: [
+            { key: "entry_id", label: "ENTRY", align: "left", format: "mono" },
+            { key: "category", label: "CATEGORY", align: "left", format: "text" },
+            { key: "status", label: "STATUS", align: "left", format: "tag_soft" },
+            { key: "recorded_at", label: "DATE", align: "left", format: "mono" },
+            { key: "amount", label: "AMOUNT", align: "right", format: "currency" },
+          ],
+          maxRows: 15,
+          surfaceColor: "#111111",
+          rowAltColor: "#161616",
+          borderColor: "#2b2b2b",
+          accentColor: "#f0ef56",
+          emptyStateText: "NO LEDGER ENTRIES RECORDED.",
+        },
+      },
+    ],
+  },
+  render: ({ backgroundColor, paddingY, paddingX, content: ContentSlot }) => (
+    <div style={{ backgroundColor, padding: `${paddingY}px ${paddingX}px`, overflow: "hidden" }}>
       <ContentSlot />
     </div>
   ),

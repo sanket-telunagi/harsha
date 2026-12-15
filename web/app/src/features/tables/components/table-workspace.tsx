@@ -1,9 +1,11 @@
 import { IconPlus } from "@tabler/icons-react";
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { reorderVisibleColumns } from "../lib/column-layout";
 import { processTableRows } from "../lib/query-rows";
 import { removeTableRows } from "../lib/table-row-operations";
+import { fromServerRow, tablesApi } from "../tables-api";
 import type {
   TableCellData,
   TableColumn,
@@ -19,6 +21,7 @@ import { CreateTableDialog } from "./create-table-dialog";
 import { ExportTableDialog } from "./export-table-dialog";
 import { RowDetailDialog } from "./row-detail-dialog";
 import { TableGrid } from "./table-grid";
+import { getViewportPageSize } from "./table-pagination";
 import { TableToolbar } from "./table-toolbar";
 
 const NotionBlockEditor = lazy(() =>
@@ -46,6 +49,10 @@ export interface TableWorkspaceProps {
   onCreateTable: (table: UserTable) => void;
   headerLeft?: ReactNode;
   headerRight?: ReactNode;
+  isLoadingRows?: boolean;
+  isServerBacked?: boolean;
+  serverSyncVersion?: number;
+  onRequestFullTable?: (tableId: string) => void;
 }
 
 export function TableWorkspace({
@@ -57,18 +64,30 @@ export function TableWorkspace({
   onCreateTable,
   headerLeft,
   headerRight,
+  isLoadingRows = false,
+  isServerBacked = false,
+  serverSyncVersion = 0,
+  onRequestFullTable,
 }: TableWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [columnDialogOpen, setColumnDialogOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(() => getViewportPageSize());
+  const [serverRows, setServerRows] = useState<TableRow[]>([]);
+  const [serverTotalRows, setServerTotalRows] = useState(0);
+  const [fetchingPage, setFetchingPage] = useState(false);
+  const [initialPageLoaded, setInitialPageLoaded] = useState(false);
+  const [pageRefreshNonce, setPageRefreshNonce] = useState(0);
+  const pageCacheRef = useRef(new Map<string, { rows: TableRow[]; totalRows: number }>());
+  const lastSyncVersionRef = useRef(serverSyncVersion);
+  const forceRefreshRef = useRef(false);
+  const prevQueryKeyRef = useRef<string | null>(null);
 
   const currentTable = tables.find((t) => t.id === activeTableId) ?? tables[0];
-  const selectedRow =
-    selectedRowId && currentTable
-      ? (currentTable.rows.find((row) => row.id === selectedRowId) ?? null)
-      : null;
 
   // Active view
   const activeView = useMemo<TableView>(() => {
@@ -111,6 +130,170 @@ export function TableWorkspace({
     setWrapCells(activeView.wrapCells ?? true);
     setVerticalLines(activeView.verticalLines ?? true);
   }, [currentTable?.id, activeView.id]);
+
+  const activeLayout = activeView.type ?? "table";
+  const useServerPagination = Boolean(
+    isServerBacked &&
+      currentTable &&
+      activeLayout !== "board" &&
+      activeLayout !== "calendar" &&
+      activeLayout !== "page" &&
+      currentFilters.length === 0,
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const sortKey = useMemo(
+    () => currentSorts.map((s) => `${s.columnId}:${s.direction}`).join(","),
+    [currentSorts],
+  );
+  const primarySort = currentSorts[0];
+
+  useEffect(() => {
+    setPage(1);
+    prevQueryKeyRef.current = `${debouncedSearch}|${sortKey}`;
+    const firstKey = currentTable
+      ? `${currentTable.id}|1|${pageSize}|${debouncedSearch}|${primarySort?.columnId ?? ""}|${primarySort?.direction ?? "desc"}`
+      : "";
+    const cached = firstKey ? pageCacheRef.current.get(firstKey) : undefined;
+    if (cached) {
+      setServerRows(cached.rows);
+      setServerTotalRows(cached.totalRows);
+      setInitialPageLoaded(true);
+    } else {
+      setServerRows([]);
+      setServerTotalRows(currentTable?.rowCount ?? currentTable?.rows.length ?? 0);
+      setInitialPageLoaded(false);
+    }
+  }, [currentTable?.id]);
+
+  useEffect(() => {
+    const qKey = `${debouncedSearch}|${sortKey}`;
+    if (prevQueryKeyRef.current === null) {
+      prevQueryKeyRef.current = qKey;
+      return;
+    }
+    if (prevQueryKeyRef.current !== qKey) {
+      prevQueryKeyRef.current = qKey;
+      setPage(1);
+    }
+  }, [debouncedSearch, sortKey]);
+
+  useEffect(() => {
+    if (
+      isServerBacked &&
+      currentTable &&
+      !useServerPagination &&
+      currentTable.rowsLoaded === false
+    ) {
+      onRequestFullTable?.(currentTable.id);
+    }
+  }, [isServerBacked, currentTable, useServerPagination, onRequestFullTable]);
+
+  useEffect(() => {
+    if (lastSyncVersionRef.current !== serverSyncVersion) {
+      lastSyncVersionRef.current = serverSyncVersion;
+      pageCacheRef.current.clear();
+      forceRefreshRef.current = true;
+    }
+  }, [serverSyncVersion]);
+
+  useEffect(() => {
+    if (!useServerPagination || !currentTable) return;
+    const cacheKey = `${currentTable.id}|${page}|${pageSize}|${debouncedSearch}|${primarySort?.columnId ?? ""}|${primarySort?.direction ?? "desc"}`;
+    if (!forceRefreshRef.current) {
+      const cached = pageCacheRef.current.get(cacheKey);
+      if (cached) {
+        setServerRows(cached.rows);
+        setServerTotalRows(cached.totalRows);
+        setInitialPageLoaded(true);
+        setFetchingPage(false);
+        return;
+      }
+    }
+    forceRefreshRef.current = false;
+
+    let cancelled = false;
+    setFetchingPage(true);
+    void tablesApi
+      .getRows(currentTable.id, {
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        search: debouncedSearch,
+        sortCol: primarySort?.columnId,
+        sortDir: primarySort?.direction ?? "desc",
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const mapped = res.rows.map((r) => fromServerRow(r));
+        pageCacheRef.current.set(cacheKey, { rows: mapped, totalRows: res.total_rows });
+        setServerRows(mapped);
+        setServerTotalRows(res.total_rows);
+        setInitialPageLoaded(true);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          console.error("Failed to load table rows page", error);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFetchingPage(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    useServerPagination,
+    currentTable?.id,
+    page,
+    pageSize,
+    debouncedSearch,
+    primarySort?.columnId,
+    primarySort?.direction,
+    serverSyncVersion,
+    pageRefreshNonce,
+  ]);
+
+  // Filter & Sort calculation (client mode only; server mode returns pre-filtered/sorted page)
+  const processedRows = useMemo(() => {
+    if (!currentTable || useServerPagination) return [];
+    return processTableRows(
+      currentTable.rows,
+      currentTable.columns,
+      searchQuery,
+      currentFilters,
+      currentSorts,
+    );
+  }, [currentTable, useServerPagination, searchQuery, currentFilters, currentSorts]);
+
+  const displayRows = useServerPagination ? serverRows : processedRows;
+  const serverPaginationProp = useMemo(
+    () =>
+      useServerPagination
+        ? {
+            page,
+            pageSize,
+            totalItems: serverTotalRows,
+            loading: fetchingPage,
+            onPageChange: setPage,
+            onPageSizeChange: (nextSize: number) => {
+              setPageSize(nextSize);
+              setPage(1);
+            },
+          }
+        : undefined,
+    [useServerPagination, page, pageSize, serverTotalRows, fetchingPage],
+  );
+
+  const selectedRow =
+    selectedRowId && currentTable
+      ? (displayRows.find((row) => row.id === selectedRowId) ??
+        currentTable.rows.find((row) => row.id === selectedRowId) ??
+        null)
+      : null;
 
   // Sync state when active view or table changes
   const handleSelectView = (viewId: string) => {
@@ -198,10 +381,17 @@ export function TableWorkspace({
 
   const handleUpdateRowIcon = (rowId: string, icon: string | undefined) => {
     if (!currentTable) return;
+    const nowIso = new Date().toISOString();
+    if (useServerPagination) {
+      setServerRows((prev) =>
+        prev.map((r) => (r.id === rowId ? { ...r, icon, updatedAt: nowIso } : r)),
+      );
+      return;
+    }
     const updatedRows = currentTable.rows.map((r) =>
-      r.id === rowId ? { ...r, icon, updatedAt: new Date().toISOString() } : r,
+      r.id === rowId ? { ...r, icon, updatedAt: nowIso } : r,
     );
-    onUpdateTable({ ...currentTable, rows: updatedRows, updatedAt: new Date().toISOString() });
+    onUpdateTable({ ...currentTable, rows: updatedRows, updatedAt: nowIso });
   };
 
   const handleUpdateCalculation = (columnId: string, calcKey: string | null) => {
@@ -226,78 +416,134 @@ export function TableWorkspace({
 
   const handleUpdateRowNotes = (rowId: string, notes: string) => {
     if (!currentTable) return;
+    const nowIso = new Date().toISOString();
+    if (useServerPagination) {
+      setServerRows((prev) =>
+        prev.map((r) => (r.id === rowId ? { ...r, notes, updatedAt: nowIso } : r)),
+      );
+      void tablesApi.updateRow(currentTable.id, rowId, { notes }).catch((err) => {
+        toast.error(`Could not save "${currentTable.name}". ${err instanceof Error ? err.message : ""}`);
+      });
+      return;
+    }
     const updatedRows = currentTable.rows.map((r) => {
       if (r.id !== rowId) return r;
       return {
         ...r,
         notes,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
     });
     onUpdateTable({
       ...currentTable,
       rows: updatedRows,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     });
   };
 
   const handleUpdateRowBlocks = (rowId: string, blocks: unknown[], markdown: string) => {
     if (!currentTable) return;
+    const nowIso = new Date().toISOString();
+    if (useServerPagination) {
+      setServerRows((prev) =>
+        prev.map((row) =>
+          row.id === rowId ? { ...row, blocks, notes: markdown, updatedAt: nowIso } : row,
+        ),
+      );
+      void tablesApi.updateRow(currentTable.id, rowId, { notes: markdown }).catch((err) => {
+        toast.error(`Could not save "${currentTable.name}". ${err instanceof Error ? err.message : ""}`);
+      });
+      return;
+    }
     const updatedRows = currentTable.rows.map((row) =>
       row.id === rowId
         ? {
             ...row,
             blocks,
             notes: markdown,
-            updatedAt: new Date().toISOString(),
+            updatedAt: nowIso,
           }
         : row,
     );
     onUpdateTable({
       ...currentTable,
       rows: updatedRows,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     });
   };
 
   const handleUpdateRowCover = (rowId: string, cover: string | undefined) => {
     if (!currentTable) return;
+    const nowIso = new Date().toISOString();
+    if (useServerPagination) {
+      setServerRows((prev) =>
+        prev.map((row) => (row.id === rowId ? { ...row, cover, updatedAt: nowIso } : row)),
+      );
+      return;
+    }
     const updatedRows = currentTable.rows.map((row) =>
       row.id === rowId
         ? {
             ...row,
             cover,
-            updatedAt: new Date().toISOString(),
+            updatedAt: nowIso,
           }
         : row,
     );
     onUpdateTable({
       ...currentTable,
       rows: updatedRows,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     });
   };
 
   // Row and Cell manipulations
-  const handleUpdateCell = (rowId: string, columnId: string, value: TableCellData) => {
-    if (!currentTable) return;
-    const updatedRows = currentTable.rows.map((r) => {
-      if (r.id !== rowId) return r;
-      return {
-        ...r,
-        cells: {
-          ...r.cells,
-          [columnId]: value,
-        },
-        updatedAt: new Date().toISOString(),
-      };
-    });
-    onUpdateTable({
-      ...currentTable,
-      rows: updatedRows,
-      updatedAt: new Date().toISOString(),
-    });
-  };
+  const handleUpdateCell = useCallback(
+    (rowId: string, columnId: string, value: TableCellData) => {
+      if (!currentTable) return;
+      const nowIso = new Date().toISOString();
+      if (useServerPagination) {
+        const updateRowInList = (list: TableRow[]) =>
+          list.map((r) =>
+            r.id === rowId
+              ? { ...r, cells: { ...r.cells, [columnId]: value }, updatedAt: nowIso }
+              : r,
+          );
+        setServerRows(updateRowInList);
+        const prefix = `${currentTable.id}|`;
+        for (const [key, entry] of pageCacheRef.current.entries()) {
+          if (key.startsWith(prefix)) {
+            pageCacheRef.current.set(key, { ...entry, rows: updateRowInList(entry.rows) });
+          }
+        }
+        void tablesApi
+          .updateRow(currentTable.id, rowId, { cells: { [columnId]: value } })
+          .catch((err) => {
+            toast.error(
+              `Could not save "${currentTable.name}". ${err instanceof Error ? err.message : ""}`,
+            );
+          });
+        return;
+      }
+      const updatedRows = currentTable.rows.map((r) => {
+        if (r.id !== rowId) return r;
+        return {
+          ...r,
+          cells: {
+            ...r.cells,
+            [columnId]: value,
+          },
+          updatedAt: nowIso,
+        };
+      });
+      onUpdateTable({
+        ...currentTable,
+        rows: updatedRows,
+        updatedAt: nowIso,
+      });
+    },
+    [currentTable, onUpdateTable, useServerPagination],
+  );
 
   const handleAddRow = (initialCells: Record<string, TableCellData> = {}) => {
     if (!currentTable) return;
@@ -321,60 +567,167 @@ export function TableWorkspace({
       }
     }
 
+    const nowIso = new Date().toISOString();
     const newRow: TableRow = {
       id: newRowId,
       cells,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
+
+    if (useServerPagination) {
+      const prefix = `${currentTable.id}|`;
+      for (const key of pageCacheRef.current.keys()) {
+        if (key.startsWith(prefix)) pageCacheRef.current.delete(key);
+      }
+      setPage(1);
+      setServerRows((prev) => [newRow, ...prev].slice(0, pageSize));
+      setServerTotalRows((t) => t + 1);
+      void tablesApi.createRow(currentTable.id, newRow).catch((err) => {
+        toast.error(
+          `Could not save "${currentTable.name}". ${err instanceof Error ? err.message : ""}`,
+        );
+        forceRefreshRef.current = true;
+        setPageRefreshNonce((n) => n + 1);
+      });
+      return;
+    }
 
     onUpdateTable({
       ...currentTable,
       rows: [...currentTable.rows, newRow],
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     });
   };
 
-  const handleDuplicateRow = (rowId: string) => {
-    if (!currentTable) return;
-    const target = currentTable.rows.find((r) => r.id === rowId);
-    if (!target) return;
+  const handleDuplicateRow = useCallback(
+    (rowId: string) => {
+      if (!currentTable) return;
+      const target =
+        (useServerPagination ? serverRows : currentTable.rows).find((r) => r.id === rowId);
+      if (!target) return;
 
-    const cloned: TableRow = {
-      id: `row_${Date.now()}`,
-      cells: { ...target.cells },
-      notes: target.notes,
-      blocks: target.blocks ? [...target.blocks] : undefined,
-      icon: target.icon,
-      cover: target.cover,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+      const nowIso = new Date().toISOString();
+      const cloned: TableRow = {
+        id: `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        cells: { ...target.cells },
+        notes: target.notes,
+        blocks: target.blocks ? [...target.blocks] : undefined,
+        icon: target.icon,
+        cover: target.cover,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
 
-    onUpdateTable({
-      ...currentTable,
-      rows: [...currentTable.rows, cloned],
-      updatedAt: new Date().toISOString(),
-    });
-  };
+      if (useServerPagination) {
+        const prefix = `${currentTable.id}|`;
+        for (const key of pageCacheRef.current.keys()) {
+          if (key.startsWith(prefix)) pageCacheRef.current.delete(key);
+        }
+        setPage(1);
+        setServerRows((prev) => [cloned, ...prev].slice(0, pageSize));
+        setServerTotalRows((t) => t + 1);
+        void tablesApi.createRow(currentTable.id, cloned).catch((err) => {
+          toast.error(
+            `Could not save "${currentTable.name}". ${err instanceof Error ? err.message : ""}`,
+          );
+          forceRefreshRef.current = true;
+          setPageRefreshNonce((n) => n + 1);
+        });
+        return;
+      }
 
-  const handleDeleteRow = (rowId: string) => {
-    if (!currentTable) return;
-    onUpdateTable({
-      ...currentTable,
-      rows: currentTable.rows.filter((r) => r.id !== rowId),
-      updatedAt: new Date().toISOString(),
-    });
-  };
+      onUpdateTable({
+        ...currentTable,
+        rows: [...currentTable.rows, cloned],
+        updatedAt: nowIso,
+      });
+    },
+    [currentTable, onUpdateTable, pageSize, serverRows, useServerPagination],
+  );
 
-  const handleDeleteRows = (rowIds: string[]) => {
-    if (!currentTable || rowIds.length === 0) return;
-    onUpdateTable({
-      ...currentTable,
-      rows: removeTableRows(currentTable.rows, rowIds),
-      updatedAt: new Date().toISOString(),
-    });
-  };
+  const handleDeleteRow = useCallback(
+    (rowId: string) => {
+      if (!currentTable) return;
+      if (useServerPagination) {
+        const prefix = `${currentTable.id}|`;
+        for (const key of pageCacheRef.current.keys()) {
+          if (key.startsWith(prefix)) pageCacheRef.current.delete(key);
+        }
+        const remainingCount = serverRows.filter((r) => r.id !== rowId).length;
+        const nextTotal = Math.max(0, serverTotalRows - 1);
+        setServerRows((prev) => prev.filter((r) => r.id !== rowId));
+        setServerTotalRows(nextTotal);
+        void tablesApi
+          .deleteRows(currentTable.id, [rowId])
+          .then(() => {
+            if (remainingCount === 0 && nextTotal > 0) {
+              forceRefreshRef.current = true;
+              if (page > 1) setPage((p) => p - 1);
+              else setPageRefreshNonce((n) => n + 1);
+            }
+          })
+          .catch((err) => {
+            toast.error(
+              `Could not delete row from "${currentTable.name}". ${
+                err instanceof Error ? err.message : ""
+              }`,
+            );
+            forceRefreshRef.current = true;
+            setPageRefreshNonce((n) => n + 1);
+          });
+        return;
+      }
+      onUpdateTable({
+        ...currentTable,
+        rows: currentTable.rows.filter((r) => r.id !== rowId),
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [currentTable, onUpdateTable, page, serverRows, serverTotalRows, useServerPagination],
+  );
+
+  const handleDeleteRows = useCallback(
+    (rowIds: string[]) => {
+      if (!currentTable || rowIds.length === 0) return;
+      if (useServerPagination) {
+        const prefix = `${currentTable.id}|`;
+        for (const key of pageCacheRef.current.keys()) {
+          if (key.startsWith(prefix)) pageCacheRef.current.delete(key);
+        }
+        const idSet = new Set(rowIds);
+        const remainingCount = serverRows.filter((r) => !idSet.has(r.id)).length;
+        const nextTotal = Math.max(0, serverTotalRows - rowIds.length);
+        setServerRows((prev) => prev.filter((r) => !idSet.has(r.id)));
+        setServerTotalRows(nextTotal);
+        void tablesApi
+          .deleteRows(currentTable.id, rowIds)
+          .then(() => {
+            if (remainingCount === 0 && nextTotal > 0) {
+              forceRefreshRef.current = true;
+              if (page > 1) setPage((p) => p - 1);
+              else setPageRefreshNonce((n) => n + 1);
+            }
+          })
+          .catch((err) => {
+            toast.error(
+              `Could not delete rows from "${currentTable.name}". ${
+                err instanceof Error ? err.message : ""
+              }`,
+            );
+            forceRefreshRef.current = true;
+            setPageRefreshNonce((n) => n + 1);
+          });
+        return;
+      }
+      onUpdateTable({
+        ...currentTable,
+        rows: removeTableRows(currentTable.rows, rowIds),
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [currentTable, onUpdateTable, page, serverRows, serverTotalRows, useServerPagination],
+  );
 
   // Column management
   const handleAddColumn = (newCol: TableColumn) => {
@@ -413,19 +766,6 @@ export function TableWorkspace({
     if (currentHiddenCols.includes(columnId)) return;
     setCurrentHiddenCols([...currentHiddenCols, columnId]);
   };
-
-  // Filter & Sort calculation
-  const processedRows = useMemo(() => {
-    if (!currentTable) return [];
-    return processTableRows(
-      currentTable.rows,
-      currentTable.columns,
-      searchQuery,
-      currentFilters,
-      currentSorts,
-    );
-  }, [currentTable, searchQuery, currentFilters, currentSorts]);
-  const activeLayout = activeView.type ?? "table";
 
   if (!currentTable) {
     return (
@@ -467,7 +807,15 @@ export function TableWorkspace({
       />
 
       <Suspense fallback={<div className="flex-1 animate-pulse bg-subtle/30" />}>
-        {activeLayout === "board" ? (
+        {(isLoadingRows && currentTable.rows.length === 0) ||
+        (useServerPagination && !initialPageLoaded && fetchingPage && serverRows.length === 0) ? (
+          <div className="flex flex-1 flex-col gap-6 p-16">
+            <div className="h-32 w-full animate-pulse rounded-md bg-subtle/60" />
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="h-30 w-full animate-pulse rounded-md bg-subtle/35" />
+            ))}
+          </div>
+        ) : activeLayout === "board" ? (
           <NotionBoardView
             columns={currentTable.columns}
             rows={processedRows}
@@ -481,9 +829,10 @@ export function TableWorkspace({
         ) : activeLayout === "gallery" ? (
           <NotionGalleryView
             columns={currentTable.columns}
-            rows={processedRows}
+            rows={displayRows}
             hiddenColumnIds={currentHiddenCols}
             cardSize={activeView.cardSize}
+            pagination={serverPaginationProp}
             onOpenRow={(row) => setSelectedRowId(row.id)}
             onAddRow={() => handleAddRow()}
             onUpdateCell={handleUpdateCell}
@@ -492,8 +841,9 @@ export function TableWorkspace({
         ) : activeLayout === "list" ? (
           <NotionListView
             columns={currentTable.columns}
-            rows={processedRows}
+            rows={displayRows}
             hiddenColumnIds={currentHiddenCols}
+            pagination={serverPaginationProp}
             onOpenRow={(row) => setSelectedRowId(row.id)}
             onAddRow={() => handleAddRow()}
             onUpdateCell={handleUpdateCell}
@@ -528,12 +878,13 @@ export function TableWorkspace({
             key={currentTable.id}
             tableName={currentTable.name}
             columns={currentTable.columns}
-            rows={processedRows}
+            rows={displayRows}
             hiddenColumnIds={currentHiddenCols}
             sorts={currentSorts}
             calculations={currentCalculations}
             wrapCells={wrapCells}
             verticalLines={verticalLines}
+            pagination={serverPaginationProp}
             onUpdateCell={handleUpdateCell}
             onAddRow={() => handleAddRow()}
             onDuplicateRow={handleDuplicateRow}
@@ -582,7 +933,7 @@ export function TableWorkspace({
         open={exportDialogOpen}
         onOpenChange={setExportDialogOpen}
         table={currentTable}
-        filteredRows={processedRows}
+        filteredRows={displayRows}
       />
 
       <RowDetailDialog

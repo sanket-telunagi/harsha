@@ -15,18 +15,21 @@ mock.module("@/features/databases/monaco-setup", () => ({
   monaco: {},
 }));
 mock.module("@monaco-editor/react", () => ({
-  default: (props: { value?: string }) => (
-    <div data-testid="mock-monaco">{props.value}</div>
-  ),
+  default: (props: { value?: string }) => <div data-testid="mock-monaco">{props.value}</div>,
 }));
 mock.module("../src/features/loadtesting/k6-monaco", () => ({
   K6_SNIPPETS: [{ label: "k6-get", detail: "GET request", body: "http.get()" }],
   registerK6Editor: () => {},
 }));
 
-import { ConfirmDialog, NewFileDialog, ProjectDialog, RenameDialog } from "../src/features/loadtesting/components/dialogs";
-import { RunnersDialog } from "../src/features/loadtesting/components/runners-dialog";
 import { type UiSdkSelectOption } from "../src/components/ui-sdk/select";
+import {
+  ConfirmDialog,
+  NewFileDialog,
+  ProjectDialog,
+  RenameDialog,
+} from "../src/features/loadtesting/components/dialogs";
+import { RunnersDialog } from "../src/features/loadtesting/components/runners-dialog";
 
 // ─── SSR-safe shell rendering ─────────────────────────────────────────────────
 
@@ -126,10 +129,19 @@ describe("Load Testing UI SDK components & layout containment", () => {
     expect(schedule.enabled).toBe(true);
   });
 
-  // ── BottomPanel: same pattern — verify export ──
-  test("BottomPanel is exported with correct component type", async () => {
-    const mod = await import("../src/features/loadtesting/components/bottom-panel");
-    expect(typeof mod.BottomPanel).toBe("function");
+  // ── Redesigned Load Testing workbench components: verify exports ──
+  test("LoadTestTabStrip, ScenarioRunBar, LoadTestSidebar, and EnvironmentPanel are exported", async () => {
+    const tabStripMod = await import("../src/features/loadtesting/components/tab-strip");
+    expect(typeof tabStripMod.LoadTestTabStrip).toBe("function");
+
+    const runBarMod = await import("../src/features/loadtesting/components/scenario-run-bar");
+    expect(typeof runBarMod.ScenarioRunBar).toBe("function");
+
+    const sidebarMod = await import("../src/features/loadtesting/components/loadtest-sidebar");
+    expect(sidebarMod.LoadTestSidebar).toBeDefined();
+
+    const envMod = await import("../src/features/loadtesting/components/environment-panel");
+    expect(typeof envMod.EnvironmentPanel).toBe("function");
   });
 
   // ── Dialogs & RunnersDialog: SSR-safe because UiSdkModal short-circuits to static HTML

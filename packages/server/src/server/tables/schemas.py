@@ -55,6 +55,7 @@ class UserTableSpec(msgspec.Struct, kw_only=True):
     schema_mode: SchemaMode = "auto_evolve"
     columns: list[TableColumnSpec] = msgspec.field(default_factory=list)
     rows: list[TableRowSpec] = msgspec.field(default_factory=list)
+    row_count: int = 0
     views: list[dict[str, Any]] = msgspec.field(default_factory=list)
     active_view_id: str = "view_default"
     metadata: dict[str, Any] = msgspec.field(default_factory=dict)
@@ -72,6 +73,7 @@ class UpsertTableRequest(msgspec.Struct, kw_only=True):
     schema_mode: SchemaMode = "auto_evolve"
     columns: list[TableColumnSpec] = msgspec.field(default_factory=list)
     rows: list[TableRowSpec] = msgspec.field(default_factory=list)
+    row_count: int = 0
     views: list[dict[str, Any]] = msgspec.field(default_factory=list)
     active_view_id: str = "view_default"
     metadata: dict[str, Any] = msgspec.field(default_factory=dict)
@@ -110,3 +112,42 @@ class ExportTableResponse(msgspec.Struct, kw_only=True):
     mime_type: str
     content: str
     row_count: int
+
+
+class TableRowsPageResponse(msgspec.Struct, kw_only=True):
+    table_id: str
+    total_rows: int
+    limit: int
+    offset: int
+    rows: list[TableRowSpec] = msgspec.field(default_factory=list)
+
+
+class CreateRowRequest(msgspec.Struct, kw_only=True):
+    id: str | None = None
+    cells: dict[str, Any] = msgspec.field(default_factory=dict)
+    source: dict[str, Any] = msgspec.field(default_factory=dict)
+    notes: str = ""
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class UpdateRowRequest(msgspec.Struct, kw_only=True):
+    cells: dict[str, Any] = msgspec.field(default_factory=dict)
+    notes: str | None = None
+
+
+class DeleteRowsRequest(msgspec.Struct, kw_only=True):
+    row_ids: list[str] = msgspec.field(default_factory=list)
+
+
+class UpdateTableMetaRequest(msgspec.Struct, kw_only=True):
+    name: str | None = None
+    description: str | None = None
+    visibility: Visibility | None = None
+    team_access: TeamAccess | None = None
+    primary_key_column: str | None = None
+    schema_mode: SchemaMode | None = None
+    columns: list[TableColumnSpec] | None = None
+    views: list[dict[str, Any]] | None = None
+    active_view_id: str | None = None
+    metadata: dict[str, Any] | None = None

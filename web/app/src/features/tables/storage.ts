@@ -32,7 +32,13 @@ export function getStoredTables(): UserTable[] {
 export function saveStoredTables(tables: UserTable[]): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(TABLES_KEY, JSON.stringify(tables));
+    // Avoid blocking the main thread or exceeding 5MB localStorage quota with huge row snapshots
+    const compact = tables.map((t) =>
+      t.rows.length > 250
+        ? { ...t, rows: [], rowCount: t.rowCount ?? t.rows.length, rowsLoaded: false }
+        : t,
+    );
+    localStorage.setItem(TABLES_KEY, JSON.stringify(compact));
   } catch (err) {
     console.error("Failed to persist tables to localStorage", err);
   }

@@ -30,10 +30,15 @@ from server.tables.schemas import (
     CaptureRecordsRequest,
     CaptureRecordsResponse,
     ColumnType,
+    CreateRowRequest,
+    DeleteRowsRequest,
     ExportTableRequest,
     ExportTableResponse,
     TableColumnSpec,
+    TableRowsPageResponse,
     TableRowSpec,
+    UpdateRowRequest,
+    UpdateTableMetaRequest,
     UpsertTableRequest,
     UserTableSpec,
 )
@@ -295,7 +300,12 @@ class TableService:
         return open_connection(get_db_path())
 
     @staticmethod
-    def _row_to_spec(row: dict[str, Any], rows: list[TableRowSpec]) -> UserTableSpec:
+    def _row_to_spec(
+        row: dict[str, Any],
+        rows: list[TableRowSpec],
+        *,
+        row_count: int | None = None,
+    ) -> UserTableSpec:
         raw_cols = json.loads(row["columns_json"] or "[]")
         cols = [
             TableColumnSpec(
@@ -322,6 +332,7 @@ class TableService:
             schema_mode=row["schema_mode"] or "auto_evolve",
             columns=cols,
             rows=rows,
+            row_count=len(rows) if row_count is None else row_count,
             views=views,
             active_view_id=row["active_view_id"] or "view_default",
             metadata=metadata,
@@ -369,7 +380,9 @@ class TableService:
     )
     _TABLE_SELECT = f"SELECT {', '.join(_TABLE_COLS)} FROM user_tables"
 
-    def list_tables(self, actor: Actor) -> list[UserTableSpec]:
+    def list_tables(
+        self, actor: Actor, *, include_rows: bool = True
+    ) -> list[UserTableSpec]:
         conn = self._conn()
         try:
             if actor.team_id:
@@ -386,13 +399,49 @@ class TableService:
                     (actor.user_id,),
                 )
             rows = [dict(zip(self._TABLE_COLS, r, strict=True)) for r in cur]
+            if not rows:
+                return []
+
+            table_ids = [r["id"] for r in rows]
+            placeholders = ",".join("?" for _ in table_ids)
+            if not include_rows:
+                counts_cur = conn.execute(
+                    f"SELECT table_id, COUNT(*) FROM user_table_rows "
+                    f"WHERE table_id IN ({placeholders}) GROUP BY table_id",
+                    table_ids,
+                )
+                counts = {str(tid): int(cnt) for tid, cnt in counts_cur}
+                return [
+                    self._row_to_spec(r, [], row_count=counts.get(r["id"], 0))
+                    for r in rows
+                ]
+
+            rows_by_table: dict[str, list[TableRowSpec]] = {tid: [] for tid in table_ids}
+            rows_cur = conn.execute(
+                f"SELECT table_id, id, cells_json, source_json, notes, created_at, updated_at "
+                f"FROM user_table_rows WHERE table_id IN ({placeholders}) ORDER BY rowid ASC",
+                table_ids,
+            )
+            for tid, r_id, cells_raw, source_raw, notes, created_at, updated_at in rows_cur:
+                rows_by_table[str(tid)].append(
+                    TableRowSpec(
+                        id=str(r_id),
+                        cells=json.loads(cells_raw or "{}"),
+                        source=json.loads(source_raw or "{}"),
+                        notes=str(notes or ""),
+                        created_at=str(created_at),
+                        updated_at=str(updated_at),
+                    )
+                )
             return [
-                self._row_to_spec(r, self._load_table_rows(conn, r["id"])) for r in rows
+                self._row_to_spec(r, rows_by_table[r["id"]]) for r in rows
             ]
         finally:
             conn.close()
 
-    def get_table(self, actor: Actor, table_ref: str) -> UserTableSpec:
+    def get_table(
+        self, actor: Actor, table_ref: str, *, include_rows: bool = True
+    ) -> UserTableSpec:
         conn = self._conn()
         try:
             cur = conn.execute(
@@ -420,7 +469,165 @@ class TableService:
                 (r for r in accessible if r["owner_user_id"] == actor.user_id),
                 accessible[0],
             )
+            if not include_rows:
+                cnt_row = conn.execute(
+                    "SELECT COUNT(*) FROM user_table_rows WHERE table_id = ?",
+                    (row["id"],),
+                ).fetchone()
+                total = int(cnt_row[0]) if cnt_row else 0
+                return self._row_to_spec(row, [], row_count=total)
             return self._row_to_spec(row, self._load_table_rows(conn, row["id"]))
+        finally:
+            conn.close()
+
+    def get_table_rows(
+        self,
+        actor: Actor,
+        table_ref: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        search: str = "",
+        sort_col: str | None = None,
+        sort_dir: str = "desc",
+    ) -> TableRowsPageResponse:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        eff_limit = max(1, min(int(limit), 500))
+        eff_offset = max(0, int(offset))
+        q = search.strip().lower()
+        col_by_id = {c.id: c for c in table.columns}
+        sort_column = col_by_id.get(sort_col) if sort_col else None
+
+        conn = self._conn()
+        try:
+            # Fast SQL-only path: no search and default created_at DESC sort
+            if not q and not sort_column:
+                cnt_row = conn.execute(
+                    "SELECT COUNT(*) FROM user_table_rows WHERE table_id = ?",
+                    (table.id,),
+                ).fetchone()
+                total = int(cnt_row[0]) if cnt_row else 0
+                cur = conn.execute(
+                    "SELECT id, cells_json, source_json, notes, created_at, updated_at "
+                    "FROM user_table_rows WHERE table_id = ? "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                    (table.id, eff_limit, eff_offset),
+                )
+                page_rows = [
+                    TableRowSpec(
+                        id=str(r_id),
+                        cells=json.loads(cells_raw or "{}"),
+                        source=json.loads(source_raw or "{}"),
+                        notes=str(notes or ""),
+                        created_at=str(created_at),
+                        updated_at=str(updated_at),
+                    )
+                    for r_id, cells_raw, source_raw, notes, created_at, updated_at in cur
+                ]
+                return TableRowsPageResponse(
+                    table_id=table.id,
+                    total_rows=total,
+                    limit=eff_limit,
+                    offset=eff_offset,
+                    rows=page_rows,
+                )
+
+            # Search-only fast SQL prefilter + pagination
+            if q and not sort_column:
+                like_pattern = f"%{q}%"
+                cnt_row = conn.execute(
+                    "SELECT COUNT(*) FROM user_table_rows "
+                    "WHERE table_id = ? AND (LOWER(cells_json) LIKE ? OR LOWER(notes) LIKE ?)",
+                    (table.id, like_pattern, like_pattern),
+                ).fetchone()
+                total = int(cnt_row[0]) if cnt_row else 0
+                cur = conn.execute(
+                    "SELECT id, cells_json, source_json, notes, created_at, updated_at "
+                    "FROM user_table_rows "
+                    "WHERE table_id = ? AND (LOWER(cells_json) LIKE ? OR LOWER(notes) LIKE ?) "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                    (table.id, like_pattern, like_pattern, eff_limit, eff_offset),
+                )
+                page_rows = [
+                    TableRowSpec(
+                        id=str(r_id),
+                        cells=json.loads(cells_raw or "{}"),
+                        source=json.loads(source_raw or "{}"),
+                        notes=str(notes or ""),
+                        created_at=str(created_at),
+                        updated_at=str(updated_at),
+                    )
+                    for r_id, cells_raw, source_raw, notes, created_at, updated_at in cur
+                ]
+                return TableRowsPageResponse(
+                    table_id=table.id,
+                    total_rows=total,
+                    limit=eff_limit,
+                    offset=eff_offset,
+                    rows=page_rows,
+                )
+
+            # Column sort (with optional search)
+            if q:
+                like_pattern = f"%{q}%"
+                cur = conn.execute(
+                    "SELECT id, cells_json, source_json, notes, created_at, updated_at "
+                    "FROM user_table_rows "
+                    "WHERE table_id = ? AND (LOWER(cells_json) LIKE ? OR LOWER(notes) LIKE ?)",
+                    (table.id, like_pattern, like_pattern),
+                )
+            else:
+                cur = conn.execute(
+                    "SELECT id, cells_json, source_json, notes, created_at, updated_at "
+                    "FROM user_table_rows WHERE table_id = ?",
+                    (table.id,),
+                )
+            all_rows = [
+                TableRowSpec(
+                    id=str(r_id),
+                    cells=json.loads(cells_raw or "{}"),
+                    source=json.loads(source_raw or "{}"),
+                    notes=str(notes or ""),
+                    created_at=str(created_at),
+                    updated_at=str(updated_at),
+                )
+                for r_id, cells_raw, source_raw, notes, created_at, updated_at in cur
+            ]
+            assert sort_column is not None
+            col_id = sort_column.id
+            col_type = sort_column.type
+            reverse = sort_dir.lower() != "asc"
+
+            non_empty: list[TableRowSpec] = []
+            empty: list[TableRowSpec] = []
+            for r in all_rows:
+                val = r.cells.get(col_id)
+                if val is None or val == "":
+                    empty.append(r)
+                else:
+                    non_empty.append(r)
+
+            def _sort_key(r: TableRowSpec) -> Any:
+                val = r.cells.get(col_id)
+                if col_type in ("number", "rating", "progress"):
+                    try:
+                        return (0, float(val))  # type: ignore[arg-type]
+                    except (TypeError, ValueError):
+                        return (1, str(val).lower())
+                if col_type == "checkbox":
+                    return 1 if val else 0
+                return str(val).lower()
+
+            non_empty.sort(key=_sort_key, reverse=reverse)
+            sorted_rows = non_empty + empty
+            total = len(sorted_rows)
+            return TableRowsPageResponse(
+                table_id=table.id,
+                total_rows=total,
+                limit=eff_limit,
+                offset=eff_offset,
+                rows=sorted_rows[eff_offset : eff_offset + eff_limit],
+            )
         finally:
             conn.close()
 
@@ -543,25 +750,28 @@ class TableService:
             # Sync full row snapshot when supplied by workspace editor
             conn.execute("DELETE FROM user_table_rows WHERE table_id = ?", (table_id,))
             pk_col = req.primary_key_column
-            for r in req.rows:
-                row_key = None
-                if pk_col and pk_col in r.cells and r.cells[pk_col] not in (None, ""):
-                    row_key = str(r.cells[pk_col])
-                conn.execute(
-                    """
-                    INSERT INTO user_table_rows (id, table_id, row_key, cells_json, source_json, notes, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
+            if req.rows:
+                row_params = [
                     (
                         r.id,
                         table_id,
-                        row_key,
+                        str(r.cells[pk_col])
+                        if (pk_col and pk_col in r.cells and r.cells[pk_col] not in (None, ""))
+                        else None,
                         json.dumps(r.cells, ensure_ascii=False),
                         json.dumps(r.source, ensure_ascii=False),
                         r.notes,
                         r.created_at,
                         r.updated_at,
-                    ),
+                    )
+                    for r in req.rows
+                ]
+                conn.executemany(
+                    """
+                    INSERT INTO user_table_rows (id, table_id, row_key, cells_json, source_json, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    row_params,
                 )
 
             return self._row_to_spec(
@@ -597,7 +807,7 @@ class TableService:
         cells: dict[str, Any],
         notes: str | None = None,
     ) -> TableRowSpec:
-        table = self.get_table(actor, table_ref)
+        table = self.get_table(actor, table_ref, include_rows=False)
         if not can_write_shared(
             actor,
             table.owner_user_id,
@@ -636,9 +846,10 @@ class TableService:
         now = _utc_iso()
         now_ms = int(time.time() * 1000)
 
-        def _write(conn: apsw.Connection) -> None:
+        def _write(conn: apsw.Connection) -> TableRowSpec:
             row = conn.execute(
-                "SELECT cells_json FROM user_table_rows WHERE table_id = ? AND id = ?",
+                "SELECT cells_json, source_json, notes, created_at "
+                "FROM user_table_rows WHERE table_id = ? AND id = ?",
                 (table.id, row_id),
             ).fetchone()
             if row is None:
@@ -646,19 +857,22 @@ class TableService:
 
             updated_cells = json.loads(row[0] or "{}")
             updated_cells.update(normalized_cells)
+            source_obj = json.loads(row[1] or "{}")
+            eff_notes = notes if notes is not None else str(row[2] or "")
+            created_at = str(row[3])
             primary_key = table.primary_key_column
             key_value = updated_cells.get(primary_key) if primary_key else None
             row_key = str(key_value) if key_value not in (None, "") else None
             conn.execute(
                 """
                 UPDATE user_table_rows
-                SET row_key = ?, cells_json = ?, notes = COALESCE(?, notes), updated_at = ?
+                SET row_key = ?, cells_json = ?, notes = ?, updated_at = ?
                 WHERE table_id = ? AND id = ?
                 """,
                 (
                     row_key,
                     json.dumps(updated_cells, ensure_ascii=False),
-                    notes,
+                    eff_notes,
                     now,
                     table.id,
                     row_id,
@@ -668,15 +882,208 @@ class TableService:
                 "UPDATE user_tables SET updated_at = ? WHERE id = ?",
                 (now_ms, table.id),
             )
+            return TableRowSpec(
+                id=row_id,
+                cells=updated_cells,
+                source=source_obj,
+                notes=eff_notes,
+                created_at=created_at,
+                updated_at=now,
+            )
 
-        await self.writer.execute_write(_write)
-        updated_table = self.get_table(actor, table.id)
-        updated_row = next(
-            (row for row in updated_table.rows if row.id == row_id), None
+        return await self.writer.execute_write(_write)
+
+    async def create_row(
+        self, actor: Actor, table_ref: str, req: CreateRowRequest
+    ) -> TableRowSpec:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        if not can_write_shared(
+            actor,
+            table.owner_user_id,
+            table.visibility,
+            table.team_id,
+            table.team_access,
+        ):
+            raise TesterError(
+                "table.forbidden",
+                "You do not have write access to this table.",
+                403,
+            )
+
+        now_iso = _utc_iso()
+        now_ms = int(time.time() * 1000)
+        row_id = (req.id or f"row_{uuid_utils.uuid7()}").strip()
+        created_at = req.created_at or now_iso
+        updated_at = req.updated_at or now_iso
+        pk_col = table.primary_key_column
+        row_key = (
+            str(req.cells[pk_col])
+            if (pk_col and pk_col in req.cells and req.cells[pk_col] not in (None, ""))
+            else None
         )
-        if updated_row is None:
-            raise TesterError("table.row_not_found", "Table row not found.", 404)
-        return updated_row
+
+        def _write(conn: apsw.Connection) -> TableRowSpec:
+            conn.execute(
+                """
+                INSERT INTO user_table_rows (id, table_id, row_key, cells_json, source_json, notes, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row_id,
+                    table.id,
+                    row_key,
+                    json.dumps(req.cells, ensure_ascii=False),
+                    json.dumps(req.source, ensure_ascii=False),
+                    req.notes,
+                    created_at,
+                    updated_at,
+                ),
+            )
+            conn.execute(
+                "UPDATE user_tables SET updated_at = ? WHERE id = ?",
+                (now_ms, table.id),
+            )
+            return TableRowSpec(
+                id=row_id,
+                cells=dict(req.cells),
+                source=dict(req.source),
+                notes=req.notes,
+                created_at=created_at,
+                updated_at=updated_at,
+            )
+
+        return await self.writer.execute_write(_write)
+
+    async def delete_rows(
+        self, actor: Actor, table_ref: str, req: DeleteRowsRequest
+    ) -> int:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        if not can_write_shared(
+            actor,
+            table.owner_user_id,
+            table.visibility,
+            table.team_id,
+            table.team_access,
+        ):
+            raise TesterError(
+                "table.forbidden",
+                "You do not have write access to this table.",
+                403,
+            )
+        if not req.row_ids:
+            return 0
+        now_ms = int(time.time() * 1000)
+        placeholders = ",".join("?" for _ in req.row_ids)
+
+        def _write(conn: apsw.Connection) -> int:
+            conn.execute(
+                f"DELETE FROM user_table_rows WHERE table_id = ? AND id IN ({placeholders})",
+                [table.id, *req.row_ids],
+            )
+            deleted = conn.changes()
+            conn.execute(
+                "UPDATE user_tables SET updated_at = ? WHERE id = ?",
+                (now_ms, table.id),
+            )
+            return int(deleted)
+
+        return await self.writer.execute_write(_write)
+
+    async def update_table_meta(
+        self, actor: Actor, table_ref: str, req: UpdateTableMetaRequest
+    ) -> UserTableSpec:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        if not can_write_shared(
+            actor,
+            table.owner_user_id,
+            table.visibility,
+            table.team_id,
+            table.team_access,
+        ):
+            raise TesterError(
+                "table.forbidden",
+                "You do not have write access to this table.",
+                403,
+            )
+        vis, team_id, team_access = resolve_visibility(
+            actor, req.visibility, req.team_access
+        )
+        if (
+            (req.visibility is not None and vis != table.visibility)
+            or (req.team_access is not None and team_access != table.team_access)
+        ) and not can_admin_shared(
+            actor, table.owner_user_id, table.visibility, table.team_id
+        ):
+            raise TesterError(
+                "table.forbidden",
+                "Only the table owner can change visibility settings.",
+                403,
+            )
+
+        now_ms = int(time.time() * 1000)
+        eff_name = (req.name.strip() if req.name is not None else table.name) or table.name
+        eff_desc = req.description if req.description is not None else table.description
+        eff_pk = (
+            req.primary_key_column
+            if req.primary_key_column is not None
+            else table.primary_key_column
+        )
+        eff_schema = req.schema_mode if req.schema_mode is not None else table.schema_mode
+        eff_cols = req.columns if req.columns is not None else table.columns
+        eff_views = req.views if req.views is not None else table.views
+        eff_view_id = (
+            req.active_view_id if req.active_view_id is not None else table.active_view_id
+        )
+        eff_meta = req.metadata if req.metadata is not None else table.metadata
+        eff_vis = vis if req.visibility is not None else table.visibility
+        eff_team = team_id if req.visibility is not None else table.team_id
+        eff_access = (
+            team_access
+            if (req.visibility is not None or req.team_access is not None)
+            else table.team_access
+        )
+
+        cols_payload = [
+            {
+                "id": c.id,
+                "name": c.name,
+                "type": c.type,
+                **({"width": c.width} if c.width is not None else {}),
+                **({"options": c.options} if c.options else {}),
+                **({"config": c.config} if c.config else {}),
+            }
+            for c in eff_cols
+        ]
+
+        def _write(conn: apsw.Connection) -> None:
+            conn.execute(
+                """
+                UPDATE user_tables
+                SET team_id = ?, visibility = ?, team_access = ?, name = ?, description = ?,
+                    primary_key_column = ?, schema_mode = ?, columns_json = ?, views_json = ?,
+                    active_view_id = ?, metadata_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    eff_team,
+                    eff_vis,
+                    eff_access,
+                    eff_name,
+                    eff_desc,
+                    eff_pk,
+                    eff_schema,
+                    json.dumps(cols_payload, ensure_ascii=False),
+                    json.dumps(eff_views, ensure_ascii=False),
+                    eff_view_id,
+                    json.dumps(eff_meta, ensure_ascii=False),
+                    now_ms,
+                    table.id,
+                ),
+            )
+
+        async with self._lock_for(f"{table.id}"):
+            await self.writer.execute_write(_write)
+        return self.get_table(actor, table.id, include_rows=False)
 
     async def capture_records(
         self, actor: Actor, req: CaptureRecordsRequest

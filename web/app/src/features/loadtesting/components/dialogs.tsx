@@ -36,7 +36,7 @@ function ModalHeader({
   onClose: () => void;
 }) {
   return (
-    <div className="flex items-start justify-between gap-12 border-b border-border/80 bg-card px-16 py-12 shrink-0">
+    <div className="flex items-start justify-between gap-12 border-b border-line bg-card px-16 py-12 shrink-0">
       <div className="flex items-start gap-10 min-w-0">
         <div className="mt-1 flex size-28 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
           {icon}
@@ -96,7 +96,7 @@ export function ConfirmDialog({
         <div>{description}</div>
         <FormError message={error} />
       </div>
-      <div className="flex items-center justify-end gap-8 border-t border-border/80 bg-card px-16 py-10">
+      <div className="flex items-center justify-end gap-8 border-t border-line bg-card px-16 py-10">
         <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
@@ -192,7 +192,6 @@ export function NewFileDialog({
     setKind(initialKind);
     setPath(placeholder(initialKind));
     setError(null);
-    // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the dialog opens
   }, [open]);
 
   const submit = async (event: FormEvent) => {
@@ -260,7 +259,7 @@ export function NewFileDialog({
           </div>
           <FormError message={error} />
         </div>
-        <div className="flex items-center justify-end gap-8 border-t border-border/80 bg-card px-16 py-10">
+        <div className="flex items-center justify-end gap-8 border-t border-line bg-card px-16 py-10">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
@@ -333,7 +332,7 @@ export function RenameDialog({
           />
           <FormError message={error} />
         </div>
-        <div className="flex items-center justify-end gap-8 border-t border-border/80 bg-card px-16 py-10">
+        <div className="flex items-center justify-end gap-8 border-t border-line bg-card px-16 py-10">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
@@ -381,9 +380,7 @@ export function ProjectDialog({
 
   useEffect(() => {
     if (open) {
-      setValue(
-        initial ?? { name: "", description: "", shared: false, defaultRunnerId: null },
-      );
+      setValue(initial ?? { name: "", description: "", shared: false, defaultRunnerId: null });
       setError(null);
     }
   }, [open, initial]);
@@ -496,7 +493,7 @@ export function ProjectDialog({
           </div>
           <FormError message={error} />
         </div>
-        <div className="flex items-center justify-end gap-8 border-t border-border/80 bg-card px-16 py-10">
+        <div className="flex items-center justify-end gap-8 border-t border-line bg-card px-16 py-10">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>

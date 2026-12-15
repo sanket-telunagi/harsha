@@ -457,4 +457,191 @@ export const STARTER_TEMPLATES: StarterTemplateDef[] = [
       ],
     },
   },
+  {
+    id: "starter-user-directory",
+    name: "User & Account Directory",
+    description:
+      "Clean card table with user avatar/initials, email subtitle, IP address, Verified pill, Active/Inactive badge, and registration date.",
+    category: "reports",
+    badge: "Directory",
+    data: {
+      root: {
+        props: {
+          subjectTemplate: "Directory Snapshot: {{table.name}} ({{table.row_count}})",
+          previewText: "Latest account and verification status for {{table.name}}",
+          bodyBackgroundColor: "#f1f5f9",
+          canvasWidth: 640,
+          fontFamily: "Arial, Helvetica, sans-serif",
+          globalTextColor: "#1e293b",
+        },
+      },
+      content: [
+        {
+          type: "DirectoryTablePreset",
+          props: {
+            id: "tpl5-dir-sec",
+            backgroundColor: "#f8fafc",
+            paddingY: 20,
+            paddingX: 20,
+            content: [
+              {
+                type: "Heading",
+                props: {
+                  id: "tpl5-h",
+                  text: "{{table.name}} Directory",
+                  level: "h2",
+                  color: "#0f172a",
+                  align: "left",
+                },
+              },
+              {
+                type: "RichText",
+                props: {
+                  id: "tpl5-p",
+                  content: "<p>Synced user &amp; verification summary as of {{now}}.</p>",
+                  color: "#475569",
+                  align: "left",
+                  fontSize: 13,
+                },
+              },
+              {
+                type: "DirectoryTableBlock",
+                props: {
+                  id: "tpl5-tbl",
+                  title: "All Users",
+                  actionLabel: "View Directory",
+                  actionHref: "https://example.com/databases/tables",
+                  tableRef: "",
+                  columns: [
+                    {
+                      key: "name",
+                      label: "User Details",
+                      secondaryKey: "email",
+                      align: "left",
+                      format: "user_profile",
+                    },
+                    { key: "ip_address", label: "IP Address", align: "left", format: "mono" },
+                    {
+                      key: "email_status",
+                      label: "Email Status",
+                      align: "left",
+                      format: "verified_pill",
+                    },
+                    {
+                      key: "account_status",
+                      label: "Account Status",
+                      align: "left",
+                      format: "outline_status_pill",
+                    },
+                    { key: "registered", label: "Registered", align: "left", format: "date" },
+                  ],
+                  maxRows: 15,
+                  borderColor: "#e2e8f0",
+                  accentColor: "#6366f1",
+                  emptyStateText: "No directory records captured yet.",
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: "starter-ledger-bento",
+    name: "FY Ledger & Bento Report",
+    description:
+      "Matte dark #111111 editorial layout with acid-yellow, pink, and orange Bento metric cards and monospace ledger table.",
+    category: "reports",
+    badge: "Ledger",
+    data: {
+      root: {
+        props: {
+          subjectTemplate: "Ledger Digest: {{table.name}} ({{table.row_count}} entries)",
+          previewText: "{{table.row_count}} entries recorded in {{table.name}} as of {{now}}",
+          bodyBackgroundColor: "#09090b",
+          canvasWidth: 640,
+          fontFamily: "Arial, Helvetica, sans-serif",
+          globalTextColor: "#f4f4f5",
+        },
+      },
+      content: [
+        {
+          type: "LedgerSummaryPreset",
+          props: {
+            id: "tpl6-ldg-sec",
+            backgroundColor: "#111111",
+            paddingY: 24,
+            paddingX: 20,
+            content: [
+              {
+                type: "RichText",
+                props: {
+                  id: "tpl6-eye",
+                  content: "<p><strong>EXPENSES YEAR · FINANCE STORY · {{now}}</strong></p>",
+                  color: "#a1a1aa",
+                  align: "left",
+                  fontSize: 11,
+                },
+              },
+              {
+                type: "Heading",
+                props: {
+                  id: "tpl6-h",
+                  text: "{{table.name}}: {{table.row_count}} ledger entries.",
+                  level: "h1",
+                  fontSize: 24,
+                  color: "#ffffff",
+                  align: "left",
+                },
+              },
+              {
+                type: "LedgerBentoBlock",
+                props: {
+                  id: "tpl6-bento",
+                  primaryLabel: "GROSS OPERATING OUTFLOW",
+                  primaryTag: "Rows ({{table.row_count}})",
+                  primaryValue: "US$ 711,862",
+                  primaryBgColor: "#f0ef56",
+                  leftLabel: "GROSS OPERATING INFLOW",
+                  leftTag: "Entries",
+                  leftValue: "{{table.row_count}}",
+                  leftBgColor: "#fdb5e4",
+                  rightLabel: "RECONCILED",
+                  rightValue: "5",
+                  rightBgColor: "#ff5a26",
+                },
+              },
+              {
+                type: "Spacer",
+                props: { id: "tpl6-sp", height: 12 },
+              },
+              {
+                type: "LedgerTableBlock",
+                props: {
+                  id: "tpl6-tbl",
+                  title: "LEDGER ENTRIES",
+                  badgeText: "ENTRIES ({{table.row_count}})",
+                  tableRef: "",
+                  columns: [
+                    { key: "entry_id", label: "ENTRY", align: "left", format: "mono" },
+                    { key: "category", label: "CATEGORY", align: "left", format: "text" },
+                    { key: "status", label: "STATUS", align: "left", format: "tag_soft" },
+                    { key: "recorded_at", label: "DATE", align: "left", format: "mono" },
+                    { key: "amount", label: "AMOUNT", align: "right", format: "currency" },
+                  ],
+                  maxRows: 15,
+                  surfaceColor: "#111111",
+                  rowAltColor: "#161616",
+                  borderColor: "#2b2b2b",
+                  accentColor: "#f0ef56",
+                  emptyStateText: "NO LEDGER ENTRIES RECORDED.",
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  },
 ];

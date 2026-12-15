@@ -1,4 +1,4 @@
-import { del, get, post } from "@/api/client";
+import { del, get, patch, post } from "@/api/client";
 import { notifyServerChange } from "@/api/live-sync";
 import type {
   PageFontStyle,
@@ -34,6 +34,7 @@ export interface ServerTableSpec {
   schema_mode: SchemaMode;
   columns: TableColumn[];
   rows: ServerTableRowSpec[];
+  row_count?: number;
   views: TableView[];
   active_view_id: string;
   metadata: Record<string, unknown>;
@@ -76,13 +77,50 @@ export interface ExportTableResponse {
   row_count: number;
 }
 
+export interface TableRowsPageResponse {
+  table_id: string;
+  total_rows: number;
+  limit: number;
+  offset: number;
+  rows: ServerTableRowSpec[];
+}
+
+export interface TableRowsQuery {
+  limit?: number;
+  offset?: number;
+  search?: string;
+  sortCol?: string;
+  sortDir?: "asc" | "desc";
+}
+
 interface RowExtraMeta {
   icon?: string;
   cover?: string;
   blocks?: unknown[];
 }
 
-export function fromServerTable(s: ServerTableSpec): UserTable {
+export function fromServerRow(
+  r: ServerTableRowSpec,
+  rowExtras?: Record<string, RowExtraMeta>,
+): TableRow {
+  const extra = rowExtras?.[r.id];
+  const sourceMeta = (r.source?.notion as RowExtraMeta | undefined) ?? undefined;
+  return {
+    id: r.id,
+    cells: r.cells as TableRow["cells"],
+    notes: r.notes || undefined,
+    icon: extra?.icon ?? sourceMeta?.icon,
+    cover: extra?.cover ?? sourceMeta?.cover,
+    blocks: extra?.blocks ?? sourceMeta?.blocks,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export function fromServerTable(
+  s: ServerTableSpec,
+  options?: { rowsLoaded?: boolean },
+): UserTable {
   const meta = (s.metadata ?? {}) as {
     icon?: string;
     cover?: string;
@@ -96,20 +134,7 @@ export function fromServerTable(s: ServerTableSpec): UserTable {
   };
   const rowExtras = meta.rowExtras ?? {};
 
-  const rows: TableRow[] = s.rows.map((r) => {
-    const extra = rowExtras[r.id];
-    const sourceMeta = (r.source?.notion as RowExtraMeta | undefined) ?? undefined;
-    return {
-      id: r.id,
-      cells: r.cells as TableRow["cells"],
-      notes: r.notes || undefined,
-      icon: extra?.icon ?? sourceMeta?.icon,
-      cover: extra?.cover ?? sourceMeta?.cover,
-      blocks: extra?.blocks ?? sourceMeta?.blocks,
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-    };
-  });
+  const rows: TableRow[] = s.rows.map((r) => fromServerRow(r, rowExtras));
 
   return {
     id: s.id,
@@ -132,6 +157,10 @@ export function fromServerTable(s: ServerTableSpec): UserTable {
     updatedAt: new Date(s.updated_at).toISOString(),
     columns: s.columns,
     rows,
+    rowCount: s.row_count ?? rows.length,
+    rowsLoaded:
+      options?.rowsLoaded ??
+      (s.row_count === undefined || s.row_count === 0 || rows.length > 0),
     views: s.views,
     activeViewId: s.active_view_id,
   };
@@ -189,9 +218,66 @@ export function toServerTablePayload(t: UserTable) {
   };
 }
 
+export function toServerTableMetaPayload(t: UserTable) {
+  const full = toServerTablePayload(t);
+  const { rows: _rows, id: _id, ...metaOnly } = full;
+  return metaOnly;
+}
+
 export const tablesApi = {
-  list: () => get<ServerTableSpec[]>("/api/tables"),
-  get: (tableRef: string) => get<ServerTableSpec>(`/api/tables/${encodeURIComponent(tableRef)}`),
+  list: (options?: { includeRows?: boolean }) =>
+    get<ServerTableSpec[]>(
+      options?.includeRows === false ? "/api/tables?include_rows=false" : "/api/tables",
+    ),
+  get: (tableRef: string, options?: { includeRows?: boolean }) =>
+    get<ServerTableSpec>(
+      `/api/tables/${encodeURIComponent(tableRef)}${
+        options?.includeRows === false ? "?include_rows=false" : ""
+      }`,
+    ),
+  getRows: (tableRef: string, query: TableRowsQuery = {}) => {
+    const params = new URLSearchParams();
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    if (query.offset !== undefined) params.set("offset", String(query.offset));
+    if (query.search) params.set("search", query.search);
+    if (query.sortCol) params.set("sort_col", query.sortCol);
+    if (query.sortDir) params.set("sort_dir", query.sortDir);
+    const qs = params.toString();
+    return get<TableRowsPageResponse>(
+      `/api/tables/${encodeURIComponent(tableRef)}/rows${qs ? `?${qs}` : ""}`,
+    );
+  },
+  createRow: (tableRef: string, row: TableRow) =>
+    post<ServerTableRowSpec>(`/api/tables/${encodeURIComponent(tableRef)}/rows`, {
+      id: row.id,
+      cells: row.cells,
+      source: {},
+      notes: row.notes ?? "",
+      created_at: row.createdAt,
+      updated_at: row.updatedAt,
+    }),
+  updateRow: (
+    tableRef: string,
+    rowId: string,
+    input: { cells?: Record<string, unknown>; notes?: string },
+  ) =>
+    patch<ServerTableRowSpec>(
+      `/api/tables/${encodeURIComponent(tableRef)}/rows/${encodeURIComponent(rowId)}`,
+      {
+        cells: input.cells ?? {},
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+      },
+    ),
+  deleteRows: (tableRef: string, rowIds: string[]) =>
+    post<{ deleted: number }>(
+      `/api/tables/${encodeURIComponent(tableRef)}/rows/delete`,
+      { row_ids: rowIds },
+    ),
+  updateMeta: (tableRef: string, table: UserTable) =>
+    patch<ServerTableSpec>(
+      `/api/tables/${encodeURIComponent(tableRef)}/meta`,
+      toServerTableMetaPayload(table),
+    ),
   upsert: (table: UserTable) => post<ServerTableSpec>("/api/tables", toServerTablePayload(table)),
   capture: async (input: CaptureRecordsInput) => {
     const result = await post<CaptureRecordsResponse>("/api/tables/capture", input);

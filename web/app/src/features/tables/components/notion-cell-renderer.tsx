@@ -844,14 +844,16 @@ export function NotionCellRenderer({
         >
           {hasData ? "{ } Inspect" : "{ } Empty"}
         </Button>
-        <JsonViewerDialog
-          open={jsonDialogOpen}
-          onOpenChange={setJsonDialogOpen}
-          data={typeof value === "object" && value !== null ? value : null}
-          title={`${column.name} payload`}
-          readOnly={readOnly}
-          onSave={(updated) => onChange?.(updated as TableCellData)}
-        />
+        {jsonDialogOpen && (
+          <JsonViewerDialog
+            open={jsonDialogOpen}
+            onOpenChange={setJsonDialogOpen}
+            data={typeof value === "object" && value !== null ? value : null}
+            title={`${column.name} payload`}
+            readOnly={readOnly}
+            onSave={(updated) => onChange?.(updated as TableCellData)}
+          />
+        )}
       </div>
     );
   }

@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import type { SequenceSpec } from "../sequences-api";
 import type { TableCellData, TableColumn, TableRow } from "../types";
 import { NotionCellRenderer } from "./notion-cell-renderer";
+import { type ControlledPagination, TablePaginationBar, usePagination } from "./table-pagination";
 
 export interface NotionListViewProps {
   columns: TableColumn[];
@@ -10,6 +11,7 @@ export interface NotionListViewProps {
   readOnly?: boolean;
   isDark?: boolean;
   sequences?: SequenceSpec[];
+  pagination?: ControlledPagination;
   onOpenRow: (row: TableRow) => void;
   onAddRow: () => void;
   onUpdateCell: (rowId: string, columnId: string, value: TableCellData) => void;
@@ -23,6 +25,7 @@ export function NotionListView({
   readOnly = false,
   isDark = false,
   sequences = [],
+  pagination,
   onOpenRow,
   onAddRow,
   onUpdateCell,
@@ -32,11 +35,22 @@ export function NotionListView({
   const trailingCols = columns.filter(
     (c) => c.id !== titleCol?.id && !hiddenColumnIds.includes(c.id),
   );
+  const localPagination = usePagination(rows);
+  const page = pagination ? pagination.page : localPagination.page;
+  const pageSize = pagination ? pagination.pageSize : localPagination.pageSize;
+  const totalItems = pagination ? pagination.totalItems : localPagination.totalItems;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const startIdx = pagination ? (page - 1) * pageSize : localPagination.startIdx;
+  const endIdx = pagination ? Math.min(startIdx + rows.length, totalItems) : localPagination.endIdx;
+  const paginatedRows = pagination ? rows : localPagination.pageItems;
+  const onPageChange = pagination ? pagination.onPageChange : localPagination.setPage;
+  const onPageSizeChange = pagination ? pagination.onPageSizeChange : localPagination.setPageSize;
 
   return (
-    <div className="flex-1 overflow-y-auto px-16 py-10">
-      <div className="flex flex-col divide-y divide-[var(--notion-border,var(--color-line))] rounded-lg border border-[var(--notion-border,var(--color-line))]">
-        {rows.map((row) => {
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex-1 overflow-y-auto px-16 py-10">
+        <div className="flex flex-col divide-y divide-[var(--notion-border,var(--color-line))] rounded-lg border border-[var(--notion-border,var(--color-line))]">
+          {paginatedRows.map((row) => {
           const title = titleCol ? String(row.cells[titleCol.id] ?? "") : "";
           return (
             <div
@@ -93,7 +107,19 @@ export function NotionListView({
             <span>New row</span>
           </button>
         )}
+        </div>
       </div>
+      <TablePaginationBar
+        page={page}
+        pageSize={pageSize}
+        totalPages={totalPages}
+        totalItems={totalItems}
+        startIdx={startIdx}
+        endIdx={endIdx}
+        loading={Boolean(pagination?.loading)}
+        onPageChange={onPageChange}
+        onPageSizeChange={onPageSizeChange}
+      />
     </div>
   );
 }

@@ -1,8 +1,23 @@
 import { Eye, EyeOff, KeyRound, Lock, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  UiSdkTooltip,
+  UiSdkTooltipContent,
+  UiSdkTooltipTrigger,
+} from "@/components/ui-sdk/tooltip";
+import { SECTION_BAR_CLASS } from "@/features/api-client/components/panel-chrome";
 import { cn } from "@/lib/utils";
 import type { EnvironmentView, EnvVariableInput } from "../api";
 import { errorMessage } from "./run-status";
@@ -56,7 +71,6 @@ export function EnvironmentPanel({
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the draft when the saved environment changes
   useEffect(() => {
     setName(active?.name ?? "");
     setRows(toRows(active));
@@ -117,81 +131,100 @@ export function EnvironmentPanel({
   };
 
   return (
-    <div className="flex h-full min-h-0">
-      <div className="flex w-180 shrink-0 flex-col gap-2 border-r border-line p-6">
-        {environments.map((env) => (
-          <button
-            key={env.id}
-            type="button"
-            onClick={() => onSelect(env.id)}
-            className={cn(
-              "flex items-center gap-6 rounded-control px-8 py-5 text-left text-label",
-              env.id === activeId
-                ? "bg-subtle text-primary"
-                : "text-secondary hover:bg-subtle hover:text-primary",
-            )}
-          >
-            <span
+    <div className="flex h-full min-h-0 min-w-0 bg-canvas">
+      {/* Environment List Column (1px right border) */}
+      <div className="flex w-170 shrink-0 flex-col border-r border-line bg-subtle/20">
+        <div className="flex h-28 shrink-0 items-center justify-between border-b border-line px-10">
+          <span className="text-eyebrow uppercase tracking-wider text-secondary">Environments</span>
+          <span className="font-mono text-[10px] text-secondary">{environments.length}</span>
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-6">
+          {environments.map((env) => (
+            <button
+              key={env.id}
+              type="button"
+              onClick={() => onSelect(env.id)}
               className={cn(
-                "size-6 shrink-0 rounded-full",
-                env.id === activeId ? "bg-[#16a34a]" : "bg-line",
+                "flex items-center gap-6 rounded-control border px-8 py-5 text-left text-label transition-colors cursor-pointer",
+                env.id === activeId
+                  ? "border-line bg-canvas text-primary font-medium shadow-2xs"
+                  : "border-transparent text-secondary hover:bg-subtle hover:text-primary",
               )}
-            />
-            <span className="min-w-0 flex-1 truncate">{env.name}</span>
-            {env.variables.some((v) => v.secret) && <Lock className="size-11 shrink-0" />}
-          </button>
-        ))}
-        {adding ? (
-          <form
-            className="flex flex-col gap-4 px-2 pt-4"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              if (!newName.trim()) return;
-              try {
-                await onCreate(newName.trim());
-                setAdding(false);
-                setNewName("");
-              } catch (err) {
-                setError(errorMessage(err, "Couldn't create the environment."));
-              }
-            }}
-          >
-            <Input
-              autoFocus
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onBlur={() => !newName.trim() && setAdding(false)}
-              placeholder="Staging"
-              className="h-26 text-caption"
-            />
-          </form>
-        ) : (
-          <Button
-            variant="ghost"
-            size="xs"
-            className="justify-start"
-            onClick={() => setAdding(true)}
-          >
-            <Plus className="size-12" /> New environment
-          </Button>
-        )}
+            >
+              <span
+                className={cn(
+                  "size-6 shrink-0 rounded-full",
+                  env.id === activeId ? "bg-emerald-500" : "bg-line",
+                )}
+              />
+              <span className="min-w-0 flex-1 truncate">{env.name}</span>
+              {env.variables.some((v) => v.secret) && (
+                <Lock className="size-11 shrink-0 text-secondary" />
+              )}
+            </button>
+          ))}
+          {adding ? (
+            <form
+              className="flex flex-col gap-4 pt-4"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (!newName.trim()) return;
+                try {
+                  await onCreate(newName.trim());
+                  setAdding(false);
+                  setNewName("");
+                } catch (err) {
+                  setError(errorMessage(err, "Couldn't create the environment."));
+                }
+              }}
+            >
+              <Input
+                autoFocus
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onBlur={() => !newName.trim() && setAdding(false)}
+                placeholder="Staging"
+                className="h-26 border-line text-caption"
+              />
+            </form>
+          ) : (
+            <Button
+              variant="outline"
+              size="xs"
+              className="mt-4 justify-start border-line"
+              onClick={() => setAdding(true)}
+            >
+              <Plus className="size-12" /> New environment
+            </Button>
+          )}
+        </div>
       </div>
 
+      {/* Variables Table Pane */}
       {active ? (
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center gap-8 border-b border-line px-10 py-6">
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="h-26 w-200 text-label"
-              aria-label="Environment name"
-            />
-            <span className="hidden text-caption text-secondary md:inline">
-              Read in scripts as <code className="font-mono">__ENV.NAME</code>. Secrets are
-              encrypted and never shown again.
-            </span>
-            <div className="ml-auto flex items-center gap-6">
-              {error && <span className="text-caption text-error">{error}</span>}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className={cn(SECTION_BAR_CLASS, "h-34 px-12")}>
+            <div className="flex min-w-0 items-center gap-8">
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="h-24 w-180 border-line text-caption font-medium"
+                aria-label="Environment name"
+              />
+              <Badge variant="secondary" className="hidden font-mono text-[10px] sm:inline-flex">
+                {rows.length} vars
+              </Badge>
+              <span className="hidden text-caption text-secondary lg:inline">
+                Read as{" "}
+                <code className="rounded border border-line bg-subtle px-4 font-mono">
+                  __ENV.NAME
+                </code>
+              </span>
+            </div>
+
+            <div className="ml-auto flex shrink-0 items-center gap-6">
+              {error && <span className="text-caption text-destructive">{error}</span>}
               {dirty && (
                 <Button
                   variant="ghost"
@@ -211,109 +244,139 @@ export function EnvironmentPanel({
               >
                 {busy ? "Saving…" : "Save"}
               </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="Delete environment"
-                aria-label="Delete environment"
-                onClick={() => onDelete(active)}
-              >
-                <Trash2 className="size-13" />
-              </Button>
+              <UiSdkTooltip delay={300}>
+                <UiSdkTooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Delete environment"
+                      onClick={() => onDelete(active)}
+                      className="text-secondary hover:text-destructive"
+                    >
+                      <Trash2 className="size-13" />
+                    </Button>
+                  }
+                />
+                <UiSdkTooltipContent side="bottom">Delete environment</UiSdkTooltipContent>
+              </UiSdkTooltip>
             </div>
           </div>
+
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <table className="w-full table-fixed text-label">
-              <thead>
-                <tr className="text-left text-eyebrow uppercase tracking-wider text-secondary">
-                  <th className="w-[32%] px-10 py-6 font-semibold">Name</th>
-                  <th className="px-10 py-6 font-semibold">Value</th>
-                  <th className="w-80 px-10 py-6 font-semibold">Secret</th>
-                  <th className="w-40" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id} className="border-t border-line/70">
-                    <td className="px-6 py-3">
-                      <Input
-                        value={row.key}
-                        onChange={(e) => update(row.id, { key: e.target.value })}
-                        placeholder="BASE_URL"
-                        spellCheck={false}
-                        aria-invalid={Boolean(problems[row.id])}
-                        title={problems[row.id]}
-                        className="h-26 border-transparent bg-transparent font-mono text-caption hover:border-line"
-                      />
-                    </td>
-                    <td className="px-6 py-3">
-                      <div className="relative">
+            <Table className="table-fixed border-collapse">
+              <TableHeader className="sticky top-0 z-10 bg-subtle/60 backdrop-blur-xs">
+                <TableRow className="border-b border-line hover:bg-transparent">
+                  <TableHead className="h-28 w-[34%] border-r border-line px-10 py-0 text-[11px] font-semibold">
+                    Name
+                  </TableHead>
+                  <TableHead className="h-28 border-r border-line px-10 py-0 text-[11px] font-semibold">
+                    Value
+                  </TableHead>
+                  <TableHead className="h-28 w-76 border-r border-line px-10 py-0 text-[11px] font-semibold">
+                    Secret
+                  </TableHead>
+                  <TableHead className="h-28 w-38 px-0 py-0" />
+                </TableRow>
+              </TableHeader>
+              <TableBody className="[&_tr:last-child]:border-b">
+                {rows.length === 0 ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell
+                      colSpan={4}
+                      className="py-20 text-center text-caption text-secondary"
+                    >
+                      No variables yet. Add a variable or encrypted secret below.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  rows.map((row) => (
+                    <TableRow key={row.id} className="h-30 border-b border-line hover:bg-subtle/30">
+                      <TableCell className="border-r border-line p-0">
                         <Input
-                          type={row.secret && !row.reveal ? "password" : "text"}
-                          value={row.value}
-                          onChange={(e) => update(row.id, { value: e.target.value, touched: true })}
-                          placeholder={
-                            row.secret && row.hasValue && !row.touched
-                              ? "•••••••• stored — type to replace"
-                              : "value"
-                          }
+                          value={row.key}
+                          onChange={(e) => update(row.id, { key: e.target.value })}
+                          placeholder="BASE_URL"
                           spellCheck={false}
-                          autoComplete="off"
-                          className="h-26 border-transparent bg-transparent pr-28 font-mono text-caption hover:border-line"
+                          aria-invalid={Boolean(problems[row.id])}
+                          title={problems[row.id]}
+                          className="h-30 rounded-none border-0 bg-transparent px-10 font-mono text-caption shadow-none focus-visible:ring-1 focus-visible:ring-inset"
                         />
-                        {row.secret && row.touched && (
-                          <button
-                            type="button"
-                            onClick={() => update(row.id, { reveal: !row.reveal })}
-                            className="absolute right-6 top-1/2 -translate-y-1/2 text-secondary hover:text-primary"
-                            aria-label={row.reveal ? "Hide value" : "Show value"}
-                          >
-                            {row.reveal ? (
-                              <EyeOff className="size-12" />
-                            ) : (
-                              <Eye className="size-12" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-10 py-3">
-                      <Switch
-                        checked={row.secret}
-                        onCheckedChange={(secret) =>
-                          update(
-                            row.id,
-                            secret
-                              ? { secret }
-                              : {
-                                  secret,
-                                  value: row.touched ? row.value : "",
-                                  hasValue: false,
-                                  touched: true,
-                                },
-                          )
-                        }
-                        aria-label={`Treat ${row.key || "variable"} as secret`}
-                      />
-                    </td>
-                    <td className="px-4 py-3">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Remove variable"
-                        onClick={() => setRows((prev) => prev.filter((r) => r.id !== row.id))}
-                      >
-                        <Trash2 className="size-12" />
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="flex gap-6 px-10 py-8">
+                      </TableCell>
+                      <TableCell className="border-r border-line p-0">
+                        <div className="relative">
+                          <Input
+                            type={row.secret && !row.reveal ? "password" : "text"}
+                            value={row.value}
+                            onChange={(e) =>
+                              update(row.id, { value: e.target.value, touched: true })
+                            }
+                            placeholder={
+                              row.secret && row.hasValue && !row.touched
+                                ? "•••••••• stored — type to replace"
+                                : "value"
+                            }
+                            spellCheck={false}
+                            autoComplete="off"
+                            className="h-30 rounded-none border-0 bg-transparent px-10 pr-28 font-mono text-caption shadow-none focus-visible:ring-1 focus-visible:ring-inset"
+                          />
+                          {row.secret && row.touched && (
+                            <button
+                              type="button"
+                              onClick={() => update(row.id, { reveal: !row.reveal })}
+                              className="absolute right-8 top-1/2 -translate-y-1/2 text-secondary hover:text-primary cursor-pointer"
+                              aria-label={row.reveal ? "Hide value" : "Show value"}
+                            >
+                              {row.reveal ? (
+                                <EyeOff className="size-12" />
+                              ) : (
+                                <Eye className="size-12" />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="border-r border-line px-10 py-0">
+                        <Switch
+                          checked={row.secret}
+                          onCheckedChange={(secret) =>
+                            update(
+                              row.id,
+                              secret
+                                ? { secret }
+                                : {
+                                    secret,
+                                    value: row.touched ? row.value : "",
+                                    hasValue: false,
+                                    touched: true,
+                                  },
+                            )
+                          }
+                          aria-label={`Treat ${row.key || "variable"} as secret`}
+                        />
+                      </TableCell>
+                      <TableCell className="px-4 py-0 text-center">
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Remove variable"
+                          onClick={() => setRows((prev) => prev.filter((r) => r.id !== row.id))}
+                          className="text-secondary hover:text-destructive"
+                        >
+                          <Trash2 className="size-12" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+
+            <div className="flex gap-6 border-b border-line bg-subtle/15 px-10 py-8">
               <Button
                 variant="outline"
                 size="xs"
+                className="border-line"
                 onClick={() =>
                   setRows((prev) => [
                     ...prev,
@@ -334,6 +397,7 @@ export function EnvironmentPanel({
               <Button
                 variant="outline"
                 size="xs"
+                className="border-line"
                 onClick={() =>
                   setRows((prev) => [
                     ...prev,
@@ -355,12 +419,14 @@ export function EnvironmentPanel({
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-6 p-16 text-center">
-          <KeyRound className="size-18 text-secondary" />
-          <span className="text-label text-primary">No environment selected</span>
+        <div className="flex flex-1 flex-col items-center justify-center gap-8 p-20 text-center">
+          <span className="flex size-36 items-center justify-center rounded-xl border border-line bg-subtle/50">
+            <KeyRound className="size-16 text-secondary" />
+          </span>
+          <span className="text-label font-medium text-primary">No environment selected</span>
           <span className="max-w-320 text-caption text-secondary">
-            Environments hold variables like BASE_URL and secrets like API tokens. They're passed to
-            k6 on the runner, never written into scripts.
+            Environments hold variables like BASE_URL and encrypted secrets. They are passed to k6
+            on the runner, never written into scripts.
           </span>
         </div>
       )}
