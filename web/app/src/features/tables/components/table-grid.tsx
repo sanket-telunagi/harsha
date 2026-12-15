@@ -27,20 +27,44 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  Braces,
   Check,
   ChevronDown,
+  ClipboardList,
+  Code2,
   Copy,
+  Database,
   Edit3,
   EyeOff,
+  FileCode,
+  FileSpreadsheet,
+  FileText,
+  Grid2x2,
   GripVertical,
+  KeyRound,
+  ListFilter,
   MoreHorizontal,
   Plus,
   Sparkles,
+  Table2,
   Trash2,
+  X,
 } from "lucide-react";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  ContextMenu,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuPopup,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuSub,
+  ContextMenuSubPopup,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { type ControlledPagination, TablePaginationBar, usePagination } from "./table-pagination";
 import {
   Dialog,
@@ -135,6 +159,7 @@ const tableCollisionDetection: CollisionDetection = (args) => {
 
 const SortableNotionRow = memo(function SortableNotionRow({
   row,
+  rowIdx,
   canDrag,
   verticalLines,
   wrapCells,
@@ -152,6 +177,7 @@ const SortableNotionRow = memo(function SortableNotionRow({
   onUpdateColumn,
 }: {
   row: ITableRow;
+  rowIdx: number;
   canDrag: boolean;
   verticalLines: boolean;
   wrapCells: boolean;
@@ -224,6 +250,8 @@ const SortableNotionRow = memo(function SortableNotionRow({
       {columns.map((col, idx) => (
         <td
           key={col.id}
+          data-cell-row={rowIdx}
+          data-cell-col={idx}
           style={{
             width: getColumnWidth(col),
             minWidth: getColumnWidth(col),
@@ -395,6 +423,23 @@ export function TableGrid({
   const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const [columnSelection, setColumnSelection] = useState<Record<string, true>>({});
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [cellRange, setCellRange] = useState<{
+    anchorRowIdx: number;
+    anchorColIdx: number;
+    focusRowIdx: number;
+    focusColIdx: number;
+  } | null>(null);
+  const [contextRow, setContextRow] = useState<ITableRow | null>(null);
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const selectionBoxRef = useRef<HTMLDivElement | null>(null);
+  const dragAnchorRef = useRef<{ rowIdx: number; colIdx: number } | null>(null);
+  const dragFocusRef = useRef<{ rowIdx: number; colIdx: number } | null>(null);
+  const dragTableOriginRef = useRef<{ left: number; top: number } | null>(null);
+  const dragAnchorRectRef = useRef<{ left: number; top: number; right: number; bottom: number } | null>(null);
+  const startMouseRef = useRef<{ x: number; y: number } | null>(null);
+  const isDraggingCellsRef = useRef(false);
+  const didDragCellsRef = useRef(false);
 
   const visibleColumns = useMemo(
     () => columns.filter((c) => !hiddenColumnIds.includes(c.id)),
@@ -468,10 +513,105 @@ export function TableGrid({
     [visibleColumns, columnSelection],
   );
   const selectedColumnIdSet = useMemo(() => new Set(selectedColumnIds), [selectedColumnIds]);
-  const effectiveCopyColumnCount =
-    selectedColumnIds.length > 0 ? selectedColumnIds.length : visibleColumns.length;
+  const normalizedRange = useMemo(() => {
+    if (!cellRange || paginatedRows.length === 0 || visibleColumns.length === 0) return null;
+    const maxR = paginatedRows.length - 1;
+    const maxC = visibleColumns.length - 1;
+    return {
+      minRow: Math.max(0, Math.min(cellRange.anchorRowIdx, cellRange.focusRowIdx, maxR)),
+      maxRow: Math.max(0, Math.min(Math.max(cellRange.anchorRowIdx, cellRange.focusRowIdx), maxR)),
+      minCol: Math.max(0, Math.min(cellRange.anchorColIdx, cellRange.focusColIdx, maxC)),
+      maxCol: Math.max(0, Math.min(Math.max(cellRange.anchorColIdx, cellRange.focusColIdx), maxC)),
+    };
+  }, [cellRange, paginatedRows.length, visibleColumns.length]);
+  const effectiveCopyColumnCount = normalizedRange
+    ? normalizedRange.maxCol - normalizedRange.minCol + 1
+    : selectedColumnIds.length > 0
+      ? selectedColumnIds.length
+      : visibleColumns.length;
   const allSelected = rows.length > 0 && selectedIds.length === rows.length;
   const someSelected = selectedIds.length > 0 && selectedIds.length < rows.length;
+
+  useEffect(() => {
+    setCellRange(null);
+  }, [tableName, page]);
+
+  const positionOverlayFromRects = useCallback(
+    (
+      origin: { left: number; top: number },
+      aRect: { left: number; top: number; right: number; bottom: number },
+      fRect: { left: number; top: number; right: number; bottom: number },
+    ) => {
+      const box = selectionBoxRef.current;
+      if (!box) return;
+      const left = Math.min(aRect.left, fRect.left) - origin.left;
+      const top = Math.min(aRect.top, fRect.top) - origin.top;
+      const width = Math.max(aRect.right, fRect.right) - Math.min(aRect.left, fRect.left);
+      const height = Math.max(aRect.bottom, fRect.bottom) - Math.min(aRect.top, fRect.top);
+      box.style.display = "block";
+      box.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      box.style.width = `${width}px`;
+      box.style.height = `${height}px`;
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const box = selectionBoxRef.current;
+    const tableEl = tableRef.current;
+    const tbody = tbodyRef.current;
+    if (!box || !tableEl || !tbody || !normalizedRange) {
+      if (box) box.style.display = "none";
+      return;
+    }
+    const trA = tbody.rows[normalizedRange.minRow];
+    const trF = tbody.rows[normalizedRange.maxRow];
+    const tdA = trA?.cells[normalizedRange.minCol + 1];
+    const tdF = trF?.cells[normalizedRange.maxCol + 1];
+    if (!tdA || !tdF) {
+      box.style.display = "none";
+      return;
+    }
+    const tRect = tableEl.getBoundingClientRect();
+    positionOverlayFromRects(
+      { left: tRect.left, top: tRect.top },
+      tdA.getBoundingClientRect(),
+      tdF.getBoundingClientRect(),
+    );
+  }, [normalizedRange, visibleColumns, paginatedRows, wrapCells, positionOverlayFromRects]);
+
+  useEffect(() => {
+    const stopDrag = () => {
+      if (!isDraggingCellsRef.current) return;
+      isDraggingCellsRef.current = false;
+      tbodyRef.current?.classList.remove("select-none");
+      const anchor = dragAnchorRef.current;
+      const focus = dragFocusRef.current;
+      dragAnchorRef.current = null;
+      dragFocusRef.current = null;
+      dragTableOriginRef.current = null;
+      dragAnchorRectRef.current = null;
+      startMouseRef.current = null;
+
+      if (didDragCellsRef.current && anchor && focus) {
+        setCellRange({
+          anchorRowIdx: anchor.rowIdx,
+          anchorColIdx: anchor.colIdx,
+          focusRowIdx: focus.rowIdx,
+          focusColIdx: focus.colIdx,
+        });
+        window.setTimeout(() => {
+          didDragCellsRef.current = false;
+        }, 0);
+      } else {
+        setCellRange((prev) => (prev === null ? prev : null));
+      }
+    };
+    window.addEventListener("mouseup", stopDrag);
+    return () => {
+      window.removeEventListener("mouseup", stopDrag);
+    };
+  }, []);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -536,27 +676,173 @@ export function TableGrid({
     });
   };
 
-  const handleCopyFormat = async (format: CopyFormat) => {
-    const { columns: copyColumns, rows: copyRows } = getTableCopySelection(
-      visibleColumns,
-      rows,
-      selectedColumnIds,
-      selectedIds,
-    );
-    if (copyColumns.length === 0 || copyRows.length === 0) return;
-
-    const { text, html } = formatTableCopy(format, tableName, copyColumns, copyRows);
-    const copied = await copyToClipboard(text, html);
-    if (!copied) {
-      toast.error("Could not copy the selected table data.");
+  const handleTbodyMouseDown = useCallback((e: React.MouseEvent<HTMLTableSectionElement>) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('input, textarea, select, button, a, [role="checkbox"], [role="button"]')) {
       return;
     }
+    const td = targetEl?.closest<HTMLTableCellElement>("td[data-cell-row][data-cell-col]");
+    if (!td) return;
+    const rowIdx = Number(td.dataset.cellRow);
+    const colIdx = Number(td.dataset.cellCol);
+    if (Number.isNaN(rowIdx) || Number.isNaN(colIdx)) return;
 
-    const formatLabel = TABLE_COPY_FORMATS.find((item) => item.format === format)?.label ?? format;
-    toast.success(
-      `Copied ${copyRows.length} row${copyRows.length === 1 ? "" : "s"} and ${copyColumns.length} column${copyColumns.length === 1 ? "" : "s"} as ${formatLabel}`,
-    );
-  };
+    if (e.shiftKey) {
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      setCellRange((prev) => ({
+        anchorRowIdx: prev?.anchorRowIdx ?? rowIdx,
+        anchorColIdx: prev?.anchorColIdx ?? colIdx,
+        focusRowIdx: rowIdx,
+        focusColIdx: colIdx,
+      }));
+      return;
+    }
+    if (selectionBoxRef.current) {
+      selectionBoxRef.current.style.display = "none";
+    }
+    const tableEl = tableRef.current;
+    if (tableEl) {
+      const tRect = tableEl.getBoundingClientRect();
+      const aRect = td.getBoundingClientRect();
+      dragTableOriginRef.current = { left: tRect.left, top: tRect.top };
+      dragAnchorRectRef.current = {
+        left: aRect.left,
+        top: aRect.top,
+        right: aRect.right,
+        bottom: aRect.bottom,
+      };
+    }
+    startMouseRef.current = { x: e.clientX, y: e.clientY };
+    dragAnchorRef.current = { rowIdx, colIdx };
+    dragFocusRef.current = { rowIdx, colIdx };
+    isDraggingCellsRef.current = true;
+    didDragCellsRef.current = false;
+  }, []);
+
+  const handleTbodyMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLTableSectionElement>) => {
+      if (!isDraggingCellsRef.current || !dragAnchorRef.current) return;
+      const start = startMouseRef.current;
+      if (!didDragCellsRef.current && start) {
+        if (Math.abs(e.clientX - start.x) < 4 && Math.abs(e.clientY - start.y) < 4) {
+          return;
+        }
+        didDragCellsRef.current = true;
+        tbodyRef.current?.classList.add("select-none");
+        window.getSelection()?.removeAllRanges();
+        if (dragTableOriginRef.current && dragAnchorRectRef.current) {
+          positionOverlayFromRects(
+            dragTableOriginRef.current,
+            dragAnchorRectRef.current,
+            dragAnchorRectRef.current,
+          );
+        }
+      }
+      if (!didDragCellsRef.current) return;
+
+      const td = (e.target as HTMLElement | null)?.closest<HTMLTableCellElement>(
+        "td[data-cell-row][data-cell-col]",
+      );
+      if (!td) return;
+      const rowIdx = Number(td.dataset.cellRow);
+      const colIdx = Number(td.dataset.cellCol);
+      if (Number.isNaN(rowIdx) || Number.isNaN(colIdx)) return;
+
+      const prevFocus = dragFocusRef.current;
+      if (prevFocus && prevFocus.rowIdx === rowIdx && prevFocus.colIdx === colIdx) return;
+
+      dragFocusRef.current = { rowIdx, colIdx };
+      if (dragTableOriginRef.current && dragAnchorRectRef.current) {
+        positionOverlayFromRects(
+          dragTableOriginRef.current,
+          dragAnchorRectRef.current,
+          td.getBoundingClientRect(),
+        );
+      }
+    },
+    [positionOverlayFromRects],
+  );
+
+  const handleCellClickCapture = useCallback((e: React.MouseEvent) => {
+    if (didDragCellsRef.current) {
+      e.stopPropagation();
+      e.preventDefault();
+      didDragCellsRef.current = false;
+    }
+  }, []);
+
+  const handleTbodyContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLTableSectionElement>) => {
+      const td = (e.target as HTMLElement | null)?.closest<HTMLTableCellElement>(
+        "td[data-cell-row][data-cell-col]",
+      );
+      if (!td) return;
+      const rowIdx = Number(td.dataset.cellRow);
+      const colIdx = Number(td.dataset.cellCol);
+      const row = paginatedRows[rowIdx];
+      if (!row || Number.isNaN(rowIdx) || Number.isNaN(colIdx)) return;
+
+      setContextRow(row);
+      setCellRange((prev) => {
+        if (prev) {
+          const minR = Math.min(prev.anchorRowIdx, prev.focusRowIdx);
+          const maxR = Math.max(prev.anchorRowIdx, prev.focusRowIdx);
+          const minC = Math.min(prev.anchorColIdx, prev.focusColIdx);
+          const maxC = Math.max(prev.anchorColIdx, prev.focusColIdx);
+          if (rowIdx >= minR && rowIdx <= maxR && colIdx >= minC && colIdx <= maxC) {
+            return prev;
+          }
+        }
+        return {
+          anchorRowIdx: rowIdx,
+          anchorColIdx: colIdx,
+          focusRowIdx: rowIdx,
+          focusColIdx: colIdx,
+        };
+      });
+    },
+    [paginatedRows],
+  );
+
+  const handleCopyFormat = useCallback(
+    async (format: CopyFormat) => {
+      const { columns: copyColumns, rows: copyRows } = normalizedRange
+        ? {
+            columns: visibleColumns.slice(normalizedRange.minCol, normalizedRange.maxCol + 1),
+            rows: paginatedRows.slice(normalizedRange.minRow, normalizedRange.maxRow + 1),
+          }
+        : getTableCopySelection(visibleColumns, rows, selectedColumnIds, selectedIds);
+      if (copyColumns.length === 0 || copyRows.length === 0) return;
+
+      const { text, html } = formatTableCopy(format, tableName, copyColumns, copyRows);
+      const copied = await copyToClipboard(text, html);
+      if (!copied) {
+        toast.error("Could not copy the selected table data.");
+        return;
+      }
+
+      const formatLabel = TABLE_COPY_FORMATS.find((item) => item.format === format)?.label ?? format;
+      toast.success(
+        `Copied ${copyRows.length} row${copyRows.length === 1 ? "" : "s"} and ${copyColumns.length} column${copyColumns.length === 1 ? "" : "s"} as ${formatLabel}`,
+      );
+    },
+    [normalizedRange, paginatedRows, rows, selectedColumnIds, selectedIds, tableName, visibleColumns],
+  );
+
+  useEffect(() => {
+    if (!normalizedRange) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "c") return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.closest("input, textarea, select, [contenteditable='true']")) return;
+      e.preventDefault();
+      void handleCopyFormat("tsv");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [normalizedRange, handleCopyFormat]);
 
   const handleBulkDelete = () => {
     if (!onDeleteRows || selectedIds.length === 0) return;
@@ -684,6 +970,7 @@ export function TableGrid({
               onClick={() => {
                 setRowSelection({});
                 setColumnSelection({});
+                setCellRange(null);
               }}
             >
               Clear
@@ -698,14 +985,22 @@ export function TableGrid({
         </div>
       )}
 
-      {/* Notion Table Container */}
-      <div className="relative flex-1 overflow-auto border-y border-[var(--notion-border,var(--color-line))]">
-        <DndContext
-          sensors={sensors}
-          collisionDetection={tableCollisionDetection}
-          onDragEnd={handleDragEnd}
-        >
+      {/* Notion Table Container + Shadcn Context Menu */}
+      <ContextMenu>
+        <ContextMenuTrigger className="relative flex-1 overflow-auto border-y border-[var(--notion-border,var(--color-line))]">
+          <DndContext
+            sensors={sensors}
+            collisionDetection={tableCollisionDetection}
+            onDragEnd={handleDragEnd}
+          >
+          <div className="relative w-max min-w-full">
+          <div
+            ref={selectionBoxRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 z-[5] hidden rounded-[2px] border-[1.5px] border-[#2383e2] bg-[#2383e2]/10"
+          />
           <table
+            ref={tableRef}
             className="w-max min-w-full border-collapse text-left"
             data-tanstack-rows={table.getRowModel().rows.length}
           >
@@ -880,7 +1175,13 @@ export function TableGrid({
               </tr>
             </thead>
 
-            <tbody>
+            <tbody
+              ref={tbodyRef}
+              onMouseDown={handleTbodyMouseDown}
+              onMouseMove={handleTbodyMouseMove}
+              onClickCapture={handleCellClickCapture}
+              onContextMenu={handleTbodyContextMenu}
+            >
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={visibleColumns.length + 2} className="h-[140px] text-center">
@@ -900,10 +1201,11 @@ export function TableGrid({
                   items={paginatedRowIds}
                   strategy={verticalListSortingStrategy}
                 >
-                  {paginatedRows.map((row) => (
+                  {paginatedRows.map((row, rowIdx) => (
                     <SortableNotionRow
                       key={row.id}
                       row={row}
+                      rowIdx={rowIdx}
                       canDrag={canDragRows}
                       verticalLines={verticalLines}
                       wrapCells={wrapCells}
@@ -1017,9 +1319,108 @@ export function TableGrid({
                 <td className="w-[38px]" />
               </tr>
             </tfoot>
-          </table>
-        </DndContext>
-      </div>
+            </table>
+          </div>
+          </DndContext>
+        </ContextMenuTrigger>
+        <ContextMenuPopup className="w-[225px]">
+          <ContextMenuLabel>
+            {normalizedRange
+              ? (() => {
+                  const rCount = normalizedRange.maxRow - normalizedRange.minRow + 1;
+                  const cCount = normalizedRange.maxCol - normalizedRange.minCol + 1;
+                  return `${rCount} row${rCount === 1 ? "" : "s"} × ${cCount} col${cCount === 1 ? "" : "s"}`;
+                })()
+              : "Table selection"}
+          </ContextMenuLabel>
+          <ContextMenuItem onClick={() => void handleCopyFormat("tsv")}>
+            <Copy className="size-13 text-[#2383e2]" />
+            <span>Copy</span>
+            <ContextMenuShortcut>⌘C</ContextMenuShortcut>
+          </ContextMenuItem>
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <ClipboardList className="size-13 text-sky-500" />
+              <span>Copy as</span>
+            </ContextMenuSubTrigger>
+            <ContextMenuSubPopup>
+              <ContextMenuItem onClick={() => void handleCopyFormat("tsv")}>
+                <Table2 className="size-13 text-emerald-500" />
+                <span>TSV (spreadsheet)</span>
+              </ContextMenuItem>
+              <ContextMenuItem onClick={() => void handleCopyFormat("csv")}>
+                <FileSpreadsheet className="size-13 text-green-500" />
+                <span>CSV</span>
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>
+                  <Braces className="size-13 text-amber-500" />
+                  <span>JSON</span>
+                </ContextMenuSubTrigger>
+                <ContextMenuSubPopup>
+                  <ContextMenuItem onClick={() => void handleCopyFormat("json-objects")}>
+                    <Braces className="size-13 text-amber-500" />
+                    <span>Array of objects</span>
+                  </ContextMenuItem>
+                  <ContextMenuItem onClick={() => void handleCopyFormat("json-matrix")}>
+                    <Grid2x2 className="size-13 text-orange-500" />
+                    <span>2D matrix</span>
+                  </ContextMenuItem>
+                  {effectiveCopyColumnCount === 2 && (
+                    <ContextMenuItem onClick={() => void handleCopyFormat("json-kv")}>
+                      <KeyRound className="size-13 text-yellow-500" />
+                      <span>Key-value map</span>
+                    </ContextMenuItem>
+                  )}
+                </ContextMenuSubPopup>
+              </ContextMenuSub>
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>
+                  <Database className="size-13 text-sky-500" />
+                  <span>SQL</span>
+                </ContextMenuSubTrigger>
+                <ContextMenuSubPopup>
+                  <ContextMenuItem onClick={() => void handleCopyFormat("sql-in")}>
+                    <ListFilter className="size-13 text-sky-500" />
+                    <span>IN clause</span>
+                  </ContextMenuItem>
+                  <ContextMenuItem onClick={() => void handleCopyFormat("sql-insert")}>
+                    <Database className="size-13 text-blue-500" />
+                    <span>INSERT statements</span>
+                  </ContextMenuItem>
+                  <ContextMenuItem onClick={() => void handleCopyFormat("sql-values")}>
+                    <Code2 className="size-13 text-indigo-500" />
+                    <span>VALUES clause</span>
+                  </ContextMenuItem>
+                </ContextMenuSubPopup>
+              </ContextMenuSub>
+              <ContextMenuSeparator />
+              <ContextMenuItem onClick={() => void handleCopyFormat("markdown")}>
+                <FileText className="size-13 text-purple-500" />
+                <span>Markdown table</span>
+              </ContextMenuItem>
+              <ContextMenuItem onClick={() => void handleCopyFormat("html")}>
+                <FileCode className="size-13 text-rose-500" />
+                <span>HTML table</span>
+              </ContextMenuItem>
+            </ContextMenuSubPopup>
+          </ContextMenuSub>
+          {(contextRow && onOpenRow) || normalizedRange ? <ContextMenuSeparator /> : null}
+          {contextRow && onOpenRow && (
+            <ContextMenuItem onClick={() => onOpenRow(contextRow)}>
+              <Edit3 className="size-13 text-violet-500" />
+              <span>Open row details</span>
+            </ContextMenuItem>
+          )}
+          {normalizedRange && (
+            <ContextMenuItem onClick={() => setCellRange(null)}>
+              <X className="size-13 text-rose-500" />
+              <span>Clear selection</span>
+            </ContextMenuItem>
+          )}
+        </ContextMenuPopup>
+      </ContextMenu>
 
       <TablePaginationBar
         page={page}
