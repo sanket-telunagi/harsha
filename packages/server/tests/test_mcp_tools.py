@@ -364,7 +364,7 @@ def test_couchbase_tools_and_tokens_through_a_tunnel(ssh_lab: SshLab) -> None:
 
 def test_cancelled_notification_stops_a_running_query(ssh_lab: SshLab) -> None:
     fake = FakeCouchbase(ssh_lab)
-    ada = person("ada@cancel.test")
+    ada = person("ada@cancel.test", platform_role="admin")
     with TestClient(app=create_app()) as client:
         sign_in(client, ada)
         connection_id = _couchbase(client, "Slow", {"kind": "direct", "url": fake.url})
@@ -454,7 +454,7 @@ def test_admin_console_runs_every_tool_as_the_admin() -> None:
 
 
 def test_mcp_tools_list_and_access_all_datasources() -> None:
-    ada = person("ada@datasources.test")
+    ada = person("ada@datasources.test", platform_role="admin")
     with TestClient(app=create_app()) as client:
         sign_in(client, ada)
 

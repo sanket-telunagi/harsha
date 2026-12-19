@@ -28,6 +28,7 @@ import type {
   PlatformSettingsResponse,
   UpdatePlatformSettingsRequest,
 } from "../api";
+import { BackupMigrationTab } from "../components/backup-migration-tab";
 import { DevResetButton } from "../dev-reset";
 import { apiErrorState } from "../form";
 import { invalidateAuthStatus } from "../status";
@@ -37,7 +38,7 @@ function formatInitializedAt(ms: number | null): string {
   return new Date(ms).toLocaleString();
 }
 
-type TabKey = "overview" | "teams" | "users" | "storage" | "policies" | "mcp";
+type TabKey = "overview" | "teams" | "users" | "storage" | "backup" | "policies" | "mcp";
 
 function argumentTemplate(tool: AdminMcpToolItem | undefined): string {
   const properties = tool?.inputSchema.properties ?? {};
@@ -688,6 +689,7 @@ function AdminMfaManagementCard() {
   const [verifyCode, setVerifyCode] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [mfaError, setMfaError] = useState<string | null>(null);
   const [mfaSuccess, setMfaSuccess] = useState<string | null>(null);
 
@@ -708,9 +710,11 @@ function AdminMfaManagementCard() {
     setMfaSuccess(null);
     setRecoveryCodes(null);
     try {
-      const res = await post<MfaSetupResponse>("/api/auth/mfa/setup");
+      const payload = mfaStatus?.configured ? { currentPassword } : undefined;
+      const res = await post<MfaSetupResponse>("/api/auth/mfa/setup", payload);
       setQrSvg(res.qrSvg);
       setSetupKey(res.setupKey);
+      setCurrentPassword("");
       setSettingUp(true);
     } catch (err) {
       const st = apiErrorState(err);
@@ -746,11 +750,16 @@ function AdminMfaManagementCard() {
   };
 
   const handleDisable = async () => {
+    if (!currentPassword) {
+      setMfaError("Enter your current password to disable the authenticator.");
+      return;
+    }
     if (!window.confirm("Are you sure you want to disable your authenticator?")) return;
     setMfaError(null);
     try {
-      await post<{ ok: boolean }>("/api/auth/mfa/disable");
+      await post<{ ok: boolean }>("/api/auth/mfa/disable", { currentPassword });
       setMfaSuccess("Authenticator removed.");
+      setCurrentPassword("");
       setSettingUp(false);
       setQrSvg(null);
       setRecoveryCodes(null);
@@ -806,23 +815,41 @@ function AdminMfaManagementCard() {
       )}
 
       {!settingUp ? (
-        <div className="flex items-center gap-10">
-          <button
-            type="button"
-            onClick={handleStartSetup}
-            className="inline-flex items-center justify-center rounded-control bg-subtle border border-line px-14 py-6 text-caption font-medium text-primary hover:bg-canvas transition"
-          >
-            {mfaStatus?.configured ? "Reconfigure Authenticator" : "Setup Authenticator Now"}
-          </button>
+        <div className="flex flex-col gap-10">
           {mfaStatus?.configured && (
+            <div className="flex flex-col gap-4 max-w-sm">
+              <label htmlFor="mfa-current-password" className="text-caption text-secondary">
+                Current password (required to reconfigure or disable)
+              </label>
+              <input
+                id="mfa-current-password"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Enter current password"
+                className="rounded-control border border-line bg-subtle px-10 py-6 text-caption text-primary outline-none focus:border-primary"
+              />
+            </div>
+          )}
+          <div className="flex items-center gap-10">
             <button
               type="button"
-              onClick={handleDisable}
-              className="inline-flex items-center justify-center rounded-control px-12 py-6 text-caption text-secondary hover:text-red-500 transition"
+              onClick={handleStartSetup}
+              className="inline-flex items-center justify-center rounded-control bg-subtle border border-line px-14 py-6 text-caption font-medium text-primary hover:bg-canvas transition"
             >
-              Disable Authenticator
+              {mfaStatus?.configured ? "Reconfigure Authenticator" : "Setup Authenticator Now"}
             </button>
-          )}
+            {mfaStatus?.configured && (
+              <button
+                type="button"
+                onClick={handleDisable}
+                className="inline-flex items-center justify-center rounded-control px-12 py-6 text-caption text-secondary hover:text-red-500 transition"
+              >
+                Disable Authenticator
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <form onSubmit={handleVerify} className="flex flex-col gap-14 border-t border-line pt-14">
@@ -1313,6 +1340,7 @@ export function AdminDashboardScreen() {
       searchTab === "teams" ||
       searchTab === "users" ||
       searchTab === "storage" ||
+      searchTab === "backup" ||
       searchTab === "policies"
       ? searchTab
       : "overview",
@@ -1323,7 +1351,7 @@ export function AdminDashboardScreen() {
   useEffect(() => {
     if (
       searchTab &&
-      ["overview", "teams", "users", "storage", "mcp", "policies"].includes(searchTab)
+      ["overview", "teams", "users", "storage", "backup", "mcp", "policies"].includes(searchTab)
     ) {
       setActiveTab(searchTab as TabKey);
     }
@@ -1445,6 +1473,7 @@ export function AdminDashboardScreen() {
                   User Accounts ({dashboard.users?.length ?? 0})
                 </TabsTrigger>
                 <TabsTrigger value="storage">Storage & Security</TabsTrigger>
+                <TabsTrigger value="backup">Backup &amp; Migration</TabsTrigger>
                 <TabsTrigger value="policies">Policies & New Members</TabsTrigger>
                 <TabsTrigger value="mcp">MCP Tools</TabsTrigger>
               </TabsList>
@@ -1756,6 +1785,9 @@ export function AdminDashboardScreen() {
                 )}
               </div>
             )}
+
+            {/* TAB: Backup & Migration */}
+            {activeTab === "backup" && <BackupMigrationTab />}
 
             {/* TAB: Policies & New Members */}
             {activeTab === "policies" && <PlatformPoliciesTab />}

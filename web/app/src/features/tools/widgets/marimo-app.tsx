@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Code2,
+  Cpu,
   ExternalLink,
   FileCode2,
   Info,
@@ -19,6 +20,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Server,
   Sparkles,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
@@ -29,6 +31,7 @@ import {
   type NotebookDetail,
   type NotebookHeadlessResult,
   type NotebookMode,
+  type NotebookRuntimeMode,
   notebooksApi,
 } from "@/features/notebooks/api";
 import type { WidgetInstanceNode } from "../ast";
@@ -54,6 +57,7 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
   const passStateParams = node.config?.passParams !== false;
 
   const [renderMode, setRenderMode] = useState<MarimoRenderMode>(configuredRenderMode);
+  const [runtimeMode, setRuntimeMode] = useState<NotebookRuntimeMode>("inprocess");
   const [notebook, setNotebook] = useState<NotebookDetail | null>(null);
   const [activeMode, setActiveMode] = useState<NotebookMode>(configuredMode);
   const [proxyUrl, setProxyUrl] = useState<string | null>(null);
@@ -128,12 +132,15 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
     };
   }, [builderEditMode, notebookId, renderMode]);
 
-  // Iframe mode session attachment
+  // Iframe mode session attachment (defaults to In-Process; External spawns subprocess)
   useEffect(() => {
     if (builderEditMode || !notebookId || renderMode !== "iframe") return;
     let cancelled = false;
+    if (runtimeMode === "inprocess") {
+      setProxyUrl(notebooksApi.inprocessUrl(notebookId, activeMode));
+    }
     void (async () => {
-      setLoading(true);
+      setLoading(runtimeMode === "external");
       setError(null);
       try {
         const detail = await notebooksApi.get(notebookId);
@@ -142,7 +149,9 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
         const safeMode: NotebookMode =
           activeMode === "edit" && !detail.canEdit ? "run" : activeMode;
         if (safeMode !== activeMode) setActiveMode(safeMode);
-        if (
+        if (runtimeMode === "inprocess") {
+          setProxyUrl(notebooksApi.inprocessUrl(notebookId, safeMode));
+        } else if (
           detail.session?.running &&
           detail.session.mode === safeMode &&
           detail.session.proxyUrl
@@ -151,7 +160,7 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
         } else {
           const sess = await notebooksApi.startSession(notebookId, safeMode);
           if (cancelled) return;
-          setProxyUrl(sess.proxyUrl ?? `/api/notebooks/${notebookId}/proxy/${sess.mode}/`);
+          setProxyUrl(sess.proxyUrl ?? notebooksApi.externalProxyUrl(notebookId, sess.mode));
           setFrameKey((k) => k + 1);
         }
       } catch (err: unknown) {
@@ -165,7 +174,7 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
     return () => {
       cancelled = true;
     };
-  }, [builderEditMode, notebookId, renderMode, activeMode]);
+  }, [builderEditMode, notebookId, renderMode, runtimeMode, activeMode]);
 
   const runWithParams = async (nextParams: Record<string, unknown>, submitForm = false) => {
     if (!notebookId) return;
@@ -207,9 +216,15 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
     setLoading(true);
     setError(null);
     try {
-      const sess = await notebooksApi.restartSession(notebookId, activeMode);
-      setProxyUrl(sess.proxyUrl ?? `/api/notebooks/${notebookId}/proxy/${sess.mode}/`);
-      setFrameKey((k) => k + 1);
+      if (runtimeMode === "inprocess") {
+        await notebooksApi.restartInprocess(notebookId, activeMode);
+        setProxyUrl(notebooksApi.inprocessUrl(notebookId, activeMode));
+        setFrameKey((k) => k + 1);
+      } else {
+        const sess = await notebooksApi.restartSession(notebookId, activeMode);
+        setProxyUrl(sess.proxyUrl ?? notebooksApi.externalProxyUrl(notebookId, sess.mode));
+        setFrameKey((k) => k + 1);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to restart Marimo kernel.");
     } finally {
@@ -321,23 +336,73 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
         </div>
 
         <div className="flex items-center gap-6">
-          {renderMode === "iframe" && notebook?.canEdit && (
-            <button
-              type="button"
-              onClick={() => setActiveMode((m) => (m === "run" ? "edit" : "run"))}
-              className="inline-flex items-center gap-4 h-26 px-8 rounded border border-line bg-background hover:bg-subtle text-[11px] font-medium text-foreground transition"
-              title="Toggle between clean App Mode and Cell Editor"
-            >
-              {activeMode === "run" ? (
-                <>
-                  <Code2 className="size-12" /> Edit Code
-                </>
-              ) : (
-                <>
-                  <Play className="size-12" /> App View
-                </>
-              )}
-            </button>
+          {renderMode === "iframe" && (
+            <div className="flex items-center gap-2 p-2 rounded-md border border-line/70 bg-background">
+              <button
+                type="button"
+                onClick={() => setRuntimeMode("inprocess")}
+                className={`px-6 py-2 rounded text-[10px] font-medium inline-flex items-center gap-3 transition ${
+                  runtimeMode === "inprocess"
+                    ? "bg-primary/12 text-primary font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                title="In-Process Marimo ASGI (default)"
+              >
+                <Cpu className="size-10" />
+                In-Process
+              </button>
+              <button
+                type="button"
+                onClick={() => setRuntimeMode("external")}
+                className={`px-6 py-2 rounded text-[10px] font-medium inline-flex items-center gap-3 transition ${
+                  runtimeMode === "external"
+                    ? "bg-primary/12 text-primary font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                title="External Marimo subprocess server"
+              >
+                <Server className="size-10" />
+                External
+              </button>
+            </div>
+          )}
+          {notebook?.canEdit && (
+            <div className="flex items-center gap-2 p-2 rounded-md border border-line/70 bg-background">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMode("edit");
+                  setRenderMode("iframe");
+                }}
+                data-testid={`marimo-open-mode-edit-${node.id}`}
+                className={`px-6 py-2 rounded text-[10px] font-medium inline-flex items-center gap-3 transition ${
+                  activeMode === "edit" && renderMode === "iframe"
+                    ? "bg-primary/12 text-primary font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                title="Open Marimo cell editor (Edit mode)"
+              >
+                <Code2 className="size-10" />
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMode("run");
+                  if (renderMode !== "iframe") setRenderMode("iframe");
+                }}
+                data-testid={`marimo-open-mode-run-${node.id}`}
+                className={`px-6 py-2 rounded text-[10px] font-medium inline-flex items-center gap-3 transition ${
+                  activeMode === "run" && renderMode === "iframe"
+                    ? "bg-primary/12 text-primary font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                title="Open interactive Marimo App view (Run mode)"
+              >
+                <Play className="size-10" />
+                Run
+              </button>
+            </div>
           )}
           <button
             type="button"
@@ -351,11 +416,15 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
             {renderMode === "native" ? "Run" : "Restart"}
           </button>
           <a
-            href={`/notebooks?notebook=${encodeURIComponent(notebookId)}`}
+            href={
+              runtimeMode === "external"
+                ? notebooksApi.externalProxyUrl(notebookId, activeMode)
+                : notebooksApi.inprocessUrl(notebookId, activeMode)
+            }
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-4 h-26 px-8 rounded border border-line bg-background hover:bg-subtle text-[11px] font-medium text-foreground transition"
-            title="Open full workspace in Notebooks"
+            title="Open full Marimo UI in new browser tab"
           >
             <ExternalLink className="size-12" />
           </a>
@@ -439,9 +508,12 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
             </div>
           ) : iframeSrc ? (
             <iframe
-              key={`${notebookId}-${activeMode}-${frameKey}`}
+              key={`${notebookId}-${runtimeMode}-${activeMode}-${frameKey}`}
               src={iframeSrc}
               title={notebook?.title || node.title || "Marimo App"}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals allow-clipboard-read allow-clipboard-write"
+              allow="clipboard-read; clipboard-write"
+              referrerPolicy="same-origin"
               className="w-full h-full border-0 bg-canvas"
             />
           ) : null}

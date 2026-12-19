@@ -101,7 +101,12 @@ toast.add = (options: ToastAddOptions): string => {
       : undefined,
   };
 
-  if (options.type === "success") {
+  if (options.type === "loading") {
+    sonnerToast.loading(titleText || "Processing...", {
+      ...sonnerOpts,
+      duration: options.duration ?? Number.POSITIVE_INFINITY,
+    });
+  } else if (options.type === "success") {
     sonnerToast.success(titleText || "Success", sonnerOpts);
   } else if (options.type === "error") {
     sonnerToast.error(titleText || "Error", sonnerOpts);
@@ -119,11 +124,30 @@ toast.add = (options: ToastAddOptions): string => {
 toast.close = dismissToast;
 toast.dismiss = dismissToast;
 
-toast.success = (title: React.ReactNode, description?: React.ReactNode) =>
-  toast.add({ type: "success", title, description });
+toast.loading = (
+  title: React.ReactNode,
+  description?: React.ReactNode,
+  options?: Pick<ToastAddOptions, "id" | "duration">,
+) =>
+  toast.add({
+    type: "loading",
+    title,
+    description,
+    id: options?.id,
+    duration: options?.duration ?? Number.POSITIVE_INFINITY,
+  });
 
-toast.error = (title: React.ReactNode, description?: React.ReactNode) =>
-  toast.add({ type: "error", title, description, priority: "high" });
+toast.success = (
+  title: React.ReactNode,
+  description?: React.ReactNode,
+  options?: Pick<ToastAddOptions, "id" | "duration">,
+) => toast.add({ type: "success", title, description, ...options });
+
+toast.error = (
+  title: React.ReactNode,
+  description?: React.ReactNode,
+  options?: Pick<ToastAddOptions, "id" | "duration">,
+) => toast.add({ type: "error", title, description, priority: "high", ...options });
 
 toast.warning = (title: React.ReactNode, description?: React.ReactNode) =>
   toast.add({ type: "warning", title, description });

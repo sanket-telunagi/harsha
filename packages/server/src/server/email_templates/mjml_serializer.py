@@ -16,7 +16,13 @@ from server.tables.schemas import UserTableSpec
 
 _VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}")
 _SAFE_URL_RE = re.compile(r"^(?:https?://|mailto:|tel:|#|/)", re.IGNORECASE)
-_COLOR_RE = re.compile(r"^(?:#[0-9a-fA-F]{3,8}|rgb\([^)]+\)|rgba\([^)]+\)|[a-zA-Z]+)$")
+_COLOR_RE = re.compile(
+    r"^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|"
+    r"rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|"
+    r"rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:0|1|0?\.\d+)\s*\)|"
+    r"[a-zA-Z]{1,32})$"
+)
+_CSS_VAL_RE = re.compile(r"^[A-Za-z0-9#%,.\s-]+$")
 _TAG_RE = re.compile(r"<[^>]+>")
 
 _ALLOWED_RICH_TAGS = frozenset(
@@ -87,7 +93,11 @@ class _RichTextSanitizer(HTMLParser):
             if self._skip_depth > 0:
                 self._skip_depth -= 1
             return
-        if self._skip_depth > 0 or tag_l not in _ALLOWED_RICH_TAGS or tag_l in _VOID_TAGS:
+        if (
+            self._skip_depth > 0
+            or tag_l not in _ALLOWED_RICH_TAGS
+            or tag_l in _VOID_TAGS
+        ):
             return
         self._out.append(f"</{tag_l}>")
 
@@ -108,7 +118,14 @@ class _RichTextSanitizer(HTMLParser):
 
 
 def _sanitize_inline_css(raw: str) -> str:
-    allowed_props = {"color", "background-color", "font-weight", "font-style", "text-align", "text-decoration"}
+    allowed_props = {
+        "color",
+        "background-color",
+        "font-weight",
+        "font-style",
+        "text-align",
+        "text-decoration",
+    }
     parts: list[str] = []
     for decl in raw.split(";"):
         if ":" not in decl:
@@ -116,7 +133,13 @@ def _sanitize_inline_css(raw: str) -> str:
         prop, val = decl.split(":", 1)
         p = prop.strip().lower()
         v = val.strip()
-        if p in allowed_props and "expression" not in v.lower() and "url(" not in v.lower():
+        if (
+            p in allowed_props
+            and v
+            and _CSS_VAL_RE.fullmatch(v)
+            and "expression" not in v.lower()
+            and "url" not in v.lower()
+        ):
             parts.append(f"{p}:{v}")
     return "; ".join(parts)
 
@@ -126,6 +149,29 @@ def sanitize_rich_html(raw: str) -> str:
     parser.feed(raw or "")
     parser.close()
     return parser.get_html()
+
+
+def sanitize_puck_data(node: Any) -> Any:
+    """Recursively sanitize HTML in saved Puck RichText components."""
+    if isinstance(node, dict):
+        out: dict[str, Any] = {}
+        block_type = node.get("type")
+        for k, v in node.items():
+            if (
+                block_type in ("RichTextBlock", "RichText")
+                and k == "props"
+                and isinstance(v, dict)
+            ):
+                props = {pk: sanitize_puck_data(pv) for pk, pv in v.items()}
+                if isinstance(props.get("content"), str):
+                    props["content"] = sanitize_rich_html(props["content"])
+                out[k] = props
+            else:
+                out[k] = sanitize_puck_data(v)
+        return out
+    if isinstance(node, list):
+        return [sanitize_puck_data(item) for item in node]
+    return node
 
 
 def _safe_color(val: Any, default: str) -> str:
@@ -160,7 +206,14 @@ _MJML_WEBFONTS: dict[str, str] = {
 def _safe_font_family(val: Any, default: str = "") -> str:
     if not isinstance(val, str):
         return default
-    cleaned = val.strip().replace('"', "").replace("'", "").replace("<", "").replace(">", "").replace(";", "")
+    cleaned = (
+        val.strip()
+        .replace('"', "")
+        .replace("'", "")
+        .replace("<", "")
+        .replace(">", "")
+        .replace(";", "")
+    )
     return cleaned or default
 
 
@@ -203,7 +256,9 @@ def _format_scalar(val: Any) -> str:
     return str(val)
 
 
-def interpolate_text(template: str, context: dict[str, Any], *, escape_html: bool) -> str:
+def interpolate_text(
+    template: str, context: dict[str, Any], *, escape_html: bool
+) -> str:
     def _repl(match: re.Match[str]) -> str:
         key = match.group(1)
         val = _lookup_path(context, key)
@@ -227,7 +282,9 @@ def _build_context(
 
     if table is not None:
         id_to_name = {c.id: c.name for c in table.columns}
-        cols_meta = [{"id": c.id, "name": c.name, "type": c.type} for c in table.columns]
+        cols_meta = [
+            {"id": c.id, "name": c.name, "type": c.type} for c in table.columns
+        ]
         for r in table.rows:
             row_dict: dict[str, Any] = {}
             for col_id, col_name in id_to_name.items():
@@ -348,13 +405,41 @@ def _infer_tag_tone(value: str) -> str:
     low = value.strip().lower()
     if low in ("verified", "true", "yes", "approved", "trusted"):
         return "indigo"
-    if low in ("blocked", "fail", "failed", "error", "declined", "rejected", "banned", "500"):
+    if low in (
+        "blocked",
+        "fail",
+        "failed",
+        "error",
+        "declined",
+        "rejected",
+        "banned",
+        "500",
+    ):
         return "red"
     if low in ("inactive", "disabled", "paused", "archived", "offline", "none"):
         return "neutral"
-    if low in ("active", "ok", "pass", "passed", "success", "succeeded", "confirmed", "paid", "done", "200"):
+    if low in (
+        "active",
+        "ok",
+        "pass",
+        "passed",
+        "success",
+        "succeeded",
+        "confirmed",
+        "paid",
+        "done",
+        "200",
+    ):
         return "green"
-    if low in ("unverified", "warn", "warning", "pending", "queued", "running", "in_progress"):
+    if low in (
+        "unverified",
+        "warn",
+        "warning",
+        "pending",
+        "queued",
+        "running",
+        "in_progress",
+    ):
         return "amber"
     return "neutral"
 
@@ -492,7 +577,9 @@ def _format_cell_html(
     if fmt == "tag_soft":
         return _render_tag_pill_html(raw, tone="auto", variant="soft", surface=surface)
     if fmt == "tag_outlined":
-        return _render_tag_pill_html(raw, tone="auto", variant="outlined", surface=surface)
+        return _render_tag_pill_html(
+            raw, tone="auto", variant="outlined", surface=surface
+        )
     if fmt == "tag_solid":
         return _render_tag_pill_html(raw, tone="auto", variant="solid", surface=surface)
     if fmt == "verified_pill":
@@ -505,7 +592,18 @@ def _format_cell_html(
             icon="check" if is_verified else "spinner",
         )
     if fmt == "outline_status_pill":
-        is_good = low in ("active", "confirmed", "verified", "ok", "pass", "passed", "success", "paid", "done", "200")
+        is_good = low in (
+            "active",
+            "confirmed",
+            "verified",
+            "ok",
+            "pass",
+            "passed",
+            "success",
+            "paid",
+            "done",
+            "200",
+        )
         is_bad = low in ("blocked", "fail", "failed", "error", "rejected")
         return _render_tag_pill_html(
             raw,
@@ -517,11 +615,13 @@ def _format_cell_html(
     if fmt == "mono":
         mono_fg = "#d4d4d8" if surface == "dark" else "#334155"
         return (
-            f'<span style="font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;'
+            f"<span style=\"font-family:'SFMono-Regular',Consolas,Menlo,monospace;"
             f'font-size:12px;color:{mono_fg};">{escaped}</span>'
         )
     if fmt == "status_pill":
-        return _render_tag_pill_html(raw, tone="auto", variant="soft", surface=surface, icon="none")
+        return _render_tag_pill_html(
+            raw, tone="auto", variant="soft", surface=surface, icon="none"
+        )
     if fmt == "link" and _SAFE_URL_RE.match(raw.strip()):
         href = html.escape(raw.strip(), quote=True)
         return f'<a href="{href}" target="_blank" style="color:#2563eb;text-decoration:underline;">{escaped}</a>'
@@ -555,11 +655,19 @@ def _render_button_mjml(
     outlook_vml_buttons: bool,
     plain_lines: list[str],
 ) -> str:
-    label = interpolate_text(str(props.get("label") or "Open Link"), ctx, escape_html=False)
-    href = _safe_url(interpolate_text(str(props.get("href") or "#"), ctx, escape_html=False))
+    label = interpolate_text(
+        str(props.get("label") or "Open Link"), ctx, escape_html=False
+    )
+    href = _safe_url(
+        interpolate_text(str(props.get("href") or "#"), ctx, escape_html=False)
+    )
     bg = _safe_color(props.get("backgroundColor"), "#2563eb")
     fg = _safe_color(props.get("color"), "#ffffff")
-    align = props.get("align") if props.get("align") in ("left", "center", "right") else "left"
+    align = (
+        props.get("align")
+        if props.get("align") in ("left", "center", "right")
+        else "left"
+    )
     radius = _safe_px(props.get("borderRadius"), 6, minimum=0, maximum=32)
     pad_v = _safe_px(props.get("paddingY"), 10, minimum=4, maximum=32)
     pad_h = _safe_px(props.get("paddingX"), 20, minimum=8, maximum=64)
@@ -589,7 +697,9 @@ def _render_button_mjml(
         f'<w:anchorlock/><center style="color:{fg};font-family:Arial,Helvetica,sans-serif;font-size:{font_size}px;font-weight:bold;">'
         f"{html.escape(label)}</center></v:roundrect></td></tr></table><![endif]--></mj-raw>"
     )
-    non_mso = f'<mj-raw><!--[if !mso]><!--></mj-raw>{mj_btn}<mj-raw><!--<![endif]--></mj-raw>'
+    non_mso = (
+        f"<mj-raw><!--[if !mso]><!--></mj-raw>{mj_btn}<mj-raw><!--<![endif]--></mj-raw>"
+    )
     return f"{vml}{non_mso}"
 
 
@@ -610,7 +720,9 @@ def _render_data_table_mjml(
         if specific is not None:
             _, local_rows, local_cols = _build_context(specific, {}, [])
         else:
-            warnings.append(f"Referenced table '{table_ref}' was not found; using fallback context.")
+            warnings.append(
+                f"Referenced table '{table_ref}' was not found; using fallback context."
+            )
 
     array_path = str(props.get("arrayPath") or "").strip()
     if array_path:
@@ -625,7 +737,14 @@ def _render_data_table_mjml(
             if isinstance(c, dict) and c.get("key"):
                 columns.append(c)
             elif isinstance(c, str) and c.strip():
-                columns.append({"key": c.strip(), "label": c.strip(), "align": "left", "format": "text"})
+                columns.append(
+                    {
+                        "key": c.strip(),
+                        "label": c.strip(),
+                        "align": "left",
+                        "format": "text",
+                    }
+                )
     if not columns:
         columns = [
             {"key": c["name"], "label": c["name"], "align": "left", "format": "text"}
@@ -652,11 +771,17 @@ def _render_data_table_mjml(
     for col in columns:
         label = html.escape(str(col.get("label") or col.get("key") or ""), quote=True)
         plain_header.append(str(col.get("label") or col.get("key") or ""))
-        align = col.get("align") if col.get("align") in ("left", "center", "right") else "left"
-        w_attr = f' width="{_safe_px(col.get("widthPx"), 0)}"' if col.get("widthPx") else ""
+        align = (
+            col.get("align")
+            if col.get("align") in ("left", "center", "right")
+            else "left"
+        )
+        w_attr = (
+            f' width="{_safe_px(col.get("widthPx"), 0)}"' if col.get("widthPx") else ""
+        )
         th_cells.append(
             f'<th align="{align}"{w_attr} style="padding:10px 12px;background-color:{header_bg};'
-            f'color:{header_fg};font-size:12px;font-weight:700;text-align:{align};'
+            f"color:{header_fg};font-size:12px;font-weight:700;text-align:{align};"
             f'border-bottom:2px solid {border_color};">{label}</th>'
         )
     plain_lines.append(" | ".join(plain_header))
@@ -675,15 +800,19 @@ def _render_data_table_mjml(
             plain_row: list[str] = []
             for col in columns:
                 key = str(col.get("key") or "")
-                align = col.get("align") if col.get("align") in ("left", "center", "right") else "left"
+                align = (
+                    col.get("align")
+                    if col.get("align") in ("left", "center", "right")
+                    else "left"
+                )
                 fmt = str(col.get("format") or "text")
                 val = row.get(key)
                 plain_row.append(_format_scalar(val))
                 tds.append(
                     f'<td align="{align}" style="padding:9px 12px;background-color:{row_bg};'
-                    f'color:#1e293b;font-size:13px;text-align:{align};'
+                    f"color:#1e293b;font-size:13px;text-align:{align};"
                     f'border-bottom:1px solid {border_color};mso-line-height-rule:exactly;">'
-                    f'{_format_cell_html(val, fmt, row, col)}</td>'
+                    f"{_format_cell_html(val, fmt, row, col)}</td>"
                 )
             plain_lines.append(" | ".join(plain_row))
             body_trs.append(f"<tr>{''.join(tds)}</tr>")
@@ -699,8 +828,8 @@ def _render_data_table_mjml(
     table_mjml = (
         f'<mj-table cellpadding="0" cellspacing="0" width="100%" padding="8px 0" '
         f'style="border:1px solid {border_color};border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;">'
-        f'<thead><tr>{"".join(th_cells)}</tr></thead>'
-        f'<tbody>{"".join(body_trs)}</tbody>'
+        f"<thead><tr>{''.join(th_cells)}</tr></thead>"
+        f"<tbody>{''.join(body_trs)}</tbody>"
         f"</mj-table>"
     )
     return f"{table_mjml}{footer_note}"
@@ -723,7 +852,9 @@ def _render_directory_table_mjml(
         if specific is not None:
             _, local_rows, local_cols = _build_context(specific, {}, [])
         else:
-            warnings.append(f"Referenced table '{table_ref}' was not found; using fallback context.")
+            warnings.append(
+                f"Referenced table '{table_ref}' was not found; using fallback context."
+            )
 
     requested_cols = props.get("columns")
     columns: list[dict[str, Any]] = []
@@ -737,9 +868,15 @@ def _render_directory_table_mjml(
             for c in local_cols[:5]
         ]
 
-    title = interpolate_text(str(props.get("title") or "All Users"), ctx, escape_html=True)
-    action_label = interpolate_text(str(props.get("actionLabel") or ""), ctx, escape_html=True)
-    action_href = _safe_url(interpolate_text(str(props.get("actionHref") or ""), ctx, escape_html=False), "")
+    title = interpolate_text(
+        str(props.get("title") or "All Users"), ctx, escape_html=True
+    )
+    action_label = interpolate_text(
+        str(props.get("actionLabel") or ""), ctx, escape_html=True
+    )
+    action_href = _safe_url(
+        interpolate_text(str(props.get("actionHref") or ""), ctx, escape_html=False), ""
+    )
     max_rows = _safe_px(props.get("maxRows"), 15, minimum=1, maximum=100)
     display_rows = local_rows[:max_rows]
     border_color = _safe_color(props.get("borderColor"), "#e2e8f0")
@@ -785,10 +922,14 @@ def _render_directory_table_mjml(
     for col in columns:
         label = html.escape(str(col.get("label") or col.get("key") or ""), quote=True)
         plain_header.append(str(col.get("label") or col.get("key") or ""))
-        align = col.get("align") if col.get("align") in ("left", "center", "right") else "left"
+        align = (
+            col.get("align")
+            if col.get("align") in ("left", "center", "right")
+            else "left"
+        )
         th_cells.append(
             f'<th align="{align}" style="padding:10px 12px;background-color:#f8fafc;'
-            f'color:#475569;font-size:11px;font-weight:600;text-align:{align};'
+            f"color:#475569;font-size:11px;font-weight:600;text-align:{align};"
             f'border-bottom:1px solid {border_color};white-space:nowrap;">{label}</th>'
         )
     plain_lines.append(" | ".join(plain_header))
@@ -805,15 +946,19 @@ def _render_directory_table_mjml(
             plain_row: list[str] = []
             for col in columns:
                 key = str(col.get("key") or "")
-                align = col.get("align") if col.get("align") in ("left", "center", "right") else "left"
+                align = (
+                    col.get("align")
+                    if col.get("align") in ("left", "center", "right")
+                    else "left"
+                )
                 fmt = str(col.get("format") or "text")
                 val = row.get(key)
                 plain_row.append(_format_scalar(val))
                 tds.append(
                     f'<td align="{align}" valign="middle" style="padding:10px 12px;background-color:#ffffff;'
-                    f'color:#1e293b;font-size:12px;text-align:{align};vertical-align:middle;'
+                    f"color:#1e293b;font-size:12px;text-align:{align};vertical-align:middle;"
                     f'border-bottom:1px solid #f1f5f9;mso-line-height-rule:exactly;">'
-                    f'{_format_cell_html(val, fmt, row, col)}</td>'
+                    f"{_format_cell_html(val, fmt, row, col)}</td>"
                 )
             plain_lines.append(" | ".join(plain_row))
             body_trs.append(f"<tr>{''.join(tds)}</tr>")
@@ -839,34 +984,54 @@ def _render_ledger_bento_mjml(
     ctx: dict[str, Any],
     plain_lines: list[str],
 ) -> str:
-    p_label = interpolate_text(str(props.get("primaryLabel") or "GROSS OPERATING OUTFLOW"), ctx, escape_html=True)
-    p_tag = interpolate_text(str(props.get("primaryTag") or "Rows ({{table.row_count}})"), ctx, escape_html=True)
-    p_val = interpolate_text(str(props.get("primaryValue") or "US$ 711,862"), ctx, escape_html=True)
+    p_label = interpolate_text(
+        str(props.get("primaryLabel") or "GROSS OPERATING OUTFLOW"),
+        ctx,
+        escape_html=True,
+    )
+    p_tag = interpolate_text(
+        str(props.get("primaryTag") or "Rows ({{table.row_count}})"),
+        ctx,
+        escape_html=True,
+    )
+    p_val = interpolate_text(
+        str(props.get("primaryValue") or "US$ 711,862"), ctx, escape_html=True
+    )
     p_bg = _safe_color(props.get("primaryBgColor"), "#f0ef56")
 
-    l_label = interpolate_text(str(props.get("leftLabel") or "GROSS OPERATING INFLOW"), ctx, escape_html=True)
-    l_tag = interpolate_text(str(props.get("leftTag") or "Entries"), ctx, escape_html=True)
-    l_val = interpolate_text(str(props.get("leftValue") or "{{table.row_count}}"), ctx, escape_html=True)
+    l_label = interpolate_text(
+        str(props.get("leftLabel") or "GROSS OPERATING INFLOW"), ctx, escape_html=True
+    )
+    l_tag = interpolate_text(
+        str(props.get("leftTag") or "Entries"), ctx, escape_html=True
+    )
+    l_val = interpolate_text(
+        str(props.get("leftValue") or "{{table.row_count}}"), ctx, escape_html=True
+    )
     l_bg = _safe_color(props.get("leftBgColor"), "#fdb5e4")
 
-    r_label = interpolate_text(str(props.get("rightLabel") or "RECONCILED"), ctx, escape_html=True)
+    r_label = interpolate_text(
+        str(props.get("rightLabel") or "RECONCILED"), ctx, escape_html=True
+    )
     r_val = interpolate_text(str(props.get("rightValue") or "5"), ctx, escape_html=True)
     r_bg = _safe_color(props.get("rightBgColor"), "#ff5a26")
 
     plain_lines.append(f"{html.unescape(p_label)}: {html.unescape(p_val)}")
-    plain_lines.append(f"{html.unescape(l_label)}: {html.unescape(l_val)} | {html.unescape(r_label)}: {html.unescape(r_val)}")
+    plain_lines.append(
+        f"{html.unescape(l_label)}: {html.unescape(l_val)} | {html.unescape(r_label)}: {html.unescape(r_val)}"
+    )
 
     p_tag_html = (
         f'<td align="right" valign="top">'
         f'<span style="display:inline-block;padding:2px 6px;border:1px solid #111111;'
-        f'font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;font-size:10px;color:#111111;">{p_tag}</span></td>'
+        f"font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:10px;color:#111111;\">{p_tag}</span></td>"
         if p_tag
         else ""
     )
     l_tag_html = (
         f'<td align="right" valign="top">'
         f'<span style="display:inline-block;padding:2px 6px;border:1px solid #111111;'
-        f'font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;font-size:10px;color:#111111;">{l_tag}</span></td>'
+        f"font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:10px;color:#111111;\">{l_tag}</span></td>"
         if l_tag
         else ""
     )
@@ -890,7 +1055,7 @@ def _render_ledger_bento_mjml(
         f"</table></td>"
         f'<td width="42%" valign="top" style="background-color:{r_bg};padding:12px 14px;">'
         f'<table role="presentation" cellpadding="0" cellspacing="0" width="100%">'
-        f'<tr><td style="font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;'
+        f"<tr><td style=\"font-family:'SFMono-Regular',Consolas,Menlo,monospace;"
         f'font-size:9.5px;font-weight:700;letter-spacing:0.07em;color:#111111;">{r_label}</td></tr>'
         f'<tr><td style="padding-top:14px;font-size:24px;line-height:28px;font-weight:400;color:#111111;">{r_val}</td></tr>'
         f"</table></td>"
@@ -916,7 +1081,9 @@ def _render_ledger_table_mjml(
         if specific is not None:
             _, local_rows, local_cols = _build_context(specific, {}, [])
         else:
-            warnings.append(f"Referenced table '{table_ref}' was not found; using fallback context.")
+            warnings.append(
+                f"Referenced table '{table_ref}' was not found; using fallback context."
+            )
 
     requested_cols = props.get("columns")
     columns: list[dict[str, Any]] = []
@@ -930,7 +1097,9 @@ def _render_ledger_table_mjml(
             for c in local_cols[:5]
         ]
 
-    title = interpolate_text(str(props.get("title") or "LEDGER ENTRIES"), ctx, escape_html=True)
+    title = interpolate_text(
+        str(props.get("title") or "LEDGER ENTRIES"), ctx, escape_html=True
+    )
     badge_text = interpolate_text(
         str(props.get("badgeText") or "ENTRIES ({{table.row_count}})"),
         ctx,
@@ -953,15 +1122,15 @@ def _render_ledger_table_mjml(
 
     plain_lines.append(html.unescape(title))
     top_bar = (
-        f'<tr>'
+        f"<tr>"
         f'<td colspan="{max(1, len(columns) - 1)}" valign="middle" '
         f'style="padding:10px 12px;background-color:{surface_bg};border-bottom:1px solid {border_color};'
-        f'font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;font-size:10px;font-weight:700;'
+        f"font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:10px;font-weight:700;"
         f'letter-spacing:0.08em;color:#e4e4e7;text-transform:uppercase;">{title}</td>'
         f'<td align="right" valign="middle" '
         f'style="padding:10px 12px;background-color:{surface_bg};border-bottom:1px solid {border_color};">'
         f'<span style="display:inline-block;padding:2px 7px;background-color:{accent_color};color:#111111;'
-        f'font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;font-size:10px;font-weight:700;">'
+        f"font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:10px;font-weight:700;\">"
         f"{badge_text}</span></td>"
         f"</tr>"
     )
@@ -971,11 +1140,15 @@ def _render_ledger_table_mjml(
     for col in columns:
         label = html.escape(str(col.get("label") or col.get("key") or ""), quote=True)
         plain_header.append(str(col.get("label") or col.get("key") or ""))
-        align = col.get("align") if col.get("align") in ("left", "center", "right") else "left"
+        align = (
+            col.get("align")
+            if col.get("align") in ("left", "center", "right")
+            else "left"
+        )
         th_cells.append(
             f'<th align="{align}" style="padding:8px 12px;background-color:{row_alt_bg};'
-            f'color:#a1a1aa;font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;'
-            f'font-size:10px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;'
+            f"color:#a1a1aa;font-family:'SFMono-Regular',Consolas,Menlo,monospace;"
+            f"font-size:10px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;"
             f'text-align:{align};border-bottom:1px solid {border_color};white-space:nowrap;">{label}</th>'
         )
     plain_lines.append(" | ".join(plain_header))
@@ -984,7 +1157,7 @@ def _render_ledger_table_mjml(
     if not display_rows:
         body_trs.append(
             f'<tr><td colspan="{len(columns)}" style="padding:18px 12px;color:#71717a;text-align:center;'
-            f'font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;font-size:11px;'
+            f"font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:11px;"
             f'background-color:{surface_bg};border-bottom:1px solid {border_color};">{empty_text}</td></tr>'
         )
     else:
@@ -994,19 +1167,23 @@ def _render_ledger_table_mjml(
             plain_row: list[str] = []
             for col in columns:
                 key = str(col.get("key") or "")
-                align = col.get("align") if col.get("align") in ("left", "center", "right") else "left"
+                align = (
+                    col.get("align")
+                    if col.get("align") in ("left", "center", "right")
+                    else "left"
+                )
                 fmt = str(col.get("format") or "text")
                 val = row.get(key)
                 plain_row.append(_format_scalar(val))
                 cell_inner = _format_cell_html(val, fmt, row, col, surface="dark")
                 if fmt == "currency":
                     cell_inner = (
-                        f'<span style="font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;'
+                        f"<span style=\"font-family:'SFMono-Regular',Consolas,Menlo,monospace;"
                         f'font-weight:600;color:{accent_color};">{cell_inner}</span>'
                     )
                 tds.append(
                     f'<td align="{align}" valign="middle" style="padding:9px 12px;background-color:{bg};'
-                    f'color:#f4f4f5;font-size:12px;text-align:{align};vertical-align:middle;'
+                    f"color:#f4f4f5;font-size:12px;text-align:{align};vertical-align:middle;"
                     f'border-bottom:1px solid {border_color};mso-line-height-rule:exactly;">'
                     f"{cell_inner}</td>"
                 )
@@ -1016,7 +1193,7 @@ def _render_ledger_table_mjml(
     footer_bar = (
         f'<tr><td colspan="{len(columns)}" '
         f'style="padding:8px 12px;background-color:{row_alt_bg};'
-        f'font-family:\'SFMono-Regular\',Consolas,Menlo,monospace;font-size:10px;'
+        f"font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:10px;"
         f'letter-spacing:0.06em;color:#a1a1aa;text-transform:uppercase;">'
         f'<span style="color:{accent_color};">&#9632;</span> SHOWING {len(display_rows)} OF {len(local_rows)} ENTRIES'
         f"</td></tr>"
@@ -1046,13 +1223,22 @@ def _render_kv_card_mjml(
     if isinstance(items, list) and items:
         for item in items:
             if isinstance(item, dict):
-                k = interpolate_text(str(item.get("label") or ""), ctx, escape_html=True)
-                v = interpolate_text(str(item.get("value") or ""), ctx, escape_html=True)
+                k = interpolate_text(
+                    str(item.get("label") or ""), ctx, escape_html=True
+                )
+                v = interpolate_text(
+                    str(item.get("value") or ""), ctx, escape_html=True
+                )
                 pairs.append((k, v))
     elif rows:
         first = rows[0]
         for k, v in list(first.items())[:8]:
-            pairs.append((html.escape(str(k), quote=True), html.escape(_format_scalar(v), quote=True)))
+            pairs.append(
+                (
+                    html.escape(str(k), quote=True),
+                    html.escape(_format_scalar(v), quote=True),
+                )
+            )
 
     if title:
         plain_lines.append(title)
@@ -1065,7 +1251,7 @@ def _render_kv_card_mjml(
     for k, v in pairs:
         plain_lines.append(f"  {html.escape(k) if False else k}: {v}")
         rows_html.append(
-            f'<tr>'
+            f"<tr>"
             f'<td style="padding:8px 14px;width:38%;color:#64748b;font-size:12px;font-weight:600;'
             f'border-bottom:1px solid {border_color};">{k}</td>'
             f'<td style="padding:8px 14px;color:#0f172a;font-size:13px;'
@@ -1073,11 +1259,13 @@ def _render_kv_card_mjml(
             f"</tr>"
         )
     if not rows_html:
-        rows_html.append('<tr><td style="padding:12px 14px;color:#64748b;">No fields</td></tr>')
+        rows_html.append(
+            '<tr><td style="padding:12px 14px;color:#64748b;">No fields</td></tr>'
+        )
     return (
         f'<mj-table cellpadding="0" cellspacing="0" width="100%" padding="8px 0" '
         f'style="background-color:{bg};border:1px solid {border_color};border-collapse:collapse;">'
-        f'{"".join(rows_html)}</mj-table>'
+        f"{''.join(rows_html)}</mj-table>"
     )
 
 
@@ -1101,22 +1289,28 @@ def _render_record_list_mjml(
     border_color = _safe_color(props.get("borderColor"), "#e2e8f0")
 
     if not local_rows:
-        return '<mj-text color="#64748b" font-size="13px">No records to display.</mj-text>'
+        return (
+            '<mj-text color="#64748b" font-size="13px">No records to display.</mj-text>'
+        )
 
     cards: list[str] = []
     for r in local_rows[:max_items]:
         keys = list(r.keys())
         t_val = _format_scalar(r.get(title_field or (keys[0] if keys else "")))
-        s_val = _format_scalar(r.get(subtitle_field or (keys[1] if len(keys) > 1 else "")))
+        s_val = _format_scalar(
+            r.get(subtitle_field or (keys[1] if len(keys) > 1 else ""))
+        )
         b_val = _format_scalar(r.get(badge_field)) if badge_field else ""
-        plain_lines.append(f"- {t_val} {f'({b_val})' if b_val else ''}: {s_val}".strip())
+        plain_lines.append(
+            f"- {t_val} {f'({b_val})' if b_val else ''}: {s_val}".strip()
+        )
         badge_html = f" {_format_cell_html(b_val, 'status_pill')}" if b_val else ""
         cards.append(
             f'<mj-table cellpadding="0" cellspacing="0" width="100%" padding="4px 0" '
             f'style="border:1px solid {border_color};background-color:#ffffff;">'
             f'<tr><td style="padding:12px 14px;">'
             f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:4px;">'
-            f'{html.escape(t_val)}{badge_html}</div>'
+            f"{html.escape(t_val)}{badge_html}</div>"
             f'<div style="font-size:13px;color:#475569;">{html.escape(s_val)}</div>'
             f"</td></tr></mj-table>"
         )
@@ -1137,12 +1331,20 @@ def _render_leaf_mjml(
     props = dict(item.get("props") or {})
 
     if kind == "Heading":
-        text = interpolate_text(str(props.get("text") or "Heading"), ctx, escape_html=True)
+        text = interpolate_text(
+            str(props.get("text") or "Heading"), ctx, escape_html=True
+        )
         level = str(props.get("level") or "h2")
         sizes = {"h1": 26, "h2": 20, "h3": 16}
-        font_size = _safe_px(props.get("fontSize"), sizes.get(level, 20), minimum=12, maximum=48)
+        font_size = _safe_px(
+            props.get("fontSize"), sizes.get(level, 20), minimum=12, maximum=48
+        )
         color = _safe_color(props.get("color"), "#0f172a")
-        align = props.get("align") if props.get("align") in ("left", "center", "right") else "left"
+        align = (
+            props.get("align")
+            if props.get("align") in ("left", "center", "right")
+            else "left"
+        )
         font_family = _safe_font_family(props.get("fontFamily"))
         plain_lines.append(html.unescape(text))
         return (
@@ -1155,7 +1357,11 @@ def _render_leaf_mjml(
         interpolated = interpolate_text(raw_html, ctx, escape_html=True)
         safe_html = sanitize_rich_html(interpolated)
         color = _safe_color(props.get("color"), "#334155")
-        align = props.get("align") if props.get("align") in ("left", "center", "right") else "left"
+        align = (
+            props.get("align")
+            if props.get("align") in ("left", "center", "right")
+            else "left"
+        )
         font_size = _safe_px(props.get("fontSize"), 14, minimum=11, maximum=28)
         font_family = _safe_font_family(props.get("fontFamily"))
         plain_text = html.unescape(_TAG_RE.sub(" ", safe_html)).strip()
@@ -1170,11 +1376,19 @@ def _render_leaf_mjml(
         return _render_button_mjml(props, ctx, outlook_vml_buttons, plain_lines)
 
     if kind == "Image":
-        src = _safe_url(interpolate_text(str(props.get("src") or ""), ctx, escape_html=False), "")
+        src = _safe_url(
+            interpolate_text(str(props.get("src") or ""), ctx, escape_html=False), ""
+        )
         alt = interpolate_text(str(props.get("alt") or ""), ctx, escape_html=False)
-        href = _safe_url(interpolate_text(str(props.get("href") or ""), ctx, escape_html=False), "")
+        href = _safe_url(
+            interpolate_text(str(props.get("href") or ""), ctx, escape_html=False), ""
+        )
         width = _safe_px(props.get("width"), 552, minimum=24, maximum=640)
-        align = props.get("align") if props.get("align") in ("left", "center", "right") else "center"
+        align = (
+            props.get("align")
+            if props.get("align") in ("left", "center", "right")
+            else "center"
+        )
         radius = _safe_px(props.get("borderRadius"), 0, minimum=0, maximum=32)
         if not src:
             return '<mj-text color="#94a3b8" font-size="12px" align="center">[Image placeholder — set URL]</mj-text>'
@@ -1200,14 +1414,20 @@ def _render_leaf_mjml(
         return f'<mj-spacer height="{height}px" />'
 
     if kind == "StatusBadge":
-        text = interpolate_text(str(props.get("text") or "Verified"), ctx, escape_html=False)
+        text = interpolate_text(
+            str(props.get("text") or "Verified"), ctx, escape_html=False
+        )
         tone = str(props.get("tone") or "auto")
         variant = str(props.get("variant") or "soft")
         surface = str(props.get("surface") or "light")
         icon = str(props.get("icon") or "auto")
         bg_ov = str(props.get("backgroundColor") or "").strip() or None
         fg_ov = str(props.get("color") or "").strip() or None
-        align = props.get("align") if props.get("align") in ("left", "center", "right") else "left"
+        align = (
+            props.get("align")
+            if props.get("align") in ("left", "center", "right")
+            else "left"
+        )
         plain_lines.append(f"[{text}]")
         pill_html = _render_tag_pill_html(
             text,
@@ -1224,14 +1444,20 @@ def _render_leaf_mjml(
         items = props.get("tags") if isinstance(props.get("tags"), list) else []
         default_variant = str(props.get("variant") or "soft")
         surface = str(props.get("surface") or "light")
-        align = props.get("align") if props.get("align") in ("left", "center", "right") else "left"
+        align = (
+            props.get("align")
+            if props.get("align") in ("left", "center", "right")
+            else "left"
+        )
         gap = _safe_px(props.get("gap"), 8, minimum=2, maximum=24)
         cells: list[str] = []
         tag_texts: list[str] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
-            t_text = interpolate_text(str(item.get("text") or "Tag"), ctx, escape_html=False)
+            t_text = interpolate_text(
+                str(item.get("text") or "Tag"), ctx, escape_html=False
+            )
             tag_texts.append(f"[{t_text}]")
             pill_html = _render_tag_pill_html(
                 t_text,
@@ -1240,7 +1466,9 @@ def _render_leaf_mjml(
                 surface=surface,
                 icon=str(item.get("icon") or "auto"),
             )
-            cells.append(f'<td style="padding:2px {gap}px 2px 0;vertical-align:middle;">{pill_html}</td>')
+            cells.append(
+                f'<td style="padding:2px {gap}px 2px 0;vertical-align:middle;">{pill_html}</td>'
+            )
         if tag_texts:
             plain_lines.append(" ".join(tag_texts))
         if not cells:
@@ -1253,16 +1481,22 @@ def _render_leaf_mjml(
         )
 
     if kind == "DataTableBlock":
-        return _render_data_table_mjml(props, ctx, rows, cols_meta, table_lookup, plain_lines, warnings)
+        return _render_data_table_mjml(
+            props, ctx, rows, cols_meta, table_lookup, plain_lines, warnings
+        )
 
     if kind == "DirectoryTableBlock":
-        return _render_directory_table_mjml(props, ctx, rows, cols_meta, table_lookup, plain_lines, warnings)
+        return _render_directory_table_mjml(
+            props, ctx, rows, cols_meta, table_lookup, plain_lines, warnings
+        )
 
     if kind == "LedgerBentoBlock":
         return _render_ledger_bento_mjml(props, ctx, plain_lines)
 
     if kind == "LedgerTableBlock":
-        return _render_ledger_table_mjml(props, ctx, rows, cols_meta, table_lookup, plain_lines, warnings)
+        return _render_ledger_table_mjml(
+            props, ctx, rows, cols_meta, table_lookup, plain_lines, warnings
+        )
 
     if kind == "KeyValueCardBlock":
         return _render_kv_card_mjml(props, ctx, rows, plain_lines)
@@ -1321,34 +1555,52 @@ def _render_section_mjml(
                 # Flatten nested sections safely since MJML does not allow mj-section inside mj-column
                 parts.append(
                     _render_section_mjml(
-                        ch, zones, ctx, rows, cols_meta, table_lookup, outlook_vml_buttons, plain_lines, warnings
+                        ch,
+                        zones,
+                        ctx,
+                        rows,
+                        cols_meta,
+                        table_lookup,
+                        outlook_vml_buttons,
+                        plain_lines,
+                        warnings,
                     )
                 )
             else:
                 parts.append(
                     _render_leaf_mjml(
-                        ch, ctx, rows, cols_meta, table_lookup, outlook_vml_buttons, plain_lines, warnings
+                        ch,
+                        ctx,
+                        rows,
+                        cols_meta,
+                        table_lookup,
+                        outlook_vml_buttons,
+                        plain_lines,
+                        warnings,
                     )
                 )
         return "".join(parts)
 
     if kind in ("TwoColumnSection", "KpiRowPreset", "HeaderLogoBarPreset"):
         col_keys = (
-            ("left", "center", "right")
-            if kind == "KpiRowPreset"
-            else ("left", "right")
+            ("left", "center", "right") if kind == "KpiRowPreset" else ("left", "right")
         )
         widths = (
-            ("33.33%", "33.33%", "33.33%")
-            if kind == "KpiRowPreset"
-            else ("50%", "50%")
+            ("33.33%", "33.33%", "33.33%") if kind == "KpiRowPreset" else ("50%", "50%")
         )
         cols_mjml: list[str] = []
         for key, width in zip(col_keys, widths, strict=True):
             items = _extract_slot_items(props, key, zones, node_id)
             inner = "".join(
                 _render_leaf_mjml(
-                    ch, ctx, rows, cols_meta, table_lookup, outlook_vml_buttons, plain_lines, warnings
+                    ch,
+                    ctx,
+                    rows,
+                    cols_meta,
+                    table_lookup,
+                    outlook_vml_buttons,
+                    plain_lines,
+                    warnings,
                 )
                 for ch in items
             )
@@ -1358,7 +1610,9 @@ def _render_section_mjml(
                     f'border="1px solid #e2e8f0" border-radius="8px">{inner}</mj-column>'
                 )
             else:
-                cols_mjml.append(f'<mj-column width="{width}" padding="0 6px">{inner}</mj-column>')
+                cols_mjml.append(
+                    f'<mj-column width="{width}" padding="0 6px">{inner}</mj-column>'
+                )
         return f"<mj-section{_attr_str(sec_attrs)}>{''.join(cols_mjml)}</mj-section>"
 
     if kind == "ThreeColumnSection":
@@ -1367,11 +1621,20 @@ def _render_section_mjml(
             items = _extract_slot_items(props, key, zones, node_id)
             inner = "".join(
                 _render_leaf_mjml(
-                    ch, ctx, rows, cols_meta, table_lookup, outlook_vml_buttons, plain_lines, warnings
+                    ch,
+                    ctx,
+                    rows,
+                    cols_meta,
+                    table_lookup,
+                    outlook_vml_buttons,
+                    plain_lines,
+                    warnings,
                 )
                 for ch in items
             )
-            cols_mjml.append(f'<mj-column width="33.33%" padding="0 6px">{inner}</mj-column>')
+            cols_mjml.append(
+                f'<mj-column width="33.33%" padding="0 6px">{inner}</mj-column>'
+            )
         return f"<mj-section{_attr_str(sec_attrs)}>{''.join(cols_mjml)}</mj-section>"
 
     if kind in (
@@ -1403,17 +1666,36 @@ def _render_section_mjml(
             ):
                 nested_sections.append(
                     _render_section_mjml(
-                        ch, zones, ctx, rows, cols_meta, table_lookup, outlook_vml_buttons, plain_lines, warnings
+                        ch,
+                        zones,
+                        ctx,
+                        rows,
+                        cols_meta,
+                        table_lookup,
+                        outlook_vml_buttons,
+                        plain_lines,
+                        warnings,
                     )
                 )
             else:
                 leaf_parts.append(
                     _render_leaf_mjml(
-                        ch, ctx, rows, cols_meta, table_lookup, outlook_vml_buttons, plain_lines, warnings
+                        ch,
+                        ctx,
+                        rows,
+                        cols_meta,
+                        table_lookup,
+                        outlook_vml_buttons,
+                        plain_lines,
+                        warnings,
                     )
                 )
         border_left = _safe_color(props.get("accentBorderColor"), "")
-        col_style = f"border-left:4px solid {border_left};padding-left:14px;" if border_left else ""
+        col_style = (
+            f"border-left:4px solid {border_left};padding-left:14px;"
+            if border_left
+            else ""
+        )
         col_attrs = {"css-class": "alert-col"} if col_style else {}
         main_sec = (
             f"<mj-section{_attr_str(sec_attrs)}>"
@@ -1424,7 +1706,14 @@ def _render_section_mjml(
 
     # Top-level leaf item automatically wrapped in a clean section
     leaf = _render_leaf_mjml(
-        item, ctx, rows, cols_meta, table_lookup, outlook_vml_buttons, plain_lines, warnings
+        item,
+        ctx,
+        rows,
+        cols_meta,
+        table_lookup,
+        outlook_vml_buttons,
+        plain_lines,
+        warnings,
     )
     if not leaf:
         return ""
@@ -1450,7 +1739,11 @@ def compile_puck_email(
     plain_lines: list[str] = []
 
     subject = interpolate_text(
-        str(root_props.get("subjectTemplate") or root_props.get("title") or "Collected Data Report"),
+        str(
+            root_props.get("subjectTemplate")
+            or root_props.get("title")
+            or "Collected Data Report"
+        ),
         ctx,
         escape_html=False,
     )
@@ -1460,8 +1753,12 @@ def compile_puck_email(
         escape_html=False,
     )
     canvas_bg = _safe_color(root_props.get("bodyBackgroundColor"), "#f1f5f9")
-    canvas_width = _safe_px(root_props.get("canvasWidth"), 600, minimum=480, maximum=720)
-    font_family = _safe_font_family(root_props.get("fontFamily"), "Arial, Helvetica, sans-serif")
+    canvas_width = _safe_px(
+        root_props.get("canvasWidth"), 600, minimum=480, maximum=720
+    )
+    font_family = _safe_font_family(
+        root_props.get("fontFamily"), "Arial, Helvetica, sans-serif"
+    )
     text_color = _safe_color(root_props.get("globalTextColor"), "#1e293b")
 
     sections: list[str] = []
@@ -1481,7 +1778,9 @@ def compile_puck_email(
             if sec:
                 sections.append(sec)
 
-    preview_tag = f"<mj-preview>{html.escape(preview_text)}</mj-preview>" if preview_text else ""
+    preview_tag = (
+        f"<mj-preview>{html.escape(preview_text)}</mj-preview>" if preview_text else ""
+    )
     font_tags = _collect_mjml_font_tags(font_family, sections)
     mjml_source = (
         f"<mjml>"

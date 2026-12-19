@@ -50,6 +50,9 @@ class CustomToolVault:
         self._purpose = purpose
         self._key = derive_key(data_key, purpose)
 
+    def rotate_key(self, data_key: bytes) -> None:
+        self._key = derive_key(data_key, self._purpose)
+
     @staticmethod
     def _aad(table: str, row_id: str, purpose: str, key_version: int) -> bytes:
         return f"{table}:{row_id}:{purpose}:{key_version}".encode()
@@ -117,10 +120,15 @@ class CustomToolVault:
 
         try:
             plaintext = AESGCM(self._key).decrypt(nonce, ciphertext, aad)
-            return msgspec.msgpack.decode(plaintext)
         except InvalidTag as exc:
             raise ValueError(
                 "Encrypted custom tool variable secret failed authentication."
+            ) from exc
+        try:
+            return msgspec.msgpack.decode(plaintext, type=dict[str, Any])
+        except msgspec.ValidationError as exc:
+            raise ValueError(
+                "Encrypted custom tool variable secret must decode to a mapping."
             ) from exc
 
     def seal_variables(

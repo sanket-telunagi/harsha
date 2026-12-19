@@ -8,6 +8,7 @@ import {
   Edit2,
   Eye,
   GitBranch,
+  History,
   KeyRound,
   Layers,
   PanelLeft,
@@ -48,6 +49,8 @@ import { getWidgetCatalogItem } from "../registry";
 import { ToolRenderContext } from "../widgets/marimo-app";
 import { PropertyInspector } from "./property-inspector";
 import { ScriptEditor } from "./script-editor";
+import { HistoryDiffModal } from "./history-diff-modal";
+import { MarimoNotebookPanel } from "./marimo-notebook-panel";
 import { ShareModal } from "./share-modal";
 import { VariablesEditor } from "./variables-editor";
 import { WidgetPalette } from "./widget-palette";
@@ -83,6 +86,8 @@ export function CanvasBuilder() {
   };
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isMarimoOpen, setIsMarimoOpen] = useState(false);
 
   useEffect(() => {
     if (!toolId) return;
@@ -432,6 +437,24 @@ export function CanvasBuilder() {
 
           {/* Right Action Buttons */}
           <div className="flex items-center gap-8">
+            <button
+              type="button"
+              onClick={() => setIsMarimoOpen(true)}
+              data-testid="builder-marimo-btn"
+              className="inline-flex items-center gap-6 h-32 px-12 rounded-md border border-border text-xs font-semibold hover:bg-muted transition text-foreground"
+            >
+              <Play className="w-13 h-13" />
+              Marimo App
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsHistoryOpen(true)}
+              data-testid="builder-history-btn"
+              className="inline-flex items-center gap-6 h-32 px-12 rounded-md border border-border text-xs font-semibold hover:bg-muted transition text-foreground"
+            >
+              <History className="w-13 h-13" />
+              History
+            </button>
             {(tool.isOwner ?? tool.is_owner) && (
               <button
                 type="button"
@@ -704,6 +727,23 @@ export function CanvasBuilder() {
           currentVisibility={tool.visibility}
           onClose={() => setIsShareOpen(false)}
           onVisibilityChange={(v) => setTool({ ...tool, visibility: v })}
+        />
+        <HistoryDiffModal
+          toolId={tool.id}
+          open={isHistoryOpen}
+          onClose={() => setIsHistoryOpen(false)}
+          onRestored={() => {
+            void fetchCustomTool(tool.id).then((updated) => {
+              setTool(updated);
+              setLayout(updated.layout);
+              setBackendScript(updated.backendScript ?? updated.backend_script ?? null);
+            });
+          }}
+        />
+        <MarimoNotebookPanel
+          toolId={tool.id}
+          open={isMarimoOpen}
+          onClose={() => setIsMarimoOpen(false)}
         />
       </div>
     </AppLayout>

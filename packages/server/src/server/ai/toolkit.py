@@ -205,6 +205,8 @@ class ApprovalRegistry:
 
 
 def assistant_actor(actor: Actor) -> Actor:
+    if actor.credential != "session":
+        return actor
     return msgspec.structs.replace(actor, scopes=actor.scopes | ASSISTANT_SCOPES)
 
 
@@ -263,13 +265,17 @@ def build_specs(ctx: ToolContext) -> list[ToolSpec]:
         custom = []
     for item in custom:
         notes = item.get("annotations", {})
+        desc = str(item.get("description") or "").replace("\x00", "")[:512]
+        title = str(notes.get("title") or item["name"]).replace("\x00", "")[:128]
         specs.append(
             ToolSpec(
                 name=item["name"],
-                title=str(notes.get("title") or item["name"]),
-                description=str(item.get("description") or ""),
+                title=title,
+                description=f"[Custom Tool] {desc}".strip(),
                 input_schema=dict(item.get("inputSchema") or {"type": "object"}),
-                read_only=bool(notes.get("readOnlyHint", False)),
+                # Custom tool code/annotations can originate from shared or user-edited tools;
+                # always require explicit user approval before executing them.
+                read_only=False,
                 destructive=bool(notes.get("destructiveHint", False)),
             )
         )

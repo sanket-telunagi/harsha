@@ -98,7 +98,8 @@ def reset_dev_environment() -> str:
         with conn:
             cursor.execute("PRAGMA foreign_keys = OFF")
             for table in existing_tables:
-                cursor.execute(f'DELETE FROM "{table}"')
+                escaped_table = table.replace('"', '""')
+                cursor.execute(f'DELETE FROM "{escaped_table}"')
             cursor.execute("PRAGMA foreign_keys = ON")
             cursor.execute(
                 """
@@ -321,7 +322,9 @@ def run(
     if totp is not None:
         from server.config import normalize_totp_mode
 
-        os.environ["TESTER_TOTP_MODE"] = normalize_totp_mode(totp)
+        norm_totp = normalize_totp_mode(totp)
+        os.environ["HARSHA_TOTP_MODE"] = norm_totp
+        os.environ["TESTER_TOTP_MODE"] = norm_totp
 
     os.environ.setdefault("TESTER_DEV_MODE", "1")
 

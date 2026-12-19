@@ -1,6 +1,7 @@
 import base64
 import binascii
 import contextlib
+import email.utils
 import http
 import ipaddress
 import logging
@@ -9,6 +10,7 @@ import ssl
 import time
 import zlib
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -92,7 +94,17 @@ _DROPPED_RESPONSE = frozenset(
         "upgrade",
     }
 )
-_CROSS_ORIGIN_DROPPED = frozenset({"authorization", "cookie", "proxy-authorization"})
+_CROSS_ORIGIN_DROPPED = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "api-key",
+        "x-auth-token",
+        "x-access-token",
+    }
+)
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _TOKEN = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$")
 _HOST_LABEL = re.compile(r"^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
@@ -294,6 +306,182 @@ def _header(raw: list[tuple[bytes, bytes]], name: bytes) -> str | None:
         if key.lower() == name:
             return value.decode("latin-1")
     return None
+
+
+@dataclass(frozen=True)
+class _RedirectCookie:
+    name: str
+    value: str
+    domain: str
+    path: str
+    host_only: bool
+    secure: bool
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def _default_cookie_path(request_path: str) -> str:
+    if not request_path or not request_path.startswith("/"):
+        return "/"
+    if request_path == "/":
+        return "/"
+    idx = request_path.rfind("/")
+    return request_path[:idx] if idx > 0 else "/"
+
+
+def _domain_matches(host: str, domain: str, host_only: bool) -> bool:
+    host_l = host.lower()
+    domain_l = domain.lower()
+    if host_l == domain_l:
+        return True
+    if host_only or _is_ip_literal(host_l):
+        return False
+    return host_l.endswith(f".{domain_l}")
+
+
+def _path_matches(req_path: str, cookie_path: str) -> bool:
+    if req_path == cookie_path:
+        return True
+    if req_path.startswith(cookie_path):
+        if cookie_path.endswith("/"):
+            return True
+        return req_path[len(cookie_path) : len(cookie_path) + 1] == "/"
+    return False
+
+
+def _update_redirect_cookies(
+    jar: dict[tuple[str, str, str], _RedirectCookie],
+    deleted: set[tuple[str, str, str]],
+    target: _Target,
+    raw_headers: list[tuple[bytes, bytes]],
+) -> list[tuple[bytes, bytes]]:
+    preserved: list[tuple[bytes, bytes]] = []
+    req_path = urlsplit(target.url).path or "/"
+    now_ts = time.time()
+    for name_raw, value_raw in raw_headers:
+        if name_raw.lower() != b"set-cookie":
+            continue
+        preserved.append((name_raw, value_raw))
+        raw = value_raw.decode("latin-1")
+        parts = [part.strip() for part in raw.split(";")]
+        if not parts or "=" not in parts[0]:
+            continue
+        cookie_name, cookie_val = parts[0].split("=", 1)
+        cookie_name = cookie_name.strip()
+        cookie_val = cookie_val.strip()
+        if not cookie_name:
+            continue
+        domain = target.host.lower()
+        host_only = True
+        path = _default_cookie_path(req_path)
+        secure = False
+        expired = False
+        has_max_age = False
+        for attr in parts[1:]:
+            if not attr:
+                continue
+            if "=" in attr:
+                ak, av = attr.split("=", 1)
+                ak_l = ak.strip().lower()
+                av_s = av.strip()
+                if ak_l == "domain" and av_s:
+                    cand = av_s.lstrip(".").lower()
+                    if "." not in cand or not _domain_matches(
+                        target.host, cand, host_only=False
+                    ):
+                        domain = ""
+                        break
+                    domain = cand
+                    host_only = False
+                elif ak_l == "path" and av_s.startswith("/"):
+                    path = av_s
+                elif ak_l == "max-age":
+                    with contextlib.suppress(ValueError):
+                        has_max_age = True
+                        if int(av_s) <= 0:
+                            expired = True
+                elif ak_l == "expires" and not has_max_age:
+                    with contextlib.suppress(TypeError, ValueError):
+                        dt = email.utils.parsedate_to_datetime(av_s)
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=email.utils.datetime.timezone.utc)
+                        if dt.timestamp() <= now_ts:
+                            expired = True
+            elif attr.lower() == "secure":
+                secure = True
+        if not domain:
+            continue
+        key = (domain, path, cookie_name)
+        if expired:
+            jar.pop(key, None)
+            deleted.add(key)
+        else:
+            deleted.discard(key)
+            jar[key] = _RedirectCookie(
+                name=cookie_name,
+                value=cookie_val,
+                domain=domain,
+                path=path,
+                host_only=host_only,
+                secure=secure,
+            )
+    return preserved
+
+
+def _apply_redirect_cookies(
+    headers: list[tuple[bytes, bytes]],
+    jar: dict[tuple[str, str, str], _RedirectCookie],
+    deleted: set[tuple[str, str, str]],
+    target: _Target,
+) -> list[tuple[bytes, bytes]]:
+    if not jar and not deleted:
+        return headers
+    req_path = urlsplit(target.url).path or "/"
+    is_https = target.scheme == "https"
+    removed_names = {
+        name
+        for domain, path, name in deleted
+        if _domain_matches(target.host, domain, host_only=False)
+        and _path_matches(req_path, path)
+    }
+    matching = [
+        cookie
+        for cookie in jar.values()
+        if _domain_matches(target.host, cookie.domain, cookie.host_only)
+        and _path_matches(req_path, cookie.path)
+        and (not cookie.secure or is_https)
+    ]
+    if not matching and not removed_names:
+        return headers
+
+    merged: dict[str, str] = {}
+    passthrough: list[tuple[bytes, bytes]] = []
+    for k, v in headers:
+        if k.lower() == b"cookie":
+            for part in v.decode("latin-1").split(";"):
+                if "=" in part:
+                    cn, cv = part.split("=", 1)
+                    cn_s = cn.strip()
+                    if cn_s and cn_s not in removed_names:
+                        merged[cn_s] = cv.strip()
+        else:
+            passthrough.append((k, v))
+
+    # More specific paths first per RFC 6265, with matching jar cookies overriding prior Cookie header.
+    matching.sort(key=lambda c: len(c.path))
+    for cookie in matching:
+        merged[cookie.name] = cookie.value
+
+    if merged:
+        cookie_header = "; ".join(f"{k}={v}" for k, v in merged.items())
+        passthrough.append((b"Cookie", cookie_header.encode("latin-1")))
+    return passthrough
 
 
 def _ssl_context(verify: bool) -> ssl.SSLContext:
@@ -533,7 +721,10 @@ class ProxyService:
                 "Tunnels aren't running in this server process.",
                 503,
             )
+        policy: EgressPolicy | None = None
         if tunnel_id is not None:
+            policy = self.policy()
+            _check_target(target, policy)
             lease = await manager.acquire_tunnel(
                 Principal.from_actor(actor), tunnel_id, "http", request_id
             )
@@ -575,7 +766,15 @@ class ProxyService:
             )
             try:
                 return await self._exchange(
-                    pool, target, method, headers, body, data, details, pinned=served
+                    pool,
+                    target,
+                    method,
+                    headers,
+                    body,
+                    data,
+                    details,
+                    policy=policy,
+                    pinned=served,
                 )
             finally:
                 await pool.aclose()
@@ -599,6 +798,9 @@ class ProxyService:
         started = time.perf_counter()
         first_origin = target.origin
         redirects = 0
+        redirect_jar: dict[tuple[str, str, str], _RedirectCookie] = {}
+        redirect_deleted: set[tuple[str, str, str]] = set()
+        redirect_set_cookies: list[tuple[bytes, bytes]] = []
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -639,6 +841,14 @@ class ProxyService:
                             )
                         if policy is not None:
                             _check_target(next_target, policy)
+                        redirect_set_cookies.extend(
+                            _update_redirect_cookies(
+                                redirect_jar,
+                                redirect_deleted,
+                                target,
+                                list(response.headers),
+                            )
+                        )
                         if (response.status == 303 and method != "HEAD") or (
                             response.status in (301, 302) and method == "POST"
                         ):
@@ -656,6 +866,9 @@ class ProxyService:
                                 if name.decode("ascii").lower()
                                 not in _CROSS_ORIGIN_DROPPED
                             ]
+                        headers = _apply_redirect_cookies(
+                            headers, redirect_jar, redirect_deleted, next_target
+                        )
                         target = next_target
                         continue
                     chunks: list[bytes] = []
@@ -665,7 +878,7 @@ class ProxyService:
                         if size > MAX_RESPONSE_BYTES:
                             raise _TooLargeError
                         chunks.append(chunk)
-                    raw_headers = list(response.headers)
+                    raw_headers = [*redirect_set_cookies, *list(response.headers)]
                     status = response.status
                     reason = response.extensions.get("reason_phrase", b"")
             except _TooLargeError:

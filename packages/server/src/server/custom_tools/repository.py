@@ -25,6 +25,8 @@ from server.custom_tools.models import (
     CustomToolWithAccessRow,
     SharePermission,
     ShareSummary,
+    ToolRevisionDetail,
+    ToolRevisionSummary,
     ToolVisibility,
 )
 from server.custom_tools.vault import CustomToolVault
@@ -40,7 +42,7 @@ class CustomToolAcl(msgspec.Struct, frozen=True, kw_only=True):
 
     tool_id: str
     owner_user_id: str
-    team_id: str
+    team_id: str | None
     visibility: str
     effective_permission: str  # 'owner', 'edit', 'read', 'none'
     is_owner: bool
@@ -55,7 +57,7 @@ def _custom_tool_with_access_row(raw: Any) -> CustomToolWithAccessRow:
     return CustomToolWithAccessRow(
         id=str(raw[0]),
         owner_user_id=str(raw[1]),
-        team_id=str(raw[2]),
+        team_id=str(raw[2]) if raw[2] is not None else None,
         name=str(raw[3]),
         icon=str(raw[4]),
         description=str(raw[5]),
@@ -81,7 +83,7 @@ def _custom_tool_row(raw: Any) -> CustomToolRow:
     return CustomToolRow(
         id=str(raw[0]),
         owner_user_id=str(raw[1]),
-        team_id=str(raw[2]),
+        team_id=str(raw[2]) if raw[2] is not None else None,
         name=str(raw[3]),
         icon=str(raw[4]),
         description=str(raw[5]),
@@ -282,7 +284,7 @@ def get_tool_acl(
         return None
 
     owner_id = str(row[1])
-    ct_team_id = str(row[2])
+    ct_team_id = str(row[2]) if row[2] is not None else None
     visibility = str(row[3])
     is_owner = bool(row[4])
     share_perm = cast(str | None, row[5])
@@ -295,6 +297,7 @@ def get_tool_acl(
         share_perm == "read"
         or visibility == "team"
         and team_id is not None
+        and ct_team_id is not None
         and ct_team_id == team_id
         or visibility == "public"
     ):
@@ -319,7 +322,7 @@ def insert_tool(
     *,
     tool_id: str,
     owner_user_id: str,
-    team_id: str,
+    team_id: str | None,
     name: str,
     icon: str = "wrench",
     description: str = "",
@@ -681,7 +684,7 @@ class CustomToolRepository:
         self,
         *,
         owner_user_id: str,
-        team_id: str,
+        team_id: str | None,
         name: str,
         icon: str = "wrench",
         description: str = "",
@@ -942,3 +945,169 @@ class CustomToolRepository:
             return conn.changes() == 1
 
         return await self._writer.execute_write(_write)
+
+    # --- Revision History (Version Control & Diff) ---
+
+    async def create_revision(
+        self,
+        *,
+        tool_id: str,
+        layout_json: str,
+        backend_script: str | None,
+        commit_message: str = "",
+        created_by: str | None = None,
+    ) -> ToolRevisionDetail:
+        rev_id = f"rev_{uuid_utils.uuid7().hex}"
+        now = int(time.time() * 1000)
+
+        def _write(conn: apsw.Connection) -> int:
+            cursor = conn.cursor()
+            row = cursor.execute(
+                "SELECT COALESCE(MAX(version), 0) FROM custom_tool_revisions WHERE tool_id = ?",
+                (tool_id,),
+            ).fetchone()
+            next_version = int(row[0]) + 1 if row else 1
+            cursor.execute(
+                """
+                INSERT INTO custom_tool_revisions (
+                    id, tool_id, version, layout_json, backend_script,
+                    commit_message, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rev_id,
+                    tool_id,
+                    next_version,
+                    layout_json,
+                    backend_script,
+                    commit_message[:240],
+                    created_by,
+                    now,
+                ),
+            )
+            return next_version
+
+        version = await self._writer.execute_write(_write)
+        return ToolRevisionDetail(
+            id=rev_id,
+            tool_id=tool_id,
+            version=version,
+            layout_json=layout_json,
+            backend_script=backend_script,
+            commit_message=commit_message[:240],
+            created_by=created_by,
+            created_at=now,
+        )
+
+    def list_revisions(
+        self, tool_id: str, *, limit: int = 100
+    ) -> list[ToolRevisionSummary]:
+        conn = self._conn()
+        try:
+            rows = (
+                conn.cursor()
+                .execute(
+                    """
+                    SELECT id, tool_id, version, commit_message, created_by, created_at
+                    FROM custom_tool_revisions
+                    WHERE tool_id = ?
+                    ORDER BY version DESC
+                    LIMIT ?
+                    """,
+                    (tool_id, limit),
+                )
+                .fetchall()
+            )
+        finally:
+            conn.close()
+        return [
+            ToolRevisionSummary(
+                id=str(r[0]),
+                tool_id=str(r[1]),
+                version=int(cast(int, r[2])),
+                commit_message=str(r[3] or ""),
+                created_by=cast(str | None, r[4]),
+                created_at=int(cast(int, r[5])),
+            )
+            for r in rows
+        ]
+
+    def get_revision(self, tool_id: str, revision_ref: str) -> ToolRevisionDetail | None:
+        conn = self._conn()
+        try:
+            cursor = conn.cursor()
+            if revision_ref.isdigit():
+                row = cursor.execute(
+                    """
+                    SELECT id, tool_id, version, layout_json, backend_script,
+                           commit_message, created_by, created_at
+                    FROM custom_tool_revisions
+                    WHERE tool_id = ? AND version = ?
+                    """,
+                    (tool_id, int(revision_ref)),
+                ).fetchone()
+            else:
+                row = cursor.execute(
+                    """
+                    SELECT id, tool_id, version, layout_json, backend_script,
+                           commit_message, created_by, created_at
+                    FROM custom_tool_revisions
+                    WHERE tool_id = ? AND id = ?
+                    """,
+                    (tool_id, revision_ref),
+                ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return None
+        return ToolRevisionDetail(
+            id=str(row[0]),
+            tool_id=str(row[1]),
+            version=int(cast(int, row[2])),
+            layout_json=str(row[3]),
+            backend_script=cast(str | None, row[4]),
+            commit_message=str(row[5] or ""),
+            created_by=cast(str | None, row[6]),
+            created_at=int(cast(int, row[7])),
+        )
+
+    # --- Storage Mode ('notebook' | 'sqlite') & Notebook Source ---
+
+    def get_storage_state(self, tool_id: str) -> tuple[str, str | None]:
+        conn = self._conn()
+        try:
+            row = (
+                conn.cursor()
+                .execute(
+                    "SELECT storage_mode, notebook_source FROM custom_tools WHERE id = ?",
+                    (tool_id,),
+                )
+                .fetchone()
+            )
+        finally:
+            conn.close()
+        if row is None:
+            return "notebook", None
+        mode = str(row[0]) if row[0] in ("notebook", "sqlite") else "notebook"
+        return mode, cast(str | None, row[1])
+
+    async def set_storage_state(
+        self,
+        tool_id: str,
+        *,
+        storage_mode: str,
+        notebook_source: str | None,
+    ) -> None:
+        now = int(time.time() * 1000)
+
+        def _write(conn: apsw.Connection) -> None:
+            conn.cursor().execute(
+                """
+                UPDATE custom_tools
+                SET storage_mode = ?, notebook_source = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (storage_mode, notebook_source, now, tool_id),
+            )
+
+        await self._writer.execute_write(_write)

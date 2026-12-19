@@ -78,6 +78,23 @@ async def proxy_relay(
     return await service.relay(actor, data, request_id)
 
 
+_RELAY_EXCLUDED_HEADERS = frozenset(
+    {
+        "host",
+        "authorization",
+        "cookie",
+        "x-api-key",
+        "api-key",
+        "x-auth-token",
+        "x-access-token",
+        "origin",
+        "referer",
+        "x-forwarded-for",
+        "forwarded",
+    }
+)
+
+
 @get("/api/api-studio/relay", guards=READ_GUARDS)
 async def scalar_relay_get(
     request: Request[Any, Any, Any],
@@ -90,7 +107,7 @@ async def scalar_relay_get(
         ProxyHeader(name=k, value=v)
         for k, v in request.headers.items()
         if not k.lower().startswith("x-scalar-")
-        and k.lower() not in ("host", "authorization")
+        and k.lower() not in _RELAY_EXCLUDED_HEADERS
     ]
     data = ProxyRequest(url=scalar_url, method="GET", headers=headers, body_base64=None)
     res = await service.relay(actor, data, request_id)
@@ -116,7 +133,7 @@ async def scalar_relay_post(
         ProxyHeader(name=k, value=v)
         for k, v in request.headers.items()
         if not k.lower().startswith("x-scalar-")
-        and k.lower() not in ("host", "authorization")
+        and k.lower() not in _RELAY_EXCLUDED_HEADERS
     ]
     target_url = scalar_url or request.headers.get("x-target-url", "")
     if not target_url:

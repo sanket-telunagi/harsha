@@ -45,19 +45,12 @@ _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain"})
 _HOSTNAME = re.compile(
     r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*\.?$"
 )
+_NUMERIC_LABEL = re.compile(r"^(0x[0-9a-f]*|[0-9]+|0[0-7]+)$")
 
 
 def is_blocked_address(raw: str) -> bool:
-    """True for metadata, link-local, multicast, and unspecified addresses."""
-    try:
-        address = ipaddress.ip_address(normalize_host(raw).split("%", 1)[0])
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    if address == ipaddress.ip_address("255.255.255.255"):
-        return True
-    return any(address in network for network in _BLOCKED_NETWORKS)
+    """True for metadata, link-local, multicast, broadcast, and unspecified addresses."""
+    return classify_address(raw) == "reserved"
 
 
 def _embedded_ipv4(
@@ -71,6 +64,9 @@ def _embedded_ipv4(
         return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
     if address.sixtofour:
         return address.sixtofour
+    # IPv4-compatible IPv6 (::w.x.y.z / ::/96, excluding ::0 and ::1)
+    if address.packed[:12] == b"\x00" * 12 and int(address) > 1:
+        return ipaddress.IPv4Address(address.packed[12:])
     return address
 
 
@@ -120,43 +116,84 @@ def validate_target_host(raw: str, *, allow_bastion_loopback: bool) -> str:
     if not host:
         raise _invalid("Enter a target host.")
     try:
-        address = ipaddress.ip_address(host)
+        address = ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
         address = None
 
     if address is not None:
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            address = address.ipv4_mapped
-        if any(address in network for network in _BLOCKED_NETWORKS):
+        addr_class = classify_address(host)
+        if addr_class == "reserved":
+            unwrapped = _embedded_ipv4(address)
+            if unwrapped == ipaddress.ip_address("255.255.255.255"):
+                raise _invalid("Broadcast addresses are not allowed.")
             raise _invalid("This address is reserved for metadata or link-local use.")
-        if address == ipaddress.ip_address("255.255.255.255"):
-            raise _invalid("Broadcast addresses are not allowed.")
-        if not allow_bastion_loopback and any(
-            address in network for network in _LOOPBACK_NETWORKS
-        ):
+        if not allow_bastion_loopback and addr_class == "loopback":
             raise _invalid("Loopback targets need a platform administrator's approval.")
-        return str(address)
+        return str(_embedded_ipv4(address))
 
     if not _HOSTNAME.match(host):
         raise _invalid("Enter a valid host name or IP address.")
     bare = host.rstrip(".")
-    if bare in _BLOCKED_NAMES:
+    labels = bare.split(".")
+    if labels and (
+        _NUMERIC_LABEL.match(labels[-1])
+        or all(_NUMERIC_LABEL.match(lbl) for lbl in labels)
+    ):
+        raise _invalid("Use dotted-decimal notation for IP addresses.")
+    if is_blocked_name(bare):
         raise _invalid("Cloud metadata endpoints are not allowed.")
-    if bare in _LOOPBACK_NAMES and not allow_bastion_loopback:
+    if is_loopback_name(bare) and not allow_bastion_loopback:
         raise _invalid("Loopback targets need a platform administrator's approval.")
     return bare
 
 
-def validate_hop_host(raw: str) -> str:
+def validate_hop_host(raw: str, *, allow_loopback: bool = False) -> str:
     host = normalize_host(raw)
     if not host:
         raise TesterError("tunnel.invalid_request", "Enter a hop host.", 400)
     try:
-        return str(ipaddress.ip_address(host))
+        addr = ipaddress.ip_address(host.split("%", 1)[0])
+        addr_class = classify_address(host)
+        if addr_class == "reserved":
+            raise TesterError(
+                "tunnel.invalid_request",
+                "This hop address is reserved for metadata or link-local use.",
+                400,
+            )
+        if addr_class == "loopback" and not allow_loopback:
+            raise TesterError(
+                "tunnel.invalid_request",
+                "Loopback hop hosts require platform administrator permission.",
+                403,
+            )
+        return str(addr)
     except ValueError:
         pass
     if not _HOSTNAME.match(host):
         raise TesterError(
             "tunnel.invalid_request", "Enter a valid hop host name or IP address.", 400
         )
-    return host.rstrip(".")
+    bare = host.rstrip(".")
+    labels = bare.split(".")
+    if labels and (
+        _NUMERIC_LABEL.match(labels[-1])
+        or all(_NUMERIC_LABEL.match(lbl) for lbl in labels)
+    ):
+        raise TesterError(
+            "tunnel.invalid_request",
+            "Use standard hostnames or dotted-decimal IP addresses.",
+            400,
+        )
+    if is_blocked_name(bare):
+        raise TesterError(
+            "tunnel.invalid_request",
+            "Cloud metadata endpoints are not allowed as hop hosts.",
+            400,
+        )
+    if is_loopback_name(bare) and not allow_loopback:
+        raise TesterError(
+            "tunnel.invalid_request",
+            "Loopback hop hosts require platform administrator permission.",
+            403,
+        )
+    return bare

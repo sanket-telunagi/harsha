@@ -116,7 +116,7 @@ def _closed_port() -> int:
 
 def test_couchbase_connection_direct_flow(ssh_lab: SshLab) -> None:
     fake = FakeCouchbase(ssh_lab)
-    owner = _person("owner@test.local")
+    owner = _person("owner@test.local", platform_role="admin")
     other = _person("other@test.local")
 
     with TestClient(app=create_app()) as client:
@@ -290,7 +290,7 @@ def test_couchbase_routing_failover_and_fastest(ssh_lab: SshLab) -> None:
     fast = FakeCouchbase(ssh_lab)
     slow = FakeCouchbase(ssh_lab, delay=0.4)
     dead = f"http://127.0.0.1:{_closed_port()}"
-    owner = _person("router@test.local")
+    owner = _person("router@test.local", platform_role="admin")
 
     with TestClient(app=create_app()) as client:
         _as(client, owner)
@@ -327,7 +327,7 @@ def test_couchbase_routing_failover_and_fastest(ssh_lab: SshLab) -> None:
 
 def test_couchbase_query_cancel(ssh_lab: SshLab) -> None:
     fake = FakeCouchbase(ssh_lab)
-    owner = _person("cancel@test.local")
+    owner = _person("cancel@test.local", platform_role="admin")
 
     with TestClient(app=create_app()) as client:
         _as(client, owner)
@@ -536,7 +536,7 @@ def _raw_rows() -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
 
 
 def test_new_connections_and_scripts_store_no_plaintext() -> None:
-    owner = _person("sealed@test.local")
+    owner = _person("sealed@test.local", platform_role="admin")
     with TestClient(app=create_app()) as client:
         _as(client, owner)
         connection = _create(
@@ -566,7 +566,7 @@ def test_new_connections_and_scripts_store_no_plaintext() -> None:
 
 
 def test_startup_seals_plaintext_rows_saved_before_encryption() -> None:
-    owner = _person("legacy@test.local")
+    owner = _person("legacy@test.local", platform_role="admin")
     with TestClient(app=create_app()) as client:
         _as(client, owner)
         connection = _create(
@@ -612,7 +612,7 @@ def test_startup_seals_plaintext_rows_saved_before_encryption() -> None:
 
 
 def test_postgres_and_oracle_connection_lifecycle() -> None:
-    owner = _person("pg_oracle_owner@test.local")
+    owner = _person("pg_oracle_owner@test.local", platform_role="admin")
     with TestClient(app=create_app()) as client:
         _as(client, owner)
         # Create Postgres connection
@@ -708,7 +708,7 @@ def test_postgres_and_oracle_connection_lifecycle() -> None:
 
 
 def test_mysql_and_mariadb_connection_lifecycle() -> None:
-    owner = _person("mysql_maria_owner@test.local")
+    owner = _person("mysql_maria_owner@test.local", platform_role="admin")
     with TestClient(app=create_app()) as client:
         _as(client, owner)
         # Create MySQL connection
@@ -805,7 +805,7 @@ def test_mysql_and_mariadb_connection_lifecycle() -> None:
 
 
 def test_mssql_connection_lifecycle() -> None:
-    owner = _person("mssql_owner@test.local")
+    owner = _person("mssql_owner@test.local", platform_role="admin")
     with TestClient(app=create_app()) as client:
         _as(client, owner)
         # Create MSSQL connection
@@ -937,11 +937,12 @@ def test_connection_sharing_rbac_and_readonly_flow() -> None:
                 "name": "Team Analytics DB",
                 "engine": "postgres",
                 "postgres": {
-                    "host": "localhost",
+                    "host": "10.20.30.40",
                     "port": 5432,
                     "database": "analytics",
                     "username": "analytics_user",
                     "readonly": False,
+                    "timeoutSeconds": 1,
                 },
                 "password": "secret_password",
             },
@@ -954,7 +955,26 @@ def test_connection_sharing_rbac_and_readonly_flow() -> None:
         assert created["visibility"] == "private"
         assert created["teamAccess"] == "none"
 
-        # 2. Bob (same team) does not see private connection
+        # Non-admin member cannot connect directly to loopback
+        _as(client, bob_sess)
+        loopback_create = client.post(
+            "/api/workbook/connections",
+            json={
+                "name": "Local Loopback",
+                "engine": "postgres",
+                "postgres": {
+                    "host": "127.0.0.1",
+                    "port": 5432,
+                    "database": "analytics",
+                    "username": "postgres",
+                },
+                "password": "secret",
+            },
+            headers=WEB_HEADERS,
+        )
+        assert loopback_create.status_code == 400
+
+        # Bob (same team) does not see private connection
         _as(client, bob_sess)
         bob_list = client.get("/api/workbook/connections")
         assert bob_list.status_code == 200
@@ -999,13 +1019,37 @@ def test_connection_sharing_rbac_and_readonly_flow() -> None:
         assert bob_query.json()["kind"] == "rows"
 
         # 6. Bob cannot run mutation queries because default is readonly
-        bob_mutation = client.post(
-            f"/api/workbook/connections/{connection_id}/query",
-            json={"statement": "UPDATE users SET active = false;"},
+        # (including CTE, comment-prefixed, and multi-statement bypass attempts)
+        for bad_sql in (
+            "UPDATE users SET active = false;",
+            "/* comment */ DELETE FROM users;",
+            "WITH x AS (DELETE FROM users RETURNING *) SELECT * FROM x;",
+            "SELECT 1; DROP TABLE users;",
+        ):
+            bob_mutation = client.post(
+                f"/api/workbook/connections/{connection_id}/query",
+                json={"statement": bad_sql},
+                headers=WEB_HEADERS,
+            )
+            assert bob_mutation.status_code == 400, bad_sql
+            assert "read-only" in bob_mutation.json()["error"]["message"].lower()
+
+        # Bob cannot reuse the saved team connection password against another host in /test
+        bob_exfil = client.post(
+            "/api/workbook/connections/test",
+            json={
+                "engine": "postgres",
+                "connectionId": connection_id,
+                "postgres": {
+                    "host": "10.20.30.41",
+                    "port": 5432,
+                    "database": "analytics",
+                    "username": "analytics_user",
+                },
+            },
             headers=WEB_HEADERS,
         )
-        assert bob_mutation.status_code == 400
-        assert "read-only" in bob_mutation.json()["error"]["message"].lower()
+        assert bob_exfil.status_code == 403
 
         # 7. Bob cannot edit, delete, or re-share connection (RBAC protected)
         bob_edit = client.put(
@@ -1013,7 +1057,7 @@ def test_connection_sharing_rbac_and_readonly_flow() -> None:
             json={
                 "name": "Hacked DB",
                 "postgres": {
-                    "host": "localhost",
+                    "host": "10.20.30.40",
                     "port": 5432,
                     "database": "analytics",
                     "username": "hacker",

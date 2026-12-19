@@ -1,4 +1,4 @@
-import { del, get, patch, post } from "@/api/client";
+import { del, get, patch, post, put } from "@/api/client";
 import type { ContainerInstanceNode } from "./ast";
 
 export type ToolVisibility = "private" | "shared" | "team" | "public";
@@ -253,8 +253,82 @@ export async function deleteCustomTool(toolId: string): Promise<void> {
   return del<void>(`/api/custom-tools/${toolId}`);
 }
 
+export interface ToolRevisionSummary {
+  id: string;
+  toolId: string;
+  version: number;
+  commitMessage: string;
+  createdBy?: string | null;
+  createdAt: number;
+}
+
+export interface ToolDiffResponse {
+  toolId: string;
+  fromVersion: number;
+  toVersion: number;
+  fromLayoutJson: string;
+  toLayoutJson: string;
+  fromBackendScript: string;
+  toBackendScript: string;
+  layoutDiff: string;
+  scriptDiff: string;
+}
+
 export async function fetchToolShares(toolId: string): Promise<ShareSummary[]> {
   return get<ShareSummary[]>(`/api/custom-tools/${toolId}/shares`);
+}
+
+export async function fetchToolRevisions(toolId: string): Promise<ToolRevisionSummary[]> {
+  return get<ToolRevisionSummary[]>(`/api/custom-tools/${toolId}/revisions`);
+}
+
+export async function fetchToolDiff(
+  toolId: string,
+  fromRef: string,
+  toRef: string,
+): Promise<ToolDiffResponse> {
+  const qs = new URLSearchParams({ from: fromRef, to: toRef }).toString();
+  return get<ToolDiffResponse>(`/api/custom-tools/${toolId}/diff?${qs}`);
+}
+
+export type ToolStorageMode = "notebook" | "sqlite";
+
+export interface ToolNotebookResponse {
+  toolId: string;
+  storageMode: ToolStorageMode;
+  source: string;
+  mountUrl: string;
+}
+
+export async function fetchToolNotebook(toolId: string): Promise<ToolNotebookResponse> {
+  return get<ToolNotebookResponse>(`/api/custom-tools/${toolId}/notebook`);
+}
+
+export async function saveToolNotebook(
+  toolId: string,
+  source: string,
+  commitMessage = "Updated marimo notebook",
+): Promise<ToolNotebookResponse> {
+  return put<ToolNotebookResponse>(`/api/custom-tools/${toolId}/notebook`, {
+    source,
+    commitMessage,
+  });
+}
+
+export async function setToolStorageMode(
+  toolId: string,
+  storageMode: ToolStorageMode,
+): Promise<ToolNotebookResponse> {
+  return post<ToolNotebookResponse>(`/api/custom-tools/${toolId}/storage-mode`, {
+    storageMode,
+  });
+}
+
+export async function restoreToolRevision(
+  toolId: string,
+  revisionRef: string,
+): Promise<CustomToolDetail> {
+  return post<CustomToolDetail>(`/api/custom-tools/${toolId}/revisions/${revisionRef}/restore`);
 }
 
 export async function grantToolShare(
@@ -305,4 +379,42 @@ export async function executeCustomTool(
     action,
     parameters,
   });
+}
+
+export function findMarimoWidgetNode(node: any): { notebookId?: string; mode?: string } | null {
+  if (!node || typeof node !== "object") return null;
+  if (node.type === "widget" && node.widgetId === "core.marimo-app") {
+    return {
+      notebookId: typeof node.config?.notebookId === "string" ? node.config.notebookId.trim() : "",
+      mode: node.config?.mode === "edit" ? "edit" : "run",
+    };
+  }
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      const found = findMarimoWidgetNode(child);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve the URL to open when launching a Custom Tool in a new browser tab.
+ * Marimo tools open directly with their full Marimo UI (in-process by default),
+ * and callers can override whether to open in `"edit"` or `"run"` mode.
+ */
+export function resolveToolNewTabUrl(
+  toolId: string,
+  tool?: CustomToolDetail | null,
+  modeOverride?: "edit" | "run",
+): string {
+  const marimoWidget = tool?.layout ? findMarimoWidgetNode(tool.layout) : null;
+  if (marimoWidget) {
+    const mode = modeOverride ?? (marimoWidget.mode === "edit" ? "edit" : "run");
+    if (marimoWidget.notebookId) {
+      return `/api/marimo/notebooks/${encodeURIComponent(marimoWidget.notebookId)}/${mode}/`;
+    }
+    return `/api/marimo/tools/${encodeURIComponent(toolId)}/${mode}/`;
+  }
+  return `/tools/${toolId}?standalone=1`;
 }

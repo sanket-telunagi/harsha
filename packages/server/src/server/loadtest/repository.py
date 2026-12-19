@@ -110,7 +110,7 @@ def save_runner(
     run_policy: RunPolicy,
     enabled: bool,
     key_version: int,
-    actor_id: str,
+    actor_id: str | None,
     now_ms: int,
 ) -> None:
     conn.cursor().execute(

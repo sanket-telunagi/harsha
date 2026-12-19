@@ -10,5 +10,6 @@ export * from "./platform-embed";
 export * from "./sql-runner";
 export * from "./time-converter";
 export * from "./tunnel-network";
+export * from "./tunnel-terminal";
 export * from "./ui-primitives";
 export * from "./widget-density-toggle";

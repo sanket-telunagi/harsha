@@ -14,11 +14,11 @@ from litestar.response import Stream
 from server.ai.providers import PROVIDERS
 from server.ai.service import AIService
 from server.auth.actor import Actor
-from server.auth.guards import require_actor, web_client_guard
+from server.auth.guards import require_session_actor, web_client_guard
 from server.errors import TesterError
 
-READ_GUARDS = [require_actor]
-WRITE_GUARDS = [web_client_guard, require_actor]
+READ_GUARDS = [require_session_actor]
+WRITE_GUARDS = [web_client_guard, require_session_actor]
 BODY_LIMIT = 256 * 1024
 
 

@@ -12,11 +12,55 @@ import anyio.to_thread
 import apsw
 
 from server.database.connection import open_connection
-from server.workbook.sql_guard import is_read_query, validate_workbook_sql
+from server.workbook.sql_guard import (
+    READONLY_PRAGMAS,
+    is_read_query,
+    validate_workbook_sql,
+)
 
 DEFAULT_MAX_ROWS: int | None = None
 WARN_ROW_THRESHOLD = 5000
 SCHEMA_TYPE_SAMPLE_ROWS = 200
+
+_BLOCKED_SQL_FUNCTIONS = frozenset(
+    {
+        "load_extension",
+        "fts3_tokenizer",
+        "readfile",
+        "writefile",
+        "edit",
+        "zeroblob",
+        "randomblob",
+    }
+)
+_DOT_ARG_RE = re.compile(r"^[A-Za-z0-9_.*?%$ -]{1,128}$")
+
+
+def _readonly_authorizer(
+    action: int,
+    arg1: str | None,
+    arg2: str | None,
+    _dbname: str | None,
+    _source: str | None,
+) -> int:
+    if action in (apsw.SQLITE_SELECT, apsw.SQLITE_READ):
+        return apsw.SQLITE_OK
+    if action == apsw.SQLITE_FUNCTION:
+        if arg2 and arg2.lower() in _BLOCKED_SQL_FUNCTIONS:
+            return apsw.SQLITE_DENY
+        return apsw.SQLITE_OK
+    if action == apsw.SQLITE_PRAGMA:
+        if arg1 and arg1.lower() in READONLY_PRAGMAS and arg2 is None:
+            return apsw.SQLITE_OK
+        return apsw.SQLITE_DENY
+    return apsw.SQLITE_DENY
+
+
+def _clean_dot_arg(raw: str, strip_chars: str) -> str:
+    cleaned = raw.strip(strip_chars)
+    if not _DOT_ARG_RE.fullmatch(cleaned):
+        raise ValueError("Invalid argument in SQLite dot-command.")
+    return cleaned
 
 
 def ensure_workbook_database(db_path: Path) -> None:
@@ -129,8 +173,9 @@ def execute_workbook_query(
     conn = open_connection(db_path)
     try:
         conn.cursor().execute("PRAGMA query_only = ON")
+        conn.setauthorizer(_readonly_authorizer)
         return _run_statements(conn, statements, limit, warn_threshold=warn_threshold)
-    except apsw.ReadOnlyError as exc:
+    except (apsw.ReadOnlyError, apsw.AuthError) as exc:
         raise PermissionError("Only read-only statements are allowed.") from exc
     finally:
         conn.close()
@@ -147,13 +192,13 @@ def _translate_sqlite_statement(statement: str) -> str:
 
     if cmd in (".table", ".tables"):
         if arg:
-            clean_arg = arg.strip("'\"")
+            clean_arg = _clean_dot_arg(arg, "'\"")
             return f"SELECT name AS \"table_name\" FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name LIKE '{clean_arg}' ORDER BY 1;"
         return "SELECT name AS \"table_name\" FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY 1;"
 
     if cmd == ".schema":
         if arg:
-            clean_arg = arg.strip("`\"'[]")
+            clean_arg = _clean_dot_arg(arg, "`\"'[]")
             return f"SELECT sql AS \"schema\" FROM sqlite_master WHERE tbl_name = '{clean_arg}' AND sql IS NOT NULL ORDER BY type DESC, name;"
         return 'SELECT sql AS "schema" FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type DESC, name;'
 
@@ -162,7 +207,7 @@ def _translate_sqlite_statement(statement: str) -> str:
 
     if cmd in (".indexes", ".indices"):
         if arg:
-            clean_arg = arg.strip("`\"'[]")
+            clean_arg = _clean_dot_arg(arg, "`\"'[]")
             return f"SELECT name AS \"index_name\" FROM sqlite_master WHERE type='index' AND tbl_name = '{clean_arg}' ORDER BY 1;"
         return "SELECT name AS \"index_name\" FROM sqlite_master WHERE type='index' ORDER BY 1;"
 
@@ -396,6 +441,7 @@ async def run_workbook_query_async(
     try:
         if read_only:
             conn.cursor().execute("PRAGMA query_only = ON")
+            conn.setauthorizer(_readonly_authorizer)
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(monitor_disconnect)
@@ -416,9 +462,15 @@ async def run_workbook_query_async(
                         f"Query timed out after {int(timeout_seconds or 0)} seconds."
                     ) from sub
                 raise sub from eg
+            if isinstance(sub, (apsw.ReadOnlyError, apsw.AuthError)):
+                raise PermissionError("Only read-only statements are allowed.") from sub
             if isinstance(sub, (TimeoutError, ValueError, PermissionError)):
                 raise sub from eg
         if len(eg.exceptions) == 1:
+            if isinstance(eg.exceptions[0], (apsw.ReadOnlyError, apsw.AuthError)):
+                raise PermissionError(
+                    "Only read-only statements are allowed."
+                ) from eg.exceptions[0]
             raise eg.exceptions[0] from eg
         raise
     except apsw.InterruptError as exc:

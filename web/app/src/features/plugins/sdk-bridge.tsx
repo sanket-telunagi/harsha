@@ -57,10 +57,32 @@ export function createPluginApi(
     options?.baseUrlOverride ?? `/api/plugins/${encodeURIComponent(pluginId)}/api`
   ).replace(/\/+$/, "");
 
+  const safeOrigin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
+  const expectedPrefix = `${new URL(baseUrl, safeOrigin).pathname.replace(/\/+$/, "")}/`;
+
   async function request<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+    if (
+      typeof path !== "string" ||
+      path.includes("\\") ||
+      path.includes("\0") ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path) ||
+      path.startsWith("//")
+    ) {
+      throw new Error("Invalid plugin API path.");
+    }
     const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-    const url = `${baseUrl}${normalizedPath}`;
+    if (normalizedPath.split("/").some((seg) => seg === ".." || seg === ".")) {
+      throw new Error("Path traversal is not permitted in plugin API requests.");
+    }
+    const resolved = new URL(`${baseUrl}${normalizedPath}`, safeOrigin);
+    if (resolved.origin !== safeOrigin || !resolved.pathname.startsWith(expectedPrefix)) {
+      throw new Error("Plugin API path escaped plugin namespace.");
+    }
+    const url = `${resolved.pathname}${resolved.search}`;
     const method = (init.method || "GET").toUpperCase();
+    if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) {
+      throw new Error(`Unsupported HTTP method: ${method}`);
+    }
     const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
     const headers: Record<string, string> = {
       "x-tester-client": "web",

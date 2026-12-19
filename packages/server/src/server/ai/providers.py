@@ -8,17 +8,25 @@ import json
 import re
 import secrets
 import shutil
+import ssl
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpcore
 import httpx
 
 from server.ai.cursor_store import STORE_CONFIG, MemoryAgentStore
 from server.ai.toolkit import ToolSpec
 from server.errors import TesterError
+from server.proxy.transport import (
+    EgressBlockedError,
+    EgressPolicy,
+    GuardedNetworkBackend,
+)
 
 PROVIDERS: dict[str, str] = {
     "openai": "OpenAI",
@@ -165,6 +173,29 @@ def auto_model(provider: str, models: list[Model]) -> str | None:
     return ids[0]
 
 
+def _guarded_async_client(
+    timeout: httpx.Timeout, base_url: str | None = None
+) -> httpx.AsyncClient:
+    allow_loopback = False
+    if base_url:
+        parsed = urlsplit(base_url.strip())
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}:
+            allow_loopback = True
+    policy = EgressPolicy(allow_private=False, allow_loopback=allow_loopback)
+    transport = httpx.AsyncHTTPTransport()
+    transport._pool = httpcore.AsyncConnectionPool(  # type: ignore[attr-defined]
+        ssl_context=ssl.create_default_context(),
+        max_connections=8,
+        max_keepalive_connections=4,
+        keepalive_expiry=30.0,
+        network_backend=GuardedNetworkBackend(policy),
+    )
+    return httpx.AsyncClient(
+        timeout=timeout, transport=transport, follow_redirects=False
+    )
+
+
 async def list_models(
     provider: str, api_key: str, base_url: str | None, cursor: CursorBridge | None
 ) -> list[Model]:
@@ -173,39 +204,45 @@ async def list_models(
             raise TesterError("ai.unavailable", "Cursor support is not ready.", 503)
         return await cursor.list_models(api_key)
     timeout = httpx.Timeout(20.0, connect=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        if provider == "anthropic":
+    try:
+        async with _guarded_async_client(timeout, base_url) as client:
+            if provider == "anthropic":
+                response = await client.get(
+                    f"{ANTHROPIC_URL}/models",
+                    params={"limit": 100},
+                    headers={
+                        "x-api-key": api_key,
+                        "anthropic-version": ANTHROPIC_VERSION,
+                    },
+                )
+                if response.status_code >= 400:
+                    raise _rejected(response.status_code)
+                data = response.json().get("data", [])
+                return [
+                    Model(str(m["id"]), str(m.get("display_name") or m["id"]))
+                    for m in data
+                    if isinstance(m, dict) and m.get("id")
+                ]
+            root = base_url or OPENAI_URL
             response = await client.get(
-                f"{ANTHROPIC_URL}/models",
-                params={"limit": 100},
-                headers={"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION},
+                f"{root}/models", headers={"authorization": f"Bearer {api_key}"}
             )
             if response.status_code >= 400:
                 raise _rejected(response.status_code)
             data = response.json().get("data", [])
-            return [
-                Model(str(m["id"]), str(m.get("display_name") or m["id"]))
-                for m in data
-                if isinstance(m, dict) and m.get("id")
-            ]
-        root = base_url or OPENAI_URL
-        response = await client.get(
-            f"{root}/models", headers={"authorization": f"Bearer {api_key}"}
-        )
-        if response.status_code >= 400:
-            raise _rejected(response.status_code)
-        data = response.json().get("data", [])
-        ids = sorted(
-            {str(m["id"]) for m in data if isinstance(m, dict) and m.get("id")}
-        )
-        if provider == "openai":
-            ids = [
-                i
-                for i in ids
-                if re.match(r"^(gpt-|o\d|chatgpt-)", i)
-                and not any(skip in i for skip in _OPENAI_SKIP)
-            ]
-        return [Model(i, i) for i in ids]
+            ids = sorted(
+                {str(m["id"]) for m in data if isinstance(m, dict) and m.get("id")}
+            )
+            if provider == "openai":
+                ids = [
+                    i
+                    for i in ids
+                    if re.match(r"^(gpt-|o\d|chatgpt-)", i)
+                    and not any(skip in i for skip in _OPENAI_SKIP)
+                ]
+            return [Model(i, i) for i in ids]
+    except EgressBlockedError as exc:
+        raise TesterError("ai.target_blocked", exc.error.message, 403) from None
 
 
 class ModelCache:
@@ -494,27 +531,30 @@ async def run_http_turn(
     """Loop model -> tools -> model until the model answers without tool calls."""
     timeout = httpx.Timeout(120.0, connect=10.0)
     transcript = list(messages)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        for _ in range(MAX_STEPS):
-            if provider == "anthropic":
-                reply = await _anthropic_step(
-                    client, api_key, model, system, transcript, tools, sinks
-                )
-            else:
-                root = base_url or OPENAI_URL
-                reply = await _openai_step(
-                    client, root, api_key, model, system, transcript, tools, sinks
-                )
-            transcript.append(reply)
-            if not reply.tool_calls:
-                return
-            for call in reply.tool_calls:
-                text, is_error = await sinks.run_tool(
-                    call.id, call.name, call.arguments()
-                )
-                transcript.append(
-                    Message("tool", text, tool_call_id=call.id, is_error=is_error)
-                )
+    try:
+        async with _guarded_async_client(timeout, base_url) as client:
+            for _ in range(MAX_STEPS):
+                if provider == "anthropic":
+                    reply = await _anthropic_step(
+                        client, api_key, model, system, transcript, tools, sinks
+                    )
+                else:
+                    root = base_url or OPENAI_URL
+                    reply = await _openai_step(
+                        client, root, api_key, model, system, transcript, tools, sinks
+                    )
+                transcript.append(reply)
+                if not reply.tool_calls:
+                    return
+                for call in reply.tool_calls:
+                    text, is_error = await sinks.run_tool(
+                        call.id, call.name, call.arguments()
+                    )
+                    transcript.append(
+                        Message("tool", text, tool_call_id=call.id, is_error=is_error)
+                    )
+    except EgressBlockedError as exc:
+        raise TesterError("ai.target_blocked", exc.error.message, 403) from None
         await sinks.text("\n\n_Stopped after the maximum number of tool steps._")
 
 
@@ -724,11 +764,10 @@ async def run_cursor_turn(
 
     try:
         try:
-            result = await attempt(bridge.sandbox)
+            result = await attempt(True)
         except Exception as exc:
-            if streamed or not (bridge.sandbox and _sandbox_unsupported(exc)):
+            if streamed or not _sandbox_unsupported(exc):
                 raise
-            bridge.sandbox = False
             result = await attempt(False)
     except Exception as exc:
         raise _cursor_error(exc) from exc

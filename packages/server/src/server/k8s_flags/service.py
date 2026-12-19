@@ -65,6 +65,7 @@ from server.proxy.service import (
     _decode,
     _header,
     _Target,
+    _TooLargeError,
     parse_target,
 )
 from server.proxy.transport import (
@@ -112,6 +113,12 @@ def _clean_token(raw: str) -> str:
     tok = raw.strip().strip('"').strip("'")
     if tok.lower().startswith("bearer "):
         tok = tok[7:].strip()
+    if any(ch in tok for ch in ("\r", "\n", "\0")):
+        raise TesterError(
+            "k8s_flags.invalid_request",
+            "Kubernetes token contains invalid control characters.",
+            400,
+        )
     return tok
 
 
@@ -529,6 +536,7 @@ class K8sFlagsService:
                     503,
                 )
             if tunnel_id is not None:
+                _check_target(target, self._policy())
                 lease = await manager.acquire_tunnel(
                     Principal.from_actor(actor), tunnel_id, "http", request_id
                 )
@@ -705,7 +713,12 @@ class K8sFlagsService:
                     )
                     if p.strip()
                 ]
-                payload, _ = _decode(b"".join(chunks), encodings)
+                try:
+                    payload, _ = _decode(b"".join(chunks), encodings)
+                except _TooLargeError as exc:
+                    raise TesterError(
+                        "k8s_flags.response_too_large", str(exc), 502
+                    ) from None
                 return status, raw_headers, payload
             except EgressBlockedError as exc:
                 await self._evict_pool(entry.key)

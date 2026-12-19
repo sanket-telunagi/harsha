@@ -34,7 +34,12 @@ import {
   SidebarTeamSwitcher,
 } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { invalidateAuthStatus, UserAvatar, useUserProfile } from "@/features/auth";
+import {
+  clearSessionClientStorage,
+  invalidateAuthStatus,
+  UserAvatar,
+  useUserProfile,
+} from "@/features/auth";
 import { getInitials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { post } from "../api/client";
@@ -528,6 +533,7 @@ export function LeftDock({
                   type="button"
                   onClick={() => {
                     void post("/api/auth/sign-out").finally(() => {
+                      clearSessionClientStorage();
                       invalidateAuthStatus();
                       void navigate({ to: "/sign-in" });
                     });

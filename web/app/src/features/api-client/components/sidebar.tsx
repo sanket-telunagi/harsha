@@ -594,23 +594,36 @@ function EmptyBoxIllustration({ className }: { className?: string }) {
 
 function CollectionsEmptyState({ onAdd, onImport }: { onAdd: () => void; onImport?: () => void }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-16 py-32 text-center select-none animate-in fade-in duration-200">
-      <EmptyBoxIllustration className="mb-12" />
-      <div className="flex flex-col items-center gap-2 mb-16">
-        <h4 className="text-body font-medium text-primary">Collections are empty</h4>
-        <p className="text-caption text-secondary">Import or create a collection</p>
+    <div className="flex flex-1 flex-col items-center justify-center px-[16px] py-[32px] text-center font-[family-name:var(--font-geist)] select-none animate-in fade-in duration-200">
+      <EmptyBoxIllustration className="mb-[12px]" />
+      <div className="mb-[16px] flex flex-col items-center gap-[4px]">
+        <h4 className="text-[14px] leading-[20px] font-semibold text-primary">
+          Collections are empty
+        </h4>
+        <p className="text-[13px] leading-[18px] text-secondary">
+          Import or create a collection
+        </p>
       </div>
 
-      <div className="flex flex-col items-center gap-8 w-full max-w-160">
+      <div className="flex w-full max-w-[176px] flex-col items-center gap-[8px]">
         <Button
-          size="sm"
-          className="w-full justify-center gap-6 shadow-xs"
+          size="md"
+          className="w-full bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          aria-label="Import collection"
           onClick={onImport || onAdd}
         >
-          <Import className="size-13" /> Import
+          <Import className="size-[15px]" aria-hidden="true" />
+          <span>Import</span>
         </Button>
-        <Button variant="outline" size="sm" className="w-full justify-center gap-6" onClick={onAdd}>
-          <Plus className="size-13" /> Add new
+        <Button
+          variant="outline"
+          size="md"
+          className="w-full border-line bg-canvas text-primary hover:bg-subtle hover:text-primary"
+          aria-label="Add new collection"
+          onClick={onAdd}
+        >
+          <Plus className="size-[15px]" aria-hidden="true" />
+          <span>Add new</span>
         </Button>
       </div>
     </div>

@@ -8,6 +8,9 @@ def open_connection(db_path: Path) -> apsw.Connection:
     conn = apsw.Connection(str(db_path))
     # High-Performance SQLite Pragmas
     cursor = conn.cursor()
+    cursor.execute("PRAGMA trusted_schema = OFF;")
+    if hasattr(conn, "config") and hasattr(apsw, "SQLITE_DBCONFIG_DEFENSIVE"):
+        conn.config(apsw.SQLITE_DBCONFIG_DEFENSIVE, 1)
     cursor.execute("PRAGMA journal_mode = WAL;")
     cursor.execute("PRAGMA synchronous = NORMAL;")
     cursor.execute("PRAGMA foreign_keys = ON;")

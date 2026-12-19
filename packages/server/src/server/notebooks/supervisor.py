@@ -11,18 +11,21 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
+import msgspec
 import psutil
 
 from server.auth.actor import Actor
 from server.notebooks.paths import notebook_file_path, notebook_workspace_dir
 from server.notebooks.schemas import NotebookMode
+from server.security.env import scrubbed_subprocess_env
 
 logger = logging.getLogger(__name__)
 
 SESSION_IDLE_SECONDS = 1800.0
-STARTUP_TIMEOUT_SECONDS = 25.0
+STARTUP_TIMEOUT_SECONDS = 60.0
 
 
 def sdk_pythonpath() -> Path:
@@ -103,12 +106,56 @@ class MarimoSupervisor:
             await self.stop_session(*key)
         self._tokens.clear()
 
-    def resolve_token(self, raw_token: str) -> Actor | None:
-        return self._tokens.get(raw_token)
+    def resolve_token(self, raw_token: str, conn: Any = None) -> Actor | None:
+        entry = self._tokens.get(raw_token)
+        if entry is None:
+            return None
+        scoped_actor, source_session_id = entry
+        if conn is not None:
+            from server.auth.repository import get_user_by_id, get_user_team_membership
+
+            user = get_user_by_id(conn, scoped_actor.user_id)
+            if not user or user["status"] != "active":
+                return None
+            if source_session_id:
+                row = conn.execute(
+                    "SELECT revoked_at, expires_at FROM sessions WHERE id = ?",
+                    (source_session_id,),
+                ).fetchone()
+                now_ms = int(time.time() * 1000)
+                if row is not None and (row[0] is not None or int(row[1]) <= now_ms):
+                    return None
+            if scoped_actor.team_id:
+                role = get_user_team_membership(
+                    conn, scoped_actor.user_id, scoped_actor.team_id
+                )
+                if role is None:
+                    scoped_actor = msgspec.structs.replace(
+                        scoped_actor, team_id=None, team_role=None
+                    )
+                else:
+                    scoped_actor = msgspec.structs.replace(scoped_actor, team_role=role)
+        return scoped_actor
 
     def register_ephemeral_token(self, actor: Actor) -> str:
+        from server.auth.service import ALLOWED_ACCESS_TOKEN_SCOPES
+
         token = f"tst_nb_{secrets.token_urlsafe(32)}"
-        self._tokens[token] = actor
+        source_session_id = (
+            actor.credential_id if actor.credential == "session" else None
+        )
+        scopes = (
+            ALLOWED_ACCESS_TOKEN_SCOPES
+            if actor.credential == "session"
+            else actor.scopes
+        )
+        scoped_actor = msgspec.structs.replace(
+            actor,
+            credential="access_token",
+            credential_id=f"nb:{secrets.token_hex(8)}",
+            scopes=scopes,
+        )
+        self._tokens[token] = (scoped_actor, source_session_id)
         return token
 
     def revoke_ephemeral_token(self, token: str) -> None:
@@ -225,7 +272,7 @@ class MarimoSupervisor:
             if origin:
                 cmd.extend(["--allow-origins", origin])
 
-        env = dict(os.environ)
+        env = scrubbed_subprocess_env()
         from server.config import load_settings
         from server.plugins.paths import build_pythonpath_entries
 
@@ -235,7 +282,7 @@ class MarimoSupervisor:
             settings=load_settings(),
             inherit_internal_libs=True,
             inherit_external_libs=True,
-            existing_pythonpath=env.get("PYTHONPATH"),
+            existing_pythonpath=None,
         )
         env["PYTHONPATH"] = os.pathsep.join(pp_entries)
         env["TESTER_API_URL"] = api_url.rstrip("/")

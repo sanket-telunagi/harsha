@@ -40,11 +40,11 @@ class _Rows:
 
     def list(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         agent_id = payload.get("agentId")
+        if agent_id is None:
+            return {"items": []}
         with self._store.lock:
             items = [
-                row
-                for row in self.rows.values()
-                if agent_id is None or row.get("agentId", agent_id) == agent_id
+                row for row in self.rows.values() if row.get("agentId") == agent_id
             ]
         return {"items": items}
 

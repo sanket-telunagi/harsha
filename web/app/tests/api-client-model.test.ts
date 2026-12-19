@@ -9,8 +9,11 @@ import {
   transpileScriptToLoadRunner,
 } from "../src/features/api-client/load-generators";
 import {
+  applyCookieJarUpdates,
   bulkTextToRows,
   formatJsonWithTemplates,
+  getMatchingCookies,
+  mergeCookieJarIntoHeaders,
   mergeParams,
   newDraft,
   parseCurl,
@@ -18,7 +21,9 @@ import {
   parseQuery,
   prettyFormatMarkup,
   rowsToBulkText,
+  type StoredCookie,
   serializeFormRows,
+  storeResponseCookies,
   toSnippet,
   unresolvedVariables,
   urlWithParams,
@@ -137,7 +142,9 @@ describe("parseCurl", () => {
       { key: "foo", value: "bar", enabled: true },
     ]);
 
-    const ansiCCurl = "curl 'https://api.test/ansi' -H 'Content-Type: application/json' --data-raw $" + "'{\\n  \"msg\": \"hi\\nthere\"\\n}'";
+    const ansiCCurl =
+      "curl 'https://api.test/ansi' -H 'Content-Type: application/json' --data-raw $" +
+      '\'{\\n  "msg": "hi\\nthere"\\n}\'';
     const tab3 = parseCurl(ansiCCurl);
     expect(tab3?.data?.body_type).toBe("json");
     expect(tab3?.data?.body_content).toBe('{\n  "msg": "hi\nthere"\n}');
@@ -246,7 +253,9 @@ describe("scripts", () => {
 describe("k6 load script generation & payload minification", () => {
   it("minifies JSON payloads including unquoted {{variables}} and form/urlencoded bodies", () => {
     expect(
-      minifyJsonTemplate('{\n  "id": {{userId}},\n  "note": "hello world",\n  "tags": [ "a", "b" ]\n}'),
+      minifyJsonTemplate(
+        '{\n  "id": {{userId}},\n  "note": "hello world",\n  "tags": [ "a", "b" ]\n}',
+      ),
     ).toBe('{"id":{{userId}},"note":"hello world","tags":["a","b"]}');
 
     expect(
@@ -281,7 +290,7 @@ describe("k6 load script generation & payload minification", () => {
       },
     };
     const k6 = generateK6Script("Users", [req]);
-    expect(k6).toContain('const PAYLOADS = {');
+    expect(k6).toContain("const PAYLOADS = {");
     expect(k6).toContain('{\\"name\\":\\"Ada\\",\\"id\\":{{nextId}}}');
     expect(k6).not.toContain('{\\n  "name"');
 
@@ -471,7 +480,9 @@ describe("LoadRunner VuGen conversion", () => {
     expect(lr).toContain("web_submit_data");
     expect(lr).toContain('"Name=kind", "Value=csv", ENDITEM');
     // JSON correlation registered BEFORE web_custom_request
-    const regIdx = lr.indexOf('web_reg_save_param_json("ParamName=job_id", "QueryString=$.data.id"');
+    const regIdx = lr.indexOf(
+      'web_reg_save_param_json("ParamName=job_id", "QueryString=$.data.id"',
+    );
     const reqIdx = lr.indexOf('web_custom_request("Submit Job"');
     expect(regIdx).toBeGreaterThan(-1);
     expect(reqIdx).toBeGreaterThan(regIdx);
@@ -505,5 +516,61 @@ describe("code formatting helpers", () => {
     expect(prettyFormatMarkup("<root><item id='1'><name>Ada</name></item></root>")).toBe(
       `<root>\n  <item id='1'>\n    <name>Ada</name>\n  </item>\n</root>`,
     );
+  });
+});
+
+describe("session cookie jar helpers", () => {
+  it("stores Set-Cookie headers, scopes by domain/path/secure, and merges into Cookie header", () => {
+    let jar: StoredCookie[] = [];
+    jar = storeResponseCookies(
+      jar,
+      [
+        { name: "Set-Cookie", value: "apmsessionid=abc123; Path=/; HttpOnly; Secure" },
+        { name: "Set-Cookie", value: "dtCookie=xyz; Path=/; Domain=.example.com; Secure" },
+        { name: "Set-Cookie", value: "evil=nope; Domain=other.com" },
+        { name: "Set-Cookie", value: "scoped=1; Path=/e/tenant/rest" },
+      ],
+      "{{baseUrl}}/login",
+      { baseUrl: "https://app.example.com/e/tenant" },
+    );
+
+    const restCookies = getMatchingCookies(jar, "{{baseUrl}}/rest/mda2", {
+      baseUrl: "https://app.example.com/e/tenant",
+    });
+    expect(restCookies).toEqual({
+      apmsessionid: "abc123",
+      dtCookie: "xyz",
+      scoped: "1",
+    });
+
+    // HTTP does not receive Secure cookies, and other hosts do not receive host-only cookies
+    expect(getMatchingCookies(jar, "http://app.example.com/e/tenant/rest")).toEqual({
+      scoped: "1",
+    });
+    expect(getMatchingCookies(jar, "https://other.org/")).toEqual({});
+
+    // Max-Age=0 expires existing cookie
+    jar = storeResponseCookies(
+      jar,
+      [{ name: "Set-Cookie", value: "apmsessionid=; Path=/; Max-Age=0" }],
+      "https://app.example.com/e/tenant/logout",
+    );
+    expect(getMatchingCookies(jar, "https://app.example.com/e/tenant/rest")).toEqual({
+      dtCookie: "xyz",
+      scoped: "1",
+    });
+
+    // Explicit Cookie header overrides jar cookie of the same name while preserving others
+    const merged = mergeCookieJarIntoHeaders(
+      [{ name: "Cookie", value: "dtCookie=manual", enabled: true }],
+      { dtCookie: "xyz", scoped: "1" },
+    );
+    expect(merged).toEqual([{ name: "Cookie", value: "dtCookie=manual; scoped=1", enabled: true }]);
+
+    // pm.cookies.jar() unset removes matching cookie from jar
+    jar = applyCookieJarUpdates(jar, { dtCookie: null }, "https://app.example.com/e/tenant");
+    expect(getMatchingCookies(jar, "https://app.example.com/e/tenant/rest")).toEqual({
+      scoped: "1",
+    });
   });
 });

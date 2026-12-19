@@ -1287,13 +1287,190 @@ interface ConsoleLogEntry {
   args?: unknown[];
 }
 
+type ConsoleLevelFilter = "all" | "error" | "warn" | "info" | "log";
+
+function formatConsoleArg(arg: unknown): string {
+  if (typeof arg === "string") return arg;
+  if (arg === undefined) return "undefined";
+  if (arg === null) return "null";
+  if (typeof arg === "object") {
+    try {
+      return JSON.stringify(arg, null, 2);
+    } catch {
+      return String(arg);
+    }
+  }
+  return String(arg);
+}
+
 function logTextOf(log: ConsoleLogEntry): string {
-  return Array.isArray(log.args) ? log.args.join(" ") : String(log.message ?? "");
+  return Array.isArray(log.args)
+    ? log.args.map(formatConsoleArg).join(" ")
+    : formatConsoleArg(log.message ?? "");
+}
+
+function normalizeConsoleLevel(level: string): "error" | "warn" | "info" | "log" {
+  const lower = level.toLowerCase();
+  if (lower === "error" || lower === "err") return "error";
+  if (lower === "warn" || lower === "warning") return "warn";
+  if (lower === "info") return "info";
+  return "log";
+}
+
+function renderColoredConsoleValue(
+  value: unknown,
+  nested = false,
+  depth = 0,
+): React.ReactNode {
+  if (value === null) {
+    return <span className="italic text-slate-400 dark:text-slate-500">null</span>;
+  }
+  if (value === undefined) {
+    return <span className="italic text-slate-400 dark:text-slate-500">undefined</span>;
+  }
+  if (typeof value === "boolean") {
+    return (
+      <span className="font-medium text-purple-600 dark:text-purple-400">
+        {String(value)}
+      </span>
+    );
+  }
+  if (typeof value === "number" || typeof value === "bigint") {
+    return (
+      <span className="text-blue-600 dark:text-sky-400">{String(value)}</span>
+    );
+  }
+  if (typeof value === "string") {
+    if (!nested) {
+      // If a top-level string is JSON, syntax-color it nicely
+      const trimmed = value.trim();
+      if (
+        (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+      ) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          return renderColoredConsoleValue(parsed, false, depth);
+        } catch {
+          // Not valid JSON; fall through to plain string
+        }
+      }
+      return <span className="text-emerald-700 dark:text-emerald-300">{value}</span>;
+    }
+    return (
+      <span className="text-emerald-600 dark:text-emerald-400">
+        {JSON.stringify(value)}
+      </span>
+    );
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return <span className="text-secondary">[]</span>;
+    }
+    if (depth >= 4) {
+      return <span className="text-secondary">[…]</span>;
+    }
+    const indent = "  ".repeat(depth + 1);
+    const closeIndent = "  ".repeat(depth);
+    return (
+      <span>
+        <span className="text-secondary">[</span>
+        {"\n"}
+        {value.map((item, idx) => (
+          <span key={idx}>
+            {indent}
+            {renderColoredConsoleValue(item, true, depth + 1)}
+            {idx < value.length - 1 && <span className="text-secondary">,</span>}
+            {"\n"}
+          </span>
+        ))}
+        {closeIndent}
+        <span className="text-secondary">]</span>
+      </span>
+    );
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) {
+      return <span className="text-secondary">{"{}"}</span>;
+    }
+    if (depth >= 4) {
+      return <span className="text-secondary">{"{…}"}</span>;
+    }
+    const indent = "  ".repeat(depth + 1);
+    const closeIndent = "  ".repeat(depth);
+    return (
+      <span>
+        <span className="text-secondary">{"{"}</span>
+        {"\n"}
+        {entries.map(([k, v], idx) => (
+          <span key={k}>
+            {indent}
+            <span className="text-rose-600 dark:text-rose-300">{JSON.stringify(k)}</span>
+            <span className="text-secondary">: </span>
+            {renderColoredConsoleValue(v, true, depth + 1)}
+            {idx < entries.length - 1 && <span className="text-secondary">,</span>}
+            {"\n"}
+          </span>
+        ))}
+        {closeIndent}
+        <span className="text-secondary">{"}"}</span>
+      </span>
+    );
+  }
+  return <span className="text-primary">{String(value)}</span>;
+}
+
+function renderColoredConsoleEntry(
+  log: ConsoleLogEntry,
+  level: "error" | "warn" | "info" | "log",
+): React.ReactNode {
+  const args = Array.isArray(log.args) ? log.args : [log.message ?? ""];
+  // Keep error/warn text readable in their semantic level color when it's a plain string message
+  if (level === "error" || level === "warn") {
+    return args.map((arg, idx) => (
+      <span key={idx}>
+        {idx > 0 && " "}
+        {typeof arg === "object" && arg !== null
+          ? renderColoredConsoleValue(arg, false, 0)
+          : String(arg)}
+      </span>
+    ));
+  }
+  return args.map((arg, idx) => (
+    <span key={idx}>
+      {idx > 0 && " "}
+      {renderColoredConsoleValue(arg, false, 0)}
+    </span>
+  ));
 }
 
 function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
+  const [levelFilter, setLevelFilter] = useState<ConsoleLevelFilter>("all");
+  const [query, setQuery] = useState("");
+
+  const counts = useMemo(() => {
+    const c = { all: logs.length, error: 0, warn: 0, info: 0, log: 0 };
+    for (const entry of logs) {
+      c[normalizeConsoleLevel(entry.level)] += 1;
+    }
+    return c;
+  }, [logs]);
+
+  const filteredLogs = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return logs.filter((entry) => {
+      if (levelFilter !== "all" && normalizeConsoleLevel(entry.level) !== levelFilter) {
+        return false;
+      }
+      if (needle && !logTextOf(entry).toLowerCase().includes(needle)) {
+        return false;
+      }
+      return true;
+    });
+  }, [logs, levelFilter, query]);
 
   const copyLine = async (idx: number, text: string) => {
     await navigator.clipboard.writeText(text);
@@ -1303,25 +1480,67 @@ function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
   };
 
   const copyAll = async () => {
-    const full = logs.map((l) => `[${l.level.toUpperCase()}] ${logTextOf(l)}`).join("\n");
+    const full = filteredLogs.map((l) => `[${l.level.toUpperCase()}] ${logTextOf(l)}`).join("\n");
     await navigator.clipboard.writeText(full);
     setCopiedAll(true);
-    toast.success(`Copied ${logs.length} console log(s)`);
+    toast.success(`Copied ${filteredLogs.length} console log(s)`);
     window.setTimeout(() => setCopiedAll(false), 1200);
   };
 
+  const filterButtons: { key: ConsoleLevelFilter; label: string; count: number }[] = [
+    { key: "all", label: "All", count: counts.all },
+    { key: "error", label: "Errors", count: counts.error },
+    { key: "warn", label: "Warnings", count: counts.warn },
+    { key: "info", label: "Info", count: counts.info },
+    { key: "log", label: "Logs", count: counts.log },
+  ];
+
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
-          Console Logs ({logs.length})
-        </span>
+    <div className="flex flex-col overflow-hidden rounded-md border border-line bg-canvas">
+      {/* DevTools-style console toolbar */}
+      <div className="flex flex-wrap items-center gap-6 border-b border-line bg-subtle/40 px-8 py-5">
+        <div className="relative flex min-w-[140px] flex-1 items-center">
+          <Filter className="pointer-events-none absolute left-6 size-12 text-secondary/70" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter console output..."
+            className="h-22 w-full rounded border border-line/70 bg-canvas pl-22 pr-8 font-mono text-[11px] text-primary placeholder:text-secondary/60 focus:border-line focus:outline-none"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          {filterButtons.map((btn) => {
+            if (btn.key !== "all" && btn.count === 0) return null;
+            const active = levelFilter === btn.key;
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => setLevelFilter(btn.key)}
+                className={cn(
+                  "inline-flex h-22 items-center gap-4 rounded px-6 text-[11px] font-medium transition-colors",
+                  active
+                    ? "bg-primary/10 text-primary"
+                    : "text-secondary hover:bg-subtle hover:text-primary",
+                  btn.key === "error" && active && "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+                  btn.key === "warn" && active && "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                  btn.key === "info" && active && "bg-sky-500/15 text-sky-600 dark:text-sky-400",
+                )}
+              >
+                <span>{btn.label}</span>
+                <span className="font-mono text-[10px] tabular-nums opacity-75">{btn.count}</span>
+              </button>
+            );
+          })}
+        </div>
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="xs"
           onClick={() => void copyAll()}
-          className="h-22 gap-4 px-8 text-[11px]"
+          disabled={filteredLogs.length === 0}
+          className="h-22 gap-4 px-6 text-[11px] text-secondary hover:text-primary"
         >
           {copiedAll ? (
             <Check className="size-11 text-emerald-500" />
@@ -1331,27 +1550,49 @@ function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
           <span>{copiedAll ? "Copied" : "Copy all"}</span>
         </Button>
       </div>
-      <div className="flex flex-col divide-y divide-line rounded-md border border-line bg-canvas overflow-hidden">
-        {logs.map((log, i) => {
-          const text = logTextOf(log);
-          const isCopied = copiedIdx === i;
-          return (
-            <div
-              key={i}
-              className={cn(
-                "group flex items-start gap-8 px-10 py-6 font-mono text-[12px] hover:bg-subtle/40 transition-colors",
-                log.level === "error" && "bg-rose-500/8 text-rose-600 dark:text-rose-400",
-                log.level === "warn" && "bg-amber-500/8 text-amber-700 dark:text-amber-300",
-                log.level === "info" && "text-sky-600 dark:text-sky-400",
-                log.level === "log" && "text-primary",
-              )}
-            >
-              <span className="shrink-0 rounded border border-line/60 bg-subtle/60 px-5 py-1 text-[10px] font-semibold uppercase text-secondary">
-                {log.level}
-              </span>
-              <div className="flex min-w-0 flex-1 items-start gap-6">
-                <pre className="whitespace-pre-wrap break-all leading-relaxed select-text">
-                  {text}
+
+      {/* DevTools-style console lines */}
+      <div className="flex flex-col divide-y divide-line/60 font-mono text-[12px] leading-[1.5]">
+        {filteredLogs.length === 0 ? (
+          <div className="px-10 py-16 text-center text-[11px] text-secondary">
+            No console entries match the current filter.
+          </div>
+        ) : (
+          filteredLogs.map((log, i) => {
+            const level = normalizeConsoleLevel(log.level);
+            const text = logTextOf(log);
+            const isCopied = copiedIdx === i;
+            return (
+              <div
+                key={i}
+                className={cn(
+                  "group flex items-start gap-6 border-l-2 px-8 py-4 transition-colors",
+                  level === "error" &&
+                    "border-l-rose-500 bg-rose-500/[0.07] text-rose-700 hover:bg-rose-500/[0.11] dark:text-rose-300",
+                  level === "warn" &&
+                    "border-l-amber-500 bg-amber-500/[0.07] text-amber-800 hover:bg-amber-500/[0.11] dark:text-amber-200",
+                  level === "info" &&
+                    "border-l-sky-500 bg-sky-500/[0.06] text-sky-800 hover:bg-sky-500/[0.10] dark:text-sky-200",
+                  level === "log" &&
+                    "border-l-transparent text-primary hover:bg-subtle/40",
+                )}
+              >
+                <span className="mt-2 flex size-14 shrink-0 items-center justify-center">
+                  {level === "error" && (
+                    <CircleX className="size-12 text-rose-500" aria-label="error" />
+                  )}
+                  {level === "warn" && (
+                    <AlertTriangle className="size-12 text-amber-500" aria-label="warning" />
+                  )}
+                  {level === "info" && (
+                    <Info className="size-12 text-sky-500" aria-label="info" />
+                  )}
+                  {level === "log" && (
+                    <ChevronRight className="size-12 text-secondary/60" aria-label="log" />
+                  )}
+                </span>
+                <pre className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.5] select-text">
+                  {renderColoredConsoleEntry(log, level)}
                 </pre>
                 <Button
                   type="button"
@@ -1369,9 +1610,9 @@ function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
                   {isCopied ? <Check className="size-11" /> : <Copy className="size-11" />}
                 </Button>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     </div>
   );

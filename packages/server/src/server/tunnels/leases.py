@@ -24,15 +24,14 @@ from server.tunnels.access import (
     Consumer,
     Principal,
     authorize_use,
-    effective_access,
+    has_consumer_scopes,
+    is_manager,
     now_ms,
 )
 from server.tunnels.repository import (
     Access,
     get_hops,
     get_tunnel,
-    list_targets_for_tunnel,
-    team_membership_role,
 )
 from server.tunnels.supervisor import (
     Channel,
@@ -117,7 +116,12 @@ async def default_peer_verifier(listen_port: int, peer: tuple[str, int]) -> bool
             remote = conn.raddr
             if not local or not remote:
                 continue
-            if local.port == peer[1] and remote.port == listen_port:
+            if (
+                local.ip in ("127.0.0.1", "::1")
+                and remote.ip in ("127.0.0.1", "::1")
+                and local.port == peer[1]
+                and remote.port == listen_port
+            ):
                 return conn.pid in allowed
         return False
 
@@ -355,30 +359,22 @@ class TunnelManager:
                     "tunnel.disabled", "This tunnel's owner team is inactive.", 409
                 )
 
-            allowed = (
-                principal.platform_role == "admin"
-                or tunnel.owner_team_id is None
-                or (
-                    principal.team_id is not None
-                    and principal.team_id == tunnel.owner_team_id
+            if principal.credential == "access_token" and not has_consumer_scopes(
+                principal.scopes, consumer, "http", "write"
+            ):
+                raise TesterError(
+                    "auth.forbidden",
+                    f"Required token scope missing for {consumer} tunnel access.",
+                    403,
                 )
+            allowed = is_manager(
+                conn, principal.user_id, principal.platform_role, tunnel.owner_team_id
             )
-            if not allowed and tunnel.owner_team_id is not None:
-                role = team_membership_role(
-                    conn, principal.user_id, tunnel.owner_team_id
-                )
-                if role is not None:
-                    allowed = True
-            if not allowed:
-                targets = list_targets_for_tunnel(conn, tunnel.id)
-                for t in targets:
-                    level, _ = effective_access(conn, principal, t, now_ms())
-                    if level is not None:
-                        allowed = True
-                        break
             if not allowed:
                 raise TesterError(
-                    "tunnel.forbidden", "You do not have access to this tunnel.", 403
+                    "tunnel.forbidden",
+                    "Dynamic tunnel forwarding requires tunnel manager privileges.",
+                    403,
                 )
         finally:
             conn.close()
@@ -743,6 +739,40 @@ class TunnelManager:
         runtime = self._runtimes.pop(tunnel_id, None)
         if runtime is not None:
             await runtime.close(state=TunnelState.DISABLED)
+
+    async def exec_command(
+        self,
+        principal: Principal,
+        tunnel_id: str,
+        command: str,
+        *,
+        timeout_seconds: float = 60.0,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Acquire a lease for `tunnel_id` and run `command` on its final SSH hop."""
+        cleaned = command.strip()
+        if not cleaned:
+            raise TesterError("tunnel.invalid_command", "Command cannot be empty.", 400)
+        lease = await self.acquire_tunnel(principal, tunnel_id, "http", request_id)
+        try:
+            result = await self.runtime(tunnel_id).exec_command(
+                cleaned, timeout_seconds=timeout_seconds
+            )
+            await self._audit(
+                "tunnel.exec",
+                "success" if result["exitCode"] == 0 else "failure",
+                principal,
+                {
+                    "tunnelId": tunnel_id,
+                    "exitCode": result["exitCode"],
+                    "durationMs": result["durationMs"],
+                    "commandBytes": len(cleaned),
+                },
+                request_id,
+            )
+            return result
+        finally:
+            await self.release(lease, "done")
 
     async def retry(self, tunnel_id: str) -> None:
         await self.runtime(tunnel_id).retry()

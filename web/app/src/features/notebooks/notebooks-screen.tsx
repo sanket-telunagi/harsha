@@ -1,6 +1,7 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Code2,
+  Cpu,
   Database,
   Download,
   ExternalLink,
@@ -10,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   Share2,
   Square,
   Trash2,
@@ -23,7 +25,13 @@ import { Button } from "@/components/ui/button";
 import { type AuthStatus, fetchAuthStatus } from "@/features/auth";
 import { formatRelativeTime } from "@/lib/format";
 import { AppLayout } from "@/shell/app-layout";
-import { type NotebookDetail, type NotebookMode, type NotebookSummary, notebooksApi } from "./api";
+import {
+  type NotebookDetail,
+  type NotebookMode,
+  type NotebookRuntimeMode,
+  type NotebookSummary,
+  notebooksApi,
+} from "./api";
 import { ConnectionsDrawer } from "./connections-drawer";
 import { CreateNotebookDialog } from "./create-notebook-dialog";
 import { ShareNotebookDialog } from "./share-notebook-dialog";
@@ -49,6 +57,7 @@ export function NotebooksScreen() {
 
   const [activeId, setActiveId] = useState<string | null>(search.notebook ?? null);
   const [activeNotebook, setActiveNotebook] = useState<NotebookDetail | null>(null);
+  const [runtimeMode, setRuntimeMode] = useState<NotebookRuntimeMode>("inprocess");
   const [activeMode, setActiveMode] = useState<NotebookMode>("edit");
   const [sessionBusy, setSessionBusy] = useState(false);
   const [proxyUrl, setProxyUrl] = useState<string | null>(null);
@@ -88,9 +97,18 @@ export function NotebooksScreen() {
   }, [search.notebook]);
 
   const startOrAttachSession = useCallback(
-    async (nb: NotebookDetail, desiredMode: NotebookMode) => {
+    async (
+      nb: NotebookDetail,
+      desiredMode: NotebookMode,
+      desiredRuntime: NotebookRuntimeMode = runtimeMode,
+    ) => {
       const targetMode: NotebookMode = desiredMode === "edit" && !nb.canEdit ? "run" : desiredMode;
       setActiveMode(targetMode);
+      if (desiredRuntime === "inprocess") {
+        setProxyUrl(notebooksApi.inprocessUrl(nb.id, targetMode));
+        setFrameKey((k) => k + 1);
+        return;
+      }
       if (nb.session?.running && nb.session.mode === targetMode && nb.session.proxyUrl) {
         setProxyUrl(nb.session.proxyUrl);
         return;
@@ -98,7 +116,7 @@ export function NotebooksScreen() {
       setSessionBusy(true);
       try {
         const sess = await notebooksApi.startSession(nb.id, targetMode);
-        setProxyUrl(sess.proxyUrl ?? `/api/notebooks/${nb.id}/proxy/${sess.mode}/`);
+        setProxyUrl(sess.proxyUrl ?? notebooksApi.externalProxyUrl(nb.id, sess.mode));
         setFrameKey((k) => k + 1);
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Failed to start Marimo runtime.");
@@ -106,7 +124,7 @@ export function NotebooksScreen() {
         setSessionBusy(false);
       }
     },
-    [],
+    [runtimeMode],
   );
 
   useEffect(() => {
@@ -114,6 +132,15 @@ export function NotebooksScreen() {
       setActiveNotebook(null);
       setProxyUrl(null);
       return;
+    }
+    const summary = notebooks.find((n) => n.id === activeId);
+    if (summary) {
+      const initialMode: NotebookMode =
+        summary.canEdit && summary.defaultMode === "edit" ? "edit" : "run";
+      setActiveMode(initialMode);
+      if (runtimeMode === "inprocess") {
+        setProxyUrl(notebooksApi.inprocessUrl(summary.id, initialMode));
+      }
     }
     let cancelled = false;
     void (async () => {
@@ -123,7 +150,12 @@ export function NotebooksScreen() {
         setActiveNotebook(detail);
         const preferredMode: NotebookMode =
           detail.canEdit && detail.defaultMode === "edit" ? "edit" : "run";
-        await startOrAttachSession(detail, preferredMode);
+        setActiveMode(preferredMode);
+        if (runtimeMode === "external") {
+          await startOrAttachSession(detail, preferredMode, "external");
+        } else {
+          setProxyUrl(notebooksApi.inprocessUrl(detail.id, preferredMode));
+        }
       } catch (err: unknown) {
         if (!cancelled) {
           setActiveNotebook(null);
@@ -135,7 +167,7 @@ export function NotebooksScreen() {
     return () => {
       cancelled = true;
     };
-  }, [activeId, startOrAttachSession]);
+  }, [activeId]);
 
   const selectNotebook = (id: string) => {
     setActiveId(id);
@@ -146,23 +178,47 @@ export function NotebooksScreen() {
     });
   };
 
+  const handleRuntimeSwitch = async (nextRuntime: NotebookRuntimeMode) => {
+    setRuntimeMode(nextRuntime);
+    if (!activeNotebook) return;
+    await startOrAttachSession(activeNotebook, activeMode, nextRuntime);
+  };
+
   const handleModeSwitch = async (nextMode: NotebookMode) => {
     if (!activeNotebook) return;
     if (nextMode === "edit" && !activeNotebook.canEdit) {
       toast.error("You only have run permission on this notebook.");
       return;
     }
-    await startOrAttachSession(activeNotebook, nextMode);
+    await startOrAttachSession(activeNotebook, nextMode, runtimeMode);
+    if (activeNotebook.canEdit && activeNotebook.defaultMode !== nextMode) {
+      void notebooksApi
+        .update(activeNotebook.id, { defaultMode: nextMode })
+        .then((updated) => {
+          setActiveNotebook((prev) => (prev?.id === updated.id ? updated : prev));
+          setNotebooks((prev) =>
+            prev.map((n) => (n.id === updated.id ? { ...n, defaultMode: updated.defaultMode } : n)),
+          );
+        })
+        .catch(() => {});
+    }
   };
 
   const handleRestartSession = async () => {
     if (!activeNotebook) return;
     setSessionBusy(true);
     try {
-      const sess = await notebooksApi.restartSession(activeNotebook.id, activeMode);
-      setProxyUrl(sess.proxyUrl ?? `/api/notebooks/${activeNotebook.id}/proxy/${sess.mode}/`);
-      setFrameKey((k) => k + 1);
-      toast.success("Marimo kernel restarted");
+      if (runtimeMode === "inprocess") {
+        await notebooksApi.restartInprocess(activeNotebook.id, activeMode);
+        setProxyUrl(notebooksApi.inprocessUrl(activeNotebook.id, activeMode));
+        setFrameKey((k) => k + 1);
+        toast.success("In-process Marimo kernel restarted");
+      } else {
+        const sess = await notebooksApi.restartSession(activeNotebook.id, activeMode);
+        setProxyUrl(sess.proxyUrl ?? notebooksApi.externalProxyUrl(activeNotebook.id, sess.mode));
+        setFrameKey((k) => k + 1);
+        toast.success("External Marimo kernel restarted");
+      }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to restart kernel.");
     } finally {
@@ -357,6 +413,38 @@ export function NotebooksScreen() {
                 </div>
 
                 <div className="flex items-center gap-8 shrink-0">
+                  {/* Runtime Mode Switch: In-Process (Default) vs External Server */}
+                  <div className="flex items-center bg-subtle/80 border border-line rounded-control p-2">
+                    <button
+                      type="button"
+                      disabled={sessionBusy}
+                      onClick={() => void handleRuntimeSwitch("inprocess")}
+                      title="Run Marimo in-process inside Harsha server (default)"
+                      className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors ${
+                        runtimeMode === "inprocess"
+                          ? "bg-field text-indigo-600 dark:text-indigo-300 font-semibold shadow-2xs"
+                          : "text-secondary hover:text-primary"
+                      }`}
+                    >
+                      <Cpu className="size-11" />
+                      In-Process
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sessionBusy}
+                      onClick={() => void handleRuntimeSwitch("external")}
+                      title="Run Marimo as a dedicated external subprocess server"
+                      className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors ${
+                        runtimeMode === "external"
+                          ? "bg-field text-emerald-600 dark:text-emerald-300 font-semibold shadow-2xs"
+                          : "text-secondary hover:text-primary"
+                      }`}
+                    >
+                      <Server className="size-11" />
+                      External
+                    </button>
+                  </div>
+
                   {/* Edit / Run Mode Switch */}
                   <div className="flex items-center bg-subtle/80 border border-line rounded-control p-2">
                     <button
@@ -405,16 +493,18 @@ export function NotebooksScreen() {
                         <RefreshCw className={`size-13 ${sessionBusy ? "animate-spin" : ""}`} />
                         Restart
                       </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={sessionBusy}
-                        onClick={() => void handleStopSession()}
-                        title="Stop Marimo runtime"
-                      >
-                        <Square className="size-12 text-rose-500" />
-                        Stop
-                      </Button>
+                      {runtimeMode === "external" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={sessionBusy}
+                          onClick={() => void handleStopSession()}
+                          title="Stop Marimo runtime"
+                        >
+                          <Square className="size-12 text-rose-500" />
+                          Stop
+                        </Button>
+                      )}
                       <a
                         href={proxyUrl}
                         target="_blank"
@@ -484,9 +574,12 @@ export function NotebooksScreen() {
                   )}
                   {proxyUrl ? (
                     <iframe
-                      key={`${activeNotebook.id}-${activeMode}-${frameKey}`}
+                      key={`${activeNotebook.id}-${runtimeMode}-${activeMode}-${frameKey}`}
                       src={proxyUrl}
                       title={activeNotebook.title}
+                      sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals allow-clipboard-read allow-clipboard-write"
+                      allow="clipboard-read; clipboard-write"
+                      referrerPolicy="same-origin"
                       className="w-full h-full border-0 bg-canvas"
                     />
                   ) : (

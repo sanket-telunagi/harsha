@@ -20,6 +20,27 @@ export interface AuthStatus {
 let cached: AuthStatus | null | undefined;
 let inflight: Promise<AuthStatus> | null = null;
 
+export function clearSessionClientStorage(): void {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (
+        key &&
+        (key.startsWith("tester_") ||
+          key.startsWith("tester.") ||
+          key.startsWith("loadtest_draft_"))
+      ) {
+        if (key !== "tester_theme") {
+          localStorage.removeItem(key);
+        }
+      }
+    }
+    sessionStorage.clear();
+  } catch {
+    // ignore storage access restrictions
+  }
+}
+
 export function invalidateAuthStatus(): void {
   cached = undefined;
   inflight = null;

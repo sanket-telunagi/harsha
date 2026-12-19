@@ -2,7 +2,32 @@ import re
 
 MAX_SQL_LENGTH = 65_536
 FORBIDDEN = re.compile(
-    r"\b(attach|detach|load_extension|readfile|writefile|zeroblob)\b",
+    r"\b(attach|detach|load_extension|fts3_tokenizer|readfile|writefile|zeroblob|randomblob)\b",
+    re.IGNORECASE,
+)
+
+READONLY_PRAGMAS = frozenset(
+    {
+        "table_info",
+        "table_xinfo",
+        "index_list",
+        "index_info",
+        "index_xinfo",
+        "foreign_key_list",
+        "database_list",
+        "collation_list",
+        "compile_options",
+        "encoding",
+        "page_size",
+        "schema_version",
+        "user_version",
+        "journal_mode",
+        "query_only",
+        "foreign_keys",
+    }
+)
+_PRAGMA_READ_RE = re.compile(
+    r"^PRAGMA\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^=)]*\))?\s*;?\s*$",
     re.IGNORECASE,
 )
 
@@ -89,6 +114,9 @@ def split_sql_statements(sql: str) -> list[str]:
         current.append(c)
         i += 1
 
+    if in_single_quote or in_double_quote or in_block_comment:
+        raise ValueError("SQL contains an unterminated string, identifier, or comment.")
+
     last_stmt = "".join(current).strip()
     if last_stmt:
         statements.append(last_stmt)
@@ -118,4 +146,7 @@ def is_read_query(sql: str) -> bool:
     # Strip leading comments and whitespace
     clean = re.sub(r"^(\s*(--[^\n]*\n|/\*[\s\S]*?\*/\s*))+", "", sql).strip()
     head = clean.lstrip("(").strip().upper()
-    return head.startswith(("SELECT", "WITH", "PRAGMA", "EXPLAIN"))
+    if head.startswith("PRAGMA"):
+        match = _PRAGMA_READ_RE.match(clean)
+        return bool(match and match.group(1).lower() in READONLY_PRAGMAS)
+    return head.startswith(("SELECT", "WITH", "EXPLAIN"))

@@ -20,6 +20,7 @@ from server.auth.guards import (
     is_origin_allowed,
     require_actor,
     require_platform_admin,
+    require_session_actor,
     web_client_guard,
 )
 from server.auth.repository import (
@@ -254,7 +255,8 @@ def _serve_plugin_file(
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
     }
-    if iframe_csp and file_path.suffix.lower() in {".html", ".htm"}:
+    ext = file_path.suffix.lower()
+    if iframe_csp and ext in {".html", ".htm"}:
         headers["Content-Security-Policy"] = (
             "default-src 'self' data: blob:; "
             "script-src 'self' 'unsafe-inline'; "
@@ -262,6 +264,10 @@ def _serve_plugin_file(
             "img-src 'self' data: blob:; "
             "font-src 'self' data:; "
             "connect-src 'none'"
+        )
+    elif ext in {".html", ".htm", ".svg"}:
+        headers["Content-Security-Policy"] = (
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'"
         )
     return Response(
         content=file_path.read_bytes(),
@@ -283,6 +289,11 @@ def _resolve_ws_actor(socket: WebSocket[Any, Any, Any]) -> Actor | None:
                 return None
             finally:
                 conn.close()
+
+    settings = getattr(socket.app.state, "settings", None)
+    origin = socket.headers.get("origin")
+    if settings is None or not is_origin_allowed(origin, settings):
+        return None
 
     cookie_raw = socket.headers.get("cookie")
     if not cookie_raw:
@@ -342,7 +353,7 @@ async def get_plugin_manifest_schema() -> dict[str, Any]:
 
 @post(
     "/api/plugins/reload",
-    guards=[web_client_guard, require_platform_admin],
+    guards=[web_client_guard, require_session_actor, require_platform_admin],
     status_code=200,
 )
 async def reload_plugins(request: Request[Any, Any, Any]) -> list[PluginSummary]:
@@ -375,7 +386,7 @@ def _require_plugin_manager(
 
 @post(
     "/api/plugins/{plugin_id:str}/start",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def start_plugin(
@@ -398,7 +409,7 @@ async def start_plugin(
 
 @post(
     "/api/plugins/{plugin_id:str}/restart",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def restart_plugin(
@@ -418,7 +429,7 @@ async def restart_plugin(
 
 @post(
     "/api/plugins/{plugin_id:str}/stop",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def stop_plugin(

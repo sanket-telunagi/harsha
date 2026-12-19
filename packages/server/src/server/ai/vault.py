@@ -19,6 +19,9 @@ class AIKeyVault:
     def __init__(self, data_key: bytes) -> None:
         self._key = derive_key(data_key, PURPOSE)
 
+    def rotate_key(self, data_key: bytes) -> None:
+        self._key = derive_key(data_key, PURPOSE)
+
     @staticmethod
     def _aad(user_id: str, provider: str, key_version: int) -> bytes:
         return f"ai_credentials:{user_id}:{provider}:key:{key_version}".encode()
@@ -32,14 +35,21 @@ class AIKeyVault:
         )
         return nonce + blob
 
-    def open(self, blob: bytes, *, user_id: str, provider: str) -> str:
+    def open(
+        self,
+        blob: bytes,
+        *,
+        user_id: str,
+        provider: str,
+        key_version: int = KEY_VERSION,
+    ) -> str:
         if len(blob) < NONCE_BYTES + TAG_BYTES:
             raise ValueError("Encrypted AI key is truncated.")
         try:
             plain = AESGCM(self._key).decrypt(
                 blob[:NONCE_BYTES],
                 blob[NONCE_BYTES:],
-                self._aad(user_id, provider, KEY_VERSION),
+                self._aad(user_id, provider, key_version),
             )
         except InvalidTag as exc:
             raise ValueError("Encrypted AI key failed authentication.") from exc

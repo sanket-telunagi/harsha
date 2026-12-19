@@ -1272,7 +1272,13 @@ export function LoadTestingScreen() {
             <UiSdkTooltip>
               <UiSdkTooltipTrigger
                 aria-label="k6 Documentation"
-                onClick={() => window.open("https://grafana.com/docs/k6/latest/", "_blank")}
+                onClick={() =>
+                  window.open(
+                    "https://grafana.com/docs/k6/latest/",
+                    "_blank",
+                    "noopener,noreferrer",
+                  )
+                }
                 className="hidden h-20 cursor-pointer items-center gap-4 rounded-control px-6 transition-all duration-150 ease-out hover:bg-subtle hover:text-primary sm:flex"
               >
                 <HelpCircle className="size-13" />

@@ -9,6 +9,8 @@ or
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import contextlib
 import os
 import shutil
 import subprocess
@@ -76,12 +78,33 @@ def format_size(size_bytes: int) -> str:
     return format_bytes(size_bytes)
 
 
+def _is_frontend_stale(repo_root: Path, index_html: Path) -> bool:
+    dist_mtime = index_html.stat().st_mtime
+    for candidate in (
+        repo_root / "web" / "app" / "index.html",
+        repo_root / "web" / "app" / "vite.config.ts",
+    ):
+        if candidate.is_file() and candidate.stat().st_mtime > dist_mtime:
+            return True
+    for src_dir in (repo_root / "web" / "app" / "src", repo_root / "web" / "ui" / "src"):
+        if not src_dir.is_dir():
+            continue
+        for root, _, files in os.walk(src_dir):
+            for name in files:
+                if (Path(root) / name).stat().st_mtime > dist_mtime:
+                    return True
+    return False
+
+
 def build_frontend(repo_root: Path, skip_if_exists: bool = False) -> Path:
     web_app_dist = repo_root / "web" / "app" / "dist"
     index_html = web_app_dist / "index.html"
 
     if skip_if_exists and index_html.is_file():
-        print(f"[*] Frontend already built at: {web_app_dist} (skipping vite build)")
+        if _is_frontend_stale(repo_root, index_html):
+            print(f"[!] Warning: {web_app_dist} is older than frontend source files; omit --skip-frontend to rebuild.")
+        else:
+            print(f"[*] Frontend already up-to-date at: {web_app_dist} (skipping vite build)")
         return web_app_dist
 
     # Try building with bun or npm if available
@@ -91,7 +114,11 @@ def build_frontend(repo_root: Path, skip_if_exists: bool = False) -> Path:
 
     if bun_bin:
         print("[*] Compiling frontend SPA using Bun & Vite...")
-        subprocess.run([bun_bin, "x", "vite", "build"], cwd=web_app_dir, check=True)
+        subprocess.run(
+            [bun_bin, "run", "vite", "build", "--configLoader", "runner"],
+            cwd=web_app_dir,
+            check=True,
+        )
     elif npm_bin:
         print("[*] Compiling frontend SPA using npm & Vite...")
         subprocess.run([npm_bin, "run", "build"], cwd=web_app_dir, check=True)
@@ -239,7 +266,9 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
 
     # 1. Look for uv cached standalone python
     appdata_uv = Path(os.environ.get("APPDATA", "")) / "uv" / "python"
-    raw_candidates = list(appdata_uv.glob("cpython-3.13*-windows-x86_64-none"))
+    raw_candidates = list(appdata_uv.glob("cpython-3.14*-windows-x86_64-none"))
+    if not raw_candidates:
+        raw_candidates = list(appdata_uv.glob("cpython-3.13*-windows-x86_64-none"))
     if not raw_candidates:
         raw_candidates = list(appdata_uv.glob("cpython-3.12*-windows-x86_64-none"))
 
@@ -259,14 +288,27 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
             runtime_target_dir,
             dirs_exist_ok=True,
             ignore=shutil.ignore_patterns(
-                "tcl", "include", "Doc", "*.pdb", "__pycache__"
+                "tcl",
+                "include",
+                "Doc",
+                "*.pdb",
+                "*.pyc",
+                "*.pyo",
+                "__pycache__",
+                "pip",
+                "pip-*.dist-info",
             ),
         )
         # Ensure server package is also copied into site-packages
         site_packages = runtime_target_dir / "Lib" / "site-packages"
         site_packages.mkdir(parents=True, exist_ok=True)
         src_server = repo_root / "packages" / "server" / "src" / "server"
-        shutil.copytree(src_server, site_packages / "server", dirs_exist_ok=True)
+        shutil.copytree(
+            src_server,
+            site_packages / "server",
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+        )
 
         # Copy dependencies from current venv if present (excluding heavy dev tools & server editable files)
         curr_venv_site = repo_root / ".venv" / "Lib" / "site-packages"
@@ -274,6 +316,8 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
             print("[*] Pre-bundling production site-packages into portable runtime...")
             dev_excludes = {
                 "pyright",
+                "pyrefly",
+                "ty",
                 "pytest",
                 "_pytest",
                 "ruff",
@@ -285,7 +329,14 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
                 "pip",
                 "setuptools",
                 "wheel",
+                "pyinstaller",
+                "_pyinstaller_hooks_contrib",
+                "pyinstaller_hooks_contrib",
+                "altgraph",
+                "pefile",
+                "pywin32_ctypes",
             }
+            copy_ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "*.pdb")
             for item in curr_venv_site.iterdir():
                 name_lower = item.name.lower()
                 if name_lower.startswith(("~", "__pycache__")):
@@ -300,8 +351,14 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
                 dest = site_packages / item.name
                 try:
                     if item.is_dir():
-                        shutil.copytree(item, dest, dirs_exist_ok=True)
-                    elif item.is_file() and not dest.exists():
+                        shutil.copytree(
+                            item, dest, dirs_exist_ok=True, ignore=copy_ignore
+                        )
+                    elif (
+                        item.is_file()
+                        and not dest.exists()
+                        and item.suffix.lower() not in (".pyc", ".pyo", ".pdb")
+                    ):
                         shutil.copy2(item, dest)
                 except Exception:
                     pass
@@ -350,7 +407,7 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
     )
     target_cmd.write_text(cmd_content, encoding="utf-8")
 
-    # 2. Look for pre-compiled binary in repo cache or compile with Go
+    # 2. Reuse up-to-date pre-compiled binary in repo cache if newer than launcher.go
     launcher_src = (
         repo_root
         / "packages"
@@ -361,6 +418,17 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
         / "launcher.go"
     )
     precompiled_bin = repo_root / "packages" / "server" / "bin" / "tester.exe"
+
+    if (
+        precompiled_bin.is_file()
+        and launcher_src.is_file()
+        and precompiled_bin.stat().st_mtime >= launcher_src.stat().st_mtime
+    ):
+        print(
+            f"[*] Reusing up-to-date Windows PE launcher: {precompiled_bin.name} ({format_size(precompiled_bin.stat().st_size)})"
+        )
+        shutil.copy2(precompiled_bin, target_exe)
+        return target_exe
 
     go_bin = shutil.which("go") or shutil.which("go.exe")
     if not go_bin:
@@ -425,7 +493,7 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
 
 
 def build_standalone_executable(
-    repo_root: Path, target_dir: Path, skip_frontend: bool = False
+    repo_root: Path, target_dir: Path, skip_frontend: bool = True
 ) -> Path:
     """Compiles the complete application into a single standalone tester.exe binary."""
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -442,7 +510,6 @@ def build_standalone_executable(
         "-m",
         "PyInstaller",
         "--noconfirm",
-        "--clean",
         "--onefile",
         "--name=tester",
         f"--distpath={target_dir}",
@@ -504,10 +571,8 @@ def generate_windows_direct(ctx: BuildContext, target_dir: Path) -> None:
     elif ctx.format == "portable":
         copy_portable_runtime(ctx.repo_root, app_dir / "runtime")
     elif ctx.format == "standalone":
-        # Compile true single-file standalone tester.exe binary
-        build_standalone_executable(
-            ctx.repo_root, target_dir, skip_frontend=ctx.skip_frontend
-        )
+        # Compile true single-file standalone tester.exe binary (frontend already built above)
+        build_standalone_executable(ctx.repo_root, target_dir, skip_frontend=True)
 
     # 3. Generate scripts
     # install-task.ps1
@@ -1045,7 +1110,7 @@ def generate_docker(ctx: BuildContext, target_dir: Path) -> None:
     export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
 
     # Dockerfile
-    dockerfile = """FROM python:3.13-slim-bookworm
+    dockerfile = """FROM python:3.14-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \\
     PYTHONDONTWRITEBYTECODE=1 \\
@@ -1415,15 +1480,114 @@ Follow the on-screen steps to create the platform administrator account and enro
     (target_dir / "README.md").write_text(readme_content, encoding="utf-8")
 
 
+_PRECOMPRESSED_SUFFIXES: frozenset[str] = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".zip",
+        ".whl",
+        ".gz",
+        ".xz",
+        ".bz2",
+        ".zst",
+        ".woff",
+        ".woff2",
+        ".mp4",
+        ".webm",
+    }
+)
+
+
+def _read_zip_entry(item: tuple[Path, str]) -> tuple[zipfile.ZipInfo, bytes, int]:
+    file_path, arcname = item
+    zinfo = zipfile.ZipInfo.from_file(file_path, arcname)
+    compress_type = (
+        zipfile.ZIP_STORED
+        if file_path.suffix.lower() in _PRECOMPRESSED_SUFFIXES
+        else zipfile.ZIP_DEFLATED
+    )
+    zinfo.compress_type = compress_type
+    return zinfo, file_path.read_bytes(), compress_type
+
+
 def zip_directory(source_dir: Path, zip_dest: Path) -> Path:
-    """Compresses a directory into a zip archive."""
-    print(f"[*] Compressing {source_dir.name} into {zip_dest.name}...")
-    with zipfile.ZipFile(zip_dest, "w", zipfile.ZIP_DEFLATED) as zf:
-        for root, _, files in os.walk(source_dir):
-            for file in files:
-                file_path = Path(root) / file
+    """Compresses a directory into a zip archive atomically with parallel reads and progress output."""
+    files_to_zip: list[tuple[Path, str]] = []
+    for root, _, files in os.walk(source_dir):
+        root_path = Path(root)
+        for file in files:
+            file_path = root_path / file
+            if file_path.is_file() and not file_path.is_symlink():
                 rel_path = file_path.relative_to(source_dir)
-                zf.write(file_path, str(rel_path))
+                files_to_zip.append((file_path, str(rel_path)))
+
+    total_files = len(files_to_zip)
+    print(
+        f"[*] Compressing {source_dir.name} ({total_files} files) into {zip_dest.name}...",
+        flush=True,
+    )
+
+    tmp_dest = zip_dest.with_name(f".{zip_dest.name}.tmp")
+    t0 = time.perf_counter()
+    last_report = t0
+    completed = 0
+
+    try:
+        # Parallel file reads hide Windows per-file AV/minifilter open+read latency.
+        max_workers = min(16, max(4, (os.cpu_count() or 4) * 2))
+        max_in_flight = max_workers * 4
+        it = iter(files_to_zip)
+
+        with (
+            zipfile.ZipFile(
+                tmp_dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+            ) as zf,
+            concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool,
+        ):
+            pending: set[concurrent.futures.Future[tuple[zipfile.ZipInfo, bytes, int]]] = set()
+            for _ in range(min(max_in_flight, total_files)):
+                pending.add(pool.submit(_read_zip_entry, next(it)))
+
+            while pending:
+                done, pending = concurrent.futures.wait(
+                    pending, return_when=concurrent.futures.FIRST_COMPLETED
+                )
+                for fut in done:
+                    zinfo, data, compress_type = fut.result()
+                    if compress_type == zipfile.ZIP_DEFLATED:
+                        zf.writestr(
+                            zinfo,
+                            data,
+                            compress_type=compress_type,
+                            compresslevel=1,
+                        )
+                    else:
+                        zf.writestr(zinfo, data, compress_type=compress_type)
+                    completed += 1
+
+                    next_item = next(it, None)
+                    if next_item is not None:
+                        pending.add(pool.submit(_read_zip_entry, next_item))
+
+                    now = time.perf_counter()
+                    if completed == total_files or (now - last_report) >= 2.0:
+                        pct = (completed / total_files * 100.0) if total_files else 100.0
+                        print(
+                            f"    ... {completed}/{total_files} files ({pct:.1f}%) in {format_duration(now - t0)}",
+                            flush=True,
+                        )
+                        last_report = now
+
+        os.replace(tmp_dest, zip_dest)
+    except BaseException:
+        if tmp_dest.exists():
+            with contextlib.suppress(OSError):
+                tmp_dest.unlink()
+        raise
+
     return zip_dest
 
 
@@ -1472,6 +1636,7 @@ def build_single_target(
     if ctx.zip_output:
         zip_path = ctx.out_dir / f"tester-{target}-{ctx.format}-0.1.0.zip"
         zip_directory(target_out, zip_path)
+        duration = time.perf_counter() - t0
 
     print(
         f"[OK] Finished target [{target}] in {format_duration(duration)} (Size: {format_bytes(pkg_size)})"
@@ -1515,9 +1680,24 @@ def run_build(
         else [target]
     )
 
+    # Build the frontend once up-front instead of once per target / twice for standalone
+    build_frontend(repo_root, skip_if_exists=skip_frontend)
+    target_ctx = BuildContext(
+        repo_root=ctx.repo_root,
+        out_dir=ctx.out_dir,
+        target=ctx.target,
+        format=ctx.format,
+        release=ctx.release,
+        skip_frontend=True,
+        zip_output=ctx.zip_output,
+        port=ctx.port,
+        host=ctx.host,
+        origin=ctx.origin,
+    )
+
     results: list[tuple[TargetType, float, int]] = []
     for tgt in targets_to_build:
-        _, dur, sz = build_single_target(ctx, tgt)
+        _, dur, sz = build_single_target(target_ctx, tgt)
         results.append((tgt, dur, sz))
 
     total_duration = time.perf_counter() - t_start

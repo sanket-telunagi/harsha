@@ -3,7 +3,7 @@ name = "harsha"
 version = "0.1.0"
 description = "Harsha - local-first developer workbench"
 readme = "README.md"
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.14,<3.15"
 dependencies = ["server"]
 
 [project.scripts]
@@ -30,7 +30,7 @@ dev = [
 
 [tool.ruff]
 line-length = 88
-target-version = "py313"
+target-version = "py314"
 extend-exclude = ["docs"]
 
 [tool.ruff.lint]
@@ -41,7 +41,7 @@ ignore = ["E501"]
 known-first-party = ["server"]
 
 [tool.pyright]
-pythonVersion = "3.13"
+pythonVersion = "3.14"
 typeCheckingMode = "strict"
 include = ["packages/server/src"]
 extraPaths = ["packages/server/src"]

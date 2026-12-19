@@ -120,6 +120,12 @@ class AuthService:
         self.data_key = get_or_create_data_key()
         self.totp_key = derive_key(self.data_key, "totp secret encryption")
         self.recovery_key = derive_key(self.data_key, "recovery code hash")
+        self._pending_mfa_setups: dict[str, tuple[bytes, int]] = {}
+
+    def rotate_data_key(self, data_key: bytes) -> None:
+        self.data_key = data_key
+        self.totp_key = derive_key(data_key, "totp secret encryption")
+        self.recovery_key = derive_key(data_key, "recovery code hash")
 
     async def dev_reset_local_data(self, request_id: str) -> str:
         import gc
@@ -547,11 +553,15 @@ class AuthService:
         return await self.writer.execute_write(_read)
 
     async def user_mfa_setup(
-        self, user_id: str, force_new: bool = True
+        self,
+        user_id: str,
+        force_new: bool = True,
+        *,
+        current_password: str | None = None,
     ) -> tuple[str, str]:
         def _write(conn: apsw.Connection) -> tuple[str, str]:
             u = get_user_by_id(conn, user_id)
-            if not u:
+            if not u or u["status"] != "active":
                 raise TesterError("auth.invalid_request", "User not found.", 400)
 
             cursor = conn.cursor()
@@ -560,19 +570,43 @@ class AuthService:
                 (user_id,),
             )
             row = cursor.fetchone()
+            already_confirmed = bool(row and row[1] is not None)
+            if already_confirmed:
+                cursor.execute(
+                    "SELECT password_hash FROM password_credentials WHERE user_id = ?",
+                    (user_id,),
+                )
+                pw_row = cursor.fetchone()
+                if (
+                    not current_password
+                    or not pw_row
+                    or not verify_password(pw_row[0], current_password, self.settings)
+                ):
+                    raise TesterError(
+                        "auth.invalid_credentials",
+                        "Current password verification is required to reconfigure MFA.",
+                        403,
+                    )
+
+            now = int(time.time() * 1000)
             if row and not force_new and row[1] is None:
                 secret_bytes = decrypt_secret(row[0], self.totp_key, user_id)
             else:
                 secret_bytes = generate_totp_secret()
-                encrypted = encrypt_secret(secret_bytes, self.totp_key, user_id)
-                cursor.execute(
-                    """
-                    INSERT INTO totp_credentials (user_id, secret_encrypted, key_version, confirmed_at, last_used_step)
-                    VALUES (?, ?, 1, NULL, 0)
-                    ON CONFLICT(user_id) DO UPDATE SET secret_encrypted = excluded.secret_encrypted, key_version = 1, confirmed_at = NULL, last_used_step = 0
-                    """,
-                    (user_id, encrypted),
-                )
+                if already_confirmed:
+                    # Keep the existing confirmed secret active until verification succeeds.
+                    self._pending_mfa_setups[user_id] = (secret_bytes, now + 600_000)
+                else:
+                    encrypted = encrypt_secret(secret_bytes, self.totp_key, user_id)
+                    cursor.execute(
+                        """
+                        INSERT INTO totp_credentials (user_id, secret_encrypted, key_version, confirmed_at, last_used_step)
+                        VALUES (?, ?, 1, NULL, 0)
+                        ON CONFLICT(user_id) DO UPDATE SET secret_encrypted = excluded.secret_encrypted, key_version = 1, confirmed_at = NULL, last_used_step = 0
+                        """,
+                        (user_id, encrypted),
+                    )
+                    self._pending_mfa_setups.pop(user_id, None)
 
             b32 = secret_to_base32(secret_bytes)
             qr_svg = generate_qr_svg(u["email"], b32)
@@ -581,32 +615,67 @@ class AuthService:
 
         return await self.writer.execute_write(_write)
 
-    async def user_mfa_verify(self, user_id: str, code: str) -> list[str]:
+    async def user_mfa_verify(
+        self,
+        user_id: str,
+        code: str,
+        *,
+        current_session_id: str | None = None,
+        client_ip: str = "127.0.0.1",
+        request_id: str = "mfa-verify",
+    ) -> list[str]:
         raw_codes = generate_recovery_codes(10)
 
         def _write(conn: apsw.Connection) -> list[str]:
+            now = int(time.time() * 1000)
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT secret_encrypted, confirmed_at, last_used_step FROM totp_credentials WHERE user_id = ?",
-                (user_id,),
-            )
-            row = cursor.fetchone()
-            if not row:
-                raise TesterError(
-                    "auth.wrong_stage", "Authenticator secret not initialized.", 409
+            pending = self._pending_mfa_setups.get(user_id)
+            from_pending = False
+            if pending is not None and pending[1] >= now:
+                secret_bytes = pending[0]
+                last_step = 0
+                from_pending = True
+            else:
+                self._pending_mfa_setups.pop(user_id, None)
+                cursor.execute(
+                    "SELECT secret_encrypted, confirmed_at, last_used_step FROM totp_credentials WHERE user_id = ?",
+                    (user_id,),
                 )
+                row = cursor.fetchone()
+                if not row:
+                    raise TesterError(
+                        "auth.wrong_stage",
+                        "Authenticator secret not initialized.",
+                        409,
+                    )
+                secret_bytes = decrypt_secret(row[0], self.totp_key, user_id)
+                last_step = row[2]
 
-            secret_bytes = decrypt_secret(row[0], self.totp_key, user_id)
-            last_step = row[2]
             accepted_step = verify_totp_code(
                 secret_bytes, code, last_used_step=last_step
             )
 
-            now = int(time.time() * 1000)
-            cursor.execute(
-                "UPDATE totp_credentials SET confirmed_at = ?, last_used_step = ? WHERE user_id = ?",
-                (now, accepted_step, user_id),
-            )
+            if from_pending:
+                self._pending_mfa_setups.pop(user_id, None)
+                encrypted = encrypt_secret(secret_bytes, self.totp_key, user_id)
+                cursor.execute(
+                    """
+                    INSERT INTO totp_credentials (user_id, secret_encrypted, key_version, confirmed_at, last_used_step)
+                    VALUES (?, ?, 1, ?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET
+                        secret_encrypted = excluded.secret_encrypted,
+                        key_version = 1,
+                        confirmed_at = excluded.confirmed_at,
+                        last_used_step = excluded.last_used_step
+                    """,
+                    (user_id, encrypted, now, accepted_step),
+                )
+            else:
+                cursor.execute(
+                    "UPDATE totp_credentials SET confirmed_at = ?, last_used_step = ? WHERE user_id = ?",
+                    (now, accepted_step, user_id),
+                )
+
             cursor.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
             for c in raw_codes:
                 clean = normalize_recovery_code(c)
@@ -616,15 +685,75 @@ class AuthService:
                     "INSERT INTO recovery_codes (id, user_id, code_hash, generated_at, used_at) VALUES (?, ?, ?, ?, NULL)",
                     (code_id, user_id, h, now),
                 )
+            if current_session_id:
+                cursor.execute(
+                    "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL",
+                    (now, user_id, current_session_id),
+                )
+            record_audit(
+                conn,
+                "auth.mfa.enable",
+                "success",
+                request_id,
+                actor_user_id=user_id,
+                client_ip=client_ip,
+            )
             return raw_codes
 
         return await self.writer.execute_write(_write)
 
-    async def user_mfa_disable(self, user_id: str) -> None:
+    async def user_mfa_disable(
+        self,
+        user_id: str,
+        *,
+        current_password: str | None = None,
+        current_session_id: str | None = None,
+        client_ip: str = "127.0.0.1",
+        request_id: str = "mfa-disable",
+    ) -> None:
         def _write(conn: apsw.Connection) -> None:
+            u = get_user_by_id(conn, user_id)
+            if not u or u["status"] != "active":
+                raise TesterError("auth.invalid_request", "User not found.", 400)
+            if self.is_mfa_required(u["platform_role"]):
+                raise TesterError(
+                    "auth.forbidden",
+                    "MFA cannot be disabled while required by platform policy.",
+                    403,
+                )
             cursor = conn.cursor()
+            cursor.execute(
+                "SELECT password_hash FROM password_credentials WHERE user_id = ?",
+                (user_id,),
+            )
+            pw_row = cursor.fetchone()
+            if (
+                not current_password
+                or not pw_row
+                or not verify_password(pw_row[0], current_password, self.settings)
+            ):
+                raise TesterError(
+                    "auth.invalid_credentials",
+                    "Current password verification is required to disable MFA.",
+                    403,
+                )
+            now = int(time.time() * 1000)
+            self._pending_mfa_setups.pop(user_id, None)
             cursor.execute("DELETE FROM totp_credentials WHERE user_id = ?", (user_id,))
             cursor.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
+            if current_session_id:
+                cursor.execute(
+                    "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL",
+                    (now, user_id, current_session_id),
+                )
+            record_audit(
+                conn,
+                "auth.mfa.disable",
+                "success",
+                request_id,
+                actor_user_id=user_id,
+                client_ip=client_ip,
+            )
 
         await self.writer.execute_write(_write)
 
@@ -869,6 +998,15 @@ class AuthService:
         request_id: str,
     ) -> tuple[str, str, TeamInfo | None, str]:
         def _write(conn: apsw.Connection) -> tuple[str, str, TeamInfo | None, str]:
+            check_throttle(
+                conn,
+                "mfa",
+                user_id,
+                client_ip,
+                subject_limit=5,
+                ip_limit=20,
+                window_seconds=15 * 60,
+            )
             cursor = conn.cursor()
             cursor.execute(
                 "SELECT secret_encrypted, confirmed_at, last_used_step FROM totp_credentials WHERE user_id = ?",
@@ -959,6 +1097,15 @@ class AuthService:
         def _write(
             conn: apsw.Connection,
         ) -> tuple[str, str, TeamInfo | None, str, bool]:
+            check_throttle(
+                conn,
+                "mfa",
+                user_id,
+                client_ip,
+                subject_limit=5,
+                ip_limit=20,
+                window_seconds=15 * 60,
+            )
             cursor = conn.cursor()
             now = int(time.time() * 1000)
             cursor.execute(
@@ -1138,7 +1285,9 @@ class AuthService:
                 """,
                 (token_id, user["id"], token_h, now, expires_at),
             )
-            record_auth_attempt(conn, "reset", norm, client_ip, succeeded=True)
+            # Record reset attempts uniformly (succeeded=False for throttle accounting) so
+            # valid accounts remain rate-limited and cannot be enumerated via throttle responses.
+            record_auth_attempt(conn, "reset", norm, client_ip, succeeded=False)
             record_audit(
                 conn,
                 "auth.password_reset",
@@ -1835,35 +1984,38 @@ class AuthService:
 
         return await self.writer.execute_write(_write)
 
-    async def get_pending_enrollment(
-        self, user_id: str, db_conn: apsw.Connection
-    ) -> tuple[str, str]:
-        user = get_user_by_id(db_conn, user_id)
-        if not user:
-            raise TesterError("auth.unauthenticated", "Authentication required.", 401)
-        cursor = db_conn.cursor()
-        cursor.execute(
-            "SELECT secret_encrypted, confirmed_at FROM totp_credentials WHERE user_id = ?",
-            (user_id,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            secret = generate_totp_secret()
-            encrypted = encrypt_secret(secret, self.totp_key, user_id)
+    async def get_pending_enrollment(self, user_id: str) -> tuple[str, str]:
+        def _write(conn: apsw.Connection) -> tuple[str, str]:
+            user = get_user_by_id(conn, user_id)
+            if not user or user["status"] != "active":
+                raise TesterError(
+                    "auth.unauthenticated", "Authentication required.", 401
+                )
+            cursor = conn.cursor()
             cursor.execute(
-                "INSERT INTO totp_credentials (user_id, secret_encrypted, key_version, confirmed_at, last_used_step) VALUES (?, ?, 1, NULL, 0)",
-                (user_id, encrypted),
+                "SELECT secret_encrypted, confirmed_at FROM totp_credentials WHERE user_id = ?",
+                (user_id,),
             )
-        elif row[1] is not None:
-            raise TesterError(
-                "auth.wrong_stage",
-                "Authenticator enrollment is already complete.",
-                409,
-            )
-        else:
-            secret = decrypt_secret(row[0], self.totp_key, user_id)
-        b32 = secret_to_base32(secret)
-        return generate_qr_svg(user["email"], b32), format_setup_key(b32)
+            row = cursor.fetchone()
+            if not row:
+                secret = generate_totp_secret()
+                encrypted = encrypt_secret(secret, self.totp_key, user_id)
+                cursor.execute(
+                    "INSERT INTO totp_credentials (user_id, secret_encrypted, key_version, confirmed_at, last_used_step) VALUES (?, ?, 1, NULL, 0)",
+                    (user_id, encrypted),
+                )
+            elif row[1] is not None:
+                raise TesterError(
+                    "auth.wrong_stage",
+                    "Authenticator enrollment is already complete.",
+                    409,
+                )
+            else:
+                secret = decrypt_secret(row[0], self.totp_key, user_id)
+            b32 = secret_to_base32(secret)
+            return generate_qr_svg(user["email"], b32), format_setup_key(b32)
+
+        return await self.writer.execute_write(_write)
 
     async def list_available_teams(
         self, actor: Actor, conn: apsw.Connection, search_query: str = ""
@@ -1926,10 +2078,22 @@ class AuthService:
 
             now = int(time.time() * 1000)
             cursor.execute(
+                "SELECT status FROM team_members WHERE team_id = ? AND user_id = ?",
+                (team_id, actor.user_id),
+            )
+            existing_member = cursor.fetchone()
+            if existing_member and existing_member[0] == "suspended":
+                raise TesterError(
+                    "auth.forbidden",
+                    "Your membership in this team is suspended.",
+                    403,
+                )
+            cursor.execute(
                 """
                 INSERT INTO team_members (team_id, user_id, role, status, created_at)
                 VALUES (?, ?, 'member', 'active', ?)
                 ON CONFLICT (team_id, user_id) DO UPDATE SET
+                  role = 'member',
                   status = 'active'
                 """,
                 (team_id, actor.user_id, now),
@@ -2091,10 +2255,6 @@ class AuthService:
         self, actor: Actor, team_id: str, conn: apsw.Connection
     ) -> list[JoinRequestInfo]:
         cursor = conn.cursor()
-        cursor.execute("SELECT created_by FROM teams WHERE id = ?", (team_id,))
-        team_row = cursor.fetchone()
-        is_creator = team_row and team_row[0] == actor.user_id
-
         cursor.execute(
             "SELECT role FROM team_members WHERE team_id = ? AND user_id = ? AND status = 'active'",
             (team_id, actor.user_id),
@@ -2102,10 +2262,10 @@ class AuthService:
         membership = cursor.fetchone()
         is_owner = membership and membership[0] == "owner"
 
-        if actor.platform_role != "admin" and not is_owner and not is_creator:
+        if actor.platform_role != "admin" and not is_owner:
             raise TesterError(
                 "auth.forbidden",
-                "Only team owners or administrators can view join requests.",
+                "Only active team owners or administrators can view join requests.",
                 403,
             )
 
@@ -2175,7 +2335,13 @@ class AuthService:
                 raise TesterError("teams.not_found", "Join request not found.", 404)
 
             target_team_id = row[1]
-            team_creator = row[9]
+            req_status = row[6]
+            if req_status != "pending":
+                raise TesterError(
+                    "teams.invalid_state",
+                    "Only pending join requests can be reviewed.",
+                    409,
+                )
 
             cursor.execute(
                 "SELECT role FROM team_members WHERE team_id = ? AND user_id = ? AND status = 'active'",
@@ -2183,11 +2349,10 @@ class AuthService:
             )
             membership_row = cursor.fetchone()
             is_team_owner = membership_row and membership_row[0] == "owner"
-            is_creator = team_creator == actor.user_id
-            if actor.platform_role != "admin" and not is_team_owner and not is_creator:
+            if actor.platform_role != "admin" and not is_team_owner:
                 raise TesterError(
                     "auth.forbidden",
-                    "Only team owners or administrators can review join requests.",
+                    "Only active team owners or administrators can review join requests.",
                     403,
                 )
 
@@ -2397,7 +2562,7 @@ class AuthService:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT i.id, i.team_id, i.email, i.role, i.expires_at, i.used_at, t.name, t.description
+                SELECT i.id, i.team_id, i.email, i.role, i.expires_at, i.used_at, t.name, t.description, t.status
                 FROM team_invitations i
                 JOIN teams t ON t.id = i.team_id
                 WHERE i.token_hash = ?
@@ -2410,9 +2575,19 @@ class AuthService:
                     "auth.invalid_invitation", "Invalid invitation token.", 400
                 )
 
-            inv_id, team_id, email, role, expires_at, used_at, team_name, team_desc = (
-                row
-            )
+            (
+                inv_id,
+                team_id,
+                email,
+                role,
+                expires_at,
+                used_at,
+                team_name,
+                team_desc,
+                team_status,
+            ) = row
+            if team_status != "active":
+                raise TesterError("teams.not_found", "Team not found or inactive.", 404)
             if used_at:
                 raise TesterError(
                     "auth.invitation_used",
@@ -2430,17 +2605,17 @@ class AuthService:
                     403,
                 )
 
-            now_unix = int(time.time())
+            now_ms = int(time.time() * 1000)
+            assigned_role = "owner" if role == "owner" else "member"
             cursor.execute(
                 """
-                INSERT INTO team_members (team_id, user_id, role, status, created_at, updated_at)
-                VALUES (?, ?, ?, 'active', ?, ?)
+                INSERT INTO team_members (team_id, user_id, role, status, created_at)
+                VALUES (?, ?, ?, 'active', ?)
                 ON CONFLICT(team_id, user_id) DO UPDATE SET
                     role = excluded.role,
-                    status = 'active',
-                    updated_at = excluded.updated_at
+                    status = 'active'
                 """,
-                (team_id, actor.user_id, role, now_unix, now_unix),
+                (team_id, actor.user_id, assigned_role, now_ms),
             )
 
             cursor.execute(
@@ -2451,15 +2626,15 @@ class AuthService:
             # Auto-select the team for the user's session
             if actor.credential == "session":
                 cursor.execute(
-                    "UPDATE sessions SET active_team_id = ? WHERE id = ?",
+                    "UPDATE sessions SET team_id = ? WHERE id = ?",
                     (team_id, actor.credential_id),
                 )
 
             return TeamInfo(
                 id=team_id,
                 name=team_name,
-                description=team_desc,
-                role=role,
+                description=team_desc or "",
+                role=assigned_role,
             )
 
         return await self.writer.execute_write(_write)

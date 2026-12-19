@@ -199,26 +199,34 @@ export function ConfirmDialog({
   };
   return (
     <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent widthClass="max-w-[420px]" className="p-20">
-        <div className="flex items-start gap-14">
-          <div className="flex size-36 shrink-0 items-center justify-center rounded-xl border border-rose-200/80 bg-rose-50 text-rose-500 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-400">
+      <DialogContent
+        widthClass="max-w-[440px]"
+        className="overflow-hidden border border-line bg-canvas p-0 shadow-xl"
+      >
+        <div className="flex items-start gap-14 p-20">
+          <div className="flex size-36 shrink-0 items-center justify-center rounded-xl border border-rose-200/80 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-400">
             <AlertTriangle className="size-18" strokeWidth={1.75} />
           </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-6 pt-2">
-            <DialogTitle className="text-[14px] font-semibold text-primary leading-snug pr-20">
+          <div className="flex min-w-0 flex-1 flex-col gap-6 pt-2 pr-18">
+            <DialogTitle className="max-h-[96px] overflow-y-auto break-words [overflow-wrap:anywhere] text-[14px] font-semibold leading-snug text-primary">
               {state?.title}
             </DialogTitle>
-            <DialogDescription className="text-[12px] text-secondary leading-relaxed">
+            <DialogDescription className="max-h-[120px] overflow-y-auto break-words [overflow-wrap:anywhere] text-[12px] leading-relaxed text-secondary">
               {state?.message}
             </DialogDescription>
           </div>
         </div>
-        <div className="mt-18 flex items-center justify-end gap-8 border-t border-line/60 pt-14">
-          <FooterError error={error} />
+        <div className="flex flex-wrap items-center justify-end gap-8 border-t border-line bg-subtle/40 px-20 py-12">
+          {error && (
+            <span className="mr-auto min-w-0 flex-1 break-words text-[12px] text-rose-600 dark:text-rose-400">
+              {error}
+            </span>
+          )}
           <Button
             variant="outline"
+            size="sm"
             onClick={onClose}
-            className="h-32 rounded-lg border-line/80 bg-subtle/40 px-14 text-[12px] font-medium text-primary hover:bg-subtle"
+            className="h-32 shrink-0 rounded-lg border-line bg-canvas px-14 text-[12px] font-medium text-primary hover:bg-subtle hover:text-primary"
           >
             Cancel
           </Button>
@@ -227,7 +235,7 @@ export function ConfirmDialog({
             size="sm"
             disabled={busy}
             onClick={() => void run()}
-            className="group/del gap-6 active:scale-[0.97]"
+            className="group/del h-32 shrink-0 gap-6 px-14 active:scale-[0.97]"
           >
             {busy ? (
               <Loader2 className="size-13 animate-spin" />

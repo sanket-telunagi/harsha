@@ -15,6 +15,7 @@ from server.connections.schemas import (
     RouteUsedView,
     Service,
 )
+from server.connections.sql_readonly import validate_readonly_sql
 from server.errors import TesterError
 from server.workbook.schemas import (
     WorkbookSchemaResponse,
@@ -42,6 +43,25 @@ def format_postgres_cell(val: Any) -> str | int | float | bool | None:
     return str(val)
 
 
+def _build_postgres_ssl_context(ssl_mode: str) -> ssl.SSLContext | None:
+    if ssl_mode in ("require", "verify-full"):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    if ssl_mode == "verify-ca":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    if ssl_mode == "prefer":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    return None
+
+
 async def connect_postgres(
     host: str,
     port: int,
@@ -53,17 +73,10 @@ async def connect_postgres(
 ) -> asyncpg.Connection:
     """Connect to a PostgreSQL database respecting the ssl_mode setting."""
     timeout_val = int(max(1.0, float(timeout_sec)))
-    ssl_ctx = None
-    if ssl_mode in ("prefer", "require"):
-        try:
-            ssl_ctx = ssl.create_default_context()
-            ssl_ctx.check_hostname = False
-            ssl_ctx.verify_mode = ssl.CERT_NONE
-        except Exception:
-            ssl_ctx = None
+    ssl_ctx = _build_postgres_ssl_context(ssl_mode)
 
     try:
-        if ssl_mode == "require":
+        if ssl_mode in ("require", "verify-ca", "verify-full"):
             return await asyncpg.connect(
                 host=host,
                 port=port,
@@ -232,12 +245,11 @@ async def execute_postgres_query(
         and "RETURNING" not in stmt_upper
     )
 
-    if readonly and is_modifying:
-        raise TesterError(
-            "connection.query_failed",
-            "Connection is read-only. Mutation statements are not permitted.",
-            400,
-        )
+    if readonly:
+        validate_readonly_sql(statement)
+        is_modifying = False
+    elif is_modifying:
+        pass
 
     try:
         if is_modifying:
@@ -262,7 +274,11 @@ async def execute_postgres_query(
                 warnings=[],
             )
 
-        records = await conn.fetch(statement, timeout=timeout_sec)
+        if readonly:
+            async with conn.transaction(readonly=True):
+                records = await conn.fetch(statement, timeout=timeout_sec)
+        else:
+            records = await conn.fetch(statement, timeout=timeout_sec)
         duration_ms = max(1, int((time.perf_counter() - t0) * 1000))
 
         if records:

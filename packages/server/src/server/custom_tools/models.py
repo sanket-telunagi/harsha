@@ -21,6 +21,7 @@ TabPlacement = Literal["top", "bottom", "left"]
 ScriptRuntime = Literal["python", "typescript"]
 ExecutionTarget = Literal["client_wasm", "server_sandboxed"]
 DefaultLaunchMode = Literal["glance", "modal", "new_tab"]
+StorageMode = Literal["notebook", "sqlite"]
 VariableType = Literal["string", "secret", "number", "boolean"]
 
 
@@ -156,7 +157,7 @@ class CustomToolSummary(msgspec.Struct, rename="camel", kw_only=True):
     description: str
     visibility: ToolVisibility
     owner_user_id: str
-    team_id: str
+    team_id: str | None = None
     grid_col_span: int = 2
     grid_row_span: int = 2
     default_launch_mode: DefaultLaunchMode = "glance"
@@ -176,7 +177,7 @@ class CustomToolDetail(msgspec.Struct, rename="camel", kw_only=True):
     description: str
     visibility: ToolVisibility
     owner_user_id: str
-    team_id: str
+    team_id: str | None = None
     layout: ContainerInstanceNode
     grid_col_span: int = 2
     grid_row_span: int = 2
@@ -237,6 +238,45 @@ class UpdateCustomToolRequest(
     backend_script: BackendScriptConfig | None = None
     variables: dict[str, VariableDefinition] | None = None
     variable_values: dict[str, Any] | None = None
+    commit_message: str = ""
+
+
+class ToolRevisionSummary(msgspec.Struct, rename="camel", kw_only=True):
+    """Metadata summary for a saved custom tool revision."""
+
+    id: str
+    tool_id: str
+    version: int
+    commit_message: str = ""
+    created_by: str | None = None
+    created_at: int
+
+
+class ToolRevisionDetail(msgspec.Struct, rename="camel", kw_only=True):
+    """Full snapshot of a saved custom tool revision."""
+
+    id: str
+    tool_id: str
+    version: int
+    layout_json: str
+    backend_script: str | None = None
+    commit_message: str = ""
+    created_by: str | None = None
+    created_at: int
+
+
+class ToolDiffResponse(msgspec.Struct, rename="camel", kw_only=True):
+    """Side-by-side comparison payload between two tool revisions."""
+
+    tool_id: str
+    from_version: int
+    to_version: int
+    from_layout_json: str
+    to_layout_json: str
+    from_backend_script: str
+    to_backend_script: str
+    layout_diff: str
+    script_diff: str
 
 
 # --- Tool Packages (manifest, catalog, import/export) ---
@@ -323,6 +363,24 @@ class RunCustomToolResponse(msgspec.Struct, rename="camel", kw_only=True):
     duration_ms: int = 0
 
 
+class ToolNotebookResponse(msgspec.Struct, rename="camel", kw_only=True):
+    """Marimo notebook source and active storage mode for a custom tool."""
+
+    tool_id: str
+    storage_mode: StorageMode
+    source: str
+    mount_url: str
+
+
+class UpdateToolNotebookRequest(msgspec.Struct, rename="camel", kw_only=True):
+    source: str
+    commit_message: str = "Updated marimo notebook"
+
+
+class SetStorageModeRequest(msgspec.Struct, rename="camel", kw_only=True):
+    storage_mode: StorageMode
+
+
 # --- Database Row Representations (APSW internal mappings) ---
 
 
@@ -331,7 +389,7 @@ class CustomToolRow(msgspec.Struct, frozen=True, kw_only=True):
 
     id: str
     owner_user_id: str
-    team_id: str
+    team_id: str | None = None
     name: str
     icon: str
     description: str
@@ -363,7 +421,7 @@ class CustomToolWithAccessRow(msgspec.Struct, frozen=True, kw_only=True):
 
     id: str
     owner_user_id: str
-    team_id: str
+    team_id: str | None = None
     name: str
     icon: str
     description: str

@@ -670,3 +670,163 @@ if __name__ == "__main__":
             json={},
         )
         assert denied.status_code in (403, 404), denied.text
+
+
+def test_inprocess_marimo_asgi_notebooks_and_custom_tools() -> None:
+    import re
+
+    env = _seed_team_users()
+    alice = env["alice"]
+    bob = env["bob"]
+    outsider = env["outsider"]
+
+    with TestClient(app=create_app()) as client:
+        _as(client, alice.session)
+
+        # 1. Create a team-shared (run-only) notebook
+        nb_res = client.post(
+            "/api/notebooks",
+            headers=WEB_HEADERS,
+            json={
+                "title": "In-Process Marimo NB",
+                "template": "blank",
+                "visibility": "team",
+                "teamAccess": "run",
+            },
+        )
+        assert nb_res.status_code == 201, nb_res.text
+        nb_id = nb_res.json()["notebook"]["id"]
+
+        # Trailing-slash redirect on both in-process and external proxy root
+        r_redir = client.get(
+            f"/api/marimo/notebooks/{nb_id}/edit", follow_redirects=False
+        )
+        assert r_redir.status_code == 307
+        assert r_redir.headers["location"] == f"/api/marimo/notebooks/{nb_id}/edit/"
+
+        r_proxy_redir = client.get(
+            f"/api/notebooks/{nb_id}/proxy/edit", follow_redirects=False
+        )
+        assert r_proxy_redir.status_code == 307
+        assert (
+            r_proxy_redir.headers["location"]
+            == f"/api/notebooks/{nb_id}/proxy/edit/"
+        )
+
+        # In-process Edit & Run HTML + static asset serving (without x-frame-options)
+        r_edit = client.get(f"/api/marimo/notebooks/{nb_id}/edit/")
+        assert r_edit.status_code == 200, r_edit.text
+        assert "marimo" in r_edit.text.lower()
+        assert "x-frame-options" not in r_edit.headers
+
+        # Verify in-process SessionManager receives caller's ephemeral tst_nb_ token via cli_args
+        # so `tester.whoami()` / `tester.connections` authenticate cleanly (no 401)
+        from server.custom_tools.marimo_embed import marimo_registry
+
+        alice_edit_app = marimo_registry.get_cached(
+            f"notebook:{nb_id}", "edit", alice.user_id
+        )
+        assert alice_edit_app is not None
+        alice_cli_args = alice_edit_app.state.session_manager.cli_args
+        alice_token = alice_cli_args.get("__tester_token__", "")
+        assert alice_token.startswith("tst_nb_"), alice_cli_args
+        assert alice_cli_args.get("__tester_api_url__", "").startswith("http://127.0.0.1:")
+
+        # Confirm the injected token authenticates `/api/auth/me` as Alice (without session cookie)
+        client.cookies.clear()
+        me_res = client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {alice_token}"}
+        )
+        assert me_res.status_code == 200, me_res.text
+        assert me_res.json()["user"]["id"] == alice.user_id
+        _as(client, alice.session)
+
+        r_run = client.get(f"/api/marimo/notebooks/{nb_id}/run/")
+        assert r_run.status_code == 200, r_run.text
+        assert "marimo" in r_run.text.lower()
+
+        asset_match = re.search(r'\./(assets/[^"\']+)', r_edit.text)
+        assert asset_match is not None
+        r_asset = client.get(
+            f"/api/marimo/notebooks/{nb_id}/edit/{asset_match.group(1)}"
+        )
+        assert r_asset.status_code == 200
+        assert len(r_asset.content) > 0
+
+        # Restart in-process kernel endpoint revokes old token and invalidates cache
+        r_restart = client.post(
+            f"/api/notebooks/{nb_id}/inprocess/restart",
+            headers=WEB_HEADERS,
+            json={"mode": "edit"},
+        )
+        assert r_restart.status_code == 200, r_restart.text
+        client.cookies.clear()
+        assert (
+            client.get(
+                "/api/auth/me", headers={"Authorization": f"Bearer {alice_token}"}
+            ).status_code
+            == 401
+        )
+
+        # RBAC: Bob (run-only) gets 403 on edit, 200 on run, with Bob's own distinct token
+        _as(client, bob.session)
+        assert client.get(f"/api/marimo/notebooks/{nb_id}/edit/").status_code == 403
+        assert client.get(f"/api/marimo/notebooks/{nb_id}/run/").status_code == 200
+        bob_run_app = marimo_registry.get_cached(
+            f"notebook:{nb_id}", "run", bob.user_id
+        )
+        assert bob_run_app is not None
+        bob_token = bob_run_app.state.session_manager.cli_args.get("__tester_token__", "")
+        assert bob_token.startswith("tst_nb_") and bob_token != alice_token
+        client.cookies.clear()
+        bob_me = client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {bob_token}"}
+        )
+        assert bob_me.status_code == 200
+        assert bob_me.json()["user"]["id"] == bob.user_id
+
+        # RBAC: Outsider gets 404
+        _as(client, outsider.session)
+        assert client.get(f"/api/marimo/notebooks/{nb_id}/run/").status_code == 404
+
+        # 2. Custom Tool in-process Marimo endpoints
+        _as(client, alice.session)
+        ct_res = client.post(
+            "/api/custom-tools",
+            headers=WEB_HEADERS,
+            json={
+                "name": "Embedded Marimo Tool",
+                "visibility": "private",
+                "layout": {
+                    "id": "root",
+                    "type": "container",
+                    "containerType": "stack",
+                    "props": {"direction": "vertical", "gap": 12},
+                    "children": [],
+                },
+            },
+        )
+        assert ct_res.status_code == 201, ct_res.text
+        tid = ct_res.json()["id"]
+
+        # Tool notebook storage endpoint works (verifies repository._conn() fix)
+        nb_state = client.get(f"/api/custom-tools/{tid}/notebook")
+        assert nb_state.status_code == 200, nb_state.text
+        assert nb_state.json()["storageMode"] == "notebook"
+
+        # Custom tool in-process ASGI mount (legacy /api/marimo/{tid}/ and /api/marimo/tools/{tid}/edit/)
+        r_ct_redir = client.get(f"/api/marimo/{tid}", follow_redirects=False)
+        assert r_ct_redir.status_code == 307
+        assert r_ct_redir.headers["location"] == f"/api/marimo/{tid}/"
+
+        r_ct_run = client.get(f"/api/marimo/{tid}/")
+        assert r_ct_run.status_code == 200
+        assert "marimo" in r_ct_run.text.lower()
+
+        r_ct_edit = client.get(f"/api/marimo/tools/{tid}/edit/")
+        assert r_ct_edit.status_code == 200
+        assert "marimo" in r_ct_edit.text.lower()
+
+        # Outsider cannot access Alice's private custom tool marimo app
+        _as(client, outsider.session)
+        assert client.get(f"/api/marimo/{tid}/").status_code == 404

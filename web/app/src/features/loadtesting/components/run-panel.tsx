@@ -245,15 +245,27 @@ export function RunPanel(props: RunPanelProps) {
                   )}
                   <span>{exportingPdf ? "Generating PDF…" : "PDF Document"}</span>
                 </UiSdkMenuItem>
-                <UiSdkMenuItem onSelect={() => window.open(getExportHtmlUrl(run.id), "_blank")}>
+                <UiSdkMenuItem
+                  onSelect={() =>
+                    window.open(getExportHtmlUrl(run.id), "_blank", "noopener,noreferrer")
+                  }
+                >
                   <FileText className="size-13 text-[#38bdf8]" />
                   <span>Interactive HTML</span>
                 </UiSdkMenuItem>
-                <UiSdkMenuItem onSelect={() => window.open(getExportJsonUrl(run.id), "_blank")}>
+                <UiSdkMenuItem
+                  onSelect={() =>
+                    window.open(getExportJsonUrl(run.id), "_blank", "noopener,noreferrer")
+                  }
+                >
                   <FileCode className="size-13 text-[#a855f7]" />
                   <span>Raw JSON</span>
                 </UiSdkMenuItem>
-                <UiSdkMenuItem onSelect={() => window.open(getExportCsvUrl(run.id), "_blank")}>
+                <UiSdkMenuItem
+                  onSelect={() =>
+                    window.open(getExportCsvUrl(run.id), "_blank", "noopener,noreferrer")
+                  }
+                >
                   <FileSpreadsheet className="size-13 text-[#22c55e]" />
                   <span>Time-Series CSV</span>
                 </UiSdkMenuItem>

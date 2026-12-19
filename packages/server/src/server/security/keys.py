@@ -1,5 +1,6 @@
 import os
 import secrets
+import tempfile
 from pathlib import Path
 
 import blake3
@@ -21,13 +22,26 @@ def _read_or_create_key_file(path: Path) -> bytes:
         return _validate_data_key(path.read_bytes(), str(path))
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        path.write_bytes(secrets.token_bytes(32))
-    else:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as file:
-            file.write(secrets.token_bytes(32))
-    return _validate_data_key(path.read_bytes(), str(path))
+    new_key = secrets.token_bytes(32)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        os.write(fd, new_key)
+        os.close(fd)
+        fd = -1
+        if os.name != "nt":
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        if tmp_path.exists():
+            tmp_path.unlink()
+    if path.exists():
+        return _validate_data_key(path.read_bytes(), str(path))
+    return new_key
 
 
 def get_or_create_data_key() -> bytes:

@@ -1,11 +1,17 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Edit3, ExternalLink, Maximize2, Wrench, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { type CustomToolDetail, fetchCustomTool } from "../api";
+import { Code2, Edit3, ExternalLink, Maximize2, Play, Wrench, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  type CustomToolDetail,
+  fetchCustomTool,
+  findMarimoWidgetNode,
+  resolveToolNewTabUrl,
+} from "../api";
 import { CurrentToolProvider, currentToolFrom } from "../engine/current-tool";
 import { OpenUIToolRunner } from "../engine/openui-tool-runner";
 import { ToolStateProvider } from "../engine/state";
 import { WidgetOutlet } from "../engine/widget-outlet";
+import "../registry";
 import { ToolVisibilityBadge } from "./tool-card-shared";
 
 export interface ToolSidePanelProps {
@@ -23,6 +29,18 @@ export function ToolSidePanel({ toolId, onClose, onOpenModal }: ToolSidePanelPro
   const [tool, setTool] = useState<CustomToolDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [marimoTabMode, setMarimoTabMode] = useState<"edit" | "run">("edit");
+
+  const marimoWidget = useMemo(
+    () => (tool?.layout ? findMarimoWidgetNode(tool.layout) : null),
+    [tool],
+  );
+
+  useEffect(() => {
+    if (marimoWidget) {
+      setMarimoTabMode(marimoWidget.mode === "edit" ? "edit" : "run");
+    }
+  }, [marimoWidget]);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,6 +62,7 @@ export function ToolSidePanel({ toolId, onClose, onOpenModal }: ToolSidePanelPro
   }, [toolId]);
 
   const canEdit = Boolean(tool?.canEdit ?? tool?.can_edit);
+  const effectiveMarimoTabMode = marimoTabMode === "edit" && !canEdit ? "run" : marimoTabMode;
 
   return (
     <aside
@@ -67,6 +86,40 @@ export function ToolSidePanel({ toolId, onClose, onOpenModal }: ToolSidePanelPro
         </div>
 
         <div className="flex items-center gap-4 shrink-0">
+          {marimoWidget && (
+            <div
+              className="flex items-center bg-subtle/80 border border-border rounded-md p-2"
+              title="Mode used when opening Marimo in a new tab"
+            >
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => setMarimoTabMode("edit")}
+                data-testid="side-panel-marimo-mode-edit"
+                className={`h-22 px-7 rounded text-[11px] font-medium inline-flex items-center gap-3 transition cursor-pointer disabled:opacity-45 ${
+                  effectiveMarimoTabMode === "edit"
+                    ? "bg-background text-indigo-600 dark:text-indigo-300 font-semibold shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Code2 className="size-11" />
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarimoTabMode("run")}
+                data-testid="side-panel-marimo-mode-run"
+                className={`h-22 px-7 rounded text-[11px] font-medium inline-flex items-center gap-3 transition cursor-pointer ${
+                  effectiveMarimoTabMode === "run"
+                    ? "bg-background text-emerald-600 dark:text-emerald-300 font-semibold shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Play className="size-11" />
+                Run
+              </button>
+            </div>
+          )}
           {canEdit && (
             <button
               type="button"
@@ -92,8 +145,19 @@ export function ToolSidePanel({ toolId, onClose, onOpenModal }: ToolSidePanelPro
           )}
           <button
             type="button"
-            onClick={() => window.open(`/tools/${toolId}?standalone=1`, "_blank")}
-            title="Open in New Tab"
+            onClick={() => {
+              const url = resolveToolNewTabUrl(
+                toolId,
+                tool,
+                marimoWidget ? effectiveMarimoTabMode : undefined,
+              );
+              window.open(url, "_blank", "noopener,noreferrer");
+            }}
+            title={
+              marimoWidget
+                ? `Open Marimo in New Tab (${effectiveMarimoTabMode} mode)`
+                : "Open in New Tab"
+            }
             className="size-28 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition"
           >
             <ExternalLink className="size-13" />

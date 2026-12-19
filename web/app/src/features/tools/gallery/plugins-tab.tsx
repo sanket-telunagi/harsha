@@ -96,7 +96,11 @@ export function PluginsTab({ searchQuery = "" }: PluginsTabProps) {
 
   const openPlugin = (plugin: ExternalPluginSummary) => {
     if (plugin.launchMode === "new_tab") {
-      window.open(`/tools/p/${encodeURIComponent(plugin.id)}?standalone=1`, "_blank");
+      window.open(
+        `/tools/p/${encodeURIComponent(plugin.id)}?standalone=1`,
+        "_blank",
+        "noopener,noreferrer",
+      );
       return;
     }
     void navigate({

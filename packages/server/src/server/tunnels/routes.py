@@ -1,5 +1,6 @@
 from typing import Any, Literal
 
+import msgspec
 from litestar import Request, delete, get, patch, post, put
 from litestar.connection import ASGIConnection
 from litestar.handlers.base import BaseRouteHandler
@@ -413,6 +414,31 @@ async def tunnel_access_request_review(
     )
 
 
+class ExecTunnelCommandRequest(msgspec.Struct, rename="camel"):
+    command: str
+    timeout: float = 60.0
+
+
+@post(
+    "/api/tunnels/{tunnel_id:str}/exec",
+    guards=SESSION_WRITE_GUARDS,
+    status_code=200,
+)
+async def tunnels_exec(
+    request: Request[Any, Any, Any],
+    tunnel_id: FromPath[str],
+    data: ExecTunnelCommandRequest,
+) -> dict[str, Any]:
+    actor, service, request_id = _ctx(request)
+    return await service.exec_command(
+        actor,
+        tunnel_id,
+        data.command,
+        request_id,
+        timeout_seconds=data.timeout,
+    )
+
+
 tunnel_handlers = [
     tunnels_check,
     tunnels_list,
@@ -422,6 +448,7 @@ tunnel_handlers = [
     tunnels_delete,
     tunnels_check_stored,
     tunnels_retry,
+    tunnels_exec,
     tunnels_status,
     tunnels_bastion_config,
     tunnels_hop_credential,

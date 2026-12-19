@@ -9,7 +9,7 @@ import msgspec
 from server.auth.service import ALLOWED_ACCESS_TOKEN_SCOPES
 from server.custom_tools.models import BackendScriptConfig, ToolManifest
 from server.errors import TesterError
-from server.sandbox.runner import list_actions
+from server.sandbox.runner import list_actions, validate_script_ast
 
 
 def script_problems(script: BackendScriptConfig | None) -> dict[str, str]:
@@ -20,6 +20,13 @@ def script_problems(script: BackendScriptConfig | None) -> dict[str, str]:
     unknown = sorted(set(script.scopes) - ALLOWED_ACCESS_TOKEN_SCOPES)
     if unknown:
         problems["backendScript.scopes"] = f"Unknown scopes: {', '.join(unknown)}."
+
+    try:
+        validate_script_ast(script.code)
+    except TesterError as exc:
+        problems["backendScript.code"] = exc.message
+    except SyntaxError as exc:
+        problems["backendScript.code"] = f"Syntax error at line {exc.lineno}: {exc.msg}"
 
     defined = set(list_actions(script.code))
     seen: set[str] = set()

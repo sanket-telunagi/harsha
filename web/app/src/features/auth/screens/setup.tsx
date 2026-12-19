@@ -19,15 +19,14 @@ import {
 } from "ui";
 import { post } from "@/api/client";
 import type {
-  SetupAdminResponse,
   SetupAuthenticatorResponse,
   SetupRecoveryCodesResponse,
   SetupTokenResponse,
 } from "../api";
 import { DevResetButton } from "../dev-reset";
 import { apiErrorState, formDataRecord } from "../form";
-import { minimumPasswordLength, NewPasswordFields } from "../new-password-fields";
 import { setupEyebrow, setupSteps } from "../setup";
+import { SetupAdminForm } from "../setup-admin-form";
 import { invalidateAuthStatus } from "../status";
 
 function steps(current: number) {
@@ -94,74 +93,12 @@ export function SetupTokenScreen() {
 }
 
 export function SetupAdministratorScreen() {
-  const navigate = useNavigate();
-  const [pending, setPending] = useState(false);
-  const [formMessage, setFormMessage] = useState<string | null>(null);
-  const [validationErrors, setValidationErrors] = useState<Record<string, string | string[]>>({});
-
   return (
-    <AuthLayout steps={steps(0)}>
-      <PageIntro
-        eyebrow={[setupEyebrow, "Administrator"]}
-        title="Create the first admin"
-        description="This account administers tester; team data access is granted separately."
-      />
-      <AuthForm
-        validationErrors={validationErrors}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const body = formDataRecord(event.currentTarget);
-          setPending(true);
-          setFormMessage(null);
-          setValidationErrors({});
-          void post<SetupAdminResponse>("/api/setup/administrator", {
-            fullName: body.fullName,
-            email: body.email,
-            password: body.password,
-            passwordConfirmation: body.passwordConfirmation,
-          })
-            .then(async (data) => {
-              invalidateAuthStatus();
-              if (data.setupStep === "ready") {
-                await navigate({ to: "/sign-in" });
-                return;
-              }
-              await navigate({ to: "/setup/authenticator" });
-            })
-            .catch((error: unknown) => {
-              const state = apiErrorState(error);
-              setFormMessage(state.formMessage);
-              setValidationErrors(state.validationErrors);
-            })
-            .finally(() => setPending(false));
-        }}
-      >
-        {formMessage && <FormMessage>{formMessage}</FormMessage>}
-        <TextField
-          name="fullName"
-          label="Full name"
-          autoComplete="name"
-          autoCapitalize="words"
-          isRequired
-        />
-        <TextField
-          name="email"
-          type="email"
-          label="Work email"
-          placeholder="you@company.com"
-          autoComplete="username"
-          isRequired
-        />
-        <NewPasswordFields
-          label="Password"
-          confirmationLabel="Confirm password"
-          description={`At least ${minimumPasswordLength} characters. Checked against an offline compromised-password list.`}
-        />
-        <PrimaryAction isDisabled={pending}>
-          {pending ? "Creating…" : "Create administrator and continue"}
-        </PrimaryAction>
-      </AuthForm>
-    </AuthLayout>
+    <div className="flex min-h-svh flex-col items-center justify-center gap-[24px] bg-white p-[24px] font-[family-name:var(--font-geist)] text-[#0a0a0a] antialiased md:p-[40px] dark:bg-[#09090b] dark:text-[#fafafa]">
+      <div className="w-full max-w-[384px]">
+        <SetupAdminForm />
+      </div>
+    </div>
   );
 }
 

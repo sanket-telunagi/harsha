@@ -226,7 +226,7 @@ class TunnelService:
             raise TesterError("tunnel.not_found", "Tunnel not found.", 404)
         is_mgr = (
             actor.platform_role == "admin"
-            or tunnel.created_by == actor.user_id
+            or (tunnel.owner_team_id is None and tunnel.created_by == actor.user_id)
             or is_manager(
                 conn, actor.user_id, actor.platform_role, tunnel.owner_team_id
             )
@@ -244,7 +244,11 @@ class TunnelService:
         tunnel = get_tunnel(conn, target.tunnel_id)
         is_mgr = (
             actor.platform_role == "admin"
-            or (tunnel is not None and tunnel.created_by == actor.user_id)
+            or (
+                tunnel is not None
+                and tunnel.owner_team_id is None
+                and tunnel.created_by == actor.user_id
+            )
             or is_manager(
                 conn, actor.user_id, actor.platform_role, target.owner_team_id
             )
@@ -276,8 +280,10 @@ class TunnelService:
 
     # Hops
 
-    def _hop_config(self, hop: HopInput, position: int) -> HopConfig:
-        host = validate_hop_host(hop.host)
+    def _hop_config(
+        self, hop: HopInput, position: int, *, allow_loopback: bool = False
+    ) -> HopConfig:
+        host = validate_hop_host(hop.host, allow_loopback=allow_loopback)
         _check_port(hop.port, f"hops.{position}.port")
         username = _clean_text(
             hop.username,
@@ -309,10 +315,15 @@ class TunnelService:
             host_key=host_key or None,
         )
 
-    def _hop_configs(self, hops: list[HopInput]) -> list[HopConfig]:
+    def _hop_configs(
+        self, hops: list[HopInput], *, allow_loopback: bool = False
+    ) -> list[HopConfig]:
         if not 1 <= len(hops) <= 4:
             raise _invalid("A tunnel has 1 to 4 hops.", "hops")
-        return [self._hop_config(hop, index + 1) for index, hop in enumerate(hops)]
+        return [
+            self._hop_config(hop, index + 1, allow_loopback=allow_loopback)
+            for index, hop in enumerate(hops)
+        ]
 
     def _check_target_address(
         self, actor: Actor, host: str | None, port: int | None
@@ -334,7 +345,9 @@ class TunnelService:
             self._require_owner_permission(conn, actor, data.owner_team_id)
         finally:
             conn.close()
-        configs = self._hop_configs(data.hops)
+        configs = self._hop_configs(
+            data.hops, allow_loopback=(actor.platform_role == "admin")
+        )
         target = self._check_target_address(actor, data.target_host, data.target_port)
         try:
             results, probe = await check_hops(
@@ -457,7 +470,9 @@ class TunnelService:
         )
         _check_range(data.max_connections, 1, 4, "maxConnections", "SSH connections")
         _check_range(data.max_channels, 1, 512, "maxChannels", "Channels")
-        configs = self._hop_configs(data.hops)
+        configs = self._hop_configs(
+            data.hops, allow_loopback=(actor.platform_role == "admin")
+        )
         for hop in configs:
             if hop.host_key is None:
                 raise TesterError(
@@ -824,6 +839,7 @@ class TunnelService:
                 host_key=hop.host_key,
             ),
             position,
+            allow_loopback=(actor.platform_role == "admin"),
         )
         blob, public_sha = self._seal_hop(tunnel.id, config)
         now = now_ms()
@@ -2160,6 +2176,30 @@ class TunnelService:
 
         for target_id in await self.writer.execute_write(write):
             await self.manager.reauthorize(target_id=target_id)
+
+    async def exec_command(
+        self,
+        actor: Actor,
+        tunnel_id: str,
+        command: str,
+        request_id: str,
+        *,
+        timeout_seconds: float = 60.0,
+    ) -> dict[str, Any]:
+        """Execute a remote shell command on an existing SSH tunnel."""
+        if self.manager is None:
+            raise TesterError(
+                "tunnel.unavailable",
+                "Tunnel runtime manager is not active.",
+                503,
+            )
+        return await self.manager.exec_command(
+            Principal.from_actor(actor),
+            tunnel_id,
+            command,
+            timeout_seconds=timeout_seconds,
+            request_id=request_id,
+        )
 
     def mcp_targets(self, actor: Actor) -> list[dict[str, Any]]:
         views, _ = self.list_user_targets(actor)

@@ -359,15 +359,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     schema_parser.add_argument("--out", type=Path, default=None, help="Write to a file")
 
+    from server.backup.cli import add_db_subparser, db_cmd
     from server.plugins.cli import add_plugins_subparser, plugins_cmd
 
+    add_db_subparser(commands)
     add_plugins_subparser(commands)
 
     args = parser.parse_args(argv)
     data_dir = getattr(args, "dir", None)
     if data_dir:
-        os.environ["TESTER_DATA_DIR"] = str(Path(data_dir).resolve())
+        resolved_dir = str(Path(data_dir).resolve())
+        os.environ["HARSHA_DATA_DIR"] = resolved_dir
+        os.environ["TESTER_DATA_DIR"] = resolved_dir
 
+    if args.command == "db":
+        raise SystemExit(db_cmd(args))
     if args.command == "tools":
         raise SystemExit(tools_cmd(args))
     if args.command == "plugins":
@@ -407,7 +413,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         if totp is not None:
             from server.config import normalize_totp_mode
 
-            os.environ["TESTER_TOTP_MODE"] = normalize_totp_mode(totp)
+            normalized_totp = normalize_totp_mode(totp)
+            os.environ["HARSHA_TOTP_MODE"] = normalized_totp
+            os.environ["TESTER_TOTP_MODE"] = normalized_totp
         serve(
             host=getattr(args, "host", None),
             port=getattr(args, "port", None),

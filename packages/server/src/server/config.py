@@ -82,25 +82,21 @@ class Settings(msgspec.Struct, rename="camel"):
 
 
 def load_dotenv_if_present() -> None:
-    """Loads key-value pairs from .env in CWD or TESTER_DATA_DIR into os.environ if not already set."""
-    candidates = [
-        Path.cwd() / ".env",
-        get_data_dir() / ".env",
-    ]
-    for env_file in candidates:
-        if env_file.is_file():
-            try:
-                for line in env_file.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if not line or line.startswith("#") or "=" not in line:
-                        continue
-                    key, val = line.split("=", 1)
-                    key = key.strip()
-                    val = val.strip().strip("'").strip('"')
-                    if key and key not in os.environ:
-                        os.environ[key] = val
-            except Exception:
-                pass
+    """Loads key-value pairs from .env inside the trusted data dir if not already set."""
+    env_file = get_data_dir() / ".env"
+    if env_file.is_file():
+        try:
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip().strip("'").strip('"')
+                if key and key not in os.environ:
+                    os.environ[key] = val
+        except Exception:
+            pass
 
 
 def get_persisted_totp_mode(db_path: Path | None = None) -> TotpMode | None:
@@ -172,7 +168,8 @@ def persist_totp_mode(
                     flags=re.MULTILINE,
                 )
             else:
-                new_content = content.rstrip() + f'\ntotp_mode = "{resolved}"\n'
+                # Top-level TOML key must precede any [section] header
+                new_content = f'totp_mode = "{resolved}"\n' + content.lstrip("\n")
             c_path.write_text(new_content, encoding="utf-8")
         except Exception:
             pass

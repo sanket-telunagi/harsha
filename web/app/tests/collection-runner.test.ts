@@ -987,4 +987,78 @@ describe("collection runner", () => {
     expect(skipResults[0]?.skipped).toBe(true);
     expect(isResultPassed(skipResults[0]!)).toBe(true);
   });
+
+  it("carries Set-Cookie headers across sequential requests in an iteration", async () => {
+    const reqLogin = {
+      ...request("login", "Login"),
+      url: "https://app.example/login",
+      sort_order: 0,
+    };
+    const reqApi = {
+      ...request("api", "API"),
+      url: "https://app.example/rest/data",
+      sort_order: 1,
+    };
+    const details = new Map<string, RequestDetail>([
+      [
+        reqLogin.id,
+        {
+          ...requestDetail(reqLogin),
+          data: {
+            ...requestDetail(reqLogin).data,
+            pre_request_script: null,
+            post_request_script: null,
+          },
+        },
+      ],
+      [
+        reqApi.id,
+        {
+          ...requestDetail(reqApi),
+          data: {
+            ...requestDetail(reqApi).data,
+            pre_request_script: null,
+            post_request_script: null,
+          },
+        },
+      ],
+    ]);
+    const sentCookieHeaders: Array<string | undefined> = [];
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [reqLogin, reqApi] },
+      requests: [reqLogin, reqApi],
+      iterations: 1,
+      mode: "sequential",
+      parallel: false,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async (id) => details.get(id)!,
+      send: async (input) => {
+        const cookieHeader = input.headers.find(
+          (h) => h.enabled && h.name.toLowerCase() === "cookie",
+        )?.value;
+        sentCookieHeaders.push(cookieHeader);
+        if (input.request_id === "login") {
+          return {
+            ...response(input.url),
+            headers: [
+              { name: "set-cookie", value: "apmsessionid=sess123; Path=/; HttpOnly; Secure" },
+            ],
+          };
+        }
+        return response(input.url);
+      },
+      runScript: async (input, _timeout, opts) =>
+        executeScript(input, undefined, () => performance.now(), opts?.sendRequest),
+      capture: async () => {},
+    });
+
+    expect(results).toHaveLength(2);
+    expect(sentCookieHeaders).toEqual([undefined, "apmsessionid=sess123"]);
+  });
 });

@@ -1,4 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { AlertCircle, ArrowRight, Check, GalleryVerticalEnd, Loader2, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   AuthForm,
@@ -15,6 +16,8 @@ import {
   TextField,
 } from "ui";
 import { get, post } from "@/api/client";
+import { UiSdkButton } from "@/components/ui-sdk/button";
+import { cn } from "@/lib/utils";
 import { AppLayout } from "@/shell/app-layout";
 import type {
   AvailableTeamRow,
@@ -26,84 +29,197 @@ import type {
   TeamsListResponse,
 } from "../api";
 import { apiErrorState, formDataRecord } from "../form";
-import { invalidateAuthStatus } from "../status";
+import { clearSessionClientStorage, invalidateAuthStatus } from "../status";
 
 export function ChooseTeamScreen() {
   const navigate = useNavigate();
   const [teams, setTeams] = useState<TeamInfo[]>([]);
+  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
+  const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [formMessage, setFormMessage] = useState<string | null>(null);
-  const [validationErrors, setValidationErrors] = useState<Record<string, string | string[]>>({});
 
   useEffect(() => {
     void get<TeamsListResponse>("/api/teams")
-      .then((data) => setTeams(data.teams))
+      .then((data) => {
+        setTeams(data.teams);
+        if (data.teams.length > 0 && data.teams[0]) {
+          setSelectedTeamId((curr) => curr || data.teams[0]!.id);
+        }
+      })
       .catch((error: unknown) => {
         const state = apiErrorState(error);
         setFormMessage(state.formMessage);
-      });
+      })
+      .finally(() => setLoading(false));
   }, []);
 
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !selectedTeamId) return;
+    setPending(true);
+    setFormMessage(null);
+    void post<{ team: TeamInfo }>("/api/session/team", { teamId: selectedTeamId })
+      .then(async (result) => {
+        invalidateAuthStatus();
+        await navigate({ to: "/workspace", search: { team: result.team.id } });
+      })
+      .catch((error: unknown) => {
+        const state = apiErrorState(error);
+        setFormMessage(state.formMessage);
+      })
+      .finally(() => setPending(false));
+  }
+
   return (
-    <AuthLayout>
-      <PageIntro
-        eyebrow="Authorized teams"
-        title="Choose a team"
-        description="Select one of the teams you are allowed to access."
-      />
-      <AuthForm
-        validationErrors={validationErrors}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const body = formDataRecord(event.currentTarget);
-          setPending(true);
-          setFormMessage(null);
-          setValidationErrors({});
-          void post<{ team: TeamInfo }>("/api/session/team", { teamId: body.team })
-            .then(async (result) => {
-              invalidateAuthStatus();
-              await navigate({ to: "/workspace", search: { team: result.team.id } });
-            })
-            .catch((error: unknown) => {
-              const state = apiErrorState(error);
-              setFormMessage(state.formMessage);
-              setValidationErrors(state.validationErrors);
-            })
-            .finally(() => setPending(false));
-        }}
-      >
-        {formMessage && <FormMessage>{formMessage}</FormMessage>}
-        <TeamOptionGroup name="team" aria-label="Teams" defaultValue={teams[0]?.id} isRequired>
-          {teams.map((team) => (
-            <TeamOption
-              key={team.id}
-              value={team.id}
-              title={team.name}
-              description={team.description ?? ""}
-            />
-          ))}
-        </TeamOptionGroup>
-        <PrimaryAction isDisabled={pending || teams.length === 0}>
-          {pending ? "Continuing…" : "Continue to workspace"}
-        </PrimaryAction>
-      </AuthForm>
-      <div className="flex flex-col gap-8 pt-4">
-        <TextAction
-          onPress={() => {
-            void navigate({ to: "/teams/pending" });
-          }}
-        >
-          Find & request to join teams →
-        </TextAction>
-        <TextAction
-          onPress={() => {
-            void navigate({ to: "/teams/new" });
-          }}
-        >
-          Create a new team →
-        </TextAction>
+    <div className="flex min-h-svh flex-col items-center justify-center gap-[24px] bg-white p-[24px] font-[family-name:var(--font-geist)] text-[#0a0a0a] antialiased md:p-[40px] dark:bg-[#09090b] dark:text-[#fafafa]">
+      <div className="w-full max-w-[384px]">
+        <div className="flex flex-col gap-[24px]">
+          <form onSubmit={handleSubmit} noValidate>
+            <div className="flex flex-col gap-[20px]">
+              <div className="flex flex-col items-center gap-[8px] text-center">
+                <div className="flex size-[32px] items-center justify-center rounded-[6px] text-[#0a0a0a] dark:text-[#fafafa]">
+                  <GalleryVerticalEnd className="size-[24px]" strokeWidth={1.75} />
+                </div>
+                <h1 className="text-[20px] leading-[28px] font-bold tracking-[-0.015em] text-[#0a0a0a] dark:text-[#fafafa]">
+                  Choose a team
+                </h1>
+                <p className="text-[13px] leading-[19px] font-normal text-[#737373] dark:text-[#a3a3a3]">
+                  Select one of the teams you are allowed to access.
+                </p>
+              </div>
+
+              {formMessage && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-[8px] rounded-[6px] border border-[#dc2626]/25 bg-[#dc2626]/[0.06] px-[12px] py-[10px] text-[13px] leading-[18px] text-[#dc2626] dark:border-[#ef4444]/30 dark:bg-[#ef4444]/10 dark:text-[#fca5a5]"
+                >
+                  <AlertCircle className="mt-[1px] size-[15px] shrink-0" />
+                  <span>{formMessage}</span>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-[12px]">
+                {loading ? (
+                  <div className="flex items-center justify-center gap-[8px] rounded-[6px] border border-[#e5e5e5] py-[20px] text-[13px] text-[#737373] dark:border-white/15 dark:text-[#a3a3a3]">
+                    <Loader2 className="size-[15px] animate-spin" />
+                    <span>Loading teams…</span>
+                  </div>
+                ) : teams.length > 0 ? (
+                  <fieldset className="flex flex-col gap-[8px]">
+                    <legend className="sr-only">Authorized teams</legend>
+                    {teams.map((team) => {
+                      const selected = team.id === selectedTeamId;
+                      return (
+                        <label
+                          key={team.id}
+                          className={cn(
+                            "flex cursor-pointer items-start gap-[12px] rounded-[6px] border px-[12px] py-[10px] transition-colors",
+                            selected
+                              ? "border-[#171717] bg-[#f5f5f5]/70 dark:border-[#e5e5e5] dark:bg-white/[0.06]"
+                              : "border-[#e5e5e5] bg-transparent hover:bg-[#f5f5f5]/40 dark:border-white/15 dark:hover:bg-white/[0.03]",
+                          )}
+                        >
+                          <input
+                            type="radio"
+                            name="team"
+                            value={team.id}
+                            checked={selected}
+                            onChange={() => setSelectedTeamId(team.id)}
+                            className="sr-only"
+                          />
+                          <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+                            <div className="flex items-center gap-[8px]">
+                              <span className="truncate text-[14px] font-medium text-[#0a0a0a] dark:text-[#fafafa]">
+                                {team.name}
+                              </span>
+                              {team.role && (
+                                <span className="shrink-0 rounded-[4px] border border-[#e5e5e5] px-[6px] py-[1px] text-[11px] font-medium text-[#737373] capitalize dark:border-white/15 dark:text-[#a3a3a3]">
+                                  {team.role}
+                                </span>
+                              )}
+                            </div>
+                            {team.description && (
+                              <span className="text-[12px] leading-[17px] text-[#737373] dark:text-[#a3a3a3]">
+                                {team.description}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "mt-[2px] flex size-[18px] shrink-0 items-center justify-center rounded-full border",
+                              selected
+                                ? "border-[#171717] bg-[#171717] text-[#fafafa] dark:border-[#e5e5e5] dark:bg-[#e5e5e5] dark:text-[#171717]"
+                                : "border-[#d4d4d4] dark:border-white/25",
+                            )}
+                          >
+                            {selected && <Check className="size-[11px]" strokeWidth={2.5} />}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </fieldset>
+                ) : (
+                  <div className="flex flex-col items-center gap-[6px] rounded-[6px] border border-dashed border-[#e5e5e5] px-[16px] py-[20px] text-center dark:border-white/15">
+                    <Users className="size-[18px] text-[#737373] dark:text-[#a3a3a3]" />
+                    <p className="text-[13px] font-medium text-[#0a0a0a] dark:text-[#fafafa]">
+                      No teams yet
+                    </p>
+                    <p className="text-[12px] text-[#737373] dark:text-[#a3a3a3]">
+                      Request to join an existing team or create a new one below.
+                    </p>
+                  </div>
+                )}
+
+                <UiSdkButton
+                  type="submit"
+                  size="md"
+                  className="mt-[4px] w-full"
+                  disabled={pending || loading || teams.length === 0 || !selectedTeamId}
+                >
+                  {pending && <Loader2 className="size-[15px] animate-spin" />}
+                  <span>{pending ? "Continuing…" : "Continue to workspace"}</span>
+                </UiSdkButton>
+              </div>
+            </div>
+          </form>
+
+          <div className="flex flex-col gap-[8px]">
+            <UiSdkButton
+              variant="outline"
+              size="md"
+              className="w-full justify-between"
+              onClick={() => {
+                void navigate({ to: "/teams/pending" });
+              }}
+            >
+              <span>Find &amp; request to join teams</span>
+              <ArrowRight className="size-[15px]" aria-hidden="true" />
+            </UiSdkButton>
+            <UiSdkButton
+              variant="outline"
+              size="md"
+              className="w-full justify-between"
+              onClick={() => {
+                void navigate({ to: "/teams/new" });
+              }}
+            >
+              <span>Create a new team</span>
+              <ArrowRight className="size-[15px]" aria-hidden="true" />
+            </UiSdkButton>
+          </div>
+
+          <p className="flex items-center justify-center gap-[10px] px-[24px] text-center text-[13px] leading-[20px] text-[#737373] dark:text-[#a3a3a3]">
+            <span className="font-medium text-[#0a0a0a] dark:text-[#fafafa]">harsha</span>
+            <span aria-hidden="true" className="text-[#d4d4d4] dark:text-white/25">
+              |
+            </span>
+            <span>Team workspace</span>
+          </p>
+        </div>
       </div>
-    </AuthLayout>
+    </div>
   );
 }
 
@@ -294,6 +410,7 @@ export function TeamAccessPendingScreen() {
       <TextAction
         onPress={() => {
           void post("/api/auth/sign-out").finally(() => {
+            clearSessionClientStorage();
             invalidateAuthStatus();
             void navigate({ to: "/sign-in" });
           });
@@ -518,6 +635,7 @@ export function WorkspaceScreen() {
           <TextAction
             onPress={() => {
               void post("/api/auth/sign-out").finally(() => {
+                clearSessionClientStorage();
                 invalidateAuthStatus();
                 void navigate({ to: "/sign-in" });
               });

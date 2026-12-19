@@ -18,13 +18,33 @@ from urllib.parse import urlsplit
 import httpx
 
 
+def _marimo_cli_arg(name: str) -> str:
+    """Read per-session config injected via Marimo `cli_args` for in-process kernels."""
+    try:
+        import marimo as mo
+
+        val = mo.cli_args().get(name)
+        if isinstance(val, str):
+            return val.strip()
+        if isinstance(val, list) and val and isinstance(val[0], str):
+            return val[0].strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _base_url() -> str:
-    url = os.environ.get("TESTER_API_URL", "http://127.0.0.1:8787").rstrip("/")
+    url = (
+        _marimo_cli_arg("__tester_api_url__")
+        or os.environ.get("TESTER_API_URL", "http://127.0.0.1:8787")
+    ).rstrip("/")
     return url
 
 
 def _headers() -> dict[str, str]:
-    token = os.environ.get("TESTER_TOKEN", "").strip()
+    token = _marimo_cli_arg("__tester_token__") or os.environ.get(
+        "TESTER_TOKEN", ""
+    ).strip()
     headers = {"accept": "application/json"}
     if token:
         headers["authorization"] = f"Bearer {token}"

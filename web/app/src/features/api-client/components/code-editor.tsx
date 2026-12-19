@@ -241,6 +241,190 @@ function attachVariables(
       return { suggestions: [] };
     },
   });
+const SCRIPT_API_COMPLETIONS: Record<
+  string,
+  {
+    label: string;
+    insertText: string;
+    detail: string;
+    documentation: string;
+    kind: "method" | "property" | "snippet";
+  }[]
+> = {
+  pm: [
+    { label: "environment", insertText: "environment", detail: "Environment variables", documentation: "Get, set, unset, or clear environment variables.", kind: "property" },
+    { label: "variables", insertText: "variables", detail: "Scoped variables", documentation: "Read or update variables across scopes.", kind: "property" },
+    { label: "globals", insertText: "globals", detail: "Global variables", documentation: "Get, set, unset, or clear global variables.", kind: "property" },
+    { label: "collectionVariables", insertText: "collectionVariables", detail: "Collection variables", documentation: "Get, set, unset, or clear collection variables.", kind: "property" },
+    { label: "request", insertText: "request", detail: "Current request", documentation: "Inspect or mutate URL, headers, method, and body.", kind: "property" },
+    { label: "response", insertText: "response", detail: "Current response", documentation: "Inspect status, headers, time, text, and JSON body.", kind: "property" },
+    { label: "test", insertText: 'test("${1:name}", () => {\n  ${0}\n});', detail: "test(name, fn)", documentation: "Define a test assertion block.", kind: "snippet" },
+    { label: "expect", insertText: "expect(${1:value})", detail: "expect(value)", documentation: "Create an assertion expectation.", kind: "snippet" },
+    { label: "sendRequest", insertText: "sendRequest(${1:url})", detail: "sendRequest(req)", documentation: "Send an auxiliary HTTP request from a script.", kind: "snippet" },
+    { label: "execution", insertText: "execution", detail: "Execution control", documentation: "Control request flow (e.g. skipRequest).", kind: "property" },
+    { label: "tables", insertText: "tables", detail: "Data tables", documentation: "Save or upsert records into workspace tables.", kind: "property" },
+    { label: "seq", insertText: "seq", detail: "Sequences", documentation: "Fetch the next value from a sequence.", kind: "property" },
+  ],
+  "pm.environment": [
+    { label: "get", insertText: 'get("${1:key}")', detail: "get(key): string", documentation: "Get an environment variable value.", kind: "snippet" },
+    { label: "set", insertText: 'set("${1:key}", ${2:value})', detail: "set(key, value)", documentation: "Set an environment variable value.", kind: "snippet" },
+    { label: "unset", insertText: 'unset("${1:key}")', detail: "unset(key)", documentation: "Remove an environment variable.", kind: "snippet" },
+    { label: "has", insertText: 'has("${1:key}")', detail: "has(key): boolean", documentation: "Check if an environment variable exists.", kind: "snippet" },
+    { label: "clear", insertText: "clear()", detail: "clear()", documentation: "Clear all environment variables.", kind: "method" },
+    { label: "toObject", insertText: "toObject()", detail: "toObject(): Record<string, string>", documentation: "Return all environment variables as an object.", kind: "method" },
+  ],
+  "pm.variables": [
+    { label: "get", insertText: 'get("${1:key}")', detail: "get(key): string", documentation: "Get a variable value from active scopes.", kind: "snippet" },
+    { label: "set", insertText: 'set("${1:key}", ${2:value})', detail: "set(key, value)", documentation: "Set a local variable value.", kind: "snippet" },
+    { label: "unset", insertText: 'unset("${1:key}")', detail: "unset(key)", documentation: "Remove a local variable.", kind: "snippet" },
+    { label: "has", insertText: 'has("${1:key}")', detail: "has(key): boolean", documentation: "Check if a variable exists.", kind: "snippet" },
+    { label: "replaceIn", insertText: 'replaceIn("${1:{{var}}}")', detail: "replaceIn(template): string", documentation: "Resolve {{variable}} templates in a string.", kind: "snippet" },
+    { label: "toObject", insertText: "toObject()", detail: "toObject(): Record<string, string>", documentation: "Return merged variables as an object.", kind: "method" },
+  ],
+  "pm.globals": [
+    { label: "get", insertText: 'get("${1:key}")', detail: "get(key): string", documentation: "Get a global variable value.", kind: "snippet" },
+    { label: "set", insertText: 'set("${1:key}", ${2:value})', detail: "set(key, value)", documentation: "Set a global variable value.", kind: "snippet" },
+    { label: "unset", insertText: 'unset("${1:key}")', detail: "unset(key)", documentation: "Remove a global variable.", kind: "snippet" },
+    { label: "has", insertText: 'has("${1:key}")', detail: "has(key): boolean", documentation: "Check if a global variable exists.", kind: "snippet" },
+    { label: "clear", insertText: "clear()", detail: "clear()", documentation: "Clear all global variables.", kind: "method" },
+  ],
+  "pm.collectionVariables": [
+    { label: "get", insertText: 'get("${1:key}")', detail: "get(key): string", documentation: "Get a collection variable value.", kind: "snippet" },
+    { label: "set", insertText: 'set("${1:key}", ${2:value})', detail: "set(key, value)", documentation: "Set a collection variable value.", kind: "snippet" },
+    { label: "unset", insertText: 'unset("${1:key}")', detail: "unset(key)", documentation: "Remove a collection variable.", kind: "snippet" },
+    { label: "has", insertText: 'has("${1:key}")', detail: "has(key): boolean", documentation: "Check if a collection variable exists.", kind: "snippet" },
+  ],
+  "pm.request": [
+    { label: "url", insertText: "url", detail: "Request URL", documentation: "URL object or string for the outgoing request.", kind: "property" },
+    { label: "method", insertText: "method", detail: "HTTP method", documentation: "HTTP method (GET, POST, PUT, etc.).", kind: "property" },
+    { label: "headers", insertText: "headers", detail: "Request headers", documentation: "Header list with add/upsert/remove/get.", kind: "property" },
+    { label: "body", insertText: "body", detail: "Request body", documentation: "Request body with update().", kind: "property" },
+  ],
+  "pm.request.headers": [
+    { label: "add", insertText: 'add({ key: "${1:name}", value: "${2:value}" })', detail: "add({ key, value })", documentation: "Add a request header.", kind: "snippet" },
+    { label: "upsert", insertText: 'upsert({ key: "${1:name}", value: "${2:value}" })', detail: "upsert({ key, value })", documentation: "Insert or update a request header.", kind: "snippet" },
+    { label: "remove", insertText: 'remove("${1:name}")', detail: "remove(key)", documentation: "Remove a request header by name.", kind: "snippet" },
+    { label: "get", insertText: 'get("${1:name}")', detail: "get(key): string", documentation: "Get a request header value.", kind: "snippet" },
+    { label: "has", insertText: 'has("${1:name}")', detail: "has(key): boolean", documentation: "Check if a request header exists.", kind: "snippet" },
+  ],
+  "pm.request.body": [
+    { label: "update", insertText: 'update({ mode: "raw", raw: ${1:body} })', detail: "update(body)", documentation: "Replace the outgoing request body.", kind: "snippet" },
+    { label: "raw", insertText: "raw", detail: "string | Uint8Array", documentation: "Raw request body content.", kind: "property" },
+    { label: "mode", insertText: "mode", detail: "string", documentation: "Body mode (e.g. 'raw', 'urlencoded', 'formdata').", kind: "property" },
+  ],
+  "pm.response": [
+    { label: "code", insertText: "code", detail: "number", documentation: "HTTP status code (e.g. 200).", kind: "property" },
+    { label: "status", insertText: "status", detail: "string", documentation: "HTTP status text (e.g. 'OK').", kind: "property" },
+    { label: "responseTime", insertText: "responseTime", detail: "number", documentation: "Response duration in milliseconds.", kind: "property" },
+    { label: "headers", insertText: "headers", detail: "Response headers", documentation: "Response headers object.", kind: "property" },
+    { label: "json", insertText: "json()", detail: "json(): any", documentation: "Parse response body as JSON.", kind: "method" },
+    { label: "text", insertText: "text()", detail: "text(): string", documentation: "Get response body as text.", kind: "method" },
+    { label: "to", insertText: "to", detail: "Assertions", documentation: "Chainable response assertions (e.g. pm.response.to.have.status(200)).", kind: "property" },
+  ],
+  "pm.execution": [
+    { label: "skipRequest", insertText: "skipRequest()", detail: "skipRequest()", documentation: "Skip sending the current request.", kind: "method" },
+    { label: "setNextRequest", insertText: 'setNextRequest("${1:requestName}")', detail: "setNextRequest(name)", documentation: "Set the next request to run in the runner.", kind: "snippet" },
+  ],
+  "pm.tables": [
+    { label: "save", insertText: 'save("${1:tableName}", { ${2:key}: ${3:value} })', detail: "save(table, row)", documentation: "Save a row to a workspace table.", kind: "snippet" },
+    { label: "upsert", insertText: 'upsert("${1:tableName}", { ${2:key}: ${3:value} })', detail: "upsert(table, row)", documentation: "Upsert a row into a workspace table.", kind: "snippet" },
+  ],
+  "pm.seq": [
+    { label: "next", insertText: 'next("${1:sequenceName}")', detail: "next(name)", documentation: "Fetch the next value from a sequence.", kind: "snippet" },
+  ],
+  pw: [
+    { label: "env", insertText: "env", detail: "Environment variables", documentation: "Get, set, unset, or clear environment variables.", kind: "property" },
+    { label: "globals", insertText: "globals", detail: "Global variables", documentation: "Get, set, unset, or clear global variables.", kind: "property" },
+    { label: "request", insertText: "request", detail: "Current request", documentation: "Modify outgoing request headers or query params.", kind: "property" },
+    { label: "response", insertText: "response", detail: "Current response", documentation: "Inspect response status, headers, and body.", kind: "property" },
+    { label: "test", insertText: 'test("${1:name}", () => {\n  ${0}\n});', detail: "test(name, fn)", documentation: "Define a test assertion block.", kind: "snippet" },
+    { label: "expect", insertText: "expect(${1:value})", detail: "expect(value)", documentation: "Create an assertion expectation.", kind: "snippet" },
+    { label: "tables", insertText: "tables", detail: "Data tables", documentation: "Save or upsert records into workspace tables.", kind: "property" },
+    { label: "seq", insertText: "seq", detail: "Sequences", documentation: "Fetch the next value from a sequence.", kind: "property" },
+  ],
+  "pw.env": [
+    { label: "get", insertText: 'get("${1:key}")', detail: "get(key): string", documentation: "Get an environment variable value.", kind: "snippet" },
+    { label: "set", insertText: 'set("${1:key}", ${2:value})', detail: "set(key, value)", documentation: "Set an environment variable value.", kind: "snippet" },
+    { label: "unset", insertText: 'unset("${1:key}")', detail: "unset(key)", documentation: "Remove an environment variable.", kind: "snippet" },
+    { label: "resolve", insertText: 'resolve("${1:{{var}}}")', detail: "resolve(template): string", documentation: "Resolve {{variable}} templates in a string.", kind: "snippet" },
+  ],
+  "pw.globals": [
+    { label: "get", insertText: 'get("${1:key}")', detail: "get(key): string", documentation: "Get a global variable value.", kind: "snippet" },
+    { label: "set", insertText: 'set("${1:key}", ${2:value})', detail: "set(key, value)", documentation: "Set a global variable value.", kind: "snippet" },
+    { label: "unset", insertText: 'unset("${1:key}")', detail: "unset(key)", documentation: "Remove a global variable.", kind: "snippet" },
+  ],
+  "pw.request": [
+    { label: "headers", insertText: "headers", detail: "Request headers", documentation: "Add, upsert, or remove request headers.", kind: "property" },
+    { label: "params", insertText: "params", detail: "Query parameters", documentation: "Add or remove query parameters.", kind: "property" },
+  ],
+  "pw.request.headers": [
+    { label: "add", insertText: 'add({ key: "${1:name}", value: "${2:value}" })', detail: "add({ key, value })", documentation: "Add a request header.", kind: "snippet" },
+    { label: "upsert", insertText: 'upsert({ key: "${1:name}", value: "${2:value}" })', detail: "upsert({ key, value })", documentation: "Insert or update a request header.", kind: "snippet" },
+    { label: "remove", insertText: 'remove("${1:name}")', detail: "remove(key)", documentation: "Remove a request header.", kind: "snippet" },
+  ],
+  "pw.request.params": [
+    { label: "add", insertText: 'add({ key: "${1:name}", value: "${2:value}" })', detail: "add({ key, value })", documentation: "Add a query parameter.", kind: "snippet" },
+    { label: "remove", insertText: 'remove("${1:name}")', detail: "remove(key)", documentation: "Remove a query parameter.", kind: "snippet" },
+  ],
+  "pw.response": [
+    { label: "status", insertText: "status", detail: "number", documentation: "HTTP status code (e.g. 200).", kind: "property" },
+    { label: "headers", insertText: "headers", detail: "Record<string, string>", documentation: "Response headers map.", kind: "property" },
+    { label: "body", insertText: "body", detail: "any", documentation: "Parsed response body.", kind: "property" },
+  ],
+  "pw.tables": [
+    { label: "save", insertText: 'save("${1:tableName}", { ${2:key}: ${3:value} })', detail: "save(table, row)", documentation: "Save a row to a workspace table.", kind: "snippet" },
+    { label: "upsert", insertText: 'upsert("${1:tableName}", { ${2:key}: ${3:value} })', detail: "upsert(table, row)", documentation: "Upsert a row into a workspace table.", kind: "snippet" },
+  ],
+  "pw.seq": [
+    { label: "next", insertText: 'next("${1:sequenceName}")', detail: "next(name)", documentation: "Fetch the next value from a sequence.", kind: "snippet" },
+  ],
+};
+
+function completionKind(monaco: Monaco, kind: "method" | "property" | "snippet") {
+  if (kind === "property") return monaco.languages.CompletionItemKind.Property;
+  return monaco.languages.CompletionItemKind.Method;
+}
+
+  const scriptApiCompletion = monaco.languages.registerCompletionItemProvider("javascript", {
+    triggerCharacters: ["."],
+    provideCompletionItems(model, position) {
+      if (model !== editor.getModel()) return { suggestions: [] };
+      const lineBefore = model.getValueInRange({
+        startLineNumber: position.lineNumber,
+        startColumn: 1,
+        endLineNumber: position.lineNumber,
+        endColumn: position.column,
+      });
+      const chainMatch = /\b((?:pm|pw)(?:\.[a-zA-Z0-9_]+)*)\.([a-zA-Z0-9_]*)$/.exec(lineBefore);
+      if (chainMatch) {
+        const prefix = chainMatch[1]!;
+        const partial = chainMatch[2]!;
+        const entries = SCRIPT_API_COMPLETIONS[prefix];
+        if (!entries) return { suggestions: [] };
+        const range = new monaco.Range(
+          position.lineNumber,
+          position.column - partial.length,
+          position.lineNumber,
+          position.column,
+        );
+        return {
+          suggestions: entries.map((item) => ({
+            label: item.label,
+            kind: completionKind(monaco, item.kind),
+            detail: item.detail,
+            documentation: item.documentation,
+            insertText: item.insertText,
+            insertTextRules:
+              item.kind === "snippet"
+                ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
+                : undefined,
+            range,
+          })),
+        };
+      }
+      return { suggestions: [] };
+    },
+  });
   void refreshAccessibleResources();
   runRefresh();
   return {
@@ -250,6 +434,7 @@ function attachVariables(
       hover.dispose();
       completion.dispose();
       scriptCompletion.dispose();
+      scriptApiCompletion.dispose();
       change.dispose();
       decorations.clear();
     },

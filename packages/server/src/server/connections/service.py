@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import logging
 import re
-import socket
 import ssl
 import time
 from collections.abc import AsyncGenerator, Callable, Sequence
@@ -21,6 +20,7 @@ import uuid_utils
 
 from server.auth.actor import Actor
 from server.auth.throttle import record_audit
+from server.config import Settings
 from server.connections.couchbase import (
     DEFAULT_PORTS,
     SERVICE_LABELS,
@@ -100,12 +100,14 @@ from server.connections.schemas import (
     TestConnectionRequest,
     UpdateConnectionRequest,
 )
+from server.connections.sql_readonly import validate_readonly_sql
 from server.database.connection import open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.paths import get_db_path
+from server.proxy.transport import EgressPolicy, resolve_host
 from server.tunnels.access import Principal, effective_access, target_levels
-from server.tunnels.egress import is_blocked_address, validate_target_host
+from server.tunnels.egress import validate_target_host
 from server.tunnels.leases import Lease, TunnelManager
 from server.tunnels.repository import (
     ACCESS_RANK,
@@ -129,6 +131,7 @@ ROUTE_PROTOCOLS = ("http", "https", "postgres", "mysql", "oracle", "mssql", "tcp
 _BUCKET = re.compile(r"^[A-Za-z0-9._%-]{1,100}$")
 _SCOPE = re.compile(r"^[A-Za-z0-9_%-]{1,251}$")
 _CONTEXT_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+_ORACLE_SERVICE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._~%-]+$")
 _SERVICE_SUFFIXES = ("/query/service", "/analytics/service")
 _BARE_SERVICE_PATHS = ("/query", "/analytics")
@@ -271,17 +274,31 @@ def connection_access(actor: Actor, config: Any) -> Access:
 
 class ConnectionService:
     def __init__(
-        self, writer: DatabaseWriter, vault: TunnelVault, tunnels: TunnelsGetter
+        self,
+        writer: DatabaseWriter,
+        vault: TunnelVault,
+        tunnels: TunnelsGetter,
+        settings: Settings | None = None,
     ) -> None:
         self.writer = writer
         self.vault = vault
         self._tunnels = tunnels
+        self._settings = settings
         self.runtime = CouchbaseRuntime(self._manager)
         self._running: dict[tuple[str, str], _Running] = {}
-        self._dns_checked: dict[str, float] = {}
         self._schema_cache: dict[
             tuple[str, Service], tuple[float, WorkbookSchemaResponse]
         ] = {}
+
+    def _allow_loopback(self, actor: Actor) -> bool:
+        return actor.platform_role == "admin" or bool(
+            self._settings is not None and self._settings.dev_mode
+        )
+
+    def _direct_policy(self, actor: Actor) -> EgressPolicy:
+        return EgressPolicy(
+            allow_private=True, allow_loopback=self._allow_loopback(actor)
+        )
 
     def _drop_cache(self, connection_id: str) -> None:
         for key in list(self._schema_cache.keys()):
@@ -365,6 +382,8 @@ class ConnectionService:
         service: Service,
         prefix: str,
         targets: dict[str, RouteTargetOption] | None,
+        *,
+        allow_loopback: bool,
     ) -> RouteConfig:
         label = _clean_text(route.label, limit=60, field_name=f"{prefix}.label") or ""
         if route.kind == "direct":
@@ -391,7 +410,7 @@ class ConnectionService:
             )
             try:
                 host = validate_target_host(
-                    parts.hostname or "", allow_bastion_loopback=True
+                    parts.hostname or "", allow_bastion_loopback=allow_loopback
                 )
             except TesterError as exc:
                 raise _invalid(exc.message, f"{prefix}.url") from exc
@@ -436,6 +455,8 @@ class ConnectionService:
         config: ServiceConfig,
         service: Service,
         targets: dict[str, RouteTargetOption] | None,
+        *,
+        allow_loopback: bool,
     ) -> ServiceConfig:
         if not config.routes:
             raise _invalid(
@@ -447,7 +468,13 @@ class ConnectionService:
                 f"Use at most {MAX_ROUTES} routes per service.", f"{service}.routes"
             )
         routes = [
-            self._normalize_route(route, service, f"{service}.routes.{index}", targets)
+            self._normalize_route(
+                route,
+                service,
+                f"{service}.routes.{index}",
+                targets,
+                allow_loopback=allow_loopback,
+            )
             for index, route in enumerate(config.routes)
         ]
         ca = (config.ca_certificate or "").strip() or None
@@ -495,11 +522,19 @@ class ConnectionService:
         targets = None
         if uses_tunnel and self._tunnels() is not None:
             targets = {target.id: target for target in self.route_targets(actor)}
+        allow_loopback = self._allow_loopback(actor)
         return CouchbaseConfig(
             username=username,
-            query=self._normalize_service(config.query, "query", targets),
+            query=self._normalize_service(
+                config.query, "query", targets, allow_loopback=allow_loopback
+            ),
             analytics=(
-                self._normalize_service(config.analytics, "analytics", targets)
+                self._normalize_service(
+                    config.analytics,
+                    "analytics",
+                    targets,
+                    allow_loopback=allow_loopback,
+                )
                 if config.analytics is not None
                 else None
             ),
@@ -510,6 +545,28 @@ class ConnectionService:
             routing=config.routing,
         )
 
+    def _resolve_sql_target(
+        self, actor: Actor, target_id: str | None, host: str | None, port: int
+    ) -> tuple[str | None, int]:
+        if not target_id:
+            return host, port
+        tunnels = self._tunnels()
+        if tunnels is None:
+            raise TesterError(
+                "tunnel.supervisor_unavailable",
+                "Tunnels are not running in this server process.",
+                503,
+            )
+        targets = {target.id: target for target in self.route_targets(actor)}
+        target = targets.get(target_id)
+        if target is None:
+            raise _invalid("Choose a tunnel target you can see.", "targetId")
+        if not host and target.target_host:
+            host = target.target_host
+        if not (1 <= port <= 65535) and target.target_port:
+            port = target.target_port
+        return host, port
+
     def normalize_postgres(
         self, actor: Actor, config: PostgresConfig | None
     ) -> PostgresConfig:
@@ -517,17 +574,7 @@ class ConnectionService:
             raise _invalid("Provide PostgreSQL configuration.", "postgres")
         host = _clean_text(config.host, limit=255, field_name="host")
         port = config.port
-        if config.target_id and (not host or not (1 <= port <= 65535)):
-            conn = self._conn()
-            try:
-                target = get_target(conn, config.target_id)
-                if target:
-                    if not host and target.target_host:
-                        host = target.target_host
-                    if not (1 <= port <= 65535) and target.target_port:
-                        port = target.target_port
-            finally:
-                conn.close()
+        host, port = self._resolve_sql_target(actor, config.target_id, host, port)
         if not host:
             raise _invalid("Enter the PostgreSQL host.", "host")
         if not (1 <= port <= 65535):
@@ -542,15 +589,15 @@ class ConnectionService:
             raise _invalid("Use a timeout between 1 and 600 seconds.", "timeoutSeconds")
         if not config.target_id:
             try:
-                host_norm = validate_target_host(host, allow_bastion_loopback=True)
-                if is_blocked_address(host_norm):
-                    raise _invalid("This address is reserved or blocked.", "host")
+                validate_target_host(
+                    host, allow_bastion_loopback=self._allow_loopback(actor)
+                )
             except (ValueError, TesterError) as exc:
                 message = exc.message if isinstance(exc, TesterError) else str(exc)
                 raise _invalid(message, "host") from exc
         return PostgresConfig(
             host=host,
-            port=config.port,
+            port=port,
             database=database,
             username=username,
             ssl_mode=config.ssl_mode,
@@ -566,17 +613,7 @@ class ConnectionService:
             raise _invalid("Provide Oracle DB configuration.", "oracle")
         host = _clean_text(config.host, limit=255, field_name="host")
         port = config.port
-        if config.target_id and (not host or not (1 <= port <= 65535)):
-            conn = self._conn()
-            try:
-                target = get_target(conn, config.target_id)
-                if target:
-                    if not host and target.target_host:
-                        host = target.target_host
-                    if not (1 <= port <= 65535) and target.target_port:
-                        port = target.target_port
-            finally:
-                conn.close()
+        host, port = self._resolve_sql_target(actor, config.target_id, host, port)
         if not host:
             raise _invalid("Enter the Oracle DB host.", "host")
         if not (1 <= port <= 65535):
@@ -586,6 +623,11 @@ class ConnectionService:
         )
         if not service_name:
             raise _invalid("Enter the service name or SID.", "serviceName")
+        if not _ORACLE_SERVICE.fullmatch(service_name):
+            raise _invalid(
+                "Enter a valid Oracle service name or SID (letters, numbers, '.', '_', '-').",
+                "serviceName",
+            )
         username = _clean_text(config.username, limit=128, field_name="username")
         if not username:
             raise _invalid("Enter the username.", "username")
@@ -593,15 +635,15 @@ class ConnectionService:
             raise _invalid("Use a timeout between 1 and 600 seconds.", "timeoutSeconds")
         if not config.target_id:
             try:
-                host_norm = validate_target_host(host, allow_bastion_loopback=True)
-                if is_blocked_address(host_norm):
-                    raise _invalid("This address is reserved or blocked.", "host")
+                validate_target_host(
+                    host, allow_bastion_loopback=self._allow_loopback(actor)
+                )
             except (ValueError, TesterError) as exc:
                 message = exc.message if isinstance(exc, TesterError) else str(exc)
                 raise _invalid(message, "host") from exc
         return OracleConfig(
             host=host,
-            port=config.port,
+            port=port,
             service_name=service_name,
             username=username,
             readonly=config.readonly,
@@ -614,17 +656,7 @@ class ConnectionService:
             raise _invalid("Provide MySQL configuration.", "mysql")
         host = _clean_text(config.host, limit=255, field_name="host")
         port = config.port
-        if config.target_id and (not host or not (1 <= port <= 65535)):
-            conn = self._conn()
-            try:
-                target = get_target(conn, config.target_id)
-                if target:
-                    if not host and target.target_host:
-                        host = target.target_host
-                    if not (1 <= port <= 65535) and target.target_port:
-                        port = target.target_port
-            finally:
-                conn.close()
+        host, port = self._resolve_sql_target(actor, config.target_id, host, port)
         if not host:
             raise _invalid("Enter the MySQL host.", "host")
         if not (1 <= port <= 65535):
@@ -639,15 +671,15 @@ class ConnectionService:
             raise _invalid("Use a timeout between 1 and 600 seconds.", "timeoutSeconds")
         if not config.target_id:
             try:
-                host_norm = validate_target_host(host, allow_bastion_loopback=True)
-                if is_blocked_address(host_norm):
-                    raise _invalid("This address is reserved or blocked.", "host")
+                validate_target_host(
+                    host, allow_bastion_loopback=self._allow_loopback(actor)
+                )
             except (ValueError, TesterError) as exc:
                 message = exc.message if isinstance(exc, TesterError) else str(exc)
                 raise _invalid(message, "host") from exc
         return MysqlConfig(
             host=host,
-            port=config.port,
+            port=port,
             database=database,
             username=username,
             ssl_mode=config.ssl_mode,
@@ -663,17 +695,7 @@ class ConnectionService:
             raise _invalid("Provide MariaDB configuration.", "mariadb")
         host = _clean_text(config.host, limit=255, field_name="host")
         port = config.port
-        if config.target_id and (not host or not (1 <= port <= 65535)):
-            conn = self._conn()
-            try:
-                target = get_target(conn, config.target_id)
-                if target:
-                    if not host and target.target_host:
-                        host = target.target_host
-                    if not (1 <= port <= 65535) and target.target_port:
-                        port = target.target_port
-            finally:
-                conn.close()
+        host, port = self._resolve_sql_target(actor, config.target_id, host, port)
         if not host:
             raise _invalid("Enter the MariaDB host.", "host")
         if not (1 <= port <= 65535):
@@ -688,15 +710,15 @@ class ConnectionService:
             raise _invalid("Use a timeout between 1 and 600 seconds.", "timeoutSeconds")
         if not config.target_id:
             try:
-                host_norm = validate_target_host(host, allow_bastion_loopback=True)
-                if is_blocked_address(host_norm):
-                    raise _invalid("This address is reserved or blocked.", "host")
+                validate_target_host(
+                    host, allow_bastion_loopback=self._allow_loopback(actor)
+                )
             except (ValueError, TesterError) as exc:
                 message = exc.message if isinstance(exc, TesterError) else str(exc)
                 raise _invalid(message, "host") from exc
         return MariadbConfig(
             host=host,
-            port=config.port,
+            port=port,
             database=database,
             username=username,
             ssl_mode=config.ssl_mode,
@@ -710,17 +732,7 @@ class ConnectionService:
             raise _invalid("Provide SQL Server configuration.", "mssql")
         host = _clean_text(config.host, limit=255, field_name="host")
         port = config.port
-        if config.target_id and (not host or not (1 <= port <= 65535)):
-            conn = self._conn()
-            try:
-                target = get_target(conn, config.target_id)
-                if target:
-                    if not host and target.target_host:
-                        host = target.target_host
-                    if not (1 <= port <= 65535) and target.target_port:
-                        port = target.target_port
-            finally:
-                conn.close()
+        host, port = self._resolve_sql_target(actor, config.target_id, host, port)
         if not host:
             raise _invalid("Enter the SQL Server host.", "host")
         if not (1 <= port <= 65535):
@@ -735,15 +747,15 @@ class ConnectionService:
             raise _invalid("Use a timeout between 1 and 600 seconds.", "timeoutSeconds")
         if not config.target_id:
             try:
-                host_norm = validate_target_host(host, allow_bastion_loopback=True)
-                if is_blocked_address(host_norm):
-                    raise _invalid("This address is reserved or blocked.", "host")
+                validate_target_host(
+                    host, allow_bastion_loopback=self._allow_loopback(actor)
+                )
             except (ValueError, TesterError) as exc:
                 message = exc.message if isinstance(exc, TesterError) else str(exc)
                 raise _invalid(message, "host") from exc
         return MssqlConfig(
             host=host,
-            port=config.port,
+            port=port,
             database=database,
             username=username,
             readonly=config.readonly,
@@ -931,7 +943,9 @@ class ConnectionService:
             actor.platform_role == "admin"
             or (stored.owner_user_id == actor.user_id)
             or (
-                stored.team_id is not None
+                stored.visibility == "team"
+                and stored.team_access != "none"
+                and stored.team_id is not None
                 and actor.team_id == stored.team_id
                 and team_membership_role(conn, actor.user_id, stored.team_id) == "owner"
             )
@@ -1314,27 +1328,32 @@ class ConnectionService:
                 conn.close()
         return endpoints
 
-    async def _check_direct(self, endpoints: list[Endpoint]) -> None:
-        loop = asyncio.get_running_loop()
-        now = time.monotonic()
+    async def _check_direct_host(self, host: str, port: int, *, actor: Actor) -> str:
+        policy = self._direct_policy(actor)
+        try:
+            addresses = await resolve_host(host, port)
+        except OSError as exc:
+            raise ConnectionRefusedError(
+                f"Could not resolve direct host '{host}': {exc}"
+            ) from exc
+        if not addresses:
+            raise ConnectionRefusedError(f"Could not resolve direct host '{host}'.")
+        for address in addresses:
+            reason = policy.denial(address)
+            if reason is not None:
+                raise TesterError(
+                    "connection.target_blocked",
+                    f"{host} resolves to {reason}, which is not permitted.",
+                    403,
+                )
+        return addresses[0]
+
+    async def _check_direct(self, endpoints: list[Endpoint], *, actor: Actor) -> None:
         for endpoint in endpoints:
             if endpoint.kind != "direct":
                 continue
-            if self._dns_checked.get(endpoint.host, 0) > now:
-                continue
-            blocked = False
-            with contextlib.suppress(OSError):
-                infos = await loop.getaddrinfo(
-                    endpoint.host, endpoint.port, type=socket.SOCK_STREAM
-                )
-                blocked = any(is_blocked_address(str(info[4][0])) for info in infos)
-            if blocked:
-                raise TesterError(
-                    "connection.target_blocked",
-                    f"{endpoint.label} resolves to a reserved address.",
-                    400,
-                )
-            self._dns_checked[endpoint.host] = now + DNS_CHECK_SECONDS
+            with contextlib.suppress(ConnectionRefusedError):
+                await self._check_direct_host(endpoint.host, endpoint.port, actor=actor)
 
     def _context(
         self,
@@ -1365,6 +1384,7 @@ class ConnectionService:
             service=service,
             service_config=service_config,
             timeout_seconds=config.timeout_seconds,
+            allow_loopback=self._allow_loopback(actor),
         )
         return ctx, service_config
 
@@ -1392,6 +1412,14 @@ class ConnectionService:
         if service == "query" and config.routing.max_parallelism is not None:
             body["max_parallelism"] = str(config.routing.max_parallelism)
         return msgspec.json.encode(body)
+
+    def _load_saved_password(self, actor: Actor, connection_id: str) -> str:
+        conn = self._conn()
+        try:
+            self._require_connection_manager(conn, actor, connection_id)
+        finally:
+            conn.close()
+        return self._open(self.load(actor, connection_id))
 
     async def test(
         self, actor: Actor, data: TestConnectionRequest, request_id: str
@@ -1434,7 +1462,7 @@ class ConnectionService:
             if not password:
                 if saved_id is None:
                     raise _invalid(f"Enter the {engine_name} password.", "password")
-                password = self._open(self.load(actor, saved_id))
+                password = self._load_saved_password(actor, saved_id)
 
             t0 = time.perf_counter()
             lease: Lease | None = None
@@ -1442,7 +1470,13 @@ class ConnectionService:
             connect_host, connect_port = host, port
             via_msg = ""
             try:
-                if target_id and manager is not None:
+                if target_id:
+                    if manager is None:
+                        raise TesterError(
+                            "tunnel.supervisor_unavailable",
+                            "Tunnels are not running in this server process.",
+                            503,
+                        )
                     principal = Principal.from_actor(actor)
 
                     # Inspect the target to select the appropriate access level
@@ -1492,6 +1526,10 @@ class ConnectionService:
                     ep = await manager.endpoint(lease)
                     connect_host, connect_port = ep.host, ep.port
                     via_msg = f" (via SSH Tunnel Target {target_id})"
+                else:
+                    connect_host = await self._check_direct_host(
+                        host, port, actor=actor
+                    )
 
                 _reader, writer = await asyncio.wait_for(
                     asyncio.open_connection(connect_host, connect_port),
@@ -1506,13 +1544,16 @@ class ConnectionService:
                     latency_ms=latency_ms,
                     message=f"Connected successfully to {host}:{port}{via_msg} ({latency_ms}ms)",
                 )
-            except Exception as exc:
+            except TesterError as exc:
+                if exc.code in (
+                    "connection.target_blocked",
+                    "tunnel.supervisor_unavailable",
+                    "auth.forbidden",
+                ):
+                    raise
                 latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
                 err_msg = str(exc)
-                if (
-                    isinstance(exc, TesterError)
-                    and exc.code == "tunnel.access_unavailable"
-                ):
+                if exc.code == "tunnel.access_unavailable":
                     err_msg = (
                         f"{exc.message} To resolve this, go to Settings -> Tunnels -> "
                         f"select your tunnel, find the target, and click 'Accounts' to configure "
@@ -1523,6 +1564,14 @@ class ConnectionService:
                     services=[],
                     latency_ms=latency_ms,
                     message=f"Could not connect to {host}:{port}{via_msg}: {err_msg}",
+                )
+            except Exception as exc:
+                latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+                return ConnectionTestResponse(
+                    ok=False,
+                    services=[],
+                    latency_ms=latency_ms,
+                    message=f"Could not connect to {host}:{port}{via_msg}: {exc}",
                 )
             finally:
                 if lease is not None and manager is not None:
@@ -1536,7 +1585,7 @@ class ConnectionService:
         if not password:
             if saved_id is None:
                 raise _invalid("Enter the Couchbase password.", "password")
-            password = self._open(self.load(actor, saved_id))
+            password = self._load_saved_password(actor, saved_id)
         connection_id = f"test:{uuid_utils.uuid7()}"
         services: list[ServiceTestView] = []
         try:
@@ -1550,7 +1599,7 @@ class ConnectionService:
                     actor, connection_id, 0, config, password, service, request_id
                 )
                 endpoints = self._endpoints(service_config, service)
-                await self._check_direct(endpoints)
+                await self._check_direct(endpoints, actor=actor)
                 measured = await self.runtime.rank(ctx, endpoints)
                 preferred = self.runtime.preferred(ctx)
                 routes = [
@@ -1595,22 +1644,29 @@ class ConnectionService:
             return "read" if "read" in usable else usable[0]
         return "write" if "write" in usable else usable[0]
 
-    @contextlib.asynccontextmanager
-    async def _open_postgres(
+    async def _prepare_sql_endpoint(
         self,
         actor: Actor,
-        row: ConnectionRow,
-        request_id: str | None = None,
-    ) -> AsyncGenerator[tuple[asyncpg.Connection, RouteUsedView]]:
-        cfg = cast(PostgresConfig, row.config)
-        password = self._open(row)
-        target_id = cfg.target_id
+        *,
+        host: str,
+        port: int,
+        target_id: str | None,
+        readonly: bool,
+        engine_label: str,
+        request_id: str | None,
+    ) -> tuple[TunnelManager | None, Lease | None, str, int, RouteUsedView]:
         manager = self._manager()
-        connect_host, connect_port = cfg.host, cfg.port
-        route = RouteUsedView(index=0, label="postgres direct", kind="direct")
+        connect_host, connect_port = host, port
+        route = RouteUsedView(index=0, label=f"{engine_label} direct", kind="direct")
         lease: Lease | None = None
 
-        if target_id and manager is not None:
+        if target_id:
+            if manager is None:
+                raise TesterError(
+                    "tunnel.supervisor_unavailable",
+                    "Tunnels are not running in this server process.",
+                    503,
+                )
             principal = Principal.from_actor(actor)
             conn = self._conn()
             try:
@@ -1623,8 +1679,7 @@ class ConnectionService:
             finally:
                 conn.close()
 
-            chosen_access = self._choose_tunnel_access(levels, level, cfg.readonly)
-
+            chosen_access = self._choose_tunnel_access(levels, level, readonly)
             lease = await manager.acquire(
                 principal=principal,
                 target_id=target_id,
@@ -1636,14 +1691,42 @@ class ConnectionService:
             connect_host, connect_port = ep.host, ep.port
             route = RouteUsedView(
                 index=0,
-                label=f"postgres via SSH Tunnel ({tgt.name if tgt else target_id})",
+                label=f"{engine_label} via SSH Tunnel ({tgt.name if tgt else target_id})",
                 kind="tunnel",
             )
+        else:
+            connect_host = await self._check_direct_host(host, int(port), actor=actor)
+        return manager, lease, connect_host, int(connect_port), route
+
+    @contextlib.asynccontextmanager
+    async def _open_postgres(
+        self,
+        actor: Actor,
+        row: ConnectionRow,
+        request_id: str | None = None,
+    ) -> AsyncGenerator[tuple[asyncpg.Connection, RouteUsedView]]:
+        cfg = cast(PostgresConfig, row.config)
+        password = self._open(row)
+        (
+            manager,
+            lease,
+            connect_host,
+            connect_port,
+            route,
+        ) = await self._prepare_sql_endpoint(
+            actor,
+            host=cfg.host,
+            port=int(cfg.port or 5432),
+            target_id=cfg.target_id,
+            readonly=cfg.readonly,
+            engine_label="postgres",
+            request_id=request_id,
+        )
 
         try:
             pg_conn = await connect_postgres(
                 host=connect_host,
-                port=int(connect_port or 5432),
+                port=connect_port,
                 user=cfg.username,
                 password=password,
                 database=cfg.database,
@@ -1671,47 +1754,27 @@ class ConnectionService:
     ) -> AsyncGenerator[tuple[aiomysql.Connection, RouteUsedView]]:
         cfg = cast(MysqlConfig | MariadbConfig, row.config)
         password = self._open(row)
-        target_id = cfg.target_id
-        manager = self._manager()
-        connect_host, connect_port = cfg.host, cfg.port
         engine_label = "mariadb" if row.engine == "mariadb" else "mysql"
-        route = RouteUsedView(index=0, label=f"{engine_label} direct", kind="direct")
-        lease: Lease | None = None
-
-        if target_id and manager is not None:
-            principal = Principal.from_actor(actor)
-            conn = self._conn()
-            try:
-                tgt = get_target(conn, target_id)
-                level = None
-                levels: list[Access] = []
-                if tgt is not None:
-                    level, _ = effective_access(conn, principal, tgt, _now_ms())
-                    levels = target_levels(conn, tgt)
-            finally:
-                conn.close()
-
-            chosen_access = self._choose_tunnel_access(levels, level, cfg.readonly)
-
-            lease = await manager.acquire(
-                principal=principal,
-                target_id=target_id,
-                access=chosen_access,
-                consumer="database",
-                request_id=request_id,
-            )
-            ep = await manager.endpoint(lease)
-            connect_host, connect_port = ep.host, ep.port
-            route = RouteUsedView(
-                index=0,
-                label=f"{engine_label} via SSH Tunnel ({tgt.name if tgt else target_id})",
-                kind="tunnel",
-            )
+        (
+            manager,
+            lease,
+            connect_host,
+            connect_port,
+            route,
+        ) = await self._prepare_sql_endpoint(
+            actor,
+            host=cfg.host,
+            port=int(cfg.port or 3306),
+            target_id=cfg.target_id,
+            readonly=cfg.readonly,
+            engine_label=engine_label,
+            request_id=request_id,
+        )
 
         try:
             my_conn = await connect_mysql(
                 host=connect_host,
-                port=int(connect_port or 3306),
+                port=connect_port,
                 user=cfg.username,
                 password=password,
                 database=cfg.database,
@@ -1739,46 +1802,26 @@ class ConnectionService:
     ) -> AsyncGenerator[tuple[oracledb.AsyncConnection, RouteUsedView]]:
         cfg = cast(OracleConfig, row.config)
         password = self._open(row)
-        target_id = cfg.target_id
-        manager = self._manager()
-        connect_host, connect_port = cfg.host, cfg.port
-        route = RouteUsedView(index=0, label="oracle direct", kind="direct")
-        lease: Lease | None = None
-
-        if target_id and manager is not None:
-            principal = Principal.from_actor(actor)
-            conn = self._conn()
-            try:
-                tgt = get_target(conn, target_id)
-                level = None
-                levels: list[Access] = []
-                if tgt is not None:
-                    level, _ = effective_access(conn, principal, tgt, _now_ms())
-                    levels = target_levels(conn, tgt)
-            finally:
-                conn.close()
-
-            chosen_access = self._choose_tunnel_access(levels, level, cfg.readonly)
-
-            lease = await manager.acquire(
-                principal=principal,
-                target_id=target_id,
-                access=chosen_access,
-                consumer="database",
-                request_id=request_id,
-            )
-            ep = await manager.endpoint(lease)
-            connect_host, connect_port = ep.host, ep.port
-            route = RouteUsedView(
-                index=0,
-                label=f"oracle via SSH Tunnel ({tgt.name if tgt else target_id})",
-                kind="tunnel",
-            )
+        (
+            manager,
+            lease,
+            connect_host,
+            connect_port,
+            route,
+        ) = await self._prepare_sql_endpoint(
+            actor,
+            host=cfg.host,
+            port=int(cfg.port or 1521),
+            target_id=cfg.target_id,
+            readonly=cfg.readonly,
+            engine_label="oracle",
+            request_id=request_id,
+        )
 
         try:
             ora_conn = await connect_oracle(
                 host=connect_host,
-                port=int(connect_port or 1521),
+                port=connect_port,
                 user=cfg.username,
                 password=password,
                 service_name=getattr(cfg, "service_name", None),
@@ -1806,46 +1849,26 @@ class ConnectionService:
     ) -> AsyncGenerator[tuple[pymssql.Connection, RouteUsedView]]:
         cfg = cast(MssqlConfig, row.config)
         password = self._open(row)
-        target_id = cfg.target_id
-        manager = self._manager()
-        connect_host, connect_port = cfg.host, cfg.port
-        route = RouteUsedView(index=0, label="mssql direct", kind="direct")
-        lease: Lease | None = None
-
-        if target_id and manager is not None:
-            principal = Principal.from_actor(actor)
-            conn = self._conn()
-            try:
-                tgt = get_target(conn, target_id)
-                level = None
-                levels: list[Access] = []
-                if tgt is not None:
-                    level, _ = effective_access(conn, principal, tgt, _now_ms())
-                    levels = target_levels(conn, tgt)
-            finally:
-                conn.close()
-
-            chosen_access = self._choose_tunnel_access(levels, level, cfg.readonly)
-
-            lease = await manager.acquire(
-                principal=principal,
-                target_id=target_id,
-                access=chosen_access,
-                consumer="database",
-                request_id=request_id,
-            )
-            ep = await manager.endpoint(lease)
-            connect_host, connect_port = ep.host, ep.port
-            route = RouteUsedView(
-                index=0,
-                label=f"mssql via SSH Tunnel ({tgt.name if tgt else target_id})",
-                kind="tunnel",
-            )
+        (
+            manager,
+            lease,
+            connect_host,
+            connect_port,
+            route,
+        ) = await self._prepare_sql_endpoint(
+            actor,
+            host=cfg.host,
+            port=int(cfg.port or 1433),
+            target_id=cfg.target_id,
+            readonly=cfg.readonly,
+            engine_label="mssql",
+            request_id=request_id,
+        )
 
         try:
             ms_conn = await connect_mssql(
                 host=connect_host,
-                port=int(connect_port or 1433),
+                port=connect_port,
                 user=cfg.username,
                 password=password,
                 database=cfg.database,
@@ -1982,27 +2005,8 @@ class ConnectionService:
             duration_ms = 1
             route = RouteUsedView(index=0, label=f"{row.engine} direct", kind="direct")
             stmt_upper = statement.strip().upper()
-            if is_readonly and any(
-                stmt_upper.startswith(w)
-                for w in (
-                    "INSERT",
-                    "UPDATE",
-                    "DELETE",
-                    "CREATE",
-                    "ALTER",
-                    "DROP",
-                    "TRUNCATE",
-                    "MERGE",
-                    "RENAME",
-                    "GRANT",
-                    "REVOKE",
-                )
-            ):
-                raise TesterError(
-                    "connection.query_failed",
-                    "Connection is read-only. Mutation statements are not permitted.",
-                    400,
-                )
+            if is_readonly:
+                validate_readonly_sql(statement)
             if (
                 "VERSION" in stmt_upper
                 or "CURRENT_USER" in stmt_upper
@@ -2088,7 +2092,7 @@ class ConnectionService:
             access="read" if is_readonly else None,
         )
         endpoints = self._endpoints(service_config, data.service)
-        await self._check_direct(endpoints)
+        await self._check_direct(endpoints, actor=actor)
         body = self._body(ctx, config, statement, f"tester-{client_id}")
         running_key = (actor.user_id, client_id)
         used: list[Endpoint] = []
@@ -2215,15 +2219,15 @@ class ConnectionService:
         *,
         refresh: bool = False,
     ) -> WorkbookSchemaResponse:
+        row = self.load(actor, connection_id)
+        connection_access(actor, row.config)
+
         cache_key = (connection_id, service)
         now = time.monotonic()
         if not refresh:
             cached = self._schema_cache.get(cache_key)
             if cached is not None and cached[0] > now:
                 return cached[1]
-
-        row = self.load(actor, connection_id)
-        connection_access(actor, row.config)
         if row.engine == "postgres":
             cfg = cast(PostgresConfig, row.config)
             db_label = f"{row.name} ({cfg.database})"
@@ -2359,7 +2363,7 @@ class ConnectionService:
             actor, row.id, row.updated_at, config, self._open(row), service, request_id
         )
         endpoints = self._endpoints(service_config, service)
-        await self._check_direct(endpoints)
+        await self._check_direct(endpoints, actor=actor)
         if service == "query":
             statement = (
                 "SELECT k.name, k.`bucket`, k.`scope` FROM system:keyspaces AS k"

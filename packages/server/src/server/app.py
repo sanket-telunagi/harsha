@@ -32,6 +32,7 @@ from server.auth.repository import (
 )
 from server.auth.routes import auth_handlers
 from server.auth.service import AuthService
+from server.backup.routes import backup_handlers
 from server.config import load_settings
 from server.connections.routes import connection_handlers
 from server.connections.service import ConnectionService
@@ -89,6 +90,48 @@ def health() -> Health:
     return Health(status="ok", version=__version__)
 
 
+@get("/api/ready", sync_to_thread=False)
+def ready(request: Request) -> Response[dict[str, str]]:
+    state = request.app.state
+    if getattr(state, "is_shutting_down", False):
+        return Response(
+            content={
+                "status": "not_ready",
+                "version": __version__,
+                "reason": "shutting_down",
+            },
+            status_code=503,
+        )
+    if not getattr(state, "is_ready", False):
+        return Response(
+            content={
+                "status": "not_ready",
+                "version": __version__,
+                "reason": "starting",
+            },
+            status_code=503,
+        )
+    try:
+        conn = open_connection(get_db_path())
+        try:
+            conn.execute("SELECT 1").fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        return Response(
+            content={
+                "status": "not_ready",
+                "version": __version__,
+                "reason": "database_unavailable",
+            },
+            status_code=503,
+        )
+    return Response(
+        content={"status": "ready", "version": __version__},
+        status_code=200,
+    )
+
+
 class RequestIdAndAuthMiddleware(ASGIMiddleware):
     scopes = (ScopeType.HTTP,)
 
@@ -131,7 +174,9 @@ class RequestIdAndAuthMiddleware(ASGIMiddleware):
                 elif scheme.lower() == "bearer" and secret.startswith("tst_nb_"):
                     nb_svc = getattr(app.state, "notebooks", None)
                     if isinstance(nb_svc, NotebookService):
-                        actor_or_pending = nb_svc.resolve_kernel_token(secret)
+                        actor_or_pending = nb_svc.resolve_kernel_token(
+                            secret, conn=conn
+                        )
                     if actor_or_pending is None:
                         raise TesterError(
                             "auth.invalid_credentials",
@@ -560,6 +605,7 @@ async def on_startup(app: Litestar) -> None:
         writer,
         TunnelVault(data_key, "workbook connection secret encryption"),
         lambda: _tunnel_service(app),
+        settings,
     )
     app.state.connections = connections
     sealed = await connections.seal_plaintext()
@@ -653,7 +699,20 @@ async def on_startup(app: Litestar) -> None:
         api_url_getter=lambda: f"http://127.0.0.1:{settings.port}",
     )
     app.state.scheduler = scheduler
+    app.state.is_shutting_down = False
+    app.state.is_ready = True
     await scheduler.start()
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        import threading
+
+        from server.custom_tools.marimo_embed import warmup_marimo_imports
+
+        threading.Thread(
+            target=warmup_marimo_imports,
+            name="marimo-warmup",
+            daemon=True,
+        ).start()
 
 
 def _tunnel_service(app: Litestar) -> TunnelService | None:
@@ -667,12 +726,17 @@ def _tunnel_manager(app: Litestar) -> TunnelManager | None:
 
 
 async def on_shutdown(app: Litestar) -> None:
+    app.state.is_shutting_down = True
+    app.state.is_ready = False
     scheduler = getattr(app.state, "scheduler", None)
     if isinstance(scheduler, SchedulerService):
         await scheduler.close()
     notebooks = getattr(app.state, "notebooks", None)
     if isinstance(notebooks, NotebookService):
         await notebooks.close()
+    from server.custom_tools.marimo_embed import marimo_registry
+
+    marimo_registry.shutdown_all()
     plugins = getattr(app.state, "plugins", None)
     if isinstance(plugins, PluginService):
         await plugins.close()
@@ -735,8 +799,10 @@ def _resolve_static_dir() -> Path | None:
 def create_app() -> Litestar:
     handlers: list[Any] = [
         health,
+        ready,
         mcp_endpoint,
         *auth_handlers,
+        *backup_handlers,
         *workbook_handlers,
         *connection_handlers,
         *tunnel_handlers,

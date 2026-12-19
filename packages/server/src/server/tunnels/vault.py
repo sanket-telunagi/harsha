@@ -26,7 +26,11 @@ class TunnelVault:
     def __init__(
         self, data_key: bytes, purpose: str = "tunnel secret encryption"
     ) -> None:
+        self._purpose = purpose
         self._key = derive_key(data_key, purpose)
+
+    def rotate_key(self, data_key: bytes) -> None:
+        self._key = derive_key(data_key, self._purpose)
 
     @staticmethod
     def _aad(table: str, row_id: str, purpose: str, key_version: int) -> bytes:

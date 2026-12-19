@@ -129,5 +129,11 @@ describe("guardRedirect", () => {
       team: null,
     };
     expect(guardRedirect(teamlessStatus, "/email-builder")).toBeNull();
+    expect(guardRedirect(teamlessStatus, "/api-client")).toBeNull();
+    expect(guardRedirect(teamlessStatus, "/api-studio")).toBeNull();
+    expect(guardRedirect(teamlessStatus, "/load-testing")).toBeNull();
+    expect(guardRedirect(teamlessStatus, "/tunnels")).toBeNull();
+    expect(guardRedirect(teamlessStatus, "/schedules")).toBeNull();
+    expect(guardRedirect(teamlessStatus, "/tools")).toBeNull();
   });
 });

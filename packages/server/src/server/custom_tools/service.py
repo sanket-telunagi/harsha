@@ -7,6 +7,7 @@ and audit logging across custom tool repositories and cryptographic vaults.
 from __future__ import annotations
 
 import contextlib
+import difflib
 import json
 import logging
 import re
@@ -20,7 +21,7 @@ from server.auth.actor import Actor
 from server.auth.repository import get_user_by_id, get_user_team_membership
 from server.auth.service import ALLOWED_ACCESS_TOKEN_SCOPES
 from server.auth.throttle import record_audit
-from server.custom_tools import packages
+from server.custom_tools import marimo_embed, packages
 from server.custom_tools.models import (
     BackendScriptConfig,
     ContainerInstanceNode,
@@ -33,7 +34,12 @@ from server.custom_tools.models import (
     PackageSummary,
     SharePermission,
     ShareSummary,
+    StorageMode,
+    ToolDiffResponse,
     ToolManifest,
+    ToolNotebookResponse,
+    ToolRevisionDetail,
+    ToolRevisionSummary,
     ToolVisibility,
     UpdateCustomToolRequest,
     VariableDefinition,
@@ -291,10 +297,10 @@ class CustomToolsService:
                 400,
             )
 
-        if actor.team_id is None:
+        if data.visibility == "team" and actor.team_id is None:
             raise TesterError(
                 "auth.no_team",
-                "Select a team before creating custom tools.",
+                "Select a team before creating team-visible custom tools.",
                 409,
             )
 
@@ -323,7 +329,7 @@ class CustomToolsService:
         created_row = await self.repo.create(
             tool_id=tool_id,
             owner_user_id=actor.user_id,
-            team_id=actor.team_id,
+            team_id=actor.team_id if data.visibility == "team" else actor.team_id,
             name=name,
             icon=data.icon or "wrench",
             description=data.description or "",
@@ -336,6 +342,14 @@ class CustomToolsService:
             variables=variables_to_encrypt,
             variables_schema_json=variables_schema_json,
             key_version=1,
+        )
+
+        await self.repo.create_revision(
+            tool_id=tool_id,
+            layout_json=layout_json,
+            backend_script=backend_script_str,
+            commit_message="Initial version",
+            created_by=actor.user_id,
         )
 
         await self._audit(
@@ -396,11 +410,7 @@ class CustomToolsService:
             )
 
         is_owner = row.is_owner
-        can_edit = (
-            is_owner
-            or (row.share_permission == "edit")
-            or (row.visibility == "team" and actor.team_role == "owner")
-        )
+        can_edit = is_owner or (row.share_permission == "edit")
 
         layout = msgspec.json.decode(
             row.layout_json.encode("utf-8"),
@@ -467,11 +477,7 @@ class CustomToolsService:
             )
 
         is_owner = row.is_owner
-        can_edit = (
-            is_owner
-            or (row.share_permission == "edit")
-            or (row.visibility == "team" and actor.team_role == "owner")
-        )
+        can_edit = is_owner or (row.share_permission == "edit")
 
         if not can_edit:
             raise TesterError(
@@ -488,6 +494,21 @@ class CustomToolsService:
             raise TesterError(
                 "auth.forbidden",
                 "Only the tool owner can change tool visibility.",
+                403,
+            )
+
+        if data.visibility == "team" and row.team_id is None:
+            raise TesterError(
+                "auth.no_team",
+                "Assign this tool to a team before setting team visibility.",
+                409,
+            )
+
+        stored_existing = self._stored_values(row)
+        if data.backend_script is not None and not is_owner and stored_existing:
+            raise TesterError(
+                "auth.forbidden",
+                "Only the tool owner can modify backend scripts when stored values are configured.",
                 403,
             )
 
@@ -546,6 +567,21 @@ class CustomToolsService:
                 500,
             )
 
+        next_layout = layout_json if layout_json is not None else row.layout_json
+        next_script = (
+            backend_script_str
+            if backend_script_str is not None
+            else row.backend_script
+        )
+        if next_layout != row.layout_json or next_script != row.backend_script:
+            await self.repo.create_revision(
+                tool_id=tool_id,
+                layout_json=next_layout,
+                backend_script=next_script,
+                commit_message=data.commit_message.strip() or "Updated tool",
+                created_by=actor.user_id,
+            )
+
         await self._audit(
             actor,
             "custom_tools.updated",
@@ -554,6 +590,340 @@ class CustomToolsService:
         )
 
         return await self.get_tool(actor, tool_id)
+
+    # --- Version Control & Diff ---
+
+    @staticmethod
+    def _pretty_json(raw: str | None) -> str:
+        if not raw:
+            return ""
+        try:
+            return json.dumps(json.loads(raw), indent=2, sort_keys=True)
+        except Exception:
+            return raw
+
+    @staticmethod
+    def _script_code_text(raw: str | None) -> str:
+        if not raw:
+            return ""
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and isinstance(parsed.get("code"), str):
+                return parsed["code"]
+            return json.dumps(parsed, indent=2, sort_keys=True)
+        except Exception:
+            return raw
+
+    async def list_revisions(
+        self, actor: Actor, tool_id: str
+    ) -> list[ToolRevisionSummary]:
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        return self.repo.list_revisions(tool_id)
+
+    async def get_revision(
+        self, actor: Actor, tool_id: str, revision_ref: str
+    ) -> ToolRevisionDetail:
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        rev = self.repo.get_revision(tool_id, revision_ref)
+        if rev is None:
+            raise TesterError(
+                "custom_tools.revision_not_found",
+                f"Revision '{revision_ref}' not found.",
+                404,
+            )
+        return rev
+
+    async def diff_revisions(
+        self,
+        actor: Actor,
+        tool_id: str,
+        from_ref: str,
+        to_ref: str,
+    ) -> ToolDiffResponse:
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        from_rev = self.repo.get_revision(tool_id, from_ref)
+        to_rev = self.repo.get_revision(tool_id, to_ref)
+        if from_rev is None or to_rev is None:
+            raise TesterError(
+                "custom_tools.revision_not_found",
+                "One or both requested revisions were not found.",
+                404,
+            )
+        from_layout = self._pretty_json(from_rev.layout_json)
+        to_layout = self._pretty_json(to_rev.layout_json)
+        from_script = self._script_code_text(from_rev.backend_script)
+        to_script = self._script_code_text(to_rev.backend_script)
+        layout_diff = "\n".join(
+            difflib.unified_diff(
+                from_layout.splitlines(),
+                to_layout.splitlines(),
+                fromfile=f"v{from_rev.version}/layout.json",
+                tofile=f"v{to_rev.version}/layout.json",
+                lineterm="",
+            )
+        )
+        script_diff = "\n".join(
+            difflib.unified_diff(
+                from_script.splitlines(),
+                to_script.splitlines(),
+                fromfile=f"v{from_rev.version}/script.py",
+                tofile=f"v{to_rev.version}/script.py",
+                lineterm="",
+            )
+        )
+        return ToolDiffResponse(
+            tool_id=tool_id,
+            from_version=from_rev.version,
+            to_version=to_rev.version,
+            from_layout_json=from_layout,
+            to_layout_json=to_layout,
+            from_backend_script=from_script,
+            to_backend_script=to_script,
+            layout_diff=layout_diff,
+            script_diff=script_diff,
+        )
+
+    async def restore_revision(
+        self,
+        actor: Actor,
+        tool_id: str,
+        revision_ref: str,
+        request_id: str,
+    ) -> CustomToolDetail:
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        if not (row.is_owner or row.share_permission == "edit"):
+            raise TesterError(
+                "auth.forbidden",
+                "You do not have permission to restore revisions for this tool.",
+                403,
+            )
+        rev = self.repo.get_revision(tool_id, revision_ref)
+        if rev is None:
+            raise TesterError(
+                "custom_tools.revision_not_found",
+                f"Revision '{revision_ref}' not found.",
+                404,
+            )
+        parsed_layout = msgspec.json.decode(
+            rev.layout_json.encode("utf-8"), type=ContainerInstanceNode
+        )
+        parsed_script = (
+            msgspec.json.decode(
+                rev.backend_script.encode("utf-8"), type=BackendScriptConfig
+            )
+            if rev.backend_script
+            else None
+        )
+        return await self.update_tool(
+            actor,
+            tool_id,
+            UpdateCustomToolRequest(
+                layout=parsed_layout,
+                backend_script=parsed_script,
+                commit_message=f"Restored from v{rev.version}",
+            ),
+            request_id,
+        )
+
+    # --- Marimo Notebook Storage Toggle ('notebook' default | 'sqlite') ---
+
+    async def get_notebook(
+        self, actor: Actor, tool_id: str
+    ) -> ToolNotebookResponse:
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        mode, sqlite_src = self.repo.get_storage_state(tool_id)
+        if mode == "notebook":
+            disk_src = marimo_embed.read_tool_notebook_file(row.owner_user_id, tool_id)
+            source = (
+                disk_src
+                if disk_src is not None
+                else marimo_embed.default_marimo_source(row.name)
+            )
+            if disk_src is None:
+                marimo_embed.write_tool_notebook_file(
+                    row.owner_user_id, tool_id, source
+                )
+        else:
+            source = (
+                sqlite_src
+                if sqlite_src is not None
+                else marimo_embed.default_marimo_source(row.name)
+            )
+        return ToolNotebookResponse(
+            tool_id=tool_id,
+            storage_mode=cast(StorageMode, mode),
+            source=source,
+            mount_url=f"/api/marimo/{tool_id}/",
+        )
+
+    async def save_notebook(
+        self,
+        actor: Actor,
+        tool_id: str,
+        source: str,
+        commit_message: str,
+        request_id: str,
+    ) -> ToolNotebookResponse:
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        if not (row.is_owner or row.share_permission == "edit"):
+            raise TesterError(
+                "auth.forbidden",
+                "You do not have permission to edit this tool notebook.",
+                403,
+            )
+        mode, _ = self.repo.get_storage_state(tool_id)
+        if mode == "notebook":
+            marimo_embed.write_tool_notebook_file(row.owner_user_id, tool_id, source)
+        else:
+            await self.repo.set_storage_state(
+                tool_id, storage_mode="sqlite", notebook_source=source
+            )
+        marimo_embed.marimo_registry.invalidate(f"tool:{tool_id}")
+        script_snapshot = json.dumps({"runtime": "python", "code": source})
+        await self.repo.create_revision(
+            tool_id=tool_id,
+            layout_json=row.layout_json,
+            backend_script=script_snapshot,
+            commit_message=commit_message.strip() or "Updated marimo notebook",
+            created_by=actor.user_id,
+        )
+        await self._audit(
+            actor,
+            "custom_tools.notebook_saved",
+            request_id,
+            {"tool_id": tool_id, "storage_mode": mode, "bytes": len(source)},
+        )
+        return ToolNotebookResponse(
+            tool_id=tool_id,
+            storage_mode=cast(StorageMode, mode),
+            source=source,
+            mount_url=f"/api/marimo/{tool_id}/",
+        )
+
+    async def set_storage_mode(
+        self,
+        actor: Actor,
+        tool_id: str,
+        target_mode: StorageMode,
+        request_id: str,
+    ) -> ToolNotebookResponse:
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        if not row.is_owner:
+            raise TesterError(
+                "auth.forbidden",
+                "Only the tool owner can change where the notebook is stored.",
+                403,
+            )
+        current_mode, sqlite_src = self.repo.get_storage_state(tool_id)
+        if current_mode == target_mode:
+            return await self.get_notebook(actor, tool_id)
+
+        if current_mode == "notebook":
+            source = (
+                marimo_embed.read_tool_notebook_file(row.owner_user_id, tool_id)
+                or sqlite_src
+                or marimo_embed.default_marimo_source(row.name)
+            )
+        else:
+            source = sqlite_src or marimo_embed.default_marimo_source(row.name)
+
+        if target_mode == "sqlite":
+            await self.repo.set_storage_state(
+                tool_id, storage_mode="sqlite", notebook_source=source
+            )
+            marimo_embed.remove_tool_notebook_file(row.owner_user_id, tool_id)
+        else:
+            marimo_embed.write_tool_notebook_file(row.owner_user_id, tool_id, source)
+            await self.repo.set_storage_state(
+                tool_id, storage_mode="notebook", notebook_source=None
+            )
+            marimo_embed.cleanup_runtime_notebook(row.owner_user_id, tool_id)
+
+        marimo_embed.marimo_registry.invalidate(f"tool:{tool_id}")
+        await self._audit(
+            actor,
+            "custom_tools.storage_mode_changed",
+            request_id,
+            {"tool_id": tool_id, "from": current_mode, "to": target_mode},
+        )
+        return ToolNotebookResponse(
+            tool_id=tool_id,
+            storage_mode=target_mode,
+            source=source,
+            mount_url=f"/api/marimo/{tool_id}/",
+        )
+
+    def get_marimo_asgi_app(
+        self,
+        actor: Actor,
+        tool_id: str,
+        *,
+        mode: marimo_embed.InProcessMode = "run",
+        port: int = 8787,
+    ) -> Any:
+        """Authorize caller and return the in-process marimo ASGI app for `tool_id`."""
+        row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
+        if row is None:
+            raise TesterError(
+                "custom_tools.not_found", f"Custom tool '{tool_id}' not found.", 404
+            )
+        if mode == "edit" and not (row.is_owner or row.share_permission == "edit"):
+            raise TesterError(
+                "auth.forbidden",
+                "You do not have permission to edit this tool notebook.",
+                403,
+            )
+        mode_storage, sqlite_src = self.repo.get_storage_state(tool_id)
+        path = marimo_embed.materialize_tool_notebook(
+            row.owner_user_id,
+            tool_id,
+            mode_storage,
+            sqlite_src,
+            row.name,
+        )
+        tester_token: str | None = None
+        nb_svc = getattr(self.app_state, "notebooks", None) if self.app_state is not None else None
+        if nb_svc is not None and hasattr(nb_svc, "_ensure_inprocess_token"):
+            tester_token = nb_svc._ensure_inprocess_token(f"tool:{tool_id}", actor)
+        return marimo_embed.marimo_registry.get_or_build(
+            f"tool:{tool_id}",
+            path,
+            mode=mode,
+            user_id=actor.user_id,
+            include_code=True,
+            port=port,
+            tester_token=tester_token,
+            api_url=f"http://127.0.0.1:{port}",
+            notebook_id=tool_id,
+        )
 
     async def delete_tool(
         self,
@@ -801,11 +1171,7 @@ class CustomToolsService:
             type=dict[str, VariableDefinition],
         )
         stored = self._stored_values(row)
-        can_edit = (
-            row.is_owner
-            or row.share_permission == "edit"
-            or (row.visibility == "team" and actor.team_role == "owner")
-        )
+        can_edit = row.is_owner or row.share_permission == "edit"
         if not can_edit and parameters:
             # Otherwise a reader could point the owner's saved secrets at another host.
             parameters = {k: v for k, v in parameters.items() if k not in stored}

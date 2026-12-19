@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Code2,
   Columns2,
+  Cookie,
   Globe,
   HelpCircle,
   Keyboard,
@@ -18,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  startTransition,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -25,11 +27,17 @@ import {
   useMemo,
   useRef,
   useState,
-  startTransition,
 } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useServerChanges } from "@/api/live-sync";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -105,6 +113,7 @@ import {
 } from "./export-service";
 import { generateLoadScript, type LoadScriptTarget } from "./load-generators";
 import {
+  applyCookieJarUpdates,
   applyPreScriptToExecuteInput,
   applyQueryChanges,
   applyVariableChanges,
@@ -117,9 +126,13 @@ import {
   draftFromDetail,
   emptyData,
   extractResponseCookies,
+  getMatchingCookies,
   METHOD_COLORS,
+  mergeCookieJarIntoHeaders,
   newDraft,
   parseQuery,
+  type StoredCookie,
+  storeResponseCookies,
   type TabRuntime,
   type TimelineEntry,
   toSnippet,
@@ -131,7 +144,8 @@ const ENV_KEY = "tester_api_client_env_v1";
 const RESPONSE_LAYOUT_KEY = "tester_api_client_response_layout_v1";
 const MAX_TABS = 24;
 const MAX_PERSISTED_BODY = 256 * 1024;
-const PREFETCH_CONCURRENCY = 4;
+const PREFETCH_CONCURRENCY = 8;
+const EXPORT_QUEUE_TOAST_ID = "api-client-export-queue";
 
 /** Gather enabled non-secret collection + active environment variables for load-script generation. */
 function collectNonSecretLoadVars(
@@ -219,6 +233,12 @@ export function ApiClientScreen() {
 
   const envDetailsCache = useRef(new Map<string, EnvironmentDetail>());
   const envDetailInflight = useRef(new Map<string, Promise<EnvironmentDetail>>());
+  const cookieJarRef = useRef<StoredCookie[]>([]);
+  const [cookieCount, setCookieCount] = useState(0);
+  const updateCookieJar = useCallback((nextJar: StoredCookie[]) => {
+    cookieJarRef.current = nextJar;
+    setCookieCount(nextJar.length);
+  }, []);
 
   const syncEnvironmentState = useCallback((updated: EnvironmentDetail | null) => {
     activeEnvironmentRef.current = updated;
@@ -526,24 +546,27 @@ export function ApiClientScreen() {
     };
   }, [activeEnvId, loadEnvironmentDetail, syncEnvironmentState]);
 
-  const handleSelectEnvironment = useCallback((id: string | null) => {
-    if (!id) {
-      syncEnvironmentState(null);
-      startTransition(() => setActiveEnvId(null));
-      return;
-    }
-    const cached = envDetailsCache.current.get(id);
-    if (cached) {
-      syncEnvironmentState(cached);
-    } else {
-      activeEnvironmentRef.current = null;
-      setActiveEnvironment(null);
-      envVarsRef.current = {};
-      setEnvVars({});
-      setEnvVarNames(new Set());
-    }
-    startTransition(() => setActiveEnvId(id));
-  }, [syncEnvironmentState]);
+  const handleSelectEnvironment = useCallback(
+    (id: string | null) => {
+      if (!id) {
+        syncEnvironmentState(null);
+        startTransition(() => setActiveEnvId(null));
+        return;
+      }
+      const cached = envDetailsCache.current.get(id);
+      if (cached) {
+        syncEnvironmentState(cached);
+      } else {
+        activeEnvironmentRef.current = null;
+        setActiveEnvironment(null);
+        envVarsRef.current = {};
+        setEnvVars({});
+        setEnvVarNames(new Set());
+      }
+      startTransition(() => setActiveEnvId(id));
+    },
+    [syncEnvironmentState],
+  );
 
   const handleUpdateEnvironmentVariables = useCallback(
     async (variables: EnvironmentVariable[]) => {
@@ -596,11 +619,24 @@ export function ApiClientScreen() {
 
   useEffect(() => {
     const id = window.setTimeout(() => {
-      const persisted = tabs.map((t) =>
-        (t.data.body_content?.length ?? 0) > MAX_PERSISTED_BODY
-          ? { ...t, data: { ...t.data, body_content: "" } }
-          : t,
-      );
+      const persisted = tabs.map((t) => {
+        const sanitizedAuth = t.data.auth
+          ? {
+              type: t.data.auth.type,
+              add_to: t.data.auth.add_to,
+            }
+          : t.data.auth;
+        const bodyContent =
+          (t.data.body_content?.length ?? 0) > MAX_PERSISTED_BODY ? "" : t.data.body_content;
+        return {
+          ...t,
+          data: {
+            ...t.data,
+            body_content: bodyContent,
+            auth: sanitizedAuth,
+          },
+        };
+      });
       try {
         localStorage.setItem(TABS_KEY, JSON.stringify({ tabs: persisted, activeKey }));
       } catch {
@@ -659,6 +695,55 @@ export function ApiClientScreen() {
   const replaceTab = useCallback((key: string, patch: Partial<DraftTab>) => {
     setTabs((prev) => prev.map((t) => (t.key === key ? { ...t, ...patch } : t)));
   }, []);
+
+  const closeTabsMatching = useCallback((predicate: (t: DraftTab) => boolean) => {
+    const removedKeys: string[] = [];
+    for (const t of tabsRef.current) {
+      if (predicate(t)) {
+        removedKeys.push(t.key);
+        aborts.current.get(t.key)?.abort();
+      }
+    }
+    if (removedKeys.length === 0) return;
+    const removedSet = new Set(removedKeys);
+    setTabs((prev) => {
+      const next = prev.filter((t) => !removedSet.has(t.key));
+      if (next.length === 0) {
+        const fresh = newDraft();
+        setActiveKey(fresh.key);
+        return [fresh];
+      }
+      if (removedSet.has(activeKeyRef.current)) {
+        const firstRemaining = next[0]!;
+        setActiveKey(firstRemaining.key);
+      }
+      return next;
+    });
+    setRuntime((prev) => {
+      const next = { ...prev };
+      for (const k of removedKeys) delete next[k];
+      return next;
+    });
+  }, []);
+
+  const closeOtherTabs = useCallback(
+    (keepKey: string) => closeTabsMatching((t) => t.key !== keepKey),
+    [closeTabsMatching],
+  );
+
+  const closeAllSavedTabs = useCallback(
+    () => closeTabsMatching((t) => t.requestId !== null),
+    [closeTabsMatching],
+  );
+
+  const closeAllTabs = useCallback(() => closeTabsMatching(() => true), [closeTabsMatching]);
+
+  const exportQueueRef = useRef<{
+    active: Map<string, string>;
+    completed: number;
+    failed: number;
+    lastError: string | null;
+  }>({ active: new Map(), completed: 0, failed: 0, lastError: null });
 
   const detachRequests = useCallback((predicate: (t: DraftTab) => boolean) => {
     setTabs((prev) =>
@@ -915,9 +1000,12 @@ export function ApiClientScreen() {
         if (v.enabled && v.secret && v.key) vaultVars[v.key] = v.value;
       }
       const collectionName = detailsRef.current[tab.collectionId ?? ""]?.summary.name;
-      const scriptLocation = [collectionName, tab.name].filter(
-        (seg): seg is string => Boolean(seg && seg.trim()),
+      const scriptLocation = [collectionName, tab.name].filter((seg): seg is string =>
+        Boolean(seg && seg.trim()),
       );
+      const jarCookies = getMatchingCookies(cookieJarRef.current, input.url, mergedVariables);
+      input.headers = mergeCookieJarIntoHeaders(input.headers, jarCookies);
+
       const scriptBridge = createSendRequestBridge(
         (subInput, sig) => apiClient.send(subInput, sig),
         controller.signal,
@@ -930,6 +1018,13 @@ export function ApiClientScreen() {
           follow_redirects: tab.data.follow_redirects,
           tls_verify: tab.data.tls_verify,
           timeout_seconds: tab.data.timeout_seconds,
+        },
+        {
+          getCookies: (subUrl) => getMatchingCookies(cookieJarRef.current, subUrl, mergedVariables),
+          onResponseCookies: (subUrl, resHeaders) =>
+            updateCookieJar(
+              storeResponseCookies(cookieJarRef.current, resHeaders, subUrl, mergedVariables),
+            ),
         },
       );
 
@@ -945,12 +1040,13 @@ export function ApiClientScreen() {
               requestName: tab.name,
               variables: mergedVariables,
               vault: vaultVars,
+              cookies: jarCookies,
               location: scriptLocation,
               sequences: preallocatedSeqs,
               request: {
                 method: tab.method,
                 url: tab.url,
-                headers: tab.data.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
+                headers: input.headers.filter((h) => h.enabled).map((h) => [h.name, h.value]),
                 body: tab.data.body_content,
                 bodyType: tab.data.body_type,
               },
@@ -982,6 +1078,16 @@ export function ApiClientScreen() {
             }
             persistScriptVariables(preScriptResult.variables, preScopes, tab.collectionId);
           }
+          if (preScriptResult.cookies) {
+            updateCookieJar(
+              applyCookieJarUpdates(
+                cookieJarRef.current,
+                preScriptResult.cookies,
+                preScriptResult.url ?? input.url,
+                mergedVariables,
+              ),
+            );
+          }
           Object.assign(input, applyPreScriptToExecuteInput(input, preScriptResult));
 
           if (preScriptResult.skipRequest) {
@@ -996,7 +1102,10 @@ export function ApiClientScreen() {
                 timeline: prev[key]?.timeline ?? [],
               },
             }));
-            toast.info("Request skipped", "Skipped by pm.execution.skipRequest() in pre-request script.");
+            toast.info(
+              "Request skipped",
+              "Skipped by pm.execution.skipRequest() in pre-request script.",
+            );
             return;
           }
         } catch (scriptErr) {
@@ -1007,12 +1116,23 @@ export function ApiClientScreen() {
 
       try {
         const response = await apiClient.send(input, controller.signal);
+        const nextCookieJar = storeResponseCookies(
+          cookieJarRef.current,
+          response.headers,
+          response.url || input.url,
+          mergedVariables,
+        );
+        updateCookieJar(nextCookieJar);
 
         // 2. Run Post-request script (tests) if configured
         if (tab.data.post_request_script?.trim()) {
           try {
             const postSeqs = await preallocateSequencesForScript(tab.data.post_request_script);
             const responseCookies = extractResponseCookies(response.headers);
+            const mergedCookies = {
+              ...getMatchingCookies(nextCookieJar, response.url || input.url, mergedVariables),
+              ...responseCookies,
+            };
             postScriptResult = await runScript(
               {
                 phase: "post-response",
@@ -1020,7 +1140,7 @@ export function ApiClientScreen() {
                 requestName: tab.name,
                 variables: mergedVariables,
                 vault: vaultVars,
-                cookies: responseCookies,
+                cookies: mergedCookies,
                 location: scriptLocation,
                 sequences: postSeqs,
                 request: {
@@ -1163,23 +1283,24 @@ export function ApiClientScreen() {
           const errBody = apiErr?.details?.body ?? "";
           const errHeaders = apiErr?.details?.headers ?? [];
           const hasResponsePayload = Boolean(apiErr && errBody.trim().length > 0);
-          const syntheticResponse: ExecuteResponse | null = hasResponsePayload && apiErr
-            ? {
-                status: apiErr.status,
-                status_text: apiErr.details?.statusText || "",
-                headers: errHeaders,
-                body: errBody,
-                body_base64: "",
-                is_binary: false,
-                url: input.url,
-                redirected: false,
-                duration_ms: Math.max(0, Date.now() - startedAt),
-                size_bytes: new TextEncoder().encode(errBody).length,
-                history_id: null,
-                error_code: null,
-                error_message: null,
-              }
-            : null;
+          const syntheticResponse: ExecuteResponse | null =
+            hasResponsePayload && apiErr
+              ? {
+                  status: apiErr.status,
+                  status_text: apiErr.details?.statusText || "",
+                  headers: errHeaders,
+                  body: errBody,
+                  body_base64: "",
+                  is_binary: false,
+                  url: input.url,
+                  redirected: false,
+                  duration_ms: Math.max(0, Date.now() - startedAt),
+                  size_bytes: new TextEncoder().encode(errBody).length,
+                  history_id: null,
+                  error_code: null,
+                  error_message: null,
+                }
+              : null;
           const tlErrEntry: TimelineEntry = {
             id: `tl_${startedAt}_${Math.random().toString(36).slice(2, 8)}`,
             timestamp: Date.now(),
@@ -1445,6 +1566,66 @@ export function ApiClientScreen() {
         }
       },
       exportCollection: async (summary, format: CollectionExportFormat) => {
+        const jobId = `${summary.id}:${format}:${Date.now()}`;
+        const label =
+          format === "tester"
+            ? "Tester JSON"
+            : format === "postman"
+              ? "Postman"
+              : format === "openapi-yaml"
+                ? "OpenAPI YAML"
+                : "OpenAPI";
+        const q = exportQueueRef.current;
+        q.active.set(jobId, `${summary.name} (${label})`);
+
+        const renderQueueToast = () => {
+          const activeNames = Array.from(q.active.values());
+          if (activeNames.length > 0) {
+            const title =
+              activeNames.length === 1
+                ? `Exporting "${activeNames[0]}"...`
+                : `Exporting ${activeNames.length} collections...`;
+            const parts: string[] = [];
+            if (activeNames.length > 1) parts.push(activeNames.join(", "));
+            if (q.completed > 0) parts.push(`${q.completed} done`);
+            if (q.failed > 0) parts.push(`${q.failed} failed`);
+            toast.loading(title, parts.length > 0 ? parts.join(" · ") : "Preparing file...", {
+              id: EXPORT_QUEUE_TOAST_ID,
+            });
+            return;
+          }
+          const done = q.completed;
+          const failed = q.failed;
+          const lastError = q.lastError;
+          q.completed = 0;
+          q.failed = 0;
+          q.lastError = null;
+          if (failed === 0) {
+            toast.success(
+              done === 1
+                ? `Exported "${summary.name}" as ${label}`
+                : `Exported ${done} collections`,
+              undefined,
+              { id: EXPORT_QUEUE_TOAST_ID, duration: 4000 },
+            );
+          } else if (done === 0) {
+            toast.error(
+              failed === 1
+                ? "Failed to export collection"
+                : `Failed to export ${failed} collections`,
+              lastError ?? undefined,
+              { id: EXPORT_QUEUE_TOAST_ID, duration: 6000 },
+            );
+          } else {
+            toast.error(
+              `Exported ${done}, failed ${failed}`,
+              lastError ?? undefined,
+              { id: EXPORT_QUEUE_TOAST_ID, duration: 6000 },
+            );
+          }
+        };
+
+        renderQueueToast();
         try {
           const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
           if (!detail) throw new Error("Collection details are unavailable.");
@@ -1452,9 +1633,7 @@ export function ApiClientScreen() {
             (detail.requests ?? []).map((r) => apiClient.getRequest(r.id)),
           );
           const openTabsByReqId = new Map(
-            tabsRef.current
-              .filter((t) => t.requestId)
-              .map((t) => [t.requestId!, t]),
+            tabsRef.current.filter((t) => t.requestId).map((t) => [t.requestId!, t]),
           );
           const requests = fetchedRequests.map((req) => {
             const tab = openTabsByReqId.get(req.summary.id);
@@ -1495,17 +1674,14 @@ export function ApiClientScreen() {
             content,
             format === "openapi-yaml" ? "application/yaml;charset=utf-8" : "application/json",
           );
-          const label =
-            format === "tester"
-              ? "Tester JSON"
-              : format === "postman"
-                ? "Postman"
-                : format === "openapi-yaml"
-                  ? "OpenAPI YAML"
-                  : "OpenAPI";
-          toast.success(`Exported "${summary.name}" as ${label}`);
+          q.active.delete(jobId);
+          q.completed += 1;
+          renderQueueToast();
         } catch (err) {
-          toast.error("Failed to export collection", errorText(err));
+          q.active.delete(jobId);
+          q.failed += 1;
+          q.lastError = errorText(err);
+          renderQueueToast();
         }
       },
       newBlankRequest: () => openTab(newDraft()),
@@ -1539,13 +1715,29 @@ export function ApiClientScreen() {
           message: `This deletes the collection and its ${summary.request_count} saved requests for everyone it's shared with.`,
           confirm: "Delete collection",
           onConfirm: async () => {
+            const prevDetail = detailsRef.current[summary.id];
+            // Optimistically update UI & close open requests from this collection
+            setCollections((prev) => prev?.filter((c) => c.id !== summary.id) ?? prev);
+            setDetails((prev) => {
+              const { [summary.id]: _removed, ...rest } = prev;
+              return rest;
+            });
+            setExpanded((prev) => {
+              if (!prev.has(summary.id)) return prev;
+              const next = new Set(prev);
+              next.delete(summary.id);
+              return next;
+            });
+            closeTabsMatching((t) => t.collectionId === summary.id);
             try {
               await apiClient.deleteCollection(summary.id);
-              setCollections((prev) => prev?.filter((c) => c.id !== summary.id) ?? prev);
-              setDetails((prev) => ({ ...prev, [summary.id]: undefined }));
-              detachRequests((t) => t.collectionId === summary.id);
               toast.success(`Collection "${summary.name}" deleted`);
             } catch (err) {
+              // Roll back collection entry on failure
+              setCollections((prev) => (prev ? [summary, ...prev] : [summary]));
+              if (prevDetail) {
+                setDetails((prev) => ({ ...prev, [summary.id]: prevDetail }));
+              }
               toast.error("Failed to delete collection", errorText(err));
             }
           },
@@ -1632,10 +1824,8 @@ export function ApiClientScreen() {
           setLoadError(errorText(err));
         }
       },
-      duplicateRequestTo: (summary) =>
-        setTransferState({ mode: "duplicate", request: summary }),
-      moveRequest: (summary) =>
-        setTransferState({ mode: "move", request: summary }),
+      duplicateRequestTo: (summary) => setTransferState({ mode: "duplicate", request: summary }),
+      moveRequest: (summary) => setTransferState({ mode: "move", request: summary }),
       transferRequest: async ({
         requestId,
         sourceCollectionId,
@@ -1650,9 +1840,7 @@ export function ApiClientScreen() {
 
         const targetDetail =
           detailsRef.current[targetCollectionId] ?? (await loadDetail(targetCollectionId));
-        const existingTargetReqs = (targetDetail?.requests ?? []).filter(
-          (r) => r.id !== requestId,
-        );
+        const existingTargetReqs = (targetDetail?.requests ?? []).filter((r) => r.id !== requestId);
         const folderScope = existingTargetReqs.filter(
           (r) => (r.folder ?? null) === (targetFolder ?? null),
         );
@@ -1691,9 +1879,10 @@ export function ApiClientScreen() {
           }
           const dst = next[targetCollectionId];
           if (dst) {
-            const updatedTarget = [...dst.requests.filter((r) => r.id !== requestId), optimisticMoved].sort(
-              (a, b) => a.sort_order - b.sort_order,
-            );
+            const updatedTarget = [
+              ...dst.requests.filter((r) => r.id !== requestId),
+              optimisticMoved,
+            ].sort((a, b) => a.sort_order - b.sort_order);
             next[targetCollectionId] = {
               ...dst,
               summary: { ...dst.summary, request_count: updatedTarget.length },
@@ -1909,7 +2098,8 @@ export function ApiClientScreen() {
               : Promise.resolve(undefined),
           ]);
           const variables = collectNonSecretLoadVars(
-            detail ?? (summary.collection_id ? detailsRef.current[summary.collection_id] : undefined),
+            detail ??
+              (summary.collection_id ? detailsRef.current[summary.collection_id] : undefined),
             activeEnvironmentRef.current,
           );
           if (target === "k6-open") {
@@ -1980,7 +2170,7 @@ export function ApiClientScreen() {
         }
       },
     }),
-    [loadDetail, openTab, detachRequests, mutateFolders],
+    [loadDetail, openTab, detachRequests, closeTabsMatching, mutateFolders],
   );
 
   // --- derived ---
@@ -2063,9 +2253,7 @@ export function ApiClientScreen() {
       };
     }
     const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
-    const activeCollection = tab?.collectionId
-      ? detailsRef.current[tab.collectionId]
-      : undefined;
+    const activeCollection = tab?.collectionId ? detailsRef.current[tab.collectionId] : undefined;
     const colVar = activeCollection?.content.variables.find((v) => v.enabled && v.key === name);
     if (colVar) {
       return {
@@ -2179,6 +2367,9 @@ export function ApiClientScreen() {
                   onManageEnvironments={() => setEnvDialog(true)}
                   onSelect={setActiveKey}
                   onClose={closeTab}
+                  onCloseOthers={closeOtherTabs}
+                  onCloseAllSaved={closeAllSavedTabs}
+                  onCloseAll={closeAllTabs}
                   onNew={() => openTab(newDraft())}
                 />
                 <RequestSendBar
@@ -2422,6 +2613,31 @@ export function ApiClientScreen() {
                   </p>
                 </TooltipContent>
               </Tooltip>
+              {cookieCount > 0 && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        className="flex h-20 items-center gap-4 rounded-control px-6 text-caption font-medium text-secondary hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                        onClick={() => {
+                          updateCookieJar([]);
+                          toast.info("Session cookies cleared");
+                        }}
+                      >
+                        <Cookie className="size-12 text-primary" />
+                        <span>Cookies ({cookieCount})</span>
+                      </button>
+                    }
+                  />
+                  <TooltipContent side="top" sideOffset={6}>
+                    <p>
+                      {cookieCount} session {cookieCount === 1 ? "cookie" : "cookies"} stored —
+                      click to clear
+                    </p>
+                  </TooltipContent>
+                </Tooltip>
+              )}
             </div>
 
             {/* Right action icons & Help */}
@@ -2433,7 +2649,7 @@ export function ApiClientScreen() {
                       type="button"
                       className="flex items-center gap-4 rounded-control px-4 py-2 hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
                       onClick={() => {
-                        window.open("https://github.com", "_blank");
+                        window.open("https://github.com", "_blank", "noopener,noreferrer");
                       }}
                     >
                       <HelpCircle className="size-13" />
@@ -2621,9 +2837,7 @@ export function ApiClientScreen() {
               setCollections(
                 (prev) =>
                   prev?.map((c) =>
-                    c.id === targetCollectionId
-                      ? { ...c, request_count: c.request_count + 1 }
-                      : c,
+                    c.id === targetCollectionId ? { ...c, request_count: c.request_count + 1 } : c,
                   ) ?? prev,
               );
               setExpanded((prev) => new Set(prev).add(targetCollectionId));
@@ -2759,6 +2973,9 @@ function TabStrip({
   onManageEnvironments,
   onSelect,
   onClose,
+  onCloseOthers,
+  onCloseAllSaved,
+  onCloseAll,
   onNew,
 }: {
   tabs: DraftTab[];
@@ -2770,6 +2987,9 @@ function TabStrip({
   onManageEnvironments: () => void;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
+  onCloseOthers: (key: string) => void;
+  onCloseAllSaved: () => void;
+  onCloseAll: () => void;
   onNew: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -2923,65 +3143,89 @@ function TabStrip({
           onWheel={handleWheel}
           className="relative flex h-full min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar"
         >
-          {tabs.map((t) => (
-            <div
-              key={t.key}
-              role="tab"
-              tabIndex={0}
-              aria-selected={t.key === activeKey}
-              onClick={() => onSelect(t.key)}
-              onKeyDown={(e) => e.key === "Enter" && onSelect(t.key)}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  onClose(t.key);
-                }
-              }}
-              className={cn(
-                "group relative flex max-w-220 min-w-100 shrink-0 cursor-pointer select-none items-center gap-6 border-r border-line px-10 text-caption transition-[background-color,color] duration-200 ease-out",
-                t.key === activeKey
-                  ? "bg-canvas text-primary font-medium"
-                  : "text-secondary hover:bg-canvas/50 hover:text-primary",
-              )}
-              title={t.url || t.name}
-            >
-              <span
-                className={cn(
-                  "shrink-0 font-mono text-caption font-semibold transition-opacity duration-200",
-                  METHOD_COLORS[t.method],
-                  t.key === activeKey ? "opacity-100" : "opacity-80 group-hover:opacity-100",
-                )}
-              >
-                {t.method === "DELETE" ? "DEL" : t.method === "OPTIONS" ? "OPT" : t.method}
-              </span>
-              <span className="truncate flex-1 font-sans">{t.name}</span>
-              {runtime[t.key]?.sending && (
-                <span className="size-6 shrink-0 animate-pulse rounded-full bg-action" />
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose(t.key);
-                }}
-                className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-all duration-150 ease-out"
-                title="Close tab"
-              >
-                {t.dirty && (
-                  <span className="absolute size-6 rounded-full bg-secondary transition-transform duration-150 group-hover:scale-0" />
-                )}
-                <X
-                  className={cn(
-                    "size-12 transition-all duration-150 ease-out",
-                    t.dirty
-                      ? "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100"
-                      : "opacity-0 group-hover:opacity-100",
-                    t.key === activeKey && !t.dirty && "opacity-100",
-                  )}
-                />
-              </button>
-            </div>
-          ))}
+          {tabs.map((t) => {
+            const hasSaved = tabs.some((tab) => tab.requestId !== null);
+            return (
+              <ContextMenu key={t.key}>
+                <ContextMenuTrigger asChild>
+                  <div
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={t.key === activeKey}
+                    onClick={() => onSelect(t.key)}
+                    onKeyDown={(e) => e.key === "Enter" && onSelect(t.key)}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        onClose(t.key);
+                      }
+                    }}
+                    className={cn(
+                      "group relative flex max-w-220 min-w-100 shrink-0 cursor-pointer select-none items-center gap-6 border-r border-line px-10 text-caption transition-[background-color,color] duration-200 ease-out",
+                      t.key === activeKey
+                        ? "bg-canvas text-primary font-medium"
+                        : "text-secondary hover:bg-canvas/50 hover:text-primary",
+                    )}
+                    title={t.url || t.name}
+                  >
+                    <span
+                      className={cn(
+                        "shrink-0 font-mono text-caption font-semibold transition-opacity duration-200",
+                        METHOD_COLORS[t.method],
+                        t.key === activeKey ? "opacity-100" : "opacity-80 group-hover:opacity-100",
+                      )}
+                    >
+                      {t.method === "DELETE" ? "DEL" : t.method === "OPTIONS" ? "OPT" : t.method}
+                    </span>
+                    <span className="truncate flex-1 font-sans">{t.name}</span>
+                    {runtime[t.key]?.sending && (
+                      <span className="size-6 shrink-0 animate-pulse rounded-full bg-action" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose(t.key);
+                      }}
+                      className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-all duration-150 ease-out"
+                      title="Close tab"
+                    >
+                      {t.dirty && (
+                        <span className="absolute size-6 rounded-full bg-secondary transition-transform duration-150 group-hover:scale-0" />
+                      )}
+                      <X
+                        className={cn(
+                          "size-12 transition-all duration-150 ease-out",
+                          t.dirty
+                            ? "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100"
+                            : "opacity-0 group-hover:opacity-100",
+                          t.key === activeKey && !t.dirty && "opacity-100",
+                        )}
+                      />
+                    </button>
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem onSelect={() => onClose(t.key)}>
+                    Close tab
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    disabled={tabs.length <= 1}
+                    onSelect={() => onCloseOthers(t.key)}
+                  >
+                    Close other tabs
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem disabled={!hasSaved} onSelect={onCloseAllSaved}>
+                    Close all saved requests
+                  </ContextMenuItem>
+                  <ContextMenuItem destructive onSelect={onCloseAll}>
+                    Close all tabs
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            );
+          })}
 
           {/* Sliding active tab indicator */}
           <span

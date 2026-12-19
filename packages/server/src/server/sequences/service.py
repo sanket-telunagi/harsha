@@ -576,7 +576,11 @@ class SequenceService:
             for k, v in entry.extra.items():
                 ctx[k] = v
 
-        formatted = format_template.format_map(_SafeFormatDict(ctx))
+        formatted = re.sub(
+            r"\{([A-Za-z0-9_]+)\}",
+            lambda m: ctx.get(m.group(1), m.group(0)),
+            format_template,
+        )
         return formatted, line_str, npa, nxx
 
     async def next_values(
@@ -588,6 +592,18 @@ class SequenceService:
 
         # Lookup sequence id & lock per sequence id/name
         spec = self.get_sequence(name_or_id, actor=actor)
+        if actor is not None and not can_write_shared(
+            actor,
+            spec.owner_user_id,
+            spec.visibility,
+            spec.team_id,
+            spec.team_access,
+        ):
+            raise TesterError(
+                "sequence.forbidden",
+                "You do not have write access to consume values from this sequence.",
+                403,
+            )
         lock = self._lock_for(spec.id)
 
         results: list[NextSequenceValue] = []

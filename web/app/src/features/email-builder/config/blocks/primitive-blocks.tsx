@@ -132,6 +132,108 @@ export const HeadingBlock: ComponentConfig<HeadingProps> = {
   },
 };
 
+const SAFE_RICH_TAGS = new Set([
+  "p",
+  "br",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "u",
+  "s",
+  "strike",
+  "del",
+  "code",
+  "pre",
+  "blockquote",
+  "ul",
+  "ol",
+  "li",
+  "a",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "span",
+  "hr",
+]);
+
+function sanitizeClientEmailHtml(raw: string): string {
+  if (typeof DOMParser === "undefined") {
+    return raw.replace(/<[^>]*>/g, "");
+  }
+  const doc = new DOMParser().parseFromString(raw, "text/html");
+  const cleanNode = (node: Node): void => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        const el = child as Element;
+        const tag = el.tagName.toLowerCase();
+        if (!SAFE_RICH_TAGS.has(tag)) {
+          if (
+            tag === "script" ||
+            tag === "style" ||
+            tag === "iframe" ||
+            tag === "object" ||
+            tag === "embed" ||
+            tag === "svg"
+          ) {
+            el.remove();
+          } else {
+            cleanNode(el);
+            const frag = doc.createDocumentFragment();
+            while (el.firstChild) frag.appendChild(el.firstChild);
+            el.replaceWith(frag);
+          }
+          continue;
+        }
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith("on")) {
+            el.removeAttribute(attr.name);
+          } else if (tag === "a" && name === "href") {
+            const val = attr.value.trim();
+            if (!/^(?:https?:\/\/|mailto:|tel:|#|\/)/i.test(val)) {
+              el.removeAttribute(attr.name);
+            } else {
+              el.setAttribute("rel", "noopener noreferrer");
+              el.setAttribute("target", "_blank");
+            }
+          } else if (name === "style") {
+            const safeDecls = attr.value
+              .split(";")
+              .map((d) => d.trim())
+              .filter((d) => {
+                const idx = d.indexOf(":");
+                if (idx <= 0) return false;
+                const prop = d.slice(0, idx).trim().toLowerCase();
+                const val = d.slice(idx + 1).trim();
+                return (
+                  [
+                    "color",
+                    "background-color",
+                    "font-weight",
+                    "font-style",
+                    "text-align",
+                    "text-decoration",
+                  ].includes(prop) &&
+                  /^[A-Za-z0-9#%,.\s-]+$/.test(val) &&
+                  !/url|expression/i.test(val)
+                );
+              });
+            if (safeDecls.length) el.setAttribute("style", safeDecls.join("; "));
+            else el.removeAttribute("style");
+          } else {
+            el.removeAttribute(attr.name);
+          }
+        }
+        cleanNode(el);
+      }
+    }
+  };
+  cleanNode(doc.body);
+  return doc.body.innerHTML;
+}
+
 export const RichTextBlock: ComponentConfig<RichTextBlockProps> = {
   label: "Rich Text",
   fields: {
@@ -174,7 +276,7 @@ export const RichTextBlock: ComponentConfig<RichTextBlockProps> = {
           style={style}
           // In edit mode Puck swaps `content` with a ReactNode editor when contentEditable=true;
           // string rendering only happens in read-only/preview states for template JSON.
-          dangerouslySetInnerHTML={{ __html: content }}
+          dangerouslySetInnerHTML={{ __html: sanitizeClientEmailHtml(content) }}
         />
       );
     }

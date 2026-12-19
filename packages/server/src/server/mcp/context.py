@@ -130,6 +130,23 @@ class ToolContext:
             )
         return self.tunnels
 
+    async def exec_tunnel_command(
+        self,
+        tunnel_id: str,
+        command: str,
+        *,
+        timeout_seconds: float = 60.0,
+    ) -> dict[str, Any]:
+        """Run a shell command over an existing SSH tunnel with caller ACL."""
+        tunnels = self.require_tunnels()
+        return await tunnels.exec_command(
+            self.actor,
+            tunnel_id,
+            command,
+            self.request_id,
+            timeout_seconds=timeout_seconds,
+        )
+
     def require_connections(self) -> ConnectionService:
         if self.connections is None:
             raise TesterError(

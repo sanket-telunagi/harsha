@@ -1,5 +1,10 @@
+import { ApiError } from "../../api/client";
 import type { SendRequestHandler } from "../api-studio/scripts/run";
-import type { ScriptOutput, ScriptResponseInfo, ScriptSendRequestInput } from "../api-studio/scripts/types";
+import type {
+  ScriptOutput,
+  ScriptResponseInfo,
+  ScriptSendRequestInput,
+} from "../api-studio/scripts/types";
 import type {
   AuthConfig,
   BodyType,
@@ -14,7 +19,6 @@ import type {
   RequestDetail,
   ResponseHeader,
 } from "./api";
-import { ApiError } from "../../api/client";
 import { HTTP_METHODS } from "./api";
 
 export interface DraftTab {
@@ -294,8 +298,7 @@ export function parseBinaryMeta(content: string | null | undefined): BinaryBodyM
         const b64 = String(parsed.data_base64 ?? parsed.base64 ?? "");
         const src = parsed.src ?? null;
         const filename =
-          String(parsed.filename ?? "").trim() ||
-          (src ? src.split(/[\\/]/).pop() || src : "");
+          String(parsed.filename ?? "").trim() || (src ? src.split(/[\\/]/).pop() || src : "");
         return {
           filename,
           mime_type: String(parsed.mime_type || "application/octet-stream"),
@@ -1164,6 +1167,240 @@ export function applyHeaderChanges(
   return updated;
 }
 
+const DANGEROUS_COOKIE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export interface StoredCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  hostOnly: boolean;
+  secure: boolean;
+}
+
+function defaultCookiePath(requestPath: string): string {
+  if (!requestPath || !requestPath.startsWith("/") || requestPath === "/") return "/";
+  const idx = requestPath.lastIndexOf("/");
+  return idx > 0 ? requestPath.slice(0, idx) : "/";
+}
+
+function isIpLiteral(host: string): boolean {
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":");
+}
+
+function cookieDomainMatches(host: string, domain: string, hostOnly: boolean): boolean {
+  const h = host.toLowerCase();
+  const d = domain.toLowerCase();
+  if (h === d) return true;
+  if (hostOnly || isIpLiteral(h)) return false;
+  return h.endsWith(`.${d}`);
+}
+
+function cookiePathMatches(reqPath: string, cookiePath: string): boolean {
+  if (reqPath === cookiePath) return true;
+  if (reqPath.startsWith(cookiePath)) {
+    if (cookiePath.endsWith("/")) return true;
+    return reqPath[cookiePath.length] === "/";
+  }
+  return false;
+}
+
+/** Resolves `{{var}}` tokens and parses a URL into `{ host, path, isHttps }` for cookie matching. */
+export function parseUrlForCookies(
+  rawUrl: string,
+  variables: Record<string, string> = {},
+): { host: string; path: string; isHttps: boolean } | null {
+  let resolved = rawUrl.trim();
+  if (!resolved) return null;
+  if (resolved.includes("{{")) {
+    resolved = resolved.replace(VAR_RE, (full, name: string) =>
+      Object.hasOwn(variables, name) ? variables[name]! : full,
+    );
+  }
+  if (resolved.includes("{{")) return null;
+  if (!/^[a-zA-Z][a-zA-Z\d+.-]*:\/\//.test(resolved)) {
+    resolved = `https://${resolved}`;
+  }
+  try {
+    const parsed = new URL(resolved);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return {
+      host: parsed.hostname.toLowerCase(),
+      path: parsed.pathname || "/",
+      isHttps: parsed.protocol === "https:",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Stores or expires `Set-Cookie` headers from a response in a domain/path-scoped cookie jar. */
+export function storeResponseCookies(
+  jar: StoredCookie[],
+  headers: ResponseHeader[],
+  requestUrl: string,
+  variables: Record<string, string> = {},
+): StoredCookie[] {
+  const target = parseUrlForCookies(requestUrl, variables);
+  if (!target) return jar;
+  const setCookieHeaders = headers.filter((h) => h.name.toLowerCase() === "set-cookie");
+  if (setCookieHeaders.length === 0) return jar;
+
+  const next = [...jar];
+  const nowMs = Date.now();
+  for (const h of setCookieHeaders) {
+    const parts = h.value.split(";").map((p) => p.trim());
+    const first = parts[0] ?? "";
+    const eq = first.indexOf("=");
+    if (eq <= 0) continue;
+    const name = first.slice(0, eq).trim();
+    const value = first.slice(eq + 1).trim();
+    if (!name || DANGEROUS_COOKIE_KEYS.has(name)) continue;
+
+    let domain = target.host;
+    let hostOnly = true;
+    let path = defaultCookiePath(target.path);
+    let secure = false;
+    let expired = false;
+    let hasMaxAge = false;
+    let invalidDomain = false;
+
+    for (const attr of parts.slice(1)) {
+      if (!attr) continue;
+      const attrEq = attr.indexOf("=");
+      if (attrEq > 0) {
+        const ak = attr.slice(0, attrEq).trim().toLowerCase();
+        const av = attr.slice(attrEq + 1).trim();
+        if (ak === "domain" && av) {
+          const cand = av.replace(/^\.+/, "").toLowerCase();
+          if (!cookieDomainMatches(target.host, cand, false)) {
+            invalidDomain = true;
+            break;
+          }
+          domain = cand;
+          hostOnly = false;
+        } else if (ak === "path" && av.startsWith("/")) {
+          path = av;
+        } else if (ak === "max-age") {
+          const maxAge = Number.parseInt(av, 10);
+          if (!Number.isNaN(maxAge)) {
+            hasMaxAge = true;
+            if (maxAge <= 0) expired = true;
+          }
+        } else if (ak === "expires" && !hasMaxAge) {
+          const ts = Date.parse(av);
+          if (!Number.isNaN(ts) && ts <= nowMs) expired = true;
+        }
+      } else if (attr.toLowerCase() === "secure") {
+        secure = true;
+      }
+    }
+    if (invalidDomain) continue;
+
+    const existingIdx = next.findIndex(
+      (c) => c.domain === domain && c.path === path && c.name === name,
+    );
+    if (expired) {
+      if (existingIdx >= 0) next.splice(existingIdx, 1);
+    } else {
+      const entry: StoredCookie = { name, value, domain, path, hostOnly, secure };
+      if (existingIdx >= 0) next[existingIdx] = entry;
+      else next.push(entry);
+    }
+  }
+  return next;
+}
+
+/** Applies `pm.cookies.jar()` mutations (`null` deletes) to the persistent cookie jar. */
+export function applyCookieJarUpdates(
+  jar: StoredCookie[],
+  changes: Record<string, string | null> | undefined,
+  requestUrl: string,
+  variables: Record<string, string> = {},
+): StoredCookie[] {
+  if (!changes || Object.keys(changes).length === 0) return jar;
+  const target = parseUrlForCookies(requestUrl, variables);
+  if (!target) return jar;
+  const next = [...jar];
+  for (const [name, value] of Object.entries(changes)) {
+    if (!name || DANGEROUS_COOKIE_KEYS.has(name)) continue;
+    if (value === null) {
+      for (let i = next.length - 1; i >= 0; i -= 1) {
+        const c = next[i]!;
+        if (
+          c.name === name &&
+          cookieDomainMatches(target.host, c.domain, c.hostOnly) &&
+          cookiePathMatches(target.path, c.path)
+        ) {
+          next.splice(i, 1);
+        }
+      }
+    } else {
+      const existingIdx = next.findIndex(
+        (c) => c.domain === target.host && c.path === "/" && c.name === name,
+      );
+      const entry: StoredCookie = {
+        name,
+        value,
+        domain: target.host,
+        path: "/",
+        hostOnly: true,
+        secure: target.isHttps,
+      };
+      if (existingIdx >= 0) next[existingIdx] = entry;
+      else next.push(entry);
+    }
+  }
+  return next;
+}
+
+/** Returns cookies from `jar` matching the request URL (`name -> value`), sorted by specificity. */
+export function getMatchingCookies(
+  jar: StoredCookie[],
+  requestUrl: string,
+  variables: Record<string, string> = {},
+): Record<string, string> {
+  const out: Record<string, string> = Object.create(null) as Record<string, string>;
+  if (jar.length === 0) return out;
+  const target = parseUrlForCookies(requestUrl, variables);
+  if (!target) return out;
+  const matches = jar
+    .filter(
+      (c) =>
+        cookieDomainMatches(target.host, c.domain, c.hostOnly) &&
+        cookiePathMatches(target.path, c.path) &&
+        (!c.secure || target.isHttps),
+    )
+    .sort((a, b) => a.path.length - b.path.length);
+  for (const c of matches) {
+    if (!DANGEROUS_COOKIE_KEYS.has(c.name)) out[c.name] = c.value;
+  }
+  return out;
+}
+
+/** Merges jar cookies as the base, preserving explicit `Cookie` header entries on top. */
+export function mergeCookieJarIntoHeaders(
+  headers: HeaderItem[],
+  jarCookies: Record<string, string>,
+): HeaderItem[] {
+  const entries = Object.entries(jarCookies);
+  if (entries.length === 0) return headers;
+  const updated = [...headers];
+  const idx = updated.findIndex((h) => h.enabled && h.name.toLowerCase() === "cookie");
+  const merged = new Map<string, string>(entries);
+  if (idx >= 0) {
+    for (const part of updated[idx]!.value.split(";")) {
+      const eq = part.indexOf("=");
+      if (eq > 0) merged.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+    }
+  }
+  const serialized = [...merged.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+  if (!serialized) return headers;
+  if (idx >= 0) updated[idx] = { ...updated[idx]!, value: serialized, enabled: true };
+  else updated.push({ name: "Cookie", value: serialized, enabled: true });
+  return updated;
+}
+
 /** Merges `pm.cookies` pre-request mutations into the outgoing `Cookie` header. */
 export function applyCookieChangesToHeaders(
   headers: HeaderItem[],
@@ -1231,28 +1468,44 @@ export function extractResponseCookies(headers: ResponseHeader[]): Record<string
   return out;
 }
 
+export interface SendRequestBridgeOptions {
+  getCookies?: (url: string) => Record<string, string>;
+  onResponseCookies?: (url: string, headers: ResponseHeader[]) => void;
+}
+
 /** Creates a `pm.sendRequest` bridge backed by the API client transport (with active env/tunnel context). */
 export function createSendRequestBridge(
   sendFn: (input: ExecuteInput, signal: AbortSignal) => Promise<ExecuteResponse>,
   signal: AbortSignal,
   defaults: Partial<ExecuteInput> = {},
+  cookieHooks?: SendRequestBridgeOptions,
 ): SendRequestHandler {
   return async (req: ScriptSendRequestInput): Promise<ScriptResponseInfo> => {
     const method = (
       HTTP_METHODS.includes(req.method as HttpMethod) ? req.method : "GET"
     ) as HttpMethod;
     const bodyType = (
-      req.bodyType && ["none", "json", "raw", "x-www-form-urlencoded", "form-data", "binary"].includes(req.bodyType)
+      req.bodyType &&
+      ["none", "json", "raw", "x-www-form-urlencoded", "form-data", "binary"].includes(req.bodyType)
         ? req.bodyType
         : req.body !== null
           ? "raw"
           : "none"
     ) as BodyType;
 
+    let reqHeaders = req.headers.map(([name, value]: [string, string]) => ({
+      name,
+      value,
+      enabled: true,
+    }));
+    if (cookieHooks?.getCookies) {
+      reqHeaders = mergeCookieJarIntoHeaders(reqHeaders, cookieHooks.getCookies(req.url));
+    }
+
     const payload: ExecuteInput = {
       method,
       url: req.url,
-      headers: req.headers.map(([name, value]: [string, string]) => ({ name, value, enabled: true })),
+      headers: reqHeaders,
       params: [],
       auth: { type: "none" },
       body_type: bodyType,
@@ -1270,6 +1523,7 @@ export function createSendRequestBridge(
 
     try {
       const res = await sendFn(payload, signal);
+      cookieHooks?.onResponseCookies?.(res.url || req.url, res.headers);
       return {
         status: res.status,
         statusText: res.status_text || "",
@@ -1281,6 +1535,7 @@ export function createSendRequestBridge(
       };
     } catch (err) {
       if (err instanceof ApiError && err.details) {
+        cookieHooks?.onResponseCookies?.(req.url, err.details.headers ?? []);
         return {
           status: err.status,
           statusText: err.details.statusText || err.code,

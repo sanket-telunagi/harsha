@@ -4,6 +4,7 @@ export type NotebookVisibility = "private" | "team";
 export type NotebookTeamAccess = "none" | "run" | "editors_edit" | "edit";
 export type NotebookSharePermission = "run" | "edit";
 export type NotebookMode = "edit" | "run";
+export type NotebookRuntimeMode = "inprocess" | "external";
 export type NotebookEffectivePermission = "owner" | "edit" | "run";
 export type NotebookTemplate = "blank" | "connections" | "analytics" | "tool_app";
 
@@ -214,6 +215,19 @@ export const notebooksApi = {
       mode ? { mode } : {},
     );
     return res.session;
+  },
+
+  inprocessUrl: (id: string, mode: NotebookMode = "edit"): string =>
+    `/api/marimo/notebooks/${id}/${mode}/`,
+
+  externalProxyUrl: (id: string, mode: NotebookMode = "edit"): string =>
+    `/api/notebooks/${id}/proxy/${mode}/`,
+
+  restartInprocess: async (id: string, mode?: NotebookMode): Promise<void> => {
+    await post<{ ok: boolean }>(
+      `/api/notebooks/${id}/inprocess/restart`,
+      mode ? { mode } : {},
+    );
   },
 
   runHeadless: async (

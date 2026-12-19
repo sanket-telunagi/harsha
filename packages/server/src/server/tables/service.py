@@ -37,7 +37,6 @@ from server.tables.schemas import (
     TableColumnSpec,
     TableRowsPageResponse,
     TableRowSpec,
-    UpdateRowRequest,
     UpdateTableMetaRequest,
     UpsertTableRequest,
     UserTableSpec,
@@ -126,6 +125,16 @@ def _serialize_scalar(value: Any) -> str:
     return str(value)
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_text(text: str) -> str:
+    stripped = text.lstrip(" ")
+    if text.startswith(_FORMULA_PREFIXES) or stripped.startswith(_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
+
+
 def _export_csv(
     table: UserTableSpec,
     cols: list[TableColumnSpec],
@@ -134,15 +143,21 @@ def _export_csv(
 ) -> ExportTableResponse:
     buf = io.StringIO()
     writer = csv.writer(buf)
-    headers = [c.name for c in cols]
+    headers = [_csv_safe_text(c.name) for c in cols]
     if req.include_source:
         headers.extend(["_source", "_created_at", "_updated_at"])
     writer.writerow(headers)
     for r in rows:
-        line = [_serialize_scalar(r.cells.get(c.id)) for c in cols]
+        line: list[Any] = [
+            _csv_safe_text(_serialize_scalar(r.cells.get(c.id))) for c in cols
+        ]
         if req.include_source:
             line.extend(
-                [json.dumps(r.source, ensure_ascii=False), r.created_at, r.updated_at]
+                [
+                    _csv_safe_text(json.dumps(r.source, ensure_ascii=False)),
+                    r.created_at,
+                    r.updated_at,
+                ]
             )
         writer.writerow(line)
     slug = _safe_sql_ident(table.name)
@@ -416,13 +431,23 @@ class TableService:
                     for r in rows
                 ]
 
-            rows_by_table: dict[str, list[TableRowSpec]] = {tid: [] for tid in table_ids}
+            rows_by_table: dict[str, list[TableRowSpec]] = {
+                tid: [] for tid in table_ids
+            }
             rows_cur = conn.execute(
                 f"SELECT table_id, id, cells_json, source_json, notes, created_at, updated_at "
                 f"FROM user_table_rows WHERE table_id IN ({placeholders}) ORDER BY rowid ASC",
                 table_ids,
             )
-            for tid, r_id, cells_raw, source_raw, notes, created_at, updated_at in rows_cur:
+            for (
+                tid,
+                r_id,
+                cells_raw,
+                source_raw,
+                notes,
+                created_at,
+                updated_at,
+            ) in rows_cur:
                 rows_by_table[str(tid)].append(
                     TableRowSpec(
                         id=str(r_id),
@@ -433,9 +458,7 @@ class TableService:
                         updated_at=str(updated_at),
                     )
                 )
-            return [
-                self._row_to_spec(r, rows_by_table[r["id"]]) for r in rows
-            ]
+            return [self._row_to_spec(r, rows_by_table[r["id"]]) for r in rows]
         finally:
             conn.close()
 
@@ -756,7 +779,11 @@ class TableService:
                         r.id,
                         table_id,
                         str(r.cells[pk_col])
-                        if (pk_col and pk_col in r.cells and r.cells[pk_col] not in (None, ""))
+                        if (
+                            pk_col
+                            and pk_col in r.cells
+                            and r.cells[pk_col] not in (None, "")
+                        )
                         else None,
                         json.dumps(r.cells, ensure_ascii=False),
                         json.dumps(r.source, ensure_ascii=False),
@@ -1021,18 +1048,24 @@ class TableService:
             )
 
         now_ms = int(time.time() * 1000)
-        eff_name = (req.name.strip() if req.name is not None else table.name) or table.name
+        eff_name = (
+            req.name.strip() if req.name is not None else table.name
+        ) or table.name
         eff_desc = req.description if req.description is not None else table.description
         eff_pk = (
             req.primary_key_column
             if req.primary_key_column is not None
             else table.primary_key_column
         )
-        eff_schema = req.schema_mode if req.schema_mode is not None else table.schema_mode
+        eff_schema = (
+            req.schema_mode if req.schema_mode is not None else table.schema_mode
+        )
         eff_cols = req.columns if req.columns is not None else table.columns
         eff_views = req.views if req.views is not None else table.views
         eff_view_id = (
-            req.active_view_id if req.active_view_id is not None else table.active_view_id
+            req.active_view_id
+            if req.active_view_id is not None
+            else table.active_view_id
         )
         eff_meta = req.metadata if req.metadata is not None else table.metadata
         eff_vis = vis if req.visibility is not None else table.visibility

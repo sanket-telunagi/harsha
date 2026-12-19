@@ -360,7 +360,7 @@ async def password_reset_confirm_endpoint(
     return {"ok": True}
 
 
-@get("/api/admin/dashboard", guards=[require_actor, require_platform_admin])
+@get("/api/admin/dashboard", guards=[require_session_actor, require_platform_admin])
 async def admin_dashboard_endpoint(
     request: Request[Any, Any, Any],
 ) -> AdminDashboardResponse:
@@ -373,7 +373,7 @@ async def admin_dashboard_endpoint(
         conn.close()
 
 
-@get("/api/admin/settings", guards=[require_actor, require_platform_admin])
+@get("/api/admin/settings", guards=[require_session_actor, require_platform_admin])
 async def get_admin_settings_endpoint(
     request: Request[Any, Any, Any],
 ) -> PlatformSettingsResponse:
@@ -387,7 +387,7 @@ async def get_admin_settings_endpoint(
 
 @put(
     "/api/admin/settings",
-    guards=[web_client_guard, require_actor, require_platform_admin],
+    guards=[web_client_guard, require_session_actor, require_platform_admin],
 )
 async def update_admin_settings_endpoint(
     request: Request[Any, Any, Any], data: UpdatePlatformSettingsRequest
@@ -399,7 +399,7 @@ async def update_admin_settings_endpoint(
     return PlatformSettingsResponse(settings=updated)
 
 
-@get("/api/admin/mcp/tools", guards=[require_actor, require_platform_admin])
+@get("/api/admin/mcp/tools", guards=[require_session_actor, require_platform_admin])
 async def admin_mcp_tools_endpoint(
     request: Request[Any, Any, Any],
 ) -> AdminMcpToolsResponse:
@@ -425,7 +425,7 @@ async def admin_mcp_tools_endpoint(
 
 @post(
     "/api/admin/mcp/run",
-    guards=[web_client_guard, require_actor, require_platform_admin],
+    guards=[web_client_guard, require_session_actor, require_platform_admin],
     status_code=200,
     request_max_body_size=96 * 1024,
 )
@@ -450,6 +450,11 @@ async def admin_mcp_run_endpoint(
                 effective_team_id = user_teams[0]["id"]
                 effective_team_role = user_teams[0]["role"]
 
+        effective_scopes = (
+            ALLOWED_ACCESS_TOKEN_SCOPES
+            if actor.credential == "session"
+            else actor.scopes
+        )
         test_actor = Actor(
             user_id=actor.user_id,
             email=actor.email,
@@ -457,9 +462,9 @@ async def admin_mcp_run_endpoint(
             platform_role=actor.platform_role,
             team_id=effective_team_id,
             team_role=effective_team_role,
-            credential="session",
+            credential=actor.credential,
             credential_id=actor.credential_id,
-            scopes=ALLOWED_ACCESS_TOKEN_SCOPES,
+            scopes=effective_scopes,
         )
 
         if data.message is not None:
@@ -528,7 +533,7 @@ async def list_teams_endpoint(request: Request[Any, Any, Any]) -> TeamsListRespo
         conn.close()
 
 
-@post("/api/teams", guards=[web_client_guard, require_actor])
+@post("/api/teams", guards=[web_client_guard, require_session_actor])
 async def create_team_endpoint(
     data: CreateTeamRequest, request: Request[Any, Any, Any]
 ) -> Response[CreateTeamResponse]:
@@ -548,7 +553,7 @@ async def create_team_endpoint(
 
 @post(
     "/api/teams/{team_id:str}/invitations",
-    guards=[web_client_guard, require_actor, require_team_owner],
+    guards=[web_client_guard, require_session_actor, require_team_owner],
 )
 async def create_team_invitation_endpoint(
     team_id: str,
@@ -582,7 +587,10 @@ async def create_team_invitation_endpoint(
     )
 
 
-@get("/api/teams/{team_id:str}/invitations", guards=[require_actor, require_team_owner])
+@get(
+    "/api/teams/{team_id:str}/invitations",
+    guards=[require_session_actor, require_team_owner],
+)
 async def list_team_invitations_endpoint(
     team_id: str,
     request: Request[Any, Any, Any],
@@ -613,7 +621,7 @@ async def list_team_invitations_endpoint(
 @delete(
     "/api/teams/{team_id:str}/invitations/{inv_id:str}",
     status_code=200,
-    guards=[web_client_guard, require_actor, require_team_owner],
+    guards=[web_client_guard, require_session_actor, require_team_owner],
 )
 async def revoke_team_invitation_endpoint(
     team_id: str,
@@ -794,13 +802,7 @@ async def enrollment_endpoint(
     session: PendingSession = request.scope["state"]["actor"]
     if not session.user_id:
         raise TesterError("auth.wrong_stage", "Sign-in is incomplete.", 409)
-    conn = open_connection(get_db_path())
-    try:
-        qr_svg, setup_key = await auth_service.get_pending_enrollment(
-            session.user_id, conn
-        )
-    finally:
-        conn.close()
+    qr_svg, setup_key = await auth_service.get_pending_enrollment(session.user_id)
     return SetupAuthenticatorResponse(qr_svg=qr_svg, setup_key=setup_key)
 
 
@@ -820,7 +822,7 @@ async def list_available_teams_endpoint(
         conn.close()
 
 
-@post("/api/teams/{team_id:str}/join", guards=[web_client_guard, require_actor])
+@post("/api/teams/{team_id:str}/join", guards=[web_client_guard, require_session_actor])
 async def direct_join_team_endpoint(
     team_id: FromPath[str], request: Request[Any, Any, Any]
 ) -> dict[str, TeamInfo]:
@@ -833,7 +835,7 @@ async def direct_join_team_endpoint(
 
 @post(
     "/api/teams/{team_id:str}/join-requests",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
 )
 async def create_join_request_endpoint(
     team_id: FromPath[str],
@@ -847,7 +849,7 @@ async def create_join_request_endpoint(
     return Response({"request": info}, status_code=201)
 
 
-@get("/api/teams/{team_id:str}/join-requests", guards=[require_actor])
+@get("/api/teams/{team_id:str}/join-requests", guards=[require_session_actor])
 async def list_team_join_requests_endpoint(
     team_id: FromPath[str],
     request: Request[Any, Any, Any],
@@ -862,7 +864,7 @@ async def list_team_join_requests_endpoint(
         conn.close()
 
 
-@get("/api/teams/join-requests/mine", guards=[require_actor])
+@get("/api/teams/join-requests/mine", guards=[require_session_actor])
 async def list_my_join_requests_endpoint(
     request: Request[Any, Any, Any],
 ) -> TeamJoinRequestsResponse:
@@ -878,7 +880,7 @@ async def list_my_join_requests_endpoint(
 
 @post(
     "/api/teams/join-requests/{request_id:str}/review",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
 )
 async def review_join_request_endpoint(
     request_id: FromPath[str],
@@ -899,7 +901,7 @@ async def review_join_request_endpoint(
     return {"request": res}
 
 
-@get("/api/auth/mfa/status", guards=[web_client_guard, require_actor])
+@get("/api/auth/mfa/status", guards=[web_client_guard, require_session_actor])
 async def mfa_status_endpoint(
     request: Request[Any, Any, Any],
 ) -> MfaStatusResponse:
@@ -908,34 +910,74 @@ async def mfa_status_endpoint(
     return await auth_service.get_user_mfa_status(actor.user_id)
 
 
-@post("/api/auth/mfa/setup", guards=[web_client_guard, require_actor])
+@post("/api/auth/mfa/setup", guards=[web_client_guard, require_session_actor])
 async def mfa_setup_endpoint(
     request: Request[Any, Any, Any],
 ) -> MfaSetupResponse:
     auth_service: AuthService = request.app.state.auth_service
     actor: Actor = request.scope["state"]["actor"]
-    qr_svg, setup_key = await auth_service.user_mfa_setup(actor.user_id, force_new=True)
+    current_password: str | None = None
+    raw = await request.body()
+    if raw and raw.strip():
+        try:
+            payload = await request.json()
+            if isinstance(payload, dict) and isinstance(
+                payload.get("currentPassword"), str
+            ):
+                current_password = payload["currentPassword"]
+        except Exception:
+            pass
+    qr_svg, setup_key = await auth_service.user_mfa_setup(
+        actor.user_id, force_new=True, current_password=current_password
+    )
     return MfaSetupResponse(qr_svg=qr_svg, setup_key=setup_key)
 
 
-@post("/api/auth/mfa/verify", guards=[web_client_guard, require_actor])
+@post("/api/auth/mfa/verify", guards=[web_client_guard, require_session_actor])
 async def mfa_verify_endpoint(
     data: MfaVerifyRequest,
     request: Request[Any, Any, Any],
 ) -> MfaVerifyResponse:
     auth_service: AuthService = request.app.state.auth_service
     actor: Actor = request.scope["state"]["actor"]
-    codes = await auth_service.user_mfa_verify(actor.user_id, data.code)
+    ip = get_client_ip(request)
+    req_id = get_request_id(request)
+    codes = await auth_service.user_mfa_verify(
+        actor.user_id,
+        data.code,
+        current_session_id=actor.credential_id,
+        client_ip=ip,
+        request_id=req_id,
+    )
     return MfaVerifyResponse(ok=True, recovery_codes=codes)
 
 
-@post("/api/auth/mfa/disable", guards=[web_client_guard, require_actor])
+@post("/api/auth/mfa/disable", guards=[web_client_guard, require_session_actor])
 async def mfa_disable_endpoint(
     request: Request[Any, Any, Any],
 ) -> Response[dict[str, bool]]:
     auth_service: AuthService = request.app.state.auth_service
     actor: Actor = request.scope["state"]["actor"]
-    await auth_service.user_mfa_disable(actor.user_id)
+    ip = get_client_ip(request)
+    req_id = get_request_id(request)
+    current_password: str | None = None
+    raw = await request.body()
+    if raw and raw.strip():
+        try:
+            payload = await request.json()
+            if isinstance(payload, dict) and isinstance(
+                payload.get("currentPassword"), str
+            ):
+                current_password = payload["currentPassword"]
+        except Exception:
+            pass
+    await auth_service.user_mfa_disable(
+        actor.user_id,
+        current_password=current_password,
+        current_session_id=actor.credential_id,
+        client_ip=ip,
+        request_id=req_id,
+    )
     return Response({"ok": True})
 
 

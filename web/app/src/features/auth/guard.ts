@@ -78,22 +78,22 @@ export function isAllowedTeamlessPath(pathname: string, status: AuthStatus): boo
     return true;
   }
   if (pathname === "/tunnels" || pathname.startsWith("/tunnels/")) {
-    return false;
+    return true;
   }
   if (pathname === "/api-studio" || pathname.startsWith("/api-studio/")) {
-    return false;
+    return true;
   }
   if (pathname === "/api-client" || pathname.startsWith("/api-client/")) {
-    return false;
+    return true;
   }
   if (pathname === "/load-testing" || pathname.startsWith("/load-testing/")) {
-    return false;
+    return true;
   }
   if (pathname === "/schedules" || pathname.startsWith("/schedules/")) {
-    return false;
+    return true;
   }
   if (pathname === "/tools" || pathname.startsWith("/tools/")) {
-    return false;
+    return true;
   }
   if (isAdminPath(pathname)) {
     return isPlatformAdmin(status);

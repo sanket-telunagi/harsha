@@ -55,17 +55,21 @@ class LoadTestExecutor(JobExecutor):
                 logs=[("ERROR", "LoadTestService is not available.")],
             )
 
-        effective_actor = actor or Actor(
-            user_id=job.created_by or "system-scheduler",
-            email="scheduler@system.local",
-            full_name="Scheduler Bot",
-            platform_role="admin",
-            team_id=job.team_id,
-            team_role="owner",
-            credential="session",
-            credential_id="system-scheduler",
-            scopes=frozenset({"*"}),
-        )
+        if actor is not None:
+            effective_actor = actor
+        else:
+            if not job.created_by:
+                return ExecutionResult(
+                    success=False,
+                    exit_code=1,
+                    error_message="Scheduled job has no owner to run as.",
+                    logs=[("ERROR", "Scheduled job has no owner.")],
+                )
+            from server.custom_tools.service import member_actor
+
+            effective_actor = member_actor(
+                job.created_by, job.team_id, f"scheduler:{job.id}"
+            )
 
         logs.append(
             (

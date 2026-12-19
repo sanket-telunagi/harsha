@@ -183,13 +183,21 @@ def send_html_email(
     if not mail_settings.host:
         raise ValueError("SMTP mail host is not configured.")
 
+    sender = mail_settings.sender or "noreply@tester.local"
+    if any(ch in subject for ch in "\r\n\0") or any(ch in sender for ch in "\r\n\0"):
+        raise ValueError("Invalid control character in email header.")
+
     messages: list[EmailMessage] = []
     for recipient in recipients:
+        if any(ch in recipient for ch in "\r\n\0"):
+            raise ValueError("Invalid control character in recipient address.")
         msg = EmailMessage()
         msg["Subject"] = subject
-        msg["From"] = mail_settings.sender or "noreply@tester.local"
+        msg["From"] = sender
         msg["To"] = recipient
-        msg.set_content(text_body or "Open this message in an HTML-capable email client.")
+        msg.set_content(
+            text_body or "Open this message in an HTML-capable email client."
+        )
         msg.add_alternative(html_body, subtype="html")
         messages.append(msg)
 

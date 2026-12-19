@@ -27,46 +27,50 @@ logger = logging.getLogger(__name__)
 # Default timeout in seconds for script executions
 DEFAULT_SCRIPT_TIMEOUT_SECONDS: float = 10.0
 
-# Modules blocked to prevent direct un-audited host network, file system, or process breakout
-BLOCKED_MODULES: frozenset[str] = frozenset(
+# Strict allowlist of safe standard-library modules user orchestration scripts may import
+ALLOWED_MODULES: frozenset[str] = frozenset(
     {
-        "socket",
-        "urllib",
-        "urllib.request",
-        "requests",
-        "httpx",
-        "aiohttp",
-        "http.client",
-        "subprocess",
-        "os",
-        "sys",
-        "shutil",
-        "ctypes",
-        "_thread",
-        "threading",
-        "multiprocessing",
-        "pickle",
-        "shelve",
-        "importlib",
+        "base64",
+        "collections",
+        "datetime",
+        "decimal",
+        "functools",
+        "hashlib",
+        "hmac",
+        "itertools",
+        "json",
+        "math",
+        "re",
+        "time",
+        "typing",
+        "urllib.parse",
+        "uuid",
+        "zoneinfo",
     }
 )
 
-# Dunder attributes forbidden to prevent dynamic introspection escapes
-BLOCKED_DUNDER_ATTRS: frozenset[str] = frozenset(
+# Introspection attributes forbidden to prevent AST sandbox escapes
+BLOCKED_ATTRS: frozenset[str] = frozenset(
     {
-        "__class__",
-        "__base__",
-        "__bases__",
-        "__subclasses__",
-        "__mro__",
-        "__globals__",
-        "__builtins__",
-        "__import__",
-        "__reduce__",
-        "__reduce_ex__",
-        "__init_subclass__",
-        "__code__",
-        "__closure__",
+        "gi_frame",
+        "gi_code",
+        "gi_yieldfrom",
+        "cr_frame",
+        "cr_code",
+        "cr_await",
+        "ag_frame",
+        "ag_code",
+        "ag_await",
+        "f_locals",
+        "f_globals",
+        "f_builtins",
+        "f_back",
+        "f_code",
+        "func_globals",
+        "func_code",
+        "func_closure",
+        "func_defaults",
+        "mro",
     }
 )
 
@@ -83,8 +87,41 @@ BLOCKED_NAMES: frozenset[str] = frozenset(
         "globals",
         "locals",
         "vars",
+        "getattr",
+        "setattr",
+        "delattr",
+        "dir",
+        "memoryview",
     }
 )
+
+
+def _safe_import(
+    name: str,
+    globals_dict: dict[str, Any] | None = None,
+    locals_dict: dict[str, Any] | None = None,
+    fromlist: tuple[str, ...] | list[str] = (),
+    level: int = 0,
+) -> Any:
+    if level != 0:
+        raise ImportError("Relative imports are not allowed.")
+    root_pkg = name.split(".")[0]
+    if name not in ALLOWED_MODULES and root_pkg not in ALLOWED_MODULES:
+        raise TesterError(
+            "custom_tools.security_violation",
+            f"Import of '{name}' is not allowed in custom tool scripts.",
+            403,
+        )
+    if fromlist:
+        for item in fromlist:
+            if not isinstance(item, str) or item.startswith("_"):
+                raise TesterError(
+                    "custom_tools.security_violation",
+                    f"Import of private attribute '{item}' is forbidden.",
+                    403,
+                )
+    return builtins.__import__(name, globals_dict, locals_dict, fromlist, 0)
+
 
 SAFE_BUILTINS: dict[str, Any] = {
     name: getattr(builtins, name)
@@ -140,6 +177,73 @@ SAFE_BUILTINS: dict[str, Any] = {
     )
     if hasattr(builtins, name)
 }
+SAFE_BUILTINS["__import__"] = _safe_import
+
+
+class _ActorView:
+    """Read-only actor metadata exposed to custom tool scripts (no scopes or tokens)."""
+
+    def __init__(self, actor: Any) -> None:
+        self.user_id = getattr(actor, "user_id", None)
+        self.email = getattr(actor, "email", None)
+        self.full_name = getattr(actor, "full_name", None)
+        self.team_id = getattr(actor, "team_id", None)
+        self.platform_role = getattr(actor, "platform_role", None)
+        self.team_role = getattr(actor, "team_role", None)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if hasattr(self, name):
+            raise AttributeError("Actor metadata is read-only.")
+        super().__setattr__(name, value)
+
+
+class _SafeAsyncio:
+    """Safe async helpers without subprocess/network/event-loop access."""
+
+    @staticmethod
+    async def sleep(delay: float, result: Any = None) -> Any:
+        return await asyncio.sleep(min(float(delay), 30.0), result=result)
+
+    @staticmethod
+    async def gather(*aws: Any, return_exceptions: bool = False) -> list[Any]:
+        return list(await asyncio.gather(*aws, return_exceptions=return_exceptions))
+
+
+class _ScriptContext:
+    """Least-privilege facade exposing only inputs, actor summary, and RPC call_tool."""
+
+    def __init__(self, ctx: ToolContext) -> None:
+        self._ctx = ctx
+        self._actor_view = _ActorView(ctx.actor)
+
+    @property
+    def actor(self) -> _ActorView:
+        return self._actor_view
+
+    @property
+    def inputs(self) -> dict[str, Any]:
+        return self._ctx.inputs
+
+    @property
+    def tool_id(self) -> str | None:
+        return self._ctx.tool_id
+
+    @property
+    def run_depth(self) -> int:
+        return self._ctx.run_depth
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None
+    ) -> Any:
+        return await self._ctx.call_tool(name, arguments)
+
+
+def validate_script_ast(code: str) -> None:
+    """Parse and validate a custom tool script AST for sandbox safety."""
+    if not code or not code.strip():
+        return
+    tree = ast.parse(code, "<custom_tool_script>")
+    _validate_ast_safety(tree)
 
 
 class ScriptExecutionResult:
@@ -171,29 +275,45 @@ class ScriptExecutionResult:
 
 
 def _validate_ast_safety(tree: ast.AST) -> None:
-    """Scan AST for disallowed module imports, dunder attribute introspection, or blocked builtins."""
+    """Scan AST for disallowed module imports, dunder/private attribute introspection, or blocked builtins."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root_pkg = alias.name.split(".")[0]
-                if root_pkg in BLOCKED_MODULES or alias.name in BLOCKED_MODULES:
+                if (
+                    alias.name not in ALLOWED_MODULES
+                    and root_pkg not in ALLOWED_MODULES
+                ):
                     raise TesterError(
                         "custom_tools.security_violation",
                         f"Direct network or process access via '{alias.name}' is blocked. "
                         "All network and database requests must route through ctx.call_tool().",
                         403,
                     )
-        elif isinstance(node, ast.ImportFrom) and node.module:
+        elif isinstance(node, ast.ImportFrom):
+            if node.level != 0 or not node.module:
+                raise TesterError(
+                    "custom_tools.security_violation",
+                    "Relative imports are forbidden in custom tool scripts.",
+                    403,
+                )
             root_pkg = node.module.split(".")[0]
-            if root_pkg in BLOCKED_MODULES or node.module in BLOCKED_MODULES:
+            if node.module not in ALLOWED_MODULES and root_pkg not in ALLOWED_MODULES:
                 raise TesterError(
                     "custom_tools.security_violation",
                     f"Direct network or process access via '{node.module}' is blocked. "
                     "All network and database requests must route through ctx.call_tool().",
                     403,
                 )
+            for alias in node.names:
+                if alias.name == "*" or alias.name.startswith("_"):
+                    raise TesterError(
+                        "custom_tools.security_violation",
+                        f"Import of '{alias.name}' is forbidden.",
+                        403,
+                    )
         elif isinstance(node, ast.Attribute):
-            if node.attr in BLOCKED_DUNDER_ATTRS:
+            if node.attr.startswith("_") or node.attr in BLOCKED_ATTRS:
                 raise TesterError(
                     "custom_tools.security_violation",
                     f"Attribute access to '{node.attr}' is forbidden.",
@@ -208,20 +328,19 @@ def _validate_ast_safety(tree: ast.AST) -> None:
 
 
 def _create_safe_namespace(
-    ctx: ToolContext, variables: dict[str, Any] | None
+    ctx: _ScriptContext, variables: dict[str, Any] | None, raw_ctx: ToolContext
 ) -> dict[str, Any]:
     """Build the execution namespace for user scripts."""
     ns: dict[str, Any] = {
         "__builtins__": SAFE_BUILTINS,
         "__name__": "__custom_tool__",
         "__doc__": None,
+        "asyncio": _SafeAsyncio(),
         "json": json,
         "math": math,
         "re": re,
-        "asyncio": asyncio,
-        "ToolContext": ToolContext,
         "ctx": ctx,
-        "tools": PlatformTools(ctx),
+        "tools": PlatformTools(raw_ctx),
         "variables": variables or {},
     }
     return ns
@@ -266,7 +385,8 @@ async def execute_script(
 
     start_time = time.perf_counter()
     ctx.inputs = dict(variables or {})
-    namespace = _create_safe_namespace(ctx, variables)
+    safe_ctx = _ScriptContext(ctx)
+    namespace = _create_safe_namespace(safe_ctx, variables, ctx)
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
 
@@ -354,7 +474,7 @@ async def execute_script(
     # Invoke entrypoint with timeout and log redirection
     try:
         sig = inspect.signature(entrypoint)
-        call_args = [ctx] if len(sig.parameters) >= 1 else []
+        call_args = [safe_ctx] if len(sig.parameters) >= 1 else []
 
         with (
             contextlib.redirect_stdout(stdout_buf),

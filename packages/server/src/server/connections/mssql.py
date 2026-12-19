@@ -1,5 +1,6 @@
 # pyright: reportMissingTypeStubs=false, reportMissingImports=false, reportUnknownVariableType=false, reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownParameterType=false
 import asyncio
+import contextlib
 import datetime
 import json
 import time
@@ -15,6 +16,7 @@ from server.connections.schemas import (
     RouteUsedView,
     Service,
 )
+from server.connections.sql_readonly import validate_readonly_sql
 from server.errors import TesterError
 from server.workbook.schemas import (
     WorkbookSchemaResponse,
@@ -226,12 +228,9 @@ def _execute_sync(
         and "OUTPUT" not in stmt_upper
     )
 
-    if readonly and is_modifying:
-        raise TesterError(
-            "connection.query_failed",
-            "Connection is read-only. Mutation statements are not permitted.",
-            400,
-        )
+    if readonly:
+        validate_readonly_sql(statement)
+        is_modifying = False
 
     try:
         with conn.cursor() as cur:
@@ -255,57 +254,64 @@ def _execute_sync(
                     warnings=[],
                 )
 
-            cur.execute(statement)
-            duration_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            if readonly:
+                cur.execute("BEGIN TRANSACTION")
+            try:
+                cur.execute(statement)
+                duration_ms = max(1, int((time.perf_counter() - t0) * 1000))
 
-            if cur.description:
-                col_names = [desc[0] for desc in cur.description]
-                columns = [
-                    ColumnView(name=str(name), type="text") for name in col_names
-                ]
-                raw_rows = cur.fetchmany(max_rows + 1)
-                truncated = len(raw_rows) > max_rows
-                records = raw_rows[:max_rows]
+                if cur.description:
+                    col_names = [desc[0] for desc in cur.description]
+                    columns = [
+                        ColumnView(name=str(name), type="text") for name in col_names
+                    ]
+                    raw_rows = cur.fetchmany(max_rows + 1)
+                    truncated = len(raw_rows) > max_rows
+                    records = raw_rows[:max_rows]
 
-                rows: list[list[str | int | float | bool | None]] = []
-                for record in records:
-                    rows.append([format_mssql_cell(val) for val in record])
+                    rows: list[list[str | int | float | bool | None]] = []
+                    for record in records:
+                        rows.append([format_mssql_cell(val) for val in record])
 
-                warnings: list[str] = []
-                if truncated:
-                    warnings.append(
-                        f"Output capped at {max_rows:,} rows by tool limit settings. Configure a higher row limit to view more rows."
+                    warnings: list[str] = []
+                    if truncated:
+                        warnings.append(
+                            f"Output capped at {max_rows:,} rows by tool limit settings. Configure a higher row limit to view more rows."
+                        )
+
+                    return ConnectionQueryResponse(
+                        kind="rows",
+                        columns=columns,
+                        rows=rows,
+                        rows_affected=len(rows),
+                        truncated=truncated,
+                        duration_ms=duration_ms,
+                        service=service,
+                        route=route,
+                        status="success",
+                        server_elapsed=f"{duration_ms}ms",
+                        result_count=len(rows),
+                        warnings=warnings,
                     )
 
                 return ConnectionQueryResponse(
                     kind="rows",
-                    columns=columns,
-                    rows=rows,
-                    rows_affected=len(rows),
-                    truncated=truncated,
+                    columns=[],
+                    rows=[],
+                    rows_affected=0,
+                    truncated=False,
                     duration_ms=duration_ms,
                     service=service,
                     route=route,
                     status="success",
                     server_elapsed=f"{duration_ms}ms",
-                    result_count=len(rows),
-                    warnings=warnings,
+                    result_count=0,
+                    warnings=[],
                 )
-
-            return ConnectionQueryResponse(
-                kind="rows",
-                columns=[],
-                rows=[],
-                rows_affected=0,
-                truncated=False,
-                duration_ms=duration_ms,
-                service=service,
-                route=route,
-                status="success",
-                server_elapsed=f"{duration_ms}ms",
-                result_count=0,
-                warnings=[],
-            )
+            finally:
+                if readonly:
+                    with contextlib.suppress(Exception):
+                        cur.execute("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
     except pymssql.ProgrammingError as exc:
         raise TesterError(
             "query.syntax_error", f"SQL Server syntax error: {exc}", 400

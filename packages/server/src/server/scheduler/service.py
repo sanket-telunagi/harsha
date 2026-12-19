@@ -96,7 +96,7 @@ class SchedulerService:
         self._running_jobs: set[str] = set()
 
         self._executors: dict[Subsystem, JobExecutor] = {
-            "api_client": ApiClientExecutor(),
+            "api_client": ApiClientExecutor(writer=writer),
             "database": DatabaseExecutor(connections_getter),
             "custom_tool": CustomToolExecutor(custom_tools_getter),
             "tunnel": TunnelExecutor(tunnels_getter),
@@ -183,6 +183,45 @@ class SchedulerService:
 
     # --- Job Management Operations ---
 
+    @staticmethod
+    def _validate_job_config(
+        actor: Actor,
+        subsystem: Subsystem,
+        target_id: str | None,
+        config: dict[str, Any],
+    ) -> None:
+        if subsystem == "marimo":
+            has_nb_id = bool(config.get("notebookId") or target_id)
+            if (
+                config.get("notebookPath") or config.get("outputPath") or not has_nb_id
+            ) and actor.platform_role != "admin":
+                raise TesterError(
+                    "auth.forbidden",
+                    "Only platform administrators may specify raw notebook or output paths.",
+                    403,
+                )
+        elif subsystem == "tunnel":
+            action = str(config.get("action") or "probe").lower()
+            if action == "sweep" and actor.platform_role != "admin":
+                raise TesterError(
+                    "auth.forbidden",
+                    "Only platform administrators may schedule tunnel sweep jobs.",
+                    403,
+                )
+        elif subsystem == "custom_tool":
+            code = str(config.get("code") or "")
+            if code.strip():
+                from server.sandbox.runner import validate_script_ast
+
+                try:
+                    validate_script_ast(code)
+                except SyntaxError as exc:
+                    raise TesterError(
+                        "custom_tools.invalid_script",
+                        f"Syntax error at line {exc.lineno}: {exc.msg}",
+                        400,
+                    ) from exc
+
     async def create_job(
         self, actor: Actor, data: CreateScheduledJobRequest
     ) -> ScheduledJobView:
@@ -195,6 +234,7 @@ class SchedulerService:
             raise TesterError(
                 "scheduler.invalid_name", "Job name cannot exceed 140 characters.", 400
             )
+        self._validate_job_config(actor, data.subsystem, data.target_id, data.config)
 
         now_ms = int(time.time() * 1000)
         next_run = calculate_next_run(
@@ -300,6 +340,19 @@ class SchedulerService:
         if new_enabled:
             next_run = calculate_next_run(new_cron, new_one_shot, new_tz, now_ms)
 
+        if data.config is not None or data.target_id is not None:
+            effective_cfg = (
+                data.config
+                if data.config is not None
+                else self._decrypt_config(current)
+            )
+            effective_target = (
+                data.target_id if data.target_id is not None else current.target_id
+            )
+            self._validate_job_config(
+                actor, current.subsystem, effective_target, effective_cfg
+            )
+
         encrypted_cfg = None
         if data.config is not None:
             encrypted_cfg = self.vault.seal(
@@ -309,6 +362,12 @@ class SchedulerService:
                 purpose="config",
                 key_version=KEY_VERSION,
             )
+
+        rebind_owner = (
+            actor.user_id
+            if (data.config is not None or data.target_id is not None)
+            else None
+        )
 
         def _update(db_conn: apsw.Connection):
             return update_scheduled_job(
@@ -331,6 +390,7 @@ class SchedulerService:
                 timeout_seconds=data.timeout_seconds,
                 next_run_at=next_run,
                 key_version=KEY_VERSION if encrypted_cfg is not None else None,
+                created_by=rebind_owner,
                 now_ms=now_ms,
             )
 
@@ -432,7 +492,21 @@ class SchedulerService:
                 job = get_scheduled_job(conn, job_id)
                 if job is None or not self._can_read(actor, job):
                     raise TesterError("scheduler.not_found", "Job not found.", 404)
-            runs = list_job_runs(conn, job_id, limit)
+                runs = list_job_runs(conn, job_id, limit)
+            else:
+                raw_runs = list_job_runs(conn, None, max(limit * 4, limit))
+                job_cache: dict[str, bool] = {}
+                runs = []
+                for r in raw_runs:
+                    allowed = job_cache.get(r.job_id)
+                    if allowed is None:
+                        parent = get_scheduled_job(conn, r.job_id)
+                        allowed = parent is not None and self._can_read(actor, parent)
+                        job_cache[r.job_id] = allowed
+                    if allowed:
+                        runs.append(r)
+                        if len(runs) >= limit:
+                            break
         finally:
             conn.close()
 
@@ -463,10 +537,11 @@ class SchedulerService:
         conn = self._conn()
         try:
             r = get_job_run(conn, run_id)
+            parent = get_scheduled_job(conn, r.job_id) if r is not None else None
         finally:
             conn.close()
 
-        if r is None:
+        if r is None or parent is None or not self._can_read(actor, parent):
             raise TesterError("scheduler.not_found", f"Run '{run_id}' not found.", 404)
         return JobRunView(
             id=r.id,
@@ -494,7 +569,8 @@ class SchedulerService:
         conn = self._conn()
         try:
             r = get_job_run(conn, run_id)
-            if r is None:
+            parent = get_scheduled_job(conn, r.job_id) if r is not None else None
+            if r is None or parent is None or not self._can_read(actor, parent):
                 raise TesterError(
                     "scheduler.not_found", f"Run '{run_id}' not found.", 404
                 )

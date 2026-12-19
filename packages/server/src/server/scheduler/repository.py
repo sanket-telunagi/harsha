@@ -282,6 +282,7 @@ def update_scheduled_job(
     timeout_seconds: int | None,
     next_run_at: int | None,
     key_version: int | None,
+    created_by: str | None = None,
     now_ms: int,
 ) -> ScheduledJobRow | None:
     current = get_scheduled_job(conn, job_id)
@@ -319,6 +320,7 @@ def update_scheduled_job(
     )
     new_next_run = next_run_at if next_run_at is not None else current.next_run_at
     new_kv = key_version if key_version is not None else current.key_version
+    new_created_by = created_by if created_by is not None else current.created_by
 
     cursor = conn.cursor()
     cursor.execute(
@@ -339,6 +341,7 @@ def update_scheduled_job(
             timeout_seconds = ?,
             next_run_at = ?,
             key_version = ?,
+            created_by = ?,
             updated_at = ?
         WHERE id = ?
         RETURNING {JOB_COLUMNS};
@@ -359,6 +362,7 @@ def update_scheduled_job(
             new_timeout,
             new_next_run,
             new_kv,
+            new_created_by,
             now_ms,
             job_id,
         ),

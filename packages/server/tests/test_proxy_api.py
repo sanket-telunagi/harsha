@@ -78,6 +78,16 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, b"x" * (MAX_RESPONSE_BYTES + 1), [])
         elif parts.path == "/cookies":
             self._send(204, b"", [("Set-Cookie", "a=1"), ("Set-Cookie", "b=2")])
+        elif parts.path == "/login-redirect":
+            self._send(
+                302,
+                b"",
+                [
+                    ("Set-Cookie", "sid=auth123; Path=/; HttpOnly"),
+                    ("Set-Cookie", "temp=drop; Path=/; Max-Age=0"),
+                    ("Location", "/echo"),
+                ],
+            )
         elif parts.path == "/redirect":
             self._send(int(query.get("code", "302")), b"", [("Location", query["to"])])
         elif parts.path == "/loop":
@@ -593,3 +603,27 @@ def test_audit_never_records_path_query_or_headers(upstream: str) -> None:
     assert "PLACEHOLDER_VALUE" not in raw_details
     assert details["host"] == "127.0.0.1"
     assert details["status"] == 200
+
+
+def test_redirect_forwards_set_cookie_and_exposes_intermediate_cookies(
+    upstream: str,
+) -> None:
+    _dev_mode(True)
+    session = _seed_person()
+    with _client(session) as client:
+        data = _send(
+            client,
+            f"{upstream}/login-redirect",
+            method="POST",
+            headers=[{"name": "Cookie", "value": "temp=old; keep=1"}],
+            bodyBase64="dT1h",
+        ).json()
+    assert data["status"] == 200
+    assert data["redirected"] is True
+    echoed = json.loads(base64.b64decode(data["bodyBase64"]))
+    sent_headers = dict(echoed["headers"])
+    assert sent_headers["cookie"] == "keep=1; sid=auth123"
+    returned_set_cookies = [
+        h["value"] for h in data["headers"] if h["name"].lower() == "set-cookie"
+    ]
+    assert any(v.startswith("sid=auth123") for v in returned_set_cookies)

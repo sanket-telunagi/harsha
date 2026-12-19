@@ -5,7 +5,7 @@ from typing import Any
 from litestar import Request, delete, get, patch, post
 
 from server.auth.actor import Actor
-from server.auth.guards import require_actor, web_client_guard
+from server.auth.guards import require_session_actor, web_client_guard
 from server.errors import TesterError
 from server.scheduler.schemas import (
     CreateScheduledJobRequest,
@@ -35,7 +35,7 @@ def _service(request: Request[Any, Any, Any]) -> tuple[Actor, SchedulerService, 
 
 @get(
     "/api/schedules",
-    guards=[require_actor],
+    guards=[require_session_actor],
 )
 async def list_schedules(
     request: Request[Any, Any, Any],
@@ -47,7 +47,7 @@ async def list_schedules(
 
 @post(
     "/api/schedules",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     request_max_body_size=SCHEDULER_BODY_LIMIT,
 )
 async def create_schedule(
@@ -60,7 +60,7 @@ async def create_schedule(
 
 @get(
     "/api/schedules/{id:str}",
-    guards=[require_actor],
+    guards=[require_session_actor],
 )
 async def get_schedule(
     request: Request[Any, Any, Any],
@@ -72,7 +72,7 @@ async def get_schedule(
 
 @patch(
     "/api/schedules/{id:str}",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     request_max_body_size=SCHEDULER_BODY_LIMIT,
 )
 async def update_schedule(
@@ -86,7 +86,7 @@ async def update_schedule(
 
 @delete(
     "/api/schedules/{id:str}",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
 )
 async def delete_schedule(
     request: Request[Any, Any, Any],
@@ -98,7 +98,7 @@ async def delete_schedule(
 
 @post(
     "/api/schedules/{id:str}/toggle",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
 )
 async def toggle_schedule(
     request: Request[Any, Any, Any],
@@ -112,7 +112,7 @@ async def toggle_schedule(
 
 @post(
     "/api/schedules/{id:str}/trigger",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
 )
 async def trigger_schedule(
     request: Request[Any, Any, Any],
@@ -124,7 +124,7 @@ async def trigger_schedule(
 
 @get(
     "/api/schedules/{id:str}/runs",
-    guards=[require_actor],
+    guards=[require_session_actor],
 )
 async def list_schedule_runs(
     request: Request[Any, Any, Any],
@@ -137,7 +137,7 @@ async def list_schedule_runs(
 
 @get(
     "/api/schedules/runs",
-    guards=[require_actor],
+    guards=[require_session_actor],
 )
 async def list_all_runs(
     request: Request[Any, Any, Any],
@@ -149,7 +149,7 @@ async def list_all_runs(
 
 @get(
     "/api/schedules/runs/{run_id:str}",
-    guards=[require_actor],
+    guards=[require_session_actor],
 )
 async def get_run_detail(
     request: Request[Any, Any, Any],
@@ -161,7 +161,7 @@ async def get_run_detail(
 
 @get(
     "/api/schedules/runs/{run_id:str}/logs",
-    guards=[require_actor],
+    guards=[require_session_actor],
 )
 async def get_run_logs(
     request: Request[Any, Any, Any],
@@ -174,7 +174,7 @@ async def get_run_logs(
 
 @post(
     "/api/schedules/validate-cron",
-    guards=[require_actor],
+    guards=[require_session_actor],
 )
 async def validate_cron(
     request: Request[Any, Any, Any],

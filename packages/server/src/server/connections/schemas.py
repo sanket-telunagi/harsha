@@ -7,8 +7,8 @@ Service = Literal["query", "analytics"]
 RouteKind = Literal["direct", "tunnel"]
 Strategy = Literal["ordered", "fastest", "round_robin"]
 ScanConsistency = Literal["not_bounded", "request_plus"]
-PostgresSslMode = Literal["disable", "prefer", "require"]
-MysqlSslMode = Literal["disable", "prefer", "require"]
+PostgresSslMode = Literal["disable", "prefer", "require", "verify-ca", "verify-full"]
+MysqlSslMode = Literal["disable", "prefer", "require", "verify-ca", "verify-full"]
 
 
 class _Input(msgspec.Struct, rename="camel", forbid_unknown_fields=True, kw_only=True):

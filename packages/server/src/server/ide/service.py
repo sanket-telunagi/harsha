@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -51,6 +52,7 @@ from server.plugins.models import (
 from server.plugins.paths import build_pythonpath_entries, resolve_plugin_asset
 from server.plugins.registry import PluginRecord
 from server.plugins.service import PluginService
+from server.security.env import scrubbed_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -159,16 +161,115 @@ def _read_manifest_meta(
         return None, detail
 
 
+def _reject_symlinks_in_tree(root: Path) -> None:
+    for current_root, dirs, files in os.walk(root, followlinks=False):
+        cur_path = Path(current_root)
+        for d in dirs:
+            if (cur_path / d).is_symlink():
+                raise TesterError(
+                    "ide.forbidden_symlink",
+                    f"Symbolic links are forbidden inside IDE projects: {d}",
+                    400,
+                )
+        for f in files:
+            if (cur_path / f).is_symlink():
+                raise TesterError(
+                    "ide.forbidden_symlink",
+                    f"Symbolic links are forbidden inside IDE projects: {f}",
+                    400,
+                )
+
+
+def _validate_git_args(root: Path, args: list[str]) -> None:
+    allowed_sub = {"init", "status", "log", "diff", "add", "commit", "branch"}
+    if not args or args[0] not in allowed_sub:
+        raise TesterError(
+            "ide.forbidden_git",
+            f"Allowed git subcommands: {', '.join(sorted(allowed_sub))}.",
+            403,
+        )
+    sub = args[0]
+    safe_flags: dict[str, frozenset[str]] = {
+        "init": frozenset({"-q", "--quiet"}),
+        "status": frozenset({"-s", "--short", "-b", "--branch", "--porcelain"}),
+        "log": frozenset({"--oneline", "--stat", "-p", "--patch", "-n", "--decorate"}),
+        "diff": frozenset(
+            {"--cached", "--staged", "--stat", "--name-only", "--name-status"}
+        ),
+        "add": frozenset({"-A", "--all", "-u", "--update"}),
+        "commit": frozenset(
+            {"-m", "--message", "-a", "--all", "--amend", "--allow-empty"}
+        ),
+        "branch": frozenset({"-a", "--all", "-l", "--list", "-v", "-vv", "-d", "-m"}),
+    }
+    allowed_flags = safe_flags[sub]
+    expect_msg = False
+    expect_count = False
+    for raw_arg in args[1:]:
+        if "\x00" in raw_arg:
+            raise TesterError("ide.forbidden_git", "Invalid git argument.", 400)
+        if expect_msg or expect_count:
+            expect_msg = False
+            expect_count = False
+            continue
+        if raw_arg == "--":
+            continue
+        if raw_arg.startswith("-"):
+            flag_name = raw_arg.split("=", 1)[0]
+            if flag_name in ("-m", "--message") and sub == "commit":
+                expect_msg = "=" not in raw_arg
+                continue
+            if flag_name == "-n" and sub == "log":
+                expect_count = "=" not in raw_arg
+                continue
+            if re.match(r"^-\d+$", raw_arg) and sub == "log":
+                continue
+            if flag_name in allowed_flags and "=" not in raw_arg:
+                continue
+            raise TesterError(
+                "ide.forbidden_git",
+                f"Flag '{flag_name}' is not allowed for 'git {sub}'.",
+                403,
+            )
+        if sub in ("add", "diff") and raw_arg != ".":
+            resolve_project_file(root, raw_arg)
+
+
+def _validate_task_args(args: list[str], *, forbidden_flags: frozenset[str]) -> None:
+    for raw_arg in args:
+        if "\x00" in raw_arg or ".." in raw_arg.replace("\\", "/").split("/"):
+            raise TesterError(
+                "ide.invalid_request", "Unsafe task argument rejected.", 400
+            )
+        flag = raw_arg.split("=", 1)[0]
+        if flag in forbidden_flags:
+            raise TesterError(
+                "ide.forbidden_flag",
+                f"Task flag '{flag}' is not allowed.",
+                403,
+            )
+
+
 def _walk_project_files(root: Path) -> list[IdeFileEntry]:
     if not root.is_dir():
         return []
     entries: list[IdeFileEntry] = []
-    for current_root, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_WALK_DIRS)
+    root_resolved = root.resolve()
+    for current_root, dirs, files in os.walk(root, followlinks=False):
         cur_path = Path(current_root)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in SKIP_WALK_DIRS and not (cur_path / d).is_symlink()
+        )
         for fname in sorted(files):
             fpath = cur_path / fname
-            if not fpath.is_file():
+            if fpath.is_symlink() or not fpath.is_file():
+                continue
+            try:
+                if not fpath.resolve().is_relative_to(root_resolved):
+                    continue
+            except OSError:
                 continue
             rel = fpath.relative_to(root).as_posix()
             try:
@@ -449,7 +550,7 @@ class IdeService:
         root: Path,
         manifest: PluginManifest | None,
     ) -> dict[str, str]:
-        env = os.environ.copy()
+        env = scrubbed_subprocess_env()
         inherit_internal = manifest.backend.inherit_internal_libs if manifest else True
         inherit_external = (
             manifest.backend.inherit_external_libs if manifest else True
@@ -460,7 +561,7 @@ class IdeService:
             settings=self._settings,
             inherit_internal_libs=inherit_internal,
             inherit_external_libs=inherit_external,
-            existing_pythonpath=env.get("PYTHONPATH"),
+            existing_pythonpath=None,
         )
         env["PYTHONPATH"] = os.pathsep.join(pp)
         env["HARSHA_PLUGIN_ID"] = manifest.id if manifest else row.slug
@@ -568,6 +669,12 @@ class IdeService:
             return result
 
         if req.task == "run-file":
+            _validate_task_args(
+                req.args,
+                forbidden_flags=frozenset(
+                    {"-c", "-m", "-e", "--eval", "--preload", "-r"}
+                ),
+            )
             if not req.file_path:
                 raise TesterError("ide.invalid_request", "filePath is required.", 422)
             target = resolve_project_file(root, req.file_path)
@@ -635,6 +742,12 @@ class IdeService:
             )
 
         if req.task == "test-backend":
+            _validate_task_args(
+                req.args,
+                forbidden_flags=frozenset(
+                    {"-c", "--rootdir", "--confcutdir", "--basetemp", "-o"}
+                ),
+            )
             return await self._exec_subprocess(
                 [sys.executable, "-m", "pytest", "-v", *req.args],
                 cwd=root,
@@ -643,6 +756,10 @@ class IdeService:
             )
 
         if req.task == "test-ui":
+            _validate_task_args(
+                req.args,
+                forbidden_flags=frozenset({"-e", "--eval", "--preload", "-r"}),
+            )
             bun_bin = shutil.which("bun")
             if not bun_bin:
                 return IdeTaskResult(
@@ -663,13 +780,7 @@ class IdeService:
             )
 
         if req.task == "git":
-            allowed_sub = {"init", "status", "log", "diff", "add", "commit", "branch"}
-            if not req.args or req.args[0] not in allowed_sub:
-                raise TesterError(
-                    "ide.forbidden_git",
-                    f"Allowed git subcommands: {', '.join(sorted(allowed_sub))}.",
-                    403,
-                )
+            _validate_git_args(root, req.args)
             git_bin = shutil.which("git") or "git"
             git_author = actor.email or actor.user_id
             git_email = actor.email or f"{actor.user_id}@harsha.local"
@@ -1010,8 +1121,9 @@ class IdeService:
         dest = user_deployed_plugin_dir(actor.user_id, manifest.id)
 
         def _copy_snapshot() -> None:
+            _reject_symlinks_in_tree(root)
             remove_tree(dest)
-            shutil.copytree(root, dest, ignore=_DEPLOY_IGNORE)
+            shutil.copytree(root, dest, symlinks=True, ignore=_DEPLOY_IGNORE)
 
         await asyncio.to_thread(_copy_snapshot)
         now = int(time.time() * 1000)

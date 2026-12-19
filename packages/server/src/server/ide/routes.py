@@ -24,7 +24,7 @@ from litestar.params import FromPath, FromQuery
 from litestar.status_codes import WS_1008_POLICY_VIOLATION
 
 from server.auth.actor import Actor
-from server.auth.guards import require_actor, web_client_guard
+from server.auth.guards import require_session_actor, web_client_guard
 from server.errors import TesterError
 from server.ide.models import (
     IdeCreateProjectRequest,
@@ -86,7 +86,8 @@ def _serve_preview_file(file_path: Any, *, iframe_csp: bool) -> Response[bytes]:
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
     }
-    if iframe_csp and file_path.suffix.lower() in {".html", ".htm"}:
+    ext = file_path.suffix.lower()
+    if iframe_csp and ext in {".html", ".htm"}:
         headers["Content-Security-Policy"] = (
             "default-src 'self' data: blob:; "
             "script-src 'self' 'unsafe-inline'; "
@@ -94,6 +95,10 @@ def _serve_preview_file(file_path: Any, *, iframe_csp: bool) -> Response[bytes]:
             "img-src 'self' data: blob:; "
             "font-src 'self' data:; "
             "connect-src 'none'"
+        )
+    elif ext in {".html", ".htm", ".svg"}:
+        headers["Content-Security-Policy"] = (
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'"
         )
     return Response(
         content=file_path.read_bytes(),
@@ -103,7 +108,7 @@ def _serve_preview_file(file_path: Any, *, iframe_csp: bool) -> Response[bytes]:
     )
 
 
-@get("/api/ide/projects", guards=[require_actor])
+@get("/api/ide/projects", guards=[require_session_actor])
 async def ide_list_projects(
     request: Request[Any, Any, Any],
     bootstrap: FromQuery[bool] = True,
@@ -114,7 +119,7 @@ async def ide_list_projects(
 
 @post(
     "/api/ide/projects",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=201,
     request_max_body_size=IDE_BODY_LIMIT,
 )
@@ -126,7 +131,7 @@ async def ide_create_project(
     return await svc.create_project(actor, data)
 
 
-@get("/api/ide/projects/{project_id:str}", guards=[require_actor])
+@get("/api/ide/projects/{project_id:str}", guards=[require_session_actor])
 async def ide_get_project(
     request: Request[Any, Any, Any], project_id: FromPath[str]
 ) -> IdeProjectDetail:
@@ -136,7 +141,7 @@ async def ide_get_project(
 
 @delete(
     "/api/ide/projects/{project_id:str}",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def ide_delete_project(
@@ -147,7 +152,7 @@ async def ide_delete_project(
     return {"ok": True}
 
 
-@get("/api/ide/projects/{project_id:str}/file", guards=[require_actor])
+@get("/api/ide/projects/{project_id:str}/file", guards=[require_session_actor])
 async def ide_read_file(
     request: Request[Any, Any, Any],
     project_id: FromPath[str],
@@ -159,7 +164,7 @@ async def ide_read_file(
 
 @put(
     "/api/ide/projects/{project_id:str}/files",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
     request_max_body_size=IDE_BODY_LIMIT,
 )
@@ -174,7 +179,7 @@ async def ide_write_file(
 
 @post(
     "/api/ide/projects/{project_id:str}/files/delete",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def ide_delete_file(
@@ -189,7 +194,7 @@ async def ide_delete_file(
 
 @post(
     "/api/ide/projects/{project_id:str}/files/rename",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def ide_rename_file(
@@ -203,7 +208,7 @@ async def ide_rename_file(
 
 @post(
     "/api/ide/projects/{project_id:str}/tasks",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
     request_max_body_size=IDE_BODY_LIMIT,
 )
@@ -218,7 +223,7 @@ async def ide_run_task(
 
 @post(
     "/api/ide/projects/{project_id:str}/deploy",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def ide_deploy_project(
@@ -230,7 +235,7 @@ async def ide_deploy_project(
 
 @post(
     "/api/ide/projects/{project_id:str}/preview/start",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def ide_preview_start(
@@ -251,7 +256,7 @@ async def ide_preview_start(
 
 @post(
     "/api/ide/projects/{project_id:str}/preview/stop",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=200,
 )
 async def ide_preview_stop(
@@ -386,7 +391,7 @@ async def _proxy_preview_http(
         HttpMethod.OPTIONS,
         HttpMethod.HEAD,
     ],
-    guards=[require_actor],
+    guards=[require_session_actor],
     request_max_body_size=IDE_PROXY_BODY_LIMIT,
 )
 async def ide_preview_api_root(
@@ -406,7 +411,7 @@ async def ide_preview_api_root(
         HttpMethod.OPTIONS,
         HttpMethod.HEAD,
     ],
-    guards=[require_actor],
+    guards=[require_session_actor],
     request_max_body_size=IDE_PROXY_BODY_LIMIT,
 )
 async def ide_preview_api_path(
@@ -428,7 +433,7 @@ async def ide_preview_api_path(
         HttpMethod.OPTIONS,
         HttpMethod.HEAD,
     ],
-    guards=[require_actor],
+    guards=[require_session_actor],
     request_max_body_size=IDE_PROXY_BODY_LIMIT,
 )
 async def ide_preview_marimo_root(
@@ -448,7 +453,7 @@ async def ide_preview_marimo_root(
         HttpMethod.OPTIONS,
         HttpMethod.HEAD,
     ],
-    guards=[require_actor],
+    guards=[require_session_actor],
     request_max_body_size=IDE_PROXY_BODY_LIMIT,
 )
 async def ide_preview_marimo_path(

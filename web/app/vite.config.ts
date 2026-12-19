@@ -35,8 +35,51 @@ function fixStylexWindowsPaths(): Plugin {
   };
 }
 
+function scopedStylexPlugin(): Plugin | Plugin[] {
+  const raw = stylex.vite();
+  const list = Array.isArray(raw) ? raw : [raw];
+  const transformFilter = {
+    id: {
+      include: /\.(?:[cm]?[jt]sx?|svelte)(?:\?.*)?$/,
+      exclude:
+        /node_modules[\\/](@tabler|lucide-react|@heroicons|monaco-editor|@duckdb|@sqlite\.org|@scalar|@blocknote|@puckeditor|@react-pdf|@fontsource)/,
+    },
+    code: /@stylexjs\/stylex|['"]stylex['"]/,
+  };
+  const virtualFilter = { id: /virtual:stylex:/ };
+  return list.map((plugin) => {
+    if (!plugin) return plugin;
+    const wrapped: Plugin = { ...plugin };
+    if (typeof plugin.transform === "function") {
+      wrapped.transform = {
+        filter: transformFilter,
+        handler: plugin.transform,
+      };
+    }
+    if (typeof plugin.resolveId === "function") {
+      wrapped.resolveId = {
+        filter: virtualFilter,
+        handler: plugin.resolveId,
+      };
+    }
+    if (typeof plugin.load === "function") {
+      wrapped.load = {
+        filter: virtualFilter,
+        handler: plugin.load,
+      };
+    }
+    return wrapped;
+  });
+}
+
 export default defineConfig({
-  plugins: [stylex.vite(), fixStylexWindowsPaths(), react(), tailwindcss(), sandboxWorkerCsp()],
+  plugins: [
+    scopedStylexPlugin(),
+    fixStylexWindowsPaths(),
+    react(),
+    tailwindcss(),
+    sandboxWorkerCsp(),
+  ],
   define: {
     __VUE_OPTIONS_API__: "true",
     __VUE_PROD_DEVTOOLS__: "false",

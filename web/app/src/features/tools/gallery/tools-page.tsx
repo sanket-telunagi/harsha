@@ -1,5 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+  FileCode2,
   Flag,
   Layers,
   LayoutGrid,
@@ -35,6 +36,7 @@ import {
 } from "./available-tools-tab";
 import { BentoToolsTab } from "./bento-tools-tab";
 import { CreateToolModal } from "./create-tool-modal";
+import { MarimoNotebooksTab } from "./marimo-notebooks-tab";
 import { capabilitiesFromManifest, PackageConsentModal } from "./package-consent-modal";
 import { PackagesTab } from "./packages-tab";
 import { PlatformToolsTab } from "./platform-tools-tab";
@@ -72,11 +74,20 @@ export function toManifest(parsed: any): ToolManifest {
 
 export function ToolsPage() {
   const navigate = useNavigate();
-  const searchParams = useSearch({ strict: false }) as { team?: string } | undefined;
+  const searchParams = useSearch({ strict: false }) as { team?: string; tab?: string } | undefined;
   const teamId = searchParams?.team;
+  const initialTab =
+    searchParams?.tab === "marimo" ||
+    searchParams?.tab === "plugins" ||
+    searchParams?.tab === "available" ||
+    searchParams?.tab === "platform" ||
+    searchParams?.tab === "packages"
+      ? searchParams.tab
+      : "private";
   const [activeTab, setActiveTab] = useState<
-    "private" | "plugins" | "available" | "platform" | "packages"
-  >("private");
+    "private" | "marimo" | "plugins" | "available" | "platform" | "packages"
+  >(initialTab);
+  const [marimoCount, setMarimoCount] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<"bento" | "directory">("bento");
 
   const [modalToolId, setModalToolId] = useState<string | null>(null);
@@ -226,7 +237,7 @@ export function ToolsPage() {
   };
 
   const handleLaunchNewTab = (toolId: string) => {
-    window.open(`/tools/${toolId}?standalone=1`, "_blank");
+    window.open(`/tools/${toolId}?standalone=1`, "_blank", "noopener,noreferrer");
   };
 
   const handleAddToCustomTool = (widgetId: string) => {
@@ -247,13 +258,15 @@ export function ToolsPage() {
   const searchPlaceholder =
     activeTab === "private"
       ? "Filter workspace tools..."
-      : activeTab === "plugins"
-        ? "Filter private plugins..."
-        : activeTab === "available"
-          ? "Filter tool library..."
-          : activeTab === "platform"
-            ? "Filter platform catalog..."
-            : "Filter packages...";
+      : activeTab === "marimo"
+        ? "Filter Marimo notebooks..."
+        : activeTab === "plugins"
+          ? "Filter private plugins..."
+          : activeTab === "available"
+            ? "Filter tool library..."
+            : activeTab === "platform"
+              ? "Filter platform catalog..."
+              : "Filter packages...";
 
   const hasSideDock = Boolean(sidePanelToolId || sideLibraryItem);
 
@@ -333,6 +346,23 @@ export function ToolsPage() {
                 <Wrench className="size-12" />
                 Workspace Tools
                 <span className="text-[11px] font-mono text-muted-foreground">{tools.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("marimo")}
+                data-testid="tab-marimo-notebooks"
+                className={`h-30 px-12 rounded-md text-xs font-medium inline-flex items-center gap-6 transition cursor-pointer ${
+                  activeTab === "marimo"
+                    ? "bg-subtle text-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                }`}
+              >
+                <FileCode2 className="size-12" />
+                Marimo Notebooks
+                {marimoCount !== null && (
+                  <span className="text-[11px] font-mono text-muted-foreground">{marimoCount}</span>
+                )}
               </button>
 
               <button
@@ -455,7 +485,12 @@ export function ToolsPage() {
 
         {/* Main Content Body (with OpenCode-style Side-by-Side Docked Runner) */}
         {(() => {
-          const galleryBody = (
+          const galleryBody =
+            activeTab === "marimo" ? (
+              <div className="flex-1 p-16 h-full min-h-0 flex flex-col overflow-hidden">
+                <MarimoNotebooksTab searchQuery={search} onCountChange={setMarimoCount} />
+              </div>
+            ) : (
             <div className="flex-1 p-24 h-full overflow-y-auto">
               {activeTab === "available" ? (
                 <AvailableToolsTab

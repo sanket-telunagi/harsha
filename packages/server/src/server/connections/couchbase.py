@@ -15,6 +15,7 @@ import msgspec
 from server.connections.schemas import RouteKind, Service, ServiceConfig, Strategy
 from server.connections.transport import TunnelConnectError, TunnelNetworkBackend
 from server.errors import TesterError
+from server.proxy.transport import EgressPolicy, GuardedNetworkBackend
 from server.tunnels.access import Principal
 from server.tunnels.leases import Lease, TunnelManager
 from server.tunnels.repository import Access
@@ -75,6 +76,7 @@ class CallContext:
     service: Service
     service_config: ServiceConfig
     timeout_seconds: int
+    allow_loopback: bool = False
 
     @property
     def scope_key(self) -> tuple[str, int, Service, str, Access]:
@@ -279,7 +281,7 @@ class CouchbaseRuntime:
         self._round_robin: dict[tuple[Any, ...], int] = {}
 
     def _pool_key(self, ctx: CallContext, endpoint: Endpoint) -> tuple[Any, ...]:
-        return (*ctx.scope_key, endpoint.index)
+        return (*ctx.scope_key, ctx.allow_loopback, endpoint.index)
 
     async def _evict_idle(self) -> None:
         now = time.monotonic()
@@ -313,10 +315,14 @@ class CouchbaseRuntime:
                 await self._close_entry(entry)
             context = ssl_context(ctx.service_config)
             if endpoint.kind == "direct":
+                policy = EgressPolicy(
+                    allow_private=True, allow_loopback=ctx.allow_loopback
+                )
                 pool = httpcore.AsyncConnectionPool(
                     ssl_context=context,
                     max_connections=DIRECT_POOL_SIZE,
                     keepalive_expiry=KEEPALIVE_SECONDS,
+                    network_backend=GuardedNetworkBackend(policy),
                 )
                 entry = _Pool(pool=pool, lease=None)
             else:

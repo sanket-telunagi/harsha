@@ -25,6 +25,7 @@ from server.plugins.paths import (
     resolve_plugin_asset,
 )
 from server.plugins.registry import PluginRecord
+from server.security.env import scrubbed_subprocess_env
 
 logger = logging.getLogger(__name__)
 _NOTEBOOKS_SDK_DIR = Path(__file__).resolve().parent.parent / "notebooks" / "sdk"
@@ -304,6 +305,12 @@ class PluginSupervisor:
         port = _free_loopback_port()
         worker_secret = secrets.token_urlsafe(32)
         working_dir = (record.root_dir / backend.working_dir).resolve()
+        if not working_dir.is_relative_to(record.root_dir.resolve()):
+            raise TesterError(
+                "plugins.invalid_manifest",
+                "Plugin workingDir must stay inside the plugin directory.",
+                400,
+            )
         if data_dir_override is not None:
             data_dir = data_dir_override
             data_dir.mkdir(parents=True, exist_ok=True)
@@ -321,14 +328,14 @@ class PluginSupervisor:
             record.scope == "global"
             or settings.ide.allow_external_libs_for_user_plugins
         )
-        env = os.environ.copy()
+        env = scrubbed_subprocess_env()
         pythonpath_entries = build_pythonpath_entries(
             plugin_root=record.root_dir,
             working_dir=working_dir,
             settings=settings,
             inherit_internal_libs=backend.inherit_internal_libs,
             inherit_external_libs=allow_external,
-            existing_pythonpath=env.get("PYTHONPATH"),
+            existing_pythonpath=None,
         )
         if (
             backend.inherit_internal_libs
@@ -347,8 +354,22 @@ class PluginSupervisor:
         env["TESTER_API_URL"] = api_url.rstrip("/")
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
-        env.update(backend.env)
-        env.update(record.extra_env)
+        for k, v in backend.env.items():
+            if not k.upper().startswith(("LD_", "DYLD_")) and k.upper() not in {
+                "TESTER_DATA_KEY_FILE",
+                "HARSHA_DATA_KEY_FILE",
+                "PYTHONINSPECT",
+                "PYTHONSTARTUP",
+            }:
+                env[k] = v
+        for k, v in record.extra_env.items():
+            if not k.upper().startswith(("LD_", "DYLD_")) and k.upper() not in {
+                "TESTER_DATA_KEY_FILE",
+                "HARSHA_DATA_KEY_FILE",
+                "PYTHONINSPECT",
+                "PYTHONSTARTUP",
+            }:
+                env[k] = v
 
         cmd = self._build_command(
             record,

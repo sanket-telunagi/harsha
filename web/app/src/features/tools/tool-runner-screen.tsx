@@ -7,6 +7,7 @@ import { CurrentToolProvider, currentToolFrom } from "./engine/current-tool";
 import { OpenUIToolRunner } from "./engine/openui-tool-runner";
 import { ToolStateProvider } from "./engine/state";
 import { WidgetOutlet } from "./engine/widget-outlet";
+import "./registry";
 
 export function ToolRunnerScreen() {
   const params = useParams({ strict: false });

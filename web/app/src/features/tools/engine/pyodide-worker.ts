@@ -25,6 +25,22 @@ async function initPyodide() {
       stdout: (text) => postMessage({ type: "log", level: "info", text }),
       stderr: (text) => postMessage({ type: "log", level: "error", text }),
     });
+    // Remove network & dynamic script primitives after Pyodide init so sandboxed Python
+    // cannot invoke same-origin authenticated APIs via js.fetch / XHR / WebSocket.
+    for (const key of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"]) {
+      try {
+        Object.defineProperty(self, key, { value: undefined, configurable: false, writable: false });
+      } catch {
+        self[key] = undefined;
+      }
+    }
+    if (self.navigator && "sendBeacon" in self.navigator) {
+      try {
+        Object.defineProperty(self.navigator, "sendBeacon", { value: undefined, configurable: false, writable: false });
+      } catch {
+        // ignore non-configurable navigator property
+      }
+    }
     return pyodideInstance;
   } catch (err) {
     throw new Error("Failed to load Pyodide WebAssembly runtime: " + (err.message || err));

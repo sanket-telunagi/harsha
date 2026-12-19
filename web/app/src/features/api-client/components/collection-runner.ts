@@ -1,7 +1,14 @@
 import PQueue from "p-queue";
 import { ApiError } from "../../../api/client";
 import type { RunScriptOptions } from "../../api-studio/scripts/run";
-import type { ScriptInput, ScriptLog, ScriptOutput, ScriptSequenceValue, ScriptTableWriteOp, VariableScope } from "../../api-studio/scripts/types";
+import type {
+  ScriptInput,
+  ScriptLog,
+  ScriptOutput,
+  ScriptSequenceValue,
+  ScriptTableWriteOp,
+  VariableScope,
+} from "../../api-studio/scripts/types";
 import type {
   CollectionDetail,
   ExecuteInput,
@@ -10,9 +17,14 @@ import type {
   RequestSummary,
 } from "../api";
 import {
+  applyCookieJarUpdates,
   applyPreScriptToExecuteInput,
   createSendRequestBridge,
   extractResponseCookies,
+  getMatchingCookies,
+  mergeCookieJarIntoHeaders,
+  type StoredCookie,
+  storeResponseCookies,
 } from "../model";
 
 export const DEFAULT_PARALLEL_CONCURRENCY = 5;
@@ -168,7 +180,11 @@ export interface CollectionRunOptions {
   signal: AbortSignal;
   loadRequest: (id: string) => Promise<RequestDetail>;
   send: (input: ExecuteInput, signal: AbortSignal) => Promise<ExecuteResponse>;
-  runScript: (input: ScriptInput, timeoutMs?: number, options?: RunScriptOptions) => Promise<ScriptOutput>;
+  runScript: (
+    input: ScriptInput,
+    timeoutMs?: number,
+    options?: RunScriptOptions,
+  ) => Promise<ScriptOutput>;
   capture: (
     op: ScriptTableWriteOp,
     source: {
@@ -499,7 +515,7 @@ async function executeRequestOnce(
   attempt: number,
   runStartedAt: number,
   appliedDelayMs: number,
-  iterationCookies?: Record<string, string>,
+  iterationJar?: { jar: StoredCookie[] },
 ): Promise<CollectionRunResult> {
   const started = performance.now();
   const startedAtOffsetMs = Math.max(0, Math.round(started - runStartedAt));
@@ -537,16 +553,75 @@ async function executeRequestOnce(
     usedVars = collectUsedTemplateVariables(detail);
 
     const scriptLocation = [options.collection.summary.name, detail.summary.name].filter(Boolean);
-    const sendBridge = createSendRequestBridge(options.send, options.signal, {
-      environment_id: options.activeEnvironmentId,
-      variables,
-      tunnel_target_id: data.tunnel_target_id,
-      tunnel_id: data.tunnel_id,
-      collection_id: options.collection.summary.id,
-      follow_redirects: data.follow_redirects,
-      tls_verify: data.tls_verify,
-      timeout_seconds: data.timeout_seconds,
-    });
+    const jarCookies = iterationJar ? getMatchingCookies(iterationJar.jar, url, variables) : {};
+    headers = mergeCookieJarIntoHeaders(headers, jarCookies);
+
+    const sendBridge = createSendRequestBridge(
+      options.send,
+      options.signal,
+      {
+        environment_id: options.activeEnvironmentId,
+        variables,
+        tunnel_target_id: data.tunnel_target_id,
+        tunnel_id: data.tunnel_id,
+        collection_id: options.collection.summary.id,
+        follow_redirects: data.follow_redirects,
+        tls_verify: data.tls_verify,
+        timeout_seconds: data.timeout_seconds,
+      },
+      iterationJar
+        ? {
+            getCookies: (subUrl) => getMatchingCookies(iterationJar.jar, subUrl, variables),
+            onResponseCookies: (subUrl, resHeaders) => {
+              iterationJar.jar = storeResponseCookies(
+                iterationJar.jar,
+                resHeaders,
+                subUrl,
+                variables,
+              );
+            },
+          }
+        : undefined,
+    );
+
+    const isSharedExternal = options.collection.summary.access !== "owner";
+    let trustConfirmed = !isSharedExternal;
+    if (isSharedExternal && (data.pre_request_script?.trim() || data.post_request_script?.trim())) {
+      try {
+        trustConfirmed =
+          typeof window !== "undefined" &&
+          window.sessionStorage?.getItem(
+            `tester_trusted_collection_scripts_${options.collection.summary.id}`,
+          ) === "true";
+      } catch {
+        trustConfirmed = false;
+      }
+      if (!trustConfirmed) {
+        const confirmed =
+          typeof window !== "undefined" &&
+          typeof window.confirm === "function" &&
+          window.confirm(
+            `Collection "${options.collection.summary.name}" is shared by another user and contains scripts. Grant this run access to vault secrets and pm.sendRequest?`,
+          );
+        if (confirmed) {
+          trustConfirmed = true;
+          try {
+            window.sessionStorage?.setItem(
+              `tester_trusted_collection_scripts_${options.collection.summary.id}`,
+              "true",
+            );
+          } catch {
+            // ignore storage limits
+          }
+        }
+      }
+    }
+
+    const activeSendBridge = trustConfirmed
+      ? sendBridge
+      : async () => {
+          throw new Error("pm.sendRequest is disabled for untrusted shared collection scripts.");
+        };
 
     if (data.pre_request_script?.trim()) {
       const preStarted = performance.now();
@@ -556,8 +631,8 @@ async function executeRequestOnce(
           code: data.pre_request_script,
           requestName: detail.summary.name,
           variables,
-          ...(options.vaultVariables ? { vault: options.vaultVariables } : {}),
-          ...(iterationCookies ? { cookies: iterationCookies } : {}),
+          ...(trustConfirmed && options.vaultVariables ? { vault: options.vaultVariables } : {}),
+          ...(iterationJar ? { cookies: jarCookies } : {}),
           location: scriptLocation,
           ...(options.sequences
             ? { sequences: await options.sequences(data.pre_request_script) }
@@ -574,16 +649,18 @@ async function executeRequestOnce(
           response: null,
         },
         scriptTimeout,
-        { sendRequest: sendBridge },
+        { sendRequest: activeSendBridge },
       );
       preScriptMs = Math.max(0, Math.round(performance.now() - preStarted));
       recordScriptVariableChanges(variables, preScript, "pre-request", variableEvents);
       applyVariableChanges(variables, preScript.variables, unsetKeys);
-      if (preScript.cookies && iterationCookies) {
-        for (const [ck, cv] of Object.entries(preScript.cookies)) {
-          if (cv === null) delete iterationCookies[ck];
-          else iterationCookies[ck] = cv;
-        }
+      if (preScript.cookies && iterationJar) {
+        iterationJar.jar = applyCookieJarUpdates(
+          iterationJar.jar,
+          preScript.cookies,
+          preScript.url ?? url,
+          variables,
+        );
       }
       if (preScript.nextRequest !== undefined) {
         nextRequest = preScript.nextRequest;
@@ -649,8 +726,8 @@ async function executeRequestOnce(
       httpMs = response.duration_ms ?? Math.max(0, Math.round(performance.now() - httpStarted));
       url = response.url || url;
 
-      if (iterationCookies) {
-        Object.assign(iterationCookies, extractResponseCookies(response.headers));
+      if (iterationJar) {
+        iterationJar.jar = storeResponseCookies(iterationJar.jar, response.headers, url, variables);
       }
 
       if (data.post_request_script?.trim()) {
@@ -661,8 +738,11 @@ async function executeRequestOnce(
             code: data.post_request_script,
             requestName: detail.summary.name,
             variables,
-            ...(options.vaultVariables ? { vault: options.vaultVariables } : {}),
-            cookies: { ...(iterationCookies ?? {}), ...extractResponseCookies(response.headers) },
+            ...(trustConfirmed && options.vaultVariables ? { vault: options.vaultVariables } : {}),
+            cookies: {
+              ...(iterationJar ? getMatchingCookies(iterationJar.jar, url, variables) : {}),
+              ...extractResponseCookies(response.headers),
+            },
             location: scriptLocation,
             ...(options.sequences
               ? { sequences: await options.sequences(data.post_request_script) }
@@ -687,7 +767,7 @@ async function executeRequestOnce(
             },
           },
           scriptTimeout,
-          { sendRequest: sendBridge },
+          { sendRequest: activeSendBridge },
         );
         postScriptMs = Math.max(0, Math.round(performance.now() - postStarted));
         recordScriptVariableChanges(variables, postScript, "post-response", variableEvents);
@@ -802,7 +882,7 @@ async function executeWithRetries(
   loadDetail: (id: string) => Promise<RequestDetail>,
   runStartedAt: number,
   appliedDelayMs: number,
-  iterationCookies?: Record<string, string>,
+  iterationJar?: { jar: StoredCookie[] },
 ): Promise<CollectionRunResult> {
   const override = options.requestOverrides?.[request.id];
   const rawRetries = override?.retries ?? options.retries ?? 0;
@@ -819,7 +899,7 @@ async function executeWithRetries(
     attempt,
     runStartedAt,
     appliedDelayMs,
-    iterationCookies,
+    iterationJar,
   );
   const attempts: RunAttemptRecord[] = [
     {
@@ -844,6 +924,7 @@ async function executeWithRetries(
       attempt,
       runStartedAt,
       appliedDelayMs,
+      iterationJar,
     );
     attempts.push({
       attempt,
@@ -873,7 +954,7 @@ async function runSequentialIterationRequests(
   recordResult: (result: CollectionRunResult, iterVars: Record<string, string>) => void,
   waitedFirstDelay: boolean,
 ): Promise<void> {
-  const iterationCookies: Record<string, string> = Object.create(null);
+  const iterationJar: { jar: StoredCookie[] } = { jar: [] };
   const maxHops = Math.max(options.requests.length * 10, 500);
   let index = 0;
   let hops = 0;
@@ -897,7 +978,7 @@ async function runSequentialIterationRequests(
       loadCachedDetail,
       runStartedAt,
       appliedDelayMs,
-      iterationCookies,
+      iterationJar,
     );
     recordResult(result, variables);
     if (isBailed() || (options.stopIterationOnError && !isResultPassed(result))) break;

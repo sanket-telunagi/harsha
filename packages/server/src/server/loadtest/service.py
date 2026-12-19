@@ -68,6 +68,7 @@ from server.loadtest.schemas import (
     UpdateRunnerRequest,
 )
 from server.paths import get_data_dir, get_db_path
+from server.security.env import is_safe_env_key, scrubbed_subprocess_env
 from server.tunnels.access import Principal, authorize_use
 from server.tunnels.leases import TunnelManager
 from server.tunnels.supervisor import (
@@ -166,7 +167,13 @@ def check_config(
     config: RunnerConfig, *, admin: bool, previous: RunnerConfig | None
 ) -> RunnerConfig:
     k6_path = _remote_path(config.k6_path, "config.k6Path", "The k6 path")
+    prev_k6_path = previous.k6_path if previous else "k6"
+    if k6_path != prev_k6_path and not admin:
+        raise _forbidden("Only platform admins can choose a custom k6 binary path.")
     work_dir = _remote_path(config.work_dir, "config.workDir", "The work directory")
+    prev_work_dir = previous.work_dir if previous else "~/.tester-k6"
+    if work_dir != prev_work_dir and not admin:
+        raise _forbidden("Only platform admins can change a runner's work directory.")
     is_win_abs = bool(re.match(r"^[a-zA-Z]:[\\/]", work_dir))
     if not (
         work_dir.startswith("/")
@@ -387,10 +394,15 @@ class LoadTestService:
         conn = self._conn()
         try:
             runners = list_runners(conn)
-            if not runners and not os.environ.get("PYTEST_CURRENT_TEST"):
-                local_workdir = str(get_data_dir() / "loadtest")
-                save_runner(
-                    conn,
+            runs = active_runs(conn)
+        finally:
+            conn.close()
+        if not runners and not os.environ.get("PYTEST_CURRENT_TEST"):
+            local_workdir = str(get_data_dir() / "loadtest")
+            sealed = self._seal("runner_local_default", HopSecret())
+            await self.writer.execute_write(
+                lambda write_conn: save_runner(
+                    write_conn,
                     runner_id="runner_local_default",
                     team_id=None,
                     name="Local Machine",
@@ -400,7 +412,7 @@ class LoadTestService:
                     port=None,
                     username="local",
                     auth_method="password",
-                    secret_encrypted=self._seal("runner_local_default", HopSecret()),
+                    secret_encrypted=sealed,
                     host_key="",
                     config=RunnerConfig(
                         k6_path="k6",
@@ -417,12 +429,10 @@ class LoadTestService:
                     run_policy="everyone",
                     enabled=True,
                     key_version=KEY_VERSION,
-                    actor_id="system",
+                    actor_id=None,
                     now_ms=_now_ms(),
                 )
-            runs = active_runs(conn)
-        finally:
-            conn.close()
+            )
         for run in runs:
             if run.state == "starting" or run.remote_pid is None:
                 await self._update(
@@ -694,6 +704,10 @@ class LoadTestService:
                 "Reach the runner through a tunnel target instead."
             )
         if data.connection == "local":
+            if actor.platform_role != "admin":
+                raise _forbidden(
+                    "Only platform admins can create or modify local host runners."
+                )
             return name, None, None, None, ""
         host, port, target_id = self._address_fields(
             data.connection, data.host, data.port, data.target_id
@@ -1047,6 +1061,25 @@ class LoadTestService:
             if not k6.ENV_NAME.match(item.key):
                 raise _invalid(
                     "Variable names use letters, digits and _.", f"env.{index}.key"
+                )
+            upper_key = item.key.upper()
+            if (
+                not is_safe_env_key(item.key)
+                or upper_key
+                in {
+                    "PATH",
+                    "HOME",
+                    "USERPROFILE",
+                    "TEMP",
+                    "TMP",
+                    "TMPDIR",
+                    "PYTHONPATH",
+                }
+                or upper_key.startswith("K6_")
+            ):
+                raise _invalid(
+                    "That environment variable name is reserved by the runner.",
+                    f"env.{index}.key",
                 )
             if len(item.value) > MAX_ENV_VALUE or any(
                 c in item.value for c in "\r\n\0"
@@ -1843,8 +1876,7 @@ class LoadTestService:
         log_path = run_dir / "k6.log"
         log_file = log_path.open("w", encoding="utf-8")
 
-        proc_env = os.environ.copy()
-        proc_env.update(env)
+        proc_env = scrubbed_subprocess_env(env)
 
         kwargs: dict[str, Any] = {
             "cwd": str(run_dir),

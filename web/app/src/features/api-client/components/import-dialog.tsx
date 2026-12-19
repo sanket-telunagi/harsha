@@ -348,7 +348,9 @@ export function ImportCollectionsDialog({
       setImportProgress({ step: "Gist created!", percent: 100 });
       setSuccessMsg(`Secret Gist created! URL: ${created.html_url}`);
       setTimeout(() => {
-        window.open(created.html_url, "_blank");
+        if (typeof created?.html_url === "string" && created.html_url.startsWith("https://")) {
+          window.open(created.html_url, "_blank", "noopener,noreferrer");
+        }
         handleClose();
       }, 1000);
     } catch (err: any) {
@@ -600,7 +602,10 @@ export function ImportCollectionsDialog({
                       setImporting(true);
                       setImportProgress({ step: "Duplicating collection...", percent: 30 });
                       try {
-                        setImportProgress({ step: "Cloning collection and requests...", percent: 60 });
+                        setImportProgress({
+                          step: "Cloning collection and requests...",
+                          percent: 60,
+                        });
                         const dup = await apiClient.duplicateCollection(selectedWorkspaceColId);
                         setImportProgress({ step: "Duplicated!", percent: 100 });
                         setSuccessMsg("Collection duplicated successfully!");

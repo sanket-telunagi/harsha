@@ -23,6 +23,7 @@ import { PlatformEmbedWidget } from "./widgets/platform-embed";
 import { SqlRunnerWidget } from "./widgets/sql-runner";
 import { TimeConverterWidget } from "./widgets/time-converter";
 import { TunnelNetworkWidget } from "./widgets/tunnel-network";
+import { TunnelTerminalWidget } from "./widgets/tunnel-terminal";
 import {
   UiFilterBarWidget,
   UiJsonViewerWidget,
@@ -460,6 +461,21 @@ registerWidgetManifest({
   outputs: {
     isConnected: { type: "boolean" },
     localEndpoint: { type: "string" },
+  },
+});
+
+registerWidgetManifest({
+  widgetId: "core.tunnel-terminal",
+  name: "Tunnel Terminal",
+  category: "api",
+  component: TunnelTerminalWidget,
+  inputs: {
+    tunnelId: { type: "string" },
+    command: { type: "string" },
+  },
+  outputs: {
+    onOutput: { type: "string" },
+    onExitCode: { type: "number" },
   },
 });
 

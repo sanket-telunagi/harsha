@@ -76,6 +76,8 @@ function MarimoPluginHost({ plugin }: { plugin: ExternalPluginDetail }) {
     <iframe
       title={`${plugin.name} (Marimo)`}
       src={src}
+      sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
+      referrerPolicy="same-origin"
       data-testid={`plugin-marimo-${plugin.id}`}
       className="w-full h-[calc(100vh-140px)] min-h-[640px] rounded-xl border border-border bg-card"
     />
@@ -118,7 +120,11 @@ function EsmPluginHost({
     const cssHref = plugin.effectiveUiCssUrl;
     let linkEl: HTMLLinkElement | null = null;
 
-    if (cssHref) {
+    if (
+      cssHref &&
+      (cssHref.startsWith("/api/plugins/") || cssHref.startsWith("/api/ide/")) &&
+      !cssHref.includes("..")
+    ) {
       linkEl = document.createElement("link");
       linkEl.rel = "stylesheet";
       linkEl.href = cssHref;
@@ -129,6 +135,22 @@ function EsmPluginHost({
     const entryUrl = plugin.effectiveUiEntryUrl;
     if (!entryUrl) {
       setLoadError("Plugin does not define a UI entry module.");
+      setLoading(false);
+      return () => {
+        linkEl?.remove();
+      };
+    }
+
+    const isSameOriginPluginPath =
+      (entryUrl.startsWith("/api/plugins/") || entryUrl.startsWith("/api/ide/")) &&
+      !entryUrl.includes("..") &&
+      !entryUrl.startsWith("//");
+    const isUntrustedUserPlugin = plugin.scope === "user" && plugin.source !== "ide-preview";
+
+    if (isUntrustedUserPlugin || !isSameOriginPluginPath) {
+      setLoadError(
+        "ESM plugins running in the host origin are restricted to trusted global plugins or your active IDE preview.",
+      );
       setLoading(false);
       return () => {
         linkEl?.remove();
@@ -262,10 +284,13 @@ function IframePluginHost({
 
       if (msg.type === "harsha:fetch" && typeof msg.id === "number") {
         const path = typeof msg.path === "string" ? msg.path : "/";
-        const method = typeof msg.method === "string" ? msg.method : "GET";
+        const method = (typeof msg.method === "string" ? msg.method : "GET").toUpperCase();
         const body = msg.body;
         void (async () => {
           try {
+            if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) {
+              throw new Error(`Disallowed plugin fetch method: ${method}`);
+            }
             const data = await api.request(path, {
               method,
               body:
@@ -301,9 +326,8 @@ function IframePluginHost({
     };
   }, [api, onConsoleEvent]);
 
-  const sandboxAttr = plugin.ui.allowIframeSameOrigin
-    ? "allow-scripts allow-same-origin allow-forms"
-    : "allow-scripts allow-forms";
+  // Never allow allow-same-origin on plugin iframes so untrusted HTML cannot access host cookies/DOM.
+  const sandboxAttr = "allow-scripts allow-forms";
 
   return (
     <iframe

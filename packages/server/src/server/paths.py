@@ -141,6 +141,18 @@ def get_users_dir() -> Path:
 
 
 def get_user_root_dir(user_id: str) -> Path:
+    if (
+        not user_id
+        or "/" in user_id
+        or "\\" in user_id
+        or "\x00" in user_id
+        or user_id in (".", "..")
+    ):
+        raise ValueError("Invalid user_id for directory path resolution.")
+    users_root = get_users_dir().resolve()
+    target = (users_root / user_id).resolve()
+    if target.parent != users_root:
+        raise ValueError("User directory escaped the configured users root.")
     return get_users_dir() / user_id
 
 

@@ -41,6 +41,11 @@ from server.auth.actor import Actor
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.mcp.context import ToolContext
+from server.tunnels.egress import (
+    is_blocked_address,
+    is_blocked_name,
+    validate_target_host,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,18 +74,39 @@ def mask_key(api_key: str) -> str:
     return f"{api_key[:4]}…{api_key[-4:]}"
 
 
-def validate_base_url(provider: str, base_url: str | None) -> str | None:
+def validate_base_url(
+    provider: str, base_url: str | None, *, allow_loopback: bool = True
+) -> str | None:
     if provider == "openai_compatible" and not base_url:
         raise TesterError(
             "ai.base_url", "A base URL is required for a compatible endpoint.", 400
         )
     if provider != "openai_compatible" or not base_url:
         return None
-    parsed = urlsplit(base_url.strip())
+    raw = base_url.strip()
+    parsed = urlsplit(raw)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise TesterError(
+            "ai.base_url",
+            "Base URL must not include credentials, query strings, or fragments.",
+            400,
+        )
     host = (parsed.hostname or "").lower()
-    local = host in {"127.0.0.1", "localhost", "::1"}
-    if parsed.scheme == "https" or (parsed.scheme == "http" and local):
-        return base_url.strip().rstrip("/")
+    if not host:
+        raise TesterError("ai.base_url", "Enter a valid base URL hostname.", 400)
+    try:
+        norm = validate_target_host(host, allow_bastion_loopback=allow_loopback)
+    except TesterError as exc:
+        raise TesterError("ai.base_url", exc.message, 400) from exc
+    if is_blocked_name(norm) or is_blocked_address(norm):
+        raise TesterError(
+            "ai.base_url", "Reserved or metadata endpoints are not allowed.", 400
+        )
+    local = norm in {"127.0.0.1", "localhost", "::1"}
+    if parsed.scheme == "https" or (
+        parsed.scheme == "http" and local and allow_loopback
+    ):
+        return raw.rstrip("/")
     raise TesterError(
         "ai.base_url", "Base URL must be https, or http on localhost.", 400
     )
@@ -175,7 +201,18 @@ class AIService:
         key = api_key.strip()
         if len(key) < 8 or len(key) > 1024:
             raise TesterError("ai.api_key", "API key length is invalid.", 400)
-        url = validate_base_url(provider, base_url)
+        url = validate_base_url(
+            provider,
+            base_url,
+            allow_loopback=(
+                base_url is not None
+                and urlsplit(base_url.strip()).port == 11434
+                or bool(
+                    getattr(getattr(self._state, "settings", None), "dev_mode", False)
+                )
+                or self._is_platform_admin(user_id)
+            ),
+        )
         try:
             models = await list_models(provider, key, url, self.cursor)
         except TesterError as exc:
@@ -312,12 +349,28 @@ class AIService:
     def _open_key(self, user_id: str, cred: dict[str, Any]) -> str:
         try:
             return self._vault.open(
-                cred["key_encrypted"], user_id=user_id, provider=cred["provider"]
+                cred["key_encrypted"],
+                user_id=user_id,
+                provider=cred["provider"],
+                key_version=int(cred.get("key_version") or 1),
             )
         except ValueError as exc:
             raise TesterError(
                 "ai.key", "Stored API key could not be decrypted.", 500
             ) from exc
+
+    def _is_platform_admin(self, user_id: str) -> bool:
+        from server.database.connection import open_connection
+        from server.paths import get_db_path
+
+        conn = open_connection(get_db_path())
+        try:
+            row = conn.execute(
+                "SELECT platform_role FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            return bool(row and str(row[0]) == "admin")
+        finally:
+            conn.close()
 
     # --- conversations --------------------------------------------------------
 
@@ -673,7 +726,7 @@ def _load_credential(
         ).fetchone()
         provider = active[0] if active else None
     query = (
-        "SELECT provider, model, base_url, key_encrypted, masked_key FROM ai_credentials "
+        "SELECT provider, model, base_url, key_encrypted, masked_key, key_version FROM ai_credentials "
         "WHERE user_id = ?"
     )
     params: tuple[Any, ...] = (user_id,)
@@ -689,6 +742,7 @@ def _load_credential(
         "base_url": row[2],
         "key_encrypted": bytes(row[3]),
         "masked_key": row[4],
+        "key_version": int(row[5] or 1),
     }
 
 

@@ -24,7 +24,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { invalidateAuthStatus, UserAvatar, useUserProfile } from "@/features/auth";
+import {
+  clearSessionClientStorage,
+  invalidateAuthStatus,
+  UserAvatar,
+  useUserProfile,
+} from "@/features/auth";
 import { getInitials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { post } from "../api/client";
@@ -296,6 +301,7 @@ export function CompactTopBar({
               className="text-line-error hover:bg-line-error/10 hover:text-line-error focus:bg-line-error/10 focus:text-line-error"
               onClick={() => {
                 void post("/api/auth/sign-out").finally(() => {
+                  clearSessionClientStorage();
                   invalidateAuthStatus();
                   void navigate({ to: "/sign-in" });
                 });

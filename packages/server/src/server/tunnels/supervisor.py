@@ -681,6 +681,61 @@ class TunnelRuntime:
         self.last_activity = time.monotonic()
         return Channel(reader, writer, release)
 
+    async def exec_command(
+        self,
+        command: str,
+        *,
+        timeout_seconds: float = 60.0,
+        max_output_bytes: int = 256 * 1024,
+    ) -> dict[str, Any]:
+        """Run a shell command on the tunnel's final SSH hop."""
+        await self.ensure_ready()
+        chain = await self._pick_chain()
+        chain.channels += 1
+        started = time.perf_counter()
+        try:
+            res = await asyncio.wait_for(
+                chain.last.run(command, check=False),
+                timeout=max(1.0, min(timeout_seconds, 300.0)),
+            )
+        except TimeoutError as exc:
+            raise TunnelError(
+                "tunnel.exec_timeout",
+                f"Remote command timed out after {timeout_seconds:.0f}s.",
+                504,
+            ) from exc
+        except (OSError, asyncssh.Error) as exc:
+            raise TunnelError(
+                "tunnel.exec_failed",
+                f"Could not execute remote command: {_describe(exc)}",
+                502,
+            ) from exc
+        finally:
+            chain.channels -= 1
+            self.last_activity = time.monotonic()
+
+        stdout = str(res.stdout or "")
+        stderr = str(res.stderr or "")
+        truncated = False
+        if len(stdout.encode("utf-8", "ignore")) > max_output_bytes:
+            stdout = stdout.encode("utf-8", "ignore")[:max_output_bytes].decode(
+                "utf-8", "ignore"
+            )
+            truncated = True
+        if len(stderr.encode("utf-8", "ignore")) > max_output_bytes:
+            stderr = stderr.encode("utf-8", "ignore")[:max_output_bytes].decode(
+                "utf-8", "ignore"
+            )
+            truncated = True
+
+        return {
+            "stdout": stdout,
+            "stderr": stderr,
+            "exitCode": int(res.exit_status or 0),
+            "durationMs": int((time.perf_counter() - started) * 1000),
+            "truncated": truncated,
+        }
+
     def idle_seconds(self) -> float:
         return time.monotonic() - self.last_activity
 

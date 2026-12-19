@@ -178,7 +178,7 @@ def list_tunnels(
             )
             params.extend(owner_team_ids)
         if user_id:
-            clauses.append("t.created_by = ?")
+            clauses.append("(t.owner_team_id IS NULL AND t.created_by = ?)")
             params.append(user_id)
         if not clauses:
             return []

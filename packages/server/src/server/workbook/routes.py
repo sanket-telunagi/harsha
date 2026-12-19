@@ -11,7 +11,12 @@ from litestar.connection import ASGIConnection
 from litestar.handlers.base import BaseRouteHandler
 
 from server.auth.actor import Actor
-from server.auth.guards import require_actor, require_team_context, web_client_guard
+from server.auth.guards import (
+    require_actor,
+    require_team_context,
+    require_token_scope,
+    web_client_guard,
+)
 from server.auth.repository import (
     get_platform_settings_from_db,
     parse_platform_settings,
@@ -468,14 +473,20 @@ async def private_workbook_scripts_save(
     return SavePrivateWorkbookScriptResponse(script=WorkbookScriptItem(**saved))
 
 
-@get("/api/workbook/meta", guards=[require_actor, require_team_context])
+@get(
+    "/api/workbook/meta",
+    guards=[require_actor, require_token_scope("workbook.team"), require_team_context],
+)
 async def workbook_meta(request: Request[Any, Any, Any]) -> WorkbookMetaResponse:
     actor: Actor = request.scope["state"]["actor"]
     _workbook_path(actor)
     return WorkbookMetaResponse(engine="sqlite", label="Team workbook")
 
 
-@get("/api/workbook/schema", guards=[require_actor, require_team_context])
+@get(
+    "/api/workbook/schema",
+    guards=[require_actor, require_token_scope("workbook.team"), require_team_context],
+)
 async def workbook_schema(request: Request[Any, Any, Any]) -> WorkbookSchemaResponse:
     actor: Actor = request.scope["state"]["actor"]
     db_path = _workbook_path(actor)
@@ -502,13 +513,26 @@ async def workbook_schema(request: Request[Any, Any, Any]) -> WorkbookSchemaResp
 
 @post(
     "/api/workbook/query",
-    guards=[web_client_guard, require_actor, require_team_context],
+    guards=[
+        web_client_guard,
+        require_actor,
+        require_token_scope("workbook.team"),
+        require_team_context,
+    ],
     request_max_body_size=SQL_BODY_LIMIT,
 )
 async def workbook_query(
     request: Request[Any, Any, Any], data: WorkbookQueryRequest
 ) -> WorkbookQueryResponse:
     actor: Actor = request.scope["state"]["actor"]
+    if actor.credential == "access_token" and "*" not in actor.scopes:
+        needed_scope = "database.query" if is_read_query(data.sql) else "database.write"
+        if needed_scope not in actor.scopes:
+            raise TesterError(
+                "auth.forbidden",
+                f"Required token scope missing: {needed_scope}.",
+                403,
+            )
     db_path = _workbook_path(actor)
     try:
         result = execute_workbook_query(db_path, data.sql, data.max_rows)
@@ -532,7 +556,10 @@ async def workbook_query(
     )
 
 
-@get("/api/workbook/scripts", guards=[require_actor, require_team_context])
+@get(
+    "/api/workbook/scripts",
+    guards=[require_actor, require_token_scope("workbook.team"), require_team_context],
+)
 async def workbook_scripts_list(
     request: Request[Any, Any, Any],
 ) -> WorkbookScriptsResponse:
@@ -560,7 +587,12 @@ async def workbook_scripts_list(
 
 @post(
     "/api/workbook/scripts",
-    guards=[web_client_guard, require_actor, require_team_context],
+    guards=[
+        web_client_guard,
+        require_actor,
+        require_token_scope("workbook.team"),
+        require_team_context,
+    ],
     request_max_body_size=SQL_BODY_LIMIT,
 )
 async def workbook_scripts_save(
@@ -599,7 +631,12 @@ async def workbook_scripts_save(
 
 @delete(
     "/api/workbook/scripts/{script_id:str}",
-    guards=[web_client_guard, require_actor, require_team_context],
+    guards=[
+        web_client_guard,
+        require_actor,
+        require_token_scope("workbook.team"),
+        require_team_context,
+    ],
     status_code=200,
 )
 async def workbook_scripts_delete(

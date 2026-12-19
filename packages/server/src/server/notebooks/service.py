@@ -118,18 +118,22 @@ class NotebookService:
     def __init__(self, writer: DatabaseWriter) -> None:
         self.writer = writer
         self.supervisor = MarimoSupervisor()
+        self._inprocess_tokens: dict[tuple[str, str], str] = {}
 
     def start(self) -> None:
         self.supervisor.start()
 
     async def close(self) -> None:
+        for tok in list(self._inprocess_tokens.values()):
+            self.supervisor.revoke_ephemeral_token(tok)
+        self._inprocess_tokens.clear()
         await self.supervisor.close()
 
     def _conn(self) -> apsw.Connection:
         return open_connection(get_db_path())
 
-    def resolve_kernel_token(self, token: str) -> Actor | None:
-        return self.supervisor.resolve_token(token)
+    def resolve_kernel_token(self, token: str, conn: Any = None) -> Actor | None:
+        return self.supervisor.resolve_token(token, conn=conn)
 
     def _session_view(
         self, notebook_id: str, user_id: str
@@ -400,6 +404,9 @@ class NotebookService:
             notebook_file_path(notebook_id).write_text(
                 data.source_code, encoding="utf-8"
             )
+            from server.custom_tools.marimo_embed import marimo_registry
+
+            marimo_registry.invalidate(f"notebook:{notebook_id}")
 
         now = _now_ms()
 
@@ -436,6 +443,10 @@ class NotebookService:
     ) -> None:
         self._require_access(actor, notebook_id, require_manage=True)
         await self.supervisor.stop_notebook_sessions(notebook_id)
+        from server.custom_tools.marimo_embed import marimo_registry
+
+        marimo_registry.invalidate(f"notebook:{notebook_id}")
+        self._revoke_inprocess_tokens(notebook_id)
 
         def write(conn: apsw.Connection) -> bool:
             removed = delete_notebook(conn, notebook_id)
@@ -610,6 +621,10 @@ class NotebookService:
     ) -> list[NotebookShareView]:
         self._require_access(actor, notebook_id, require_manage=True)
         await self.supervisor.stop_session(notebook_id, user_id)
+        from server.custom_tools.marimo_embed import marimo_registry
+
+        marimo_registry.invalidate(f"notebook:{notebook_id}", user_id=user_id)
+        self._revoke_inprocess_tokens(notebook_id, user_id=user_id)
         now = _now_ms()
 
         def write(conn: apsw.Connection) -> bool:
@@ -731,6 +746,71 @@ class NotebookService:
             )
         sess.touch()
         return sess
+
+    def _ensure_inprocess_token(self, notebook_id: str, actor: Actor) -> str:
+        key = (notebook_id, actor.user_id)
+        existing = self._inprocess_tokens.get(key)
+        if existing and self.supervisor.resolve_token(existing) is not None:
+            return existing
+        token = self.supervisor.register_ephemeral_token(actor)
+        self._inprocess_tokens[key] = token
+        return token
+
+    def _revoke_inprocess_tokens(
+        self, notebook_id: str, user_id: str | None = None
+    ) -> None:
+        keys = [
+            k
+            for k in list(self._inprocess_tokens.keys())
+            if k[0] == notebook_id and (user_id is None or k[1] == user_id)
+        ]
+        for k in keys:
+            tok = self._inprocess_tokens.pop(k, None)
+            if tok:
+                self.supervisor.revoke_ephemeral_token(tok)
+
+    def get_inprocess_asgi_app(
+        self,
+        actor: Actor,
+        notebook_id: str,
+        mode: NotebookMode,
+        *,
+        port: int = 8787,
+    ) -> Any:
+        """Authorize caller and return an in-process Marimo ASGI app for `notebook_id`."""
+        self._require_access(actor, notebook_id, require_edit=(mode == "edit"))
+        nb_file = notebook_file_path(notebook_id)
+        if not nb_file.is_file():
+            raise TesterError("notebook.not_found", "Notebook file missing.", 404)
+        from server.custom_tools.marimo_embed import marimo_registry
+
+        token = self._ensure_inprocess_token(notebook_id, actor)
+        return marimo_registry.get_or_build(
+            f"notebook:{notebook_id}",
+            nb_file,
+            mode=mode,
+            user_id=actor.user_id,
+            include_code=True,
+            port=port,
+            tester_token=token,
+            api_url=f"http://127.0.0.1:{port}",
+            notebook_id=notebook_id,
+        )
+
+    def restart_inprocess(
+        self,
+        actor: Actor,
+        notebook_id: str,
+        mode: NotebookMode | None = None,
+    ) -> None:
+        """Invalidate the cached in-process Marimo ASGI app so the next request boots fresh."""
+        self._require_access(actor, notebook_id, require_edit=(mode == "edit"))
+        from server.custom_tools.marimo_embed import marimo_registry
+
+        marimo_registry.invalidate(
+            f"notebook:{notebook_id}", mode=mode, user_id=actor.user_id
+        )
+        self._revoke_inprocess_tokens(notebook_id, user_id=actor.user_id)
 
     def verify_run_access_for_scheduler(
         self, actor: Actor, notebook_id: str

@@ -8,7 +8,7 @@ from server.connections.postgres import connect_postgres
 
 
 @pytest.mark.anyio
-async def test_connect_postgres_ssl_require_creates_permissive_context() -> None:
+async def test_connect_postgres_ssl_require_verifies_cert_and_hostname() -> None:
     captured_ssl = None
 
     async def mock_connect(**kwargs):
@@ -28,8 +28,33 @@ async def test_connect_postgres_ssl_require_creates_permissive_context() -> None
         )
         assert conn is not None
         assert isinstance(captured_ssl, ssl.SSLContext)
+        assert captured_ssl.check_hostname is True
+        assert captured_ssl.verify_mode == ssl.CERT_REQUIRED
+
+
+@pytest.mark.anyio
+async def test_connect_postgres_ssl_verify_ca_disables_hostname_only() -> None:
+    captured_ssl = None
+
+    async def mock_connect(**kwargs):
+        nonlocal captured_ssl
+        captured_ssl = kwargs.get("ssl")
+        return AsyncMock(spec=asyncpg.Connection)
+
+    with patch("asyncpg.connect", side_effect=mock_connect):
+        conn = await connect_postgres(
+            host="127.0.0.1",
+            port=5432,
+            user="postgres",
+            password="secret",
+            database="testdb",
+            timeout_sec=5.0,
+            ssl_mode="verify-ca",
+        )
+        assert conn is not None
+        assert isinstance(captured_ssl, ssl.SSLContext)
         assert captured_ssl.check_hostname is False
-        assert captured_ssl.verify_mode == ssl.CERT_NONE
+        assert captured_ssl.verify_mode == ssl.CERT_REQUIRED
 
 
 @pytest.mark.anyio

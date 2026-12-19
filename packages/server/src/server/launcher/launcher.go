@@ -22,17 +22,8 @@ func main() {
 	}
 	dir := filepath.Dir(exePath)
 
-	// Build search directories (current directory and up to 4 parent levels)
+	// Restrict discovery strictly to the executable's own directory to prevent ancestor hijacking
 	searchDirs := []string{dir}
-	curr := dir
-	for i := 0; i < 4; i++ {
-		p := filepath.Dir(curr)
-		if p == curr {
-			break
-		}
-		searchDirs = append(searchDirs, p)
-		curr = p
-	}
 
 	// Candidate python paths in order of preference:
 	var candidates []string
@@ -135,21 +126,18 @@ func main() {
 		}
 	}
 
-	// PYTHONPATH bootstrapping for monorepo development & portable packages
+	// PYTHONPATH bootstrapping strictly within the executable directory
 	var pythonPaths []string
 	for _, d := range searchDirs {
 		srcCandidates := []string{
-			filepath.Join(d, "packages", "server", "src"),
 			filepath.Join(d, "app", "src"),
+			filepath.Join(d, "packages", "server", "src"),
 		}
 		for _, sc := range srcCandidates {
 			if info, err := os.Stat(sc); err == nil && info.IsDir() {
 				pythonPaths = append(pythonPaths, sc)
 			}
 		}
-	}
-	if existingPyPath := os.Getenv("PYTHONPATH"); existingPyPath != "" {
-		pythonPaths = append(pythonPaths, existingPyPath)
 	}
 	if len(pythonPaths) > 0 {
 		os.Setenv("PYTHONPATH", strings.Join(pythonPaths, string(os.PathListSeparator)))

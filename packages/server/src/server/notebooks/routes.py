@@ -24,7 +24,12 @@ from litestar.params import FromPath, FromQuery
 from litestar.status_codes import WS_1008_POLICY_VIOLATION
 
 from server.auth.actor import Actor
-from server.auth.guards import require_actor, web_client_guard
+from server.auth.guards import (
+    is_origin_allowed,
+    require_actor,
+    require_token_scope,
+    web_client_guard,
+)
 from server.auth.repository import (
     get_session_by_hash,
     resolve_actor_from_access_token,
@@ -61,8 +66,8 @@ logger = logging.getLogger(__name__)
 BODY_LIMIT = 4 * 1024 * 1024
 PROXY_BODY_LIMIT = 16 * 1024 * 1024
 
-READ_GUARDS = [require_actor]
-WRITE_GUARDS = [web_client_guard, require_actor]
+READ_GUARDS = [require_actor, require_token_scope("notebooks.read")]
+WRITE_GUARDS = [web_client_guard, require_actor, require_token_scope("notebooks.write")]
 
 _HOP_BY_HOP = frozenset(
     {
@@ -106,17 +111,33 @@ def _api_url_from_request(request: Request[Any, Any, Any]) -> str:
 
 
 def _allowed_origins_for_marimo(request: Request[Any, Any, Any]) -> tuple[str, ...]:
-    origins: list[str] = ["*"]
+    origins: list[str] = []
     settings = getattr(request.app.state, "settings", None)
     if settings is not None:
         if getattr(settings, "origin", None):
             origins.append(str(settings.origin))
         for item in getattr(settings, "allowed_origins", ()):
             origins.append(str(item))
-    req_origin = request.headers.get("origin")
-    if req_origin:
-        origins.append(req_origin)
+        req_origin = request.headers.get("origin")
+        if req_origin and is_origin_allowed(req_origin, settings):
+            origins.append(req_origin)
     return tuple(dict.fromkeys(origins))
+
+
+def _check_proxy_origin(request: Request[Any, Any, Any]) -> None:
+    auth_header = request.headers.get("authorization")
+    if auth_header and auth_header.strip().lower().startswith("bearer "):
+        return
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        settings = request.app.state.settings
+        origin = request.headers.get("origin")
+        if origin is not None:
+            if not is_origin_allowed(origin, settings):
+                raise TesterError(
+                    "auth.forbidden", "Request origin is not allowed.", 403
+                )
+        elif request.headers.get("x-tester-client") != "web":
+            raise TesterError("auth.forbidden", "Missing request origin.", 403)
 
 
 def _resolve_ws_actor(socket: WebSocket[Any, Any, Any]) -> Actor | None:
@@ -126,7 +147,11 @@ def _resolve_ws_actor(socket: WebSocket[Any, Any, Any]) -> Actor | None:
         if scheme.lower() == "bearer":
             svc = getattr(socket.app.state, "notebooks", None)
             if isinstance(svc, NotebookService) and secret.startswith("tst_nb_"):
-                return svc.resolve_kernel_token(secret)
+                conn = open_connection(get_db_path())
+                try:
+                    return svc.resolve_kernel_token(secret, conn=conn)
+                finally:
+                    conn.close()
             if secret.startswith("tst_at_"):
                 conn = open_connection(get_db_path())
                 try:
@@ -135,6 +160,11 @@ def _resolve_ws_actor(socket: WebSocket[Any, Any, Any]) -> Actor | None:
                     return None
                 finally:
                     conn.close()
+
+    settings = getattr(socket.app.state, "settings", None)
+    origin = socket.headers.get("origin")
+    if settings is None or not is_origin_allowed(origin, settings):
+        return None
 
     cookie_raw = socket.headers.get("cookie")
     if not cookie_raw:
@@ -383,6 +413,23 @@ async def notebooks_session_restart(
     return NotebookSessionResponse(session=sess)
 
 
+@post(
+    "/api/notebooks/{notebook_id:str}/inprocess/restart",
+    guards=WRITE_GUARDS,
+    status_code=200,
+    request_max_body_size=BODY_LIMIT,
+)
+async def notebooks_inprocess_restart(
+    request: Request[Any, Any, Any],
+    notebook_id: FromPath[str],
+    data: StartNotebookSessionRequest | None = None,
+) -> OkResponse:
+    actor, service, _ = _ctx(request)
+    requested_mode = data.mode if data is not None else None
+    service.restart_inprocess(actor, notebook_id, mode=requested_mode)
+    return OkResponse()
+
+
 async def _proxy_http(
     request: Request[Any, Any, Any],
     notebook_id: str,
@@ -391,6 +438,7 @@ async def _proxy_http(
 ) -> Response[bytes]:
     if mode not in ("edit", "run"):
         raise TesterError("notebook.invalid_request", "Invalid notebook mode.", 400)
+    _check_proxy_origin(request)
     actor, service, request_id = _ctx(request)
     typed_mode: NotebookMode = "edit" if mode == "edit" else "run"
     try:
@@ -493,6 +541,17 @@ async def notebooks_proxy_root(
     notebook_id: FromPath[str],
     mode: FromPath[str],
 ) -> Response[bytes]:
+    raw_path_bytes = request.scope.get("raw_path")
+    raw_path = (
+        raw_path_bytes.decode("latin1").split("?", 1)[0]
+        if isinstance(raw_path_bytes, (bytes, bytearray)) and raw_path_bytes
+        else request.url.path
+    )
+    if request.method in ("GET", "HEAD") and not raw_path.endswith("/"):
+        location = f"{raw_path}/"
+        if request.url.query:
+            location = f"{location}?{request.url.query}"
+        return Response(content=b"", status_code=307, headers={"location": location})
     return await _proxy_http(request, notebook_id, mode, "")
 
 
@@ -674,6 +733,7 @@ notebook_handlers = [
     notebooks_session_start,
     notebooks_session_stop,
     notebooks_session_restart,
+    notebooks_inprocess_restart,
     notebooks_headless_run,
     notebooks_proxy_root,
     notebooks_proxy_path,

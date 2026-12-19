@@ -26,10 +26,7 @@ def is_origin_allowed(origin: str | None, settings: Settings) -> bool:
         parsed = urlsplit(origin)
         if parsed.scheme in ("http", "https"):
             hostname = parsed.hostname
-            if (
-                hostname in ("127.0.0.1", "localhost", "::1")
-                or settings.host == "0.0.0.0"
-            ):
+            if hostname in ("127.0.0.1", "localhost", "::1"):
                 return True
 
     return False
@@ -77,6 +74,13 @@ def dev_mode_guard(
 def loopback_guard(
     connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
 ) -> None:
+    if connection.headers.get("x-forwarded-for") or connection.headers.get("forwarded"):
+        raise TesterError(
+            "setup.loopback_only",
+            "Forwarded requests are not allowed on loopback endpoints.",
+            403,
+        )
+
     client_host = connection.client[0] if connection.client else ""
     if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
         raise TesterError(
@@ -174,6 +178,31 @@ def require_scope(scope: str):
             raise TesterError("auth.unauthenticated", "Authentication required.", 401)
         if scope not in actor.scopes:
             raise TesterError("auth.forbidden", "Required scope is missing.", 403)
+
+    return guard
+
+
+def require_token_scope(*scopes: str):
+    """Allow full browser sessions; require all listed scopes for token credentials."""
+    needed = frozenset(scopes)
+
+    def guard(
+        connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler
+    ) -> None:
+        actor = _request_actor(connection)
+        if not isinstance(actor, Actor):
+            raise TesterError("auth.unauthenticated", "Authentication required.", 401)
+        if actor.credential == "session":
+            return
+        if "*" in actor.scopes:
+            return
+        missing = needed - actor.scopes
+        if missing:
+            raise TesterError(
+                "auth.forbidden",
+                f"Required token scope missing: {', '.join(sorted(missing))}.",
+                403,
+            )
 
     return guard
 

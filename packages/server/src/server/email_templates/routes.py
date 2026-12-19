@@ -4,7 +4,11 @@ from litestar import Request, delete, get, post
 from litestar.handlers.base import BaseRouteHandler
 
 from server.auth.actor import Actor
-from server.auth.guards import require_actor, web_client_guard
+from server.auth.guards import (
+    require_session_actor,
+    require_token_scope,
+    web_client_guard,
+)
 from server.email_templates.schemas import (
     EmailTemplateSpec,
     RenderEmailRequest,
@@ -26,12 +30,12 @@ def _actor(request: Request[Any, Any, Any]) -> Actor:
     return request.scope["state"]["actor"]  # type: ignore[no-any-return]
 
 
-@get("/api/email-templates", guards=[web_client_guard, require_actor])
+@get("/api/email-templates", guards=[web_client_guard, require_session_actor])
 async def list_email_templates(request: Request[Any, Any, Any]) -> list[EmailTemplateSpec]:
     return _svc(request).list_templates(_actor(request))
 
 
-@get("/api/email-templates/{template_id:str}", guards=[web_client_guard, require_actor])
+@get("/api/email-templates/{template_id:str}", guards=[web_client_guard, require_session_actor])
 async def get_email_template(
     request: Request[Any, Any, Any], template_id: str
 ) -> EmailTemplateSpec:
@@ -40,7 +44,7 @@ async def get_email_template(
 
 @post(
     "/api/email-templates",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     request_max_body_size=EMAIL_BODY_LIMIT,
 )
 async def upsert_email_template(
@@ -51,7 +55,7 @@ async def upsert_email_template(
 
 @delete(
     "/api/email-templates/{template_id:str}",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     status_code=204,
 )
 async def delete_email_template(
@@ -62,7 +66,7 @@ async def delete_email_template(
 
 @post(
     "/api/email-templates/render",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_session_actor],
     request_max_body_size=EMAIL_BODY_LIMIT,
 )
 async def render_email_template(
@@ -73,7 +77,7 @@ async def render_email_template(
 
 @post(
     "/api/email-templates/send",
-    guards=[web_client_guard, require_actor],
+    guards=[web_client_guard, require_token_scope("mail.send")],
     request_max_body_size=EMAIL_BODY_LIMIT,
 )
 async def send_email_template(

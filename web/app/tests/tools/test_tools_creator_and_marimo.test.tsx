@@ -9,9 +9,11 @@ import {
 } from "../../src/features/tools/canvas/wiring-editor";
 import { buildSandboxDocument } from "../../src/features/tools/engine/micro-sandbox";
 import { ToolStateProvider } from "../../src/features/tools/engine/state";
+import { resolveToolNewTabUrl } from "../../src/features/tools/api";
 import { AvailableToolsTab } from "../../src/features/tools/gallery/available-tools-tab";
 import { BentoToolsTab } from "../../src/features/tools/gallery/bento-tools-tab";
 import { CreateToolModal } from "../../src/features/tools/gallery/create-tool-modal";
+import { MarimoNotebooksTab } from "../../src/features/tools/gallery/marimo-notebooks-tab";
 import { PrivateToolsTab } from "../../src/features/tools/gallery/private-tools-tab";
 import { ToolSidePanel } from "../../src/features/tools/gallery/tool-side-panel";
 import { DEFAULT_WIDGET_REGISTRY, getWidgetCatalogItem } from "../../src/features/tools/registry";
@@ -458,5 +460,54 @@ describe("no-AI tools creator, UI primitives, and Marimo integration", () => {
     expect(createHtml).toContain("Blueprint Preview");
     expect(createHtml).not.toContain("Private to Me 🔒");
     expect(createHtml).not.toContain("btn-gloss-primary");
+  });
+
+  test("MarimoNotebooksTab renders cleanly and resolveToolNewTabUrl opens full Marimo UI in-process by default", () => {
+    const tabHtml = renderToString(<MarimoNotebooksTab searchQuery="" />);
+    expect(tabHtml).toContain('data-testid="marimo-notebooks-tab"');
+    expect(tabHtml).toContain('data-testid="marimo-tab-new-notebook-btn"');
+    expect(tabHtml).toContain("In-Process");
+    expect(tabHtml).toContain("External Server");
+
+    const linkedUrl = resolveToolNewTabUrl("tool_1", {
+      id: "tool_1",
+      name: "Marimo Tool",
+      description: "",
+      icon: "file-code",
+      visibility: "private",
+      variables: {},
+      layout: {
+        id: "root",
+        type: "container",
+        containerType: "stack",
+        props: {},
+        children: [
+          {
+            id: "w1",
+            type: "widget",
+            widgetId: "core.marimo-app",
+            config: { notebookId: "nb-abc", mode: "edit" },
+          },
+        ],
+      },
+    });
+    expect(linkedUrl).toBe("/api/marimo/notebooks/nb-abc/edit/");
+
+    const standaloneUrl = resolveToolNewTabUrl("tool_2", {
+      id: "tool_2",
+      name: "Regular Tool",
+      description: "",
+      icon: "wrench",
+      visibility: "private",
+      variables: {},
+      layout: {
+        id: "root",
+        type: "container",
+        containerType: "stack",
+        props: {},
+        children: [],
+      },
+    });
+    expect(standaloneUrl).toBe("/tools/tool_2?standalone=1");
   });
 });

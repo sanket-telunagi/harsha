@@ -63,16 +63,19 @@ class MarimoExecutor(JobExecutor):
         cwd: Path | None = None
         target_file: Path
 
+        run_as: Actor | None = actor
+        if run_as is None and job.created_by:
+            run_as = self._job_owner(job)
+
         if notebook_id:
-            if notebooks is None:
+            if notebooks is None or run_as is None:
                 return ExecutionResult(
                     success=False,
                     exit_code=1,
-                    error_message="Notebook service is not initialized.",
-                    logs=[("ERROR", "Notebook service is not initialized.")],
+                    error_message="Notebook service or job owner is not initialized.",
+                    logs=[("ERROR", "Notebook service or job owner missing.")],
                 )
             try:
-                run_as = actor or self._job_owner(job)
                 row, ephemeral_token = notebooks.verify_run_access_for_scheduler(
                     run_as, str(notebook_id)
                 )
@@ -92,6 +95,18 @@ class MarimoExecutor(JobExecutor):
                     logs=[("ERROR", exc.message)],
                 )
         else:
+            if run_as is None or run_as.platform_role != "admin":
+                return ExecutionResult(
+                    success=False,
+                    exit_code=1,
+                    error_message="Only platform administrators may execute raw notebookPath jobs.",
+                    logs=[
+                        (
+                            "ERROR",
+                            "Forbidden: raw notebookPath requires platform admin.",
+                        )
+                    ],
+                )
             target_file = Path(str(notebook_path))
             logs.append(("INFO", f"Executing Marimo notebook: {target_file}"))
 
@@ -99,6 +114,18 @@ class MarimoExecutor(JobExecutor):
         tmp_out: Path | None = None
         try:
             if output_path:
+                if run_as is None or run_as.platform_role != "admin":
+                    return ExecutionResult(
+                        success=False,
+                        exit_code=1,
+                        error_message="Only platform administrators may set raw outputPath.",
+                        logs=[
+                            (
+                                "ERROR",
+                                "Forbidden: raw outputPath requires platform admin.",
+                            )
+                        ],
+                    )
                 out_file = Path(str(output_path))
             else:
                 fd, tmp_name = tempfile.mkstemp(prefix="harsha-marimo-", suffix=".html")
@@ -117,12 +144,11 @@ class MarimoExecutor(JobExecutor):
                 "-o",
                 str(out_file),
             ]
-            env = dict(os.environ)
+            from server.security.env import scrubbed_subprocess_env
+
+            env = scrubbed_subprocess_env()
             sdk_dir = str(sdk_pythonpath())
-            prev_pp = env.get("PYTHONPATH", "")
-            env["PYTHONPATH"] = (
-                f"{sdk_dir}{os.pathsep}{prev_pp}" if prev_pp else sdk_dir
-            )
+            env["PYTHONPATH"] = sdk_dir
             env["TESTER_API_URL"] = self._api_url_getter().rstrip("/")
             if ephemeral_token:
                 env["TESTER_TOKEN"] = ephemeral_token

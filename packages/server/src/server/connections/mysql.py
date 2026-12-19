@@ -1,5 +1,6 @@
 # pyright: reportMissingTypeStubs=false, reportMissingImports=false, reportUnknownVariableType=false, reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownParameterType=false
 import asyncio
+import contextlib
 import datetime
 import json
 import ssl
@@ -18,6 +19,7 @@ from server.connections.schemas import (
     RouteUsedView,
     Service,
 )
+from server.connections.sql_readonly import validate_readonly_sql
 from server.errors import TesterError
 from server.workbook.schemas import (
     WorkbookSchemaResponse,
@@ -45,6 +47,25 @@ def format_mysql_cell(val: Any) -> str | int | float | bool | None:
     return str(val)
 
 
+def _build_mysql_ssl_context(ssl_mode: str) -> ssl.SSLContext | None:
+    if ssl_mode in ("require", "verify-full"):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    if ssl_mode == "verify-ca":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    if ssl_mode == "prefer":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    return None
+
+
 async def connect_mysql(
     host: str,
     port: int,
@@ -57,17 +78,10 @@ async def connect_mysql(
     """Connect to a MySQL or MariaDB database respecting ssl_mode."""
     timeout_val = max(1.0, float(timeout_sec))
 
-    ssl_ctx = None
-    if ssl_mode in ("prefer", "require"):
-        try:
-            ssl_ctx = ssl.create_default_context()
-            ssl_ctx.check_hostname = False
-            ssl_ctx.verify_mode = ssl.CERT_NONE
-        except Exception:
-            ssl_ctx = None
+    ssl_ctx = _build_mysql_ssl_context(ssl_mode)
 
     try:
-        if ssl_mode == "require":
+        if ssl_mode in ("require", "verify-ca", "verify-full"):
             return await aiomysql.connect(
                 host=host,
                 port=port,
@@ -266,12 +280,9 @@ async def execute_mysql_query(
         )
     )
 
-    if readonly and is_modifying:
-        raise TesterError(
-            "connection.query_failed",
-            "Connection is read-only. Mutation statements are not permitted.",
-            400,
-        )
+    if readonly:
+        validate_readonly_sql(statement)
+        is_modifying = False
 
     try:
         async with conn.cursor() as cur:
@@ -294,57 +305,68 @@ async def execute_mysql_query(
                     warnings=[],
                 )
 
-            await asyncio.wait_for(cur.execute(statement), timeout=timeout_sec)
-            duration_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            if readonly:
+                await asyncio.wait_for(
+                    cur.execute("START TRANSACTION READ ONLY"), timeout=timeout_sec
+                )
+            try:
+                await asyncio.wait_for(cur.execute(statement), timeout=timeout_sec)
+                duration_ms = max(1, int((time.perf_counter() - t0) * 1000))
 
-            if cur.description:
-                col_names = [desc[0] for desc in cur.description]
-                columns = [
-                    ColumnView(name=str(name), type="text") for name in col_names
-                ]
-                raw_rows = await cur.fetchmany(max_rows + 1)
-                truncated = len(raw_rows) > max_rows
-                records = raw_rows[:max_rows]
+                if cur.description:
+                    col_names = [desc[0] for desc in cur.description]
+                    columns = [
+                        ColumnView(name=str(name), type="text") for name in col_names
+                    ]
+                    raw_rows = await cur.fetchmany(max_rows + 1)
+                    truncated = len(raw_rows) > max_rows
+                    records = raw_rows[:max_rows]
 
-                rows: list[list[str | int | float | bool | None]] = []
-                for record in records:
-                    rows.append([format_mysql_cell(val) for val in record])
+                    rows: list[list[str | int | float | bool | None]] = []
+                    for record in records:
+                        rows.append([format_mysql_cell(val) for val in record])
 
-                warnings: list[str] = []
-                if truncated:
-                    warnings.append(
-                        f"Output capped at {max_rows:,} rows by tool limit settings. Configure a higher row limit to view more rows."
+                    warnings: list[str] = []
+                    if truncated:
+                        warnings.append(
+                            f"Output capped at {max_rows:,} rows by tool limit settings. Configure a higher row limit to view more rows."
+                        )
+
+                    return ConnectionQueryResponse(
+                        kind="rows",
+                        columns=columns,
+                        rows=rows,
+                        rows_affected=len(rows),
+                        truncated=truncated,
+                        duration_ms=duration_ms,
+                        service=service,
+                        route=route,
+                        status="success",
+                        server_elapsed=f"{duration_ms}ms",
+                        result_count=len(rows),
+                        warnings=warnings,
                     )
 
                 return ConnectionQueryResponse(
                     kind="rows",
-                    columns=columns,
-                    rows=rows,
-                    rows_affected=len(rows),
-                    truncated=truncated,
+                    columns=[],
+                    rows=[],
+                    rows_affected=0,
+                    truncated=False,
                     duration_ms=duration_ms,
                     service=service,
                     route=route,
                     status="success",
                     server_elapsed=f"{duration_ms}ms",
-                    result_count=len(rows),
-                    warnings=warnings,
+                    result_count=0,
+                    warnings=[],
                 )
-
-            return ConnectionQueryResponse(
-                kind="rows",
-                columns=[],
-                rows=[],
-                rows_affected=0,
-                truncated=False,
-                duration_ms=duration_ms,
-                service=service,
-                route=route,
-                status="success",
-                server_elapsed=f"{duration_ms}ms",
-                result_count=0,
-                warnings=[],
-            )
+            finally:
+                if readonly:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(
+                            cur.execute("ROLLBACK"), timeout=min(5.0, timeout_sec)
+                        )
     except pymysql.err.ProgrammingError as exc:
         raise TesterError(
             "query.syntax_error", f"MySQL syntax error: {exc}", 400
