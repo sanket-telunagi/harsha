@@ -3040,7 +3040,12 @@ function TabStrip({
       setIndicator((prev) => (prev.width === 0 ? prev : { left: 0, width: 0 }));
       return;
     }
-    const next = { left: activeEl.offsetLeft, width: activeEl.offsetWidth };
+    const containerRect = el.getBoundingClientRect();
+    const activeRect = activeEl.getBoundingClientRect();
+    const next = {
+      left: activeRect.left - containerRect.left + el.scrollLeft,
+      width: activeRect.width,
+    };
     setIndicator((prev) => (prev.left === next.left && prev.width === next.width ? prev : next));
   }, []);
 
@@ -3154,7 +3159,10 @@ function TabStrip({
 
         <div
           ref={scrollRef}
-          onScroll={checkScroll}
+          onScroll={() => {
+            checkScroll();
+            updateIndicator();
+          }}
           onWheel={handleWheel}
           className="relative flex h-full min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar"
         >
@@ -3162,7 +3170,7 @@ function TabStrip({
             const hasSaved = tabs.some((tab) => tab.requestId !== null);
             return (
               <ContextMenu key={t.key}>
-                <ContextMenuTrigger asChild>
+                <ContextMenuTrigger className="contents">
                   <div
                     role="tab"
                     tabIndex={0}
