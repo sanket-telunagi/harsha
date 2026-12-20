@@ -1,4 +1,7 @@
+import asyncio
 import contextlib
+import gzip
+import json
 from typing import Any
 
 import apsw
@@ -6,6 +9,9 @@ from litestar import Request, delete, get, post, put
 from litestar.connection import ASGIConnection
 from litestar.handlers.base import BaseRouteHandler
 from litestar.params import FromPath, FromQuery
+from litestar.response import File
+
+from server.api_client.runner_storage import RunnerStorageService
 
 from server.api_client.schemas import (
     CollectionDetail,
@@ -521,6 +527,161 @@ async def delete_history_entry(
     return {"ok": True}
 
 
+# --- RUNNER STORAGE (COMPRESSED, MULTI-RUN, ZERO DATA LOSS) ---
+
+
+def _runner_storage(request: Request[Any, Any, Any]) -> tuple[Actor, RunnerStorageService]:
+    actor: Actor = request.scope["state"]["actor"]
+    storage = getattr(request.app.state, "runner_storage", None)
+    if not isinstance(storage, RunnerStorageService):
+        storage = RunnerStorageService()
+        request.app.state.runner_storage = storage
+    return actor, storage
+
+
+@post("/api/api-client/runner/runs", guards=WRITE_GUARDS, status_code=201)
+async def create_runner_run(
+    request: Request[Any, Any, Any], data: dict[str, Any]
+) -> dict[str, Any]:
+    actor, storage = _runner_storage(request)
+    run_id = str(data.get("run_id") or "")
+    collection_id = str(data.get("collection_id") or "")
+    collection_name = str(data.get("collection_name") or "Collection")
+    label = str(data.get("label") or collection_name)
+    mode = str(data.get("mode") or "parallel-iterations")
+    total_scheduled = int(data.get("total_scheduled") or 0)
+    return await asyncio.to_thread(
+        storage.create_run,
+        actor.user_id,
+        run_id=run_id,
+        collection_id=collection_id,
+        collection_name=collection_name,
+        label=label,
+        mode=mode,
+        total_scheduled=total_scheduled,
+    )
+
+
+@get("/api/api-client/runner/runs", guards=READ_GUARDS)
+async def list_runner_runs(
+    request: Request[Any, Any, Any],
+    limit: FromQuery[int] = 50,
+) -> list[dict[str, Any]]:
+    actor, storage = _runner_storage(request)
+    return await asyncio.to_thread(storage.list_runs, actor.user_id, limit=limit)
+
+
+@get("/api/api-client/runner/runs/{run_id:str}", guards=READ_GUARDS)
+async def get_runner_run(
+    request: Request[Any, Any, Any], run_id: FromPath[str]
+) -> dict[str, Any]:
+    actor, storage = _runner_storage(request)
+    return await asyncio.to_thread(storage.get_run, actor.user_id, run_id)
+
+
+@post(
+    "/api/api-client/runner/runs/{run_id:str}/chunks",
+    guards=WRITE_GUARDS,
+    status_code=200,
+    request_max_body_size=API_CLIENT_BODY_LIMIT,
+)
+async def append_runner_chunk(
+    request: Request[Any, Any, Any], run_id: FromPath[str]
+) -> dict[str, Any]:
+    actor, storage = _runner_storage(request)
+    raw = await request.body()
+    encoding = request.headers.get("content-encoding", "").lower()
+    if encoding == "gzip":
+        try:
+            raw = await asyncio.to_thread(gzip.decompress, raw)
+        except OSError as exc:
+            raise TesterError(
+                "api_client.invalid_request",
+                "Invalid gzip payload for runner chunk.",
+                400,
+            ) from exc
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise TesterError(
+            "api_client.invalid_request",
+            "Invalid JSON payload for runner chunk.",
+            400,
+        ) from exc
+    chunk_seq = int(payload.get("chunk_seq", 0))
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        raise TesterError(
+            "api_client.invalid_request",
+            "Runner chunk 'rows' must be a list.",
+            400,
+        )
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else None
+    return await asyncio.to_thread(
+        storage.append_chunk,
+        actor.user_id,
+        run_id,
+        chunk_seq=chunk_seq,
+        rows=rows,
+        summary=summary,
+    )
+
+
+@post("/api/api-client/runner/runs/{run_id:str}/finish", guards=WRITE_GUARDS, status_code=200)
+async def finish_runner_run(
+    request: Request[Any, Any, Any], run_id: FromPath[str], data: dict[str, Any]
+) -> dict[str, Any]:
+    actor, storage = _runner_storage(request)
+    status = str(data.get("status") or "completed")
+    summary = data.get("summary") if isinstance(data.get("summary"), dict) else None
+    return await asyncio.to_thread(
+        storage.finish_run, actor.user_id, run_id, status=status, summary=summary
+    )
+
+
+@get("/api/api-client/runner/runs/{run_id:str}/results", guards=READ_GUARDS)
+async def query_runner_results(
+    request: Request[Any, Any, Any],
+    run_id: FromPath[str],
+    offset: FromQuery[int] = 0,
+    limit: FromQuery[int] = 100,
+    status: FromQuery[str] = "all",
+    request_id: FromQuery[str | None] = None,
+) -> dict[str, Any]:
+    actor, storage = _runner_storage(request)
+    return await asyncio.to_thread(
+        storage.query_results,
+        actor.user_id,
+        run_id,
+        offset=offset,
+        limit=limit,
+        status=status,
+        request_id=request_id,
+    )
+
+
+@get("/api/api-client/runner/runs/{run_id:str}/export", guards=READ_GUARDS)
+async def export_runner_results(
+    request: Request[Any, Any, Any], run_id: FromPath[str]
+) -> File:
+    actor, storage = _runner_storage(request)
+    path = await asyncio.to_thread(storage.get_export_path, actor.user_id, run_id)
+    return File(
+        path=path,
+        filename=f"{run_id}.ndjson.gz",
+        media_type="application/gzip",
+    )
+
+
+@delete("/api/api-client/runner/runs/{run_id:str}", guards=WRITE_GUARDS, status_code=200)
+async def delete_runner_run(
+    request: Request[Any, Any, Any], run_id: FromPath[str]
+) -> dict[str, bool]:
+    actor, storage = _runner_storage(request)
+    await asyncio.to_thread(storage.delete_run, actor.user_id, run_id)
+    return {"ok": True}
+
+
 api_client_handlers = [
     list_collections,
     create_collection,
@@ -548,4 +709,12 @@ api_client_handlers = [
     get_history_detail,
     clear_all_history,
     delete_history_entry,
+    create_runner_run,
+    list_runner_runs,
+    get_runner_run,
+    append_runner_chunk,
+    finish_runner_run,
+    query_runner_results,
+    export_runner_results,
+    delete_runner_run,
 ]

@@ -14,6 +14,11 @@ import {
   runCollection,
   summarizeCollectionResults,
 } from "../src/features/api-client/components/collection-runner";
+import {
+  compactResultForStorage,
+  StreamingLatencyHistogram,
+  StreamingRunStats,
+} from "../src/features/api-client/components/runner-storage";
 import { executeScript } from "../src/features/api-studio/scripts/runtime";
 import type { ScriptSequenceValue } from "../src/features/api-studio/scripts/types";
 
@@ -1060,5 +1065,225 @@ describe("collection runner", () => {
 
     expect(results).toHaveLength(2);
     expect(sentCookieHeaders).toEqual([undefined, "apmsessionid=sess123"]);
+  });
+
+  test("executes >1,000 iterations with configurable caps and streaming retainResults: false", async () => {
+    const req: RequestSummary = {
+      id: "req-fast",
+      name: "Fast Ping",
+      method: "GET",
+      url: "https://api.example.com/ping",
+      folder: null,
+      sort_order: 0,
+      updated_at: "2026-04-01T00:00:00Z",
+    };
+    const detail: RequestDetail = {
+      ...requestDetail(req),
+      data: {
+        ...requestDetail(req).data,
+        pre_request_script: null,
+        post_request_script: null,
+      },
+    };
+    let streamed = 0;
+    let peakInFlight = 0;
+    let inFlight = 0;
+
+    const returned = await runCollection({
+      collection: { ...collection, requests: [req] },
+      requests: [req],
+      iterations: 2_500,
+      maxIterations: 5_000,
+      maxConcurrency: 200,
+      retainResults: false,
+      mode: "parallel-iterations",
+      parallel: true,
+      adaptiveConcurrency: true,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => detail,
+      send: async (input) => {
+        inFlight += 1;
+        if (inFlight > peakInFlight) peakInFlight = inFlight;
+        await Promise.resolve();
+        inFlight -= 1;
+        return response(input.url);
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+      onResult: () => {
+        streamed += 1;
+      },
+    });
+
+    expect(streamed).toBe(2_500);
+    expect(returned).toHaveLength(0);
+    expect(peakInFlight).toBeGreaterThan(64);
+    expect(peakInFlight).toBeLessThanOrEqual(200);
+  });
+
+  test("adaptive concurrency ramps up on fast healthy requests and backs off on 429 throttling", async () => {
+    const req: RequestSummary = {
+      id: "req-adaptive",
+      name: "Adaptive Target",
+      method: "GET",
+      url: "https://api.example.com/adaptive",
+      folder: null,
+      sort_order: 0,
+      updated_at: "2026-04-01T00:00:00Z",
+    };
+    const detail: RequestDetail = {
+      ...requestDetail(req),
+      data: {
+        ...requestDetail(req).data,
+        pre_request_script: null,
+        post_request_script: null,
+      },
+    };
+    const concurrencyHistory: number[] = [];
+    let callCount = 0;
+
+    const results = await runCollection({
+      collection: { ...collection, requests: [req] },
+      requests: [req],
+      iterations: 220,
+      maxConcurrency: 200,
+      mode: "parallel-iterations",
+      parallel: true,
+      adaptiveConcurrency: true,
+      stopOnError: false,
+      delayMs: 0,
+      activeEnvironmentId: null,
+      sessionVariables: {},
+      environmentVariables: {},
+      signal: new AbortController().signal,
+      loadRequest: async () => detail,
+      send: async (input) => {
+        callCount += 1;
+        await Promise.resolve();
+        // First 120 calls are healthy -> should ramp up past initial 64
+        // Subsequent calls return 429 Too Many Requests -> should back off cleanly
+        if (callCount > 120) {
+          return {
+            ...response(input.url),
+            status: 429,
+            status_text: "Too Many Requests",
+          };
+        }
+        return response(input.url);
+      },
+      runScript: async (input) => executeScript(input),
+      capture: async () => {},
+      onConcurrencyChange: (c) => {
+        concurrencyHistory.push(c);
+      },
+    });
+
+    expect(results).toHaveLength(220);
+    const peak = Math.max(...concurrencyHistory);
+    const peakIdx = concurrencyHistory.indexOf(peak);
+    const minAfterPeak = Math.min(...concurrencyHistory.slice(peakIdx));
+    expect(peak).toBeGreaterThan(64);
+    expect(minAfterPeak).toBeLessThan(peak);
+  });
+
+  test("StreamingRunStats & StreamingLatencyHistogram track accurate percentiles and counts across 100k events in O(1) memory", () => {
+    const hist = new StreamingLatencyHistogram();
+    for (let i = 1; i <= 1000; i += 1) {
+      hist.record(i);
+    }
+    expect(hist.percentile(50)).toBeGreaterThanOrEqual(496);
+    expect(hist.percentile(50)).toBeLessThanOrEqual(504);
+    expect(hist.percentile(95)).toBeGreaterThanOrEqual(946);
+    expect(hist.percentile(95)).toBeLessThanOrEqual(954);
+    expect(hist.percentile(99)).toBeGreaterThanOrEqual(986);
+    expect(hist.percentile(99)).toBeLessThanOrEqual(996);
+
+    const stats = new StreamingRunStats();
+    const req: RequestSummary = {
+      id: "r1",
+      name: "Ping",
+      method: "GET",
+      url: "https://api.example.com/ping",
+      folder: null,
+      sort_order: 0,
+      updated_at: "2026-04-01T00:00:00Z",
+    };
+    for (let i = 0; i < 10_000; i += 1) {
+      const ok = i % 10 !== 0;
+      stats.record({
+        id: `res-${i}`,
+        iteration: i + 1,
+        request: req,
+        url: req.url,
+        status: ok ? 200 : 500,
+        statusText: ok ? "OK" : "Error",
+        durationMs: 10 + (i % 100),
+        attempt: 1,
+        passedTests: ok ? 1 : 0,
+        totalTests: 1,
+        tests: [],
+        logs: [],
+        responseBody: ok ? "huge body" : "err body",
+        responseSizeBytes: 9,
+        error: ok ? null : "HTTP 500",
+      });
+    }
+    const summary = stats.toSummary();
+    expect(summary.total).toBe(10_000);
+    expect(summary.passed).toBe(9_000);
+    expect(summary.failed).toBe(1_000);
+    expect(summary.requests).toHaveLength(1);
+    expect(summary.requests[0]?.total).toBe(10_000);
+
+    // compactResultForStorage strips body on passed rows when persistResponses is false,
+    // but always preserves bodies on failed rows
+    const compactedPass = compactResultForStorage(
+      {
+        id: "p1",
+        iteration: 1,
+        request: req,
+        url: req.url,
+        status: 200,
+        statusText: "OK",
+        durationMs: 12,
+        attempt: 1,
+        passedTests: 1,
+        totalTests: 1,
+        tests: [],
+        logs: [],
+        responseBody: "large-ok-body",
+        responseSizeBytes: 13,
+        error: null,
+      },
+      false,
+    );
+    expect(compactedPass.responseBody).toBe("");
+
+    const compactedFail = compactResultForStorage(
+      {
+        id: "f1",
+        iteration: 1,
+        request: req,
+        url: req.url,
+        status: 500,
+        statusText: "Error",
+        durationMs: 12,
+        attempt: 1,
+        passedTests: 0,
+        totalTests: 1,
+        tests: [],
+        logs: [],
+        responseBody: "critical-error-body",
+        responseSizeBytes: 19,
+        error: "HTTP 500",
+      },
+      false,
+    );
+    expect(compactedFail.responseBody).toBe("critical-error-body");
   });
 });

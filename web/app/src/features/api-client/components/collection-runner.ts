@@ -1,4 +1,3 @@
-import PQueue from "p-queue";
 import { ApiError } from "../../../api/client";
 import type { RunScriptOptions } from "../../api-studio/scripts/run";
 import type {
@@ -27,9 +26,9 @@ import {
   storeResponseCookies,
 } from "../model";
 
-export const DEFAULT_PARALLEL_CONCURRENCY = 5;
-export const MAX_PARALLEL_CONCURRENCY = 50;
-export const MAX_RUN_ITERATIONS = 1000;
+export const MAX_PARALLEL_CONCURRENCY = 500;
+export const DEFAULT_PARALLEL_CONCURRENCY = MAX_PARALLEL_CONCURRENCY;
+export const MAX_RUN_ITERATIONS = 1_000_000;
 export const MAX_REQUEST_RETRIES = 10;
 export const COLLECTION_SCRIPT_TIMEOUT_MS = 30_000;
 
@@ -144,6 +143,7 @@ export interface CollectionRunController {
   resume: () => void;
   isPaused: () => boolean;
   setConcurrency: (value: number) => void;
+  getConcurrency: () => number;
 }
 
 interface MutableCollectionRequestStats extends CollectionRequestStats {
@@ -155,10 +155,22 @@ export interface CollectionRunOptions {
   collection: CollectionDetail;
   requests: RequestSummary[];
   iterations: number;
+  /** Optional upper bound for iterations; defaults to MAX_RUN_ITERATIONS (0 or Infinity = unlimited). */
+  maxIterations?: number;
+  /** Optional upper bound for concurrency; defaults to MAX_PARALLEL_CONCURRENCY. */
+  maxConcurrency?: number;
+  /** Whether runCollection retains all results in its returned array (set false when streaming via onResult for very large runs). */
+  retainResults?: boolean;
   /** Execution mode; falls back to `parallel ? "parallel-iterations" : "sequential"` when omitted. */
   mode?: CollectionExecutionMode;
   parallel: boolean;
   parallelConcurrency?: number;
+  /**
+   * Automatically tune concurrency at runtime (AIMD + latency-gradient) between 1 and the
+   * configured ceiling to finish all requests as fast as possible without overloading the server.
+   * Defaults to true when `parallelConcurrency` is omitted in parallel modes.
+   */
+  adaptiveConcurrency?: boolean;
   /** Global abort: stop all iterations & queued requests on first failure. */
   stopOnError: boolean;
   /** Per-iteration stop: skip remaining requests in the failing iteration only, letting other iterations continue. */
@@ -205,6 +217,7 @@ export interface CollectionRunOptions {
   onVariablesCommit?: (variables: Record<string, string>) => void;
   onControllerReady?: (controller: CollectionRunController) => void;
   onPauseChange?: (paused: boolean) => void;
+  onConcurrencyChange?: (concurrency: number) => void;
 }
 
 export function isResultPassed(result: CollectionRunResult): boolean {
@@ -1037,10 +1050,19 @@ async function runSequentialIterationRequests(
 }
 
 export async function runCollection(options: CollectionRunOptions): Promise<CollectionRunResult[]> {
-  const safeIterations = Math.max(
-    1,
-    Math.min(MAX_RUN_ITERATIONS, Math.floor(options.iterations) || 1),
-  );
+  const maxIterCap =
+    options.maxIterations === undefined
+      ? MAX_RUN_ITERATIONS
+      : options.maxIterations <= 0 || !Number.isFinite(options.maxIterations)
+        ? Number.POSITIVE_INFINITY
+        : Math.max(1, Math.floor(options.maxIterations));
+  const safeIterations = Math.max(1, Math.min(maxIterCap, Math.floor(options.iterations) || 1));
+
+  const maxConcurrencyCap =
+    options.maxConcurrency === undefined || !Number.isFinite(options.maxConcurrency)
+      ? MAX_PARALLEL_CONCURRENCY
+      : Math.max(1, Math.floor(options.maxConcurrency));
+
   const mode: CollectionExecutionMode =
     options.mode ?? (options.parallel ? "parallel-iterations" : "sequential");
 
@@ -1074,36 +1096,194 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
     void Promise.allSettled(options.requests.map((r) => loadCachedDetail(r.id)));
   }
 
+  const retainResults = options.retainResults ?? true;
   const results: CollectionRunResult[] = [];
   const committedVariables: Record<string, string> = Object.create(null) as Record<string, string>;
   let bailed = false;
 
-  const requestedConcurrency = Math.floor(
-    options.parallelConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY,
-  );
-  const safeConcurrency =
+  const requestedConcurrency =
+    options.parallelConcurrency !== undefined
+      ? Math.floor(options.parallelConcurrency)
+      : Math.min(DEFAULT_PARALLEL_CONCURRENCY, maxConcurrencyCap);
+  const concurrencyCeiling =
     mode === "sequential"
       ? 1
       : Math.max(
           1,
           Number.isFinite(requestedConcurrency)
-            ? Math.min(MAX_PARALLEL_CONCURRENCY, requestedConcurrency)
-            : DEFAULT_PARALLEL_CONCURRENCY,
+            ? Math.min(maxConcurrencyCap, requestedConcurrency)
+            : Math.min(DEFAULT_PARALLEL_CONCURRENCY, maxConcurrencyCap),
         );
+
+  let adaptiveEnabled =
+    mode !== "sequential" &&
+    (options.adaptiveConcurrency ?? options.parallelConcurrency === undefined);
+
+  const totalWorkUnits =
+    mode === "parallel-requests"
+      ? safeIterations * options.requests.length
+      : safeIterations;
+
+  const computeInitialAdaptiveConcurrency = (workUnits: number, ceiling: number): number => {
+    if (ceiling <= 1 || workUnits <= 1) return 1;
+    if (workUnits <= 32) return Math.min(ceiling, workUnits);
+    return Math.min(ceiling, Math.max(16, Math.min(64, Math.ceil(workUnits / 2))));
+  };
+
+  let targetConcurrency = adaptiveEnabled
+    ? computeInitialAdaptiveConcurrency(totalWorkUnits, concurrencyCeiling)
+    : concurrencyCeiling;
+
+  // AIMD + latency-gradient adaptive concurrency tuner
+  let minRttMs = Number.POSITIVE_INFINITY;
+  let windowSamples = 0;
+  let windowLatencySum = 0;
+  let windowThrottled = 0;
+  let windowNetworkErrors = 0;
+  let windowStartedAt = performance.now();
+  let slowStart = true;
+  let cooldownWindows = 0;
+
+  const resetAdaptiveWindow = (now: number) => {
+    windowSamples = 0;
+    windowLatencySum = 0;
+    windowThrottled = 0;
+    windowNetworkErrors = 0;
+    windowStartedAt = now;
+  };
+
+  const applyTargetConcurrency = (next: number) => {
+    const clamped = Math.max(1, Math.min(concurrencyCeiling, Math.floor(next) || 1));
+    if (clamped === targetConcurrency) return;
+    targetConcurrency = clamped;
+    options.onConcurrencyChange?.(clamped);
+    spawnWorkersIfNeeded?.();
+  };
+
+  const observeResultForAdaptive = (result: CollectionRunResult) => {
+    if (!adaptiveEnabled || mode === "sequential" || result.skipped) return;
+    const isThrottled =
+      result.status === 429 ||
+      result.status === 502 ||
+      result.status === 503 ||
+      result.status === 504;
+    const isNetworkFail = result.status === null || result.status === 0;
+    const rttMs = Math.max(1, result.timing?.httpMs || result.durationMs || 1);
+
+    windowSamples += 1;
+    windowLatencySum += rttMs;
+    if (isThrottled) windowThrottled += 1;
+    if (isNetworkFail) windowNetworkErrors += 1;
+    if (!isThrottled && !isNetworkFail && rttMs < minRttMs) {
+      minRttMs = rttMs;
+    }
+
+    const now = performance.now();
+    const minWindowSize = Math.max(6, Math.min(48, targetConcurrency));
+    const urgentBackoff = windowThrottled >= 2 || windowNetworkErrors >= 3;
+    const windowReady =
+      urgentBackoff ||
+      windowSamples >= minWindowSize ||
+      (windowSamples >= 4 && now - windowStartedAt >= 250);
+
+    if (!windowReady) return;
+
+    const avgRtt = windowLatencySum / windowSamples;
+    const baseline = Number.isFinite(minRttMs) ? Math.max(1, minRttMs) : avgRtt;
+    const rttRatio = avgRtt / baseline;
+    const errorRate = (windowThrottled + windowNetworkErrors) / windowSamples;
+
+    let next = targetConcurrency;
+    if (windowThrottled > 0 || errorRate >= 0.05) {
+      slowStart = false;
+      cooldownWindows = 1;
+      const factor = windowThrottled > 0 ? 0.55 : 0.65;
+      next = Math.max(1, Math.floor(targetConcurrency * factor));
+    } else if (rttRatio > 2.6 && avgRtt > 40) {
+      slowStart = false;
+      next = Math.max(2, Math.floor(targetConcurrency * 0.8));
+    } else if (cooldownWindows > 0) {
+      cooldownWindows -= 1;
+    } else if (rttRatio > 1.6 && avgRtt > 25) {
+      // Sweet spot: hold steady at peak throughput without building queues
+      next = targetConcurrency;
+    } else if (targetConcurrency < concurrencyCeiling) {
+      if (slowStart) {
+        next = Math.min(
+          concurrencyCeiling,
+          Math.max(targetConcurrency + 8, Math.round(targetConcurrency * 1.8)),
+        );
+      } else {
+        next = Math.min(
+          concurrencyCeiling,
+          targetConcurrency + Math.max(2, Math.ceil(targetConcurrency * 0.15)),
+        );
+      }
+    }
+
+    // Gently relax baseline over time so shifted server latency doesn't pin concurrency forever
+    if (Number.isFinite(minRttMs)) {
+      minRttMs = minRttMs * 1.005;
+    }
+
+    resetAdaptiveWindow(now);
+    applyTargetConcurrency(next);
+  };
 
   const rateCap =
     options.rateLimitPerSec && options.rateLimitPerSec > 0
       ? Math.max(1, Math.floor(options.rateLimitPerSec))
       : undefined;
 
-  const queue = new PQueue({
-    concurrency: safeConcurrency,
-    ...(rateCap ? { intervalCap: rateCap, interval: 1000 } : {}),
-  });
-
   let paused = false;
+  let resumeWaiters: Array<() => void> = [];
+  const waitIfPaused = async (): Promise<void> => {
+    while (paused && !internalAbort.signal.aborted && !bailed) {
+      await new Promise<void>((resolve) => {
+        resumeWaiters.push(resolve);
+      });
+    }
+  };
+  const wakeResumeWaiters = () => {
+    const waiters = resumeWaiters;
+    resumeWaiters = [];
+    for (const wake of waiters) wake();
+  };
+
+  // Lightweight sliding-window rate limiter (1s window, O(1) amortized)
+  const dispatchTimestamps: number[] = [];
+  let rateGate: Promise<void> = Promise.resolve();
+  const acquireRateSlot = async (): Promise<void> => {
+    if (!rateCap) return;
+    let release!: () => void;
+    const prev = rateGate;
+    rateGate = new Promise<void>((res) => {
+      release = res;
+    });
+    await prev;
+    try {
+      while (!internalAbort.signal.aborted && !bailed) {
+        const now = performance.now();
+        while (dispatchTimestamps.length > 0 && now - dispatchTimestamps[0]! >= 1000) {
+          dispatchTimestamps.shift();
+        }
+        if (dispatchTimestamps.length < rateCap) {
+          dispatchTimestamps.push(now);
+          return;
+        }
+        const waitMs = Math.max(1, Math.ceil(1000 - (now - dispatchTimestamps[0]!)));
+        await sleepAbortable(waitMs, internalAbort.signal);
+      }
+    } finally {
+      release();
+    }
+  };
+
   const internalAbort = new AbortController();
-  const forwardAbort = () => internalAbort.abort();
+  const forwardAbort = () => {
+    internalAbort.abort();
+    wakeResumeWaiters();
+  };
   options.signal.addEventListener("abort", forwardAbort, { once: true });
 
   const combinedOptions: CollectionRunOptions = {
@@ -1111,28 +1291,35 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
     signal: internalAbort.signal,
   };
 
+  let spawnWorkersIfNeeded: (() => void) | null = null;
+
   const controller: CollectionRunController = {
     pause: () => {
       if (!paused) {
         paused = true;
-        queue.pause();
         options.onPauseChange?.(true);
       }
     },
     resume: () => {
       if (paused) {
         paused = false;
-        queue.start();
+        wakeResumeWaiters();
         options.onPauseChange?.(false);
       }
     },
     isPaused: () => paused,
     setConcurrency: (value: number) => {
       if (mode === "sequential") return;
-      queue.concurrency = Math.max(1, Math.min(MAX_PARALLEL_CONCURRENCY, Math.floor(value) || 1));
+      adaptiveEnabled = false;
+      const clamped = Math.max(1, Math.min(maxConcurrencyCap, Math.floor(value) || 1));
+      targetConcurrency = clamped;
+      options.onConcurrencyChange?.(clamped);
+      spawnWorkersIfNeeded?.();
     },
+    getConcurrency: () => targetConcurrency,
   };
   options.onControllerReady?.(controller);
+  options.onConcurrencyChange?.(targetConcurrency);
 
   const buildIterationVariables = (iteration: number): Record<string, string> => {
     const row = options.iterationData?.length
@@ -1142,26 +1329,20 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
   };
 
   const recordResult = (result: CollectionRunResult, iterVars: Record<string, string>) => {
-    results.push(result);
+    if (retainResults) results.push(result);
     if (options.keepVariableValues) {
       for (const [k, v] of Object.entries(iterVars)) {
         if (baseVariables[k] !== v) committedVariables[k] = v;
       }
     }
     options.onResult?.(result);
+    observeResultForAdaptive(result);
     if (options.stopOnError && !isResultPassed(result)) {
       bailed = true;
-      queue.clear();
       internalAbort.abort();
+      wakeResumeWaiters();
     }
   };
-
-  const safeQueueAdd = (fn: () => Promise<void>) =>
-    queue.add(fn, { signal: internalAbort.signal }).catch((err: unknown) => {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (err instanceof Error && err.name === "AbortError") return;
-      throw err;
-    });
 
   const runStartedAt = performance.now();
   const resolvePreDelayMs = (requestId: string, isVeryFirst: boolean): number => {
@@ -1195,74 +1376,135 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
     return delay;
   };
 
+  /**
+   * Pull-based streaming worker pool: uses O(concurrency) memory instead of
+   * allocating O(iterations * requests) closures/promises up front.
+   */
+  const runStreamingPool = async (
+    totalTasks: number,
+    runTask: (taskIndex: number) => Promise<void>,
+  ): Promise<void> => {
+    if (totalTasks <= 0) return;
+    let nextTaskIndex = 0;
+    let activeWorkers = 0;
+
+    await new Promise<void>((resolveAll, rejectAll) => {
+      let settled = false;
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        bailed = true;
+        internalAbort.abort();
+        wakeResumeWaiters();
+        rejectAll(err);
+      };
+      const maybeFinish = () => {
+        if (settled) return;
+        if (activeWorkers === 0 && (nextTaskIndex >= totalTasks || internalAbort.signal.aborted || bailed)) {
+          settled = true;
+          resolveAll();
+        }
+      };
+
+      const workerLoop = async () => {
+        try {
+          while (!internalAbort.signal.aborted && !bailed) {
+            await waitIfPaused();
+            if (internalAbort.signal.aborted || bailed) break;
+            if (activeWorkers > targetConcurrency) break;
+            const taskIndex = nextTaskIndex;
+            if (taskIndex >= totalTasks) break;
+            nextTaskIndex += 1;
+            await acquireRateSlot();
+            if (internalAbort.signal.aborted || bailed) break;
+            await runTask(taskIndex);
+          }
+        } catch (err) {
+          if (
+            !(err instanceof DOMException && err.name === "AbortError") &&
+            !(err instanceof Error && err.name === "AbortError")
+          ) {
+            fail(err);
+          }
+        } finally {
+          activeWorkers -= 1;
+          maybeFinish();
+        }
+      };
+
+      const spawn = () => {
+        if (settled || internalAbort.signal.aborted || bailed) return;
+        const remaining = totalTasks - nextTaskIndex;
+        const desired = Math.min(targetConcurrency, remaining + activeWorkers);
+        while (activeWorkers < desired && nextTaskIndex < totalTasks) {
+          activeWorkers += 1;
+          void workerLoop();
+        }
+        maybeFinish();
+      };
+
+      spawnWorkersIfNeeded = spawn;
+      spawn();
+    });
+    spawnWorkersIfNeeded = null;
+  };
+
   try {
     if (mode === "parallel-requests") {
-      // Every (iteration, request) executes concurrently via PQueue up to safeConcurrency
-      const tasks: Promise<void>[] = [];
-      let taskOrder = 0;
-      for (let iteration = 1; iteration <= safeIterations; iteration++) {
-        const iterVars = buildIterationVariables(iteration);
-        for (let index = 0; index < options.requests.length; index++) {
-          const request = options.requests[index]!;
-          const isVeryFirst = taskOrder === 0;
-          taskOrder += 1;
-          tasks.push(
-            safeQueueAdd(async () => {
-              if (internalAbort.signal.aborted || bailed) return;
-              const overrideDelay = options.requestOverrides?.[request.id]?.delayMs;
-              const appliedDelayMs =
-                overrideDelay !== undefined
-                  ? Math.max(0, Math.floor(overrideDelay))
-                  : !isVeryFirst && options.delayMs > 0
-                    ? await waitPacedGlobalDelay(Math.max(0, Math.floor(options.delayMs)))
-                    : 0;
-              if (overrideDelay !== undefined && appliedDelayMs > 0) {
-                await sleepAbortable(appliedDelayMs, internalAbort.signal);
-              }
-              if (internalAbort.signal.aborted || bailed) return;
-              const varsCopy = { ...iterVars };
-              const result = await executeWithRetries(
-                combinedOptions,
-                request,
-                iteration,
-                varsCopy,
-                loadCachedDetail,
-                runStartedAt,
-                appliedDelayMs,
-              );
-              recordResult(result, varsCopy);
-            }),
-          );
+      // Every (iteration, request) executes concurrently via streaming worker pool up to targetConcurrency
+      const reqCount = options.requests.length;
+      const totalTasks = safeIterations * reqCount;
+      await runStreamingPool(totalTasks, async (taskIdx) => {
+        const iteration = Math.floor(taskIdx / reqCount) + 1;
+        const reqIdx = taskIdx % reqCount;
+        const request = options.requests[reqIdx]!;
+        const isVeryFirst = taskIdx === 0;
+        const overrideDelay = options.requestOverrides?.[request.id]?.delayMs;
+        const appliedDelayMs =
+          overrideDelay !== undefined
+            ? Math.max(0, Math.floor(overrideDelay))
+            : !isVeryFirst && options.delayMs > 0
+              ? await waitPacedGlobalDelay(Math.max(0, Math.floor(options.delayMs)))
+              : 0;
+        if (overrideDelay !== undefined && appliedDelayMs > 0) {
+          await sleepAbortable(appliedDelayMs, internalAbort.signal);
         }
-      }
-      await Promise.all(tasks);
+        if (internalAbort.signal.aborted || bailed) return;
+        const varsCopy = buildIterationVariables(iteration);
+        const result = await executeWithRetries(
+          combinedOptions,
+          request,
+          iteration,
+          varsCopy,
+          loadCachedDetail,
+          runStartedAt,
+          appliedDelayMs,
+        );
+        recordResult(result, varsCopy);
+      });
     } else if (mode === "parallel-iterations") {
       // Multiple iterations run in parallel while requests inside each iteration run sequentially
-      const tasks: Promise<void>[] = [];
-      for (let iteration = 1; iteration <= safeIterations; iteration++) {
-        tasks.push(
-          safeQueueAdd(async () => {
-            const variables = buildIterationVariables(iteration);
-            await runSequentialIterationRequests(
-              options,
-              combinedOptions,
-              iteration,
-              variables,
-              loadCachedDetail,
-              runStartedAt,
-              internalAbort,
-              () => bailed,
-              resolvePreDelayMs,
-              recordResult,
-              false,
-            );
-          }),
+      await runStreamingPool(safeIterations, async (taskIdx) => {
+        const iteration = taskIdx + 1;
+        const variables = buildIterationVariables(iteration);
+        await runSequentialIterationRequests(
+          options,
+          combinedOptions,
+          iteration,
+          variables,
+          loadCachedDetail,
+          runStartedAt,
+          internalAbort,
+          () => bailed,
+          resolvePreDelayMs,
+          recordResult,
+          false,
         );
-      }
-      await Promise.all(tasks);
+      });
     } else {
       // Sequential execution: 1 iteration and 1 request at a time
       for (let iteration = 1; iteration <= safeIterations; iteration++) {
+        await waitIfPaused();
         if (internalAbort.signal.aborted || bailed) break;
         const variables = buildIterationVariables(iteration);
         const waitedIterationDelay = iteration > 1 && (options.iterationDelayMs ?? 0) > 0;
@@ -1294,8 +1536,9 @@ export async function runCollection(options: CollectionRunOptions): Promise<Coll
       options.onVariablesCommit?.(committedVariables);
     }
   } finally {
+    spawnWorkersIfNeeded = null;
     options.signal.removeEventListener("abort", forwardAbort);
-    queue.clear();
+    wakeResumeWaiters();
   }
 
   return results;

@@ -55,6 +55,7 @@ import {
   RunnerResultsFeed,
   RunnerVariablesSummary,
 } from "./runner-results";
+import { formatBytes } from "./runner-storage";
 import { useCollectionRunner } from "./use-collection-runner";
 
 export interface SidebarRunnerPanelProps {
@@ -376,6 +377,32 @@ export function SidebarRunnerPanel({
                       className="h-26 px-6 font-mono text-[11px]"
                     />
                   </label>
+                  <label className="space-y-3">
+                    <span className="text-[10.5px] text-secondary">Max iterations</span>
+                    <RunnerNumberInput
+                      min={1}
+                      max={10_000_000}
+                      step={1000}
+                      value={runner.maxIterations}
+                      fallbackValue={MAX_RUN_ITERATIONS}
+                      disabled={runner.running}
+                      onValueChange={(v) => runner.setMaxIterations(v ?? MAX_RUN_ITERATIONS)}
+                      className="h-26 px-6 font-mono text-[11px]"
+                    />
+                  </label>
+                  <label className="space-y-3">
+                    <span className="text-[10.5px] text-secondary">Max concurrency</span>
+                    <RunnerNumberInput
+                      min={1}
+                      max={5000}
+                      step={50}
+                      value={runner.maxConcurrency}
+                      fallbackValue={MAX_PARALLEL_CONCURRENCY}
+                      disabled={runner.running}
+                      onValueChange={(v) => runner.setMaxConcurrency(v ?? MAX_PARALLEL_CONCURRENCY)}
+                      className="h-26 px-6 font-mono text-[11px]"
+                    />
+                  </label>
                 </div>
 
                 <div className="space-y-6 border-t border-line/60 pt-8">
@@ -533,7 +560,7 @@ export function SidebarRunnerPanel({
                 </div>
                 <RunnerNumberInput
                   min={1}
-                  max={MAX_RUN_ITERATIONS}
+                  max={runner.maxIterations}
                   value={runner.iterations}
                   fallbackValue={1}
                   disabled={runner.running}
@@ -543,19 +570,45 @@ export function SidebarRunnerPanel({
                 />
               </div>
 
-              <label className="flex flex-col gap-3">
-                <span className="text-[10.5px] text-secondary">Concurrency</span>
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[10.5px] text-secondary">Concurrency</span>
+                  <button
+                    type="button"
+                    disabled={runner.mode === "sequential" || runner.running}
+                    onClick={() => runner.setAdaptiveConcurrency(!runner.adaptiveConcurrency)}
+                    title="Automatically tune concurrency in real time based on server latency and errors for fastest clean completion"
+                    className={cn(
+                      "cursor-pointer rounded px-4 font-mono text-[9.5px] transition-colors disabled:opacity-40",
+                      runner.adaptiveConcurrency && runner.mode !== "sequential"
+                        ? "bg-action/12 font-semibold text-action"
+                        : "text-secondary hover:text-primary",
+                    )}
+                  >
+                    {runner.adaptiveConcurrency && runner.mode !== "sequential"
+                      ? runner.running
+                        ? `Auto · ${runner.liveConcurrency}`
+                        : "Auto"
+                      : "Manual"}
+                  </button>
+                </div>
                 <RunnerNumberInput
                   min={1}
-                  max={MAX_PARALLEL_CONCURRENCY}
-                  value={runner.parallelConcurrency}
+                  max={runner.maxConcurrency}
+                  value={
+                    runner.adaptiveConcurrency
+                      ? runner.running
+                        ? runner.liveConcurrency
+                        : runner.maxConcurrency
+                      : runner.parallelConcurrency
+                  }
                   fallbackValue={1}
                   disabled={runner.mode === "sequential"}
                   onValueChange={(v) => runner.setParallelConcurrency(v ?? 1)}
                   className="h-26 px-8 font-mono text-[11.5px] tabular-nums"
                   aria-label="Parallel concurrency"
                 />
-              </label>
+              </div>
 
               <label className="flex flex-col gap-3">
                 <span className="text-[10.5px] text-secondary">All delay (ms)</span>
@@ -655,6 +708,18 @@ export function SidebarRunnerPanel({
                         <span className="truncate text-primary">{req.name}</span>
                       </label>
 
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("results");
+                          void runner.startRequestRun(req);
+                        }}
+                        title={`Run "${req.name}" as an independent run`}
+                        className="cursor-pointer rounded p-2 text-secondary opacity-0 transition-opacity hover:bg-action/10 hover:text-action group-hover/row:opacity-100"
+                      >
+                        <Play className="size-10" />
+                      </button>
+
                       <RequestOverridePopover
                         request={req}
                         override={runner.requestOverrides[req.id]}
@@ -690,7 +755,7 @@ export function SidebarRunnerPanel({
             <div className="space-y-8 rounded-control border border-line/70 bg-subtle/15 p-8">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="font-mono font-medium text-primary tabular-nums">
-                  {runner.results.length}/{runner.totalScheduled} ({runner.progressPct}%)
+                  {runner.completedCount}/{runner.totalScheduled} ({runner.progressPct}%)
                 </span>
                 <span className="font-mono text-secondary tabular-nums">
                   {formatDuration(runner.elapsedMs)}
@@ -738,6 +803,71 @@ export function SidebarRunnerPanel({
               <Play className="size-16 text-secondary/35" />
               <div className="text-[11px] text-secondary">
                 Press Run to inspect timing, headers & responses per request.
+              </div>
+            </div>
+          )}
+
+          {runner.runs.length > 0 && (
+            <div className="flex items-center gap-4 overflow-x-auto pb-2 [scrollbar-width:none]">
+              {runner.runs.map((job) => {
+                const isSelected = job.runId === runner.activeRunId;
+                return (
+                  <button
+                    key={job.runId}
+                    type="button"
+                    onClick={() => runner.selectRun(job.runId)}
+                    className={cn(
+                      "flex shrink-0 cursor-pointer items-center gap-4 rounded-control border px-6 py-3 text-[10.5px] transition-colors",
+                      isSelected
+                        ? "border-action/60 bg-action/10 font-medium text-primary"
+                        : "border-line/70 bg-canvas text-secondary hover:text-primary",
+                    )}
+                    title={`${job.label} — ${job.completedCount}/${job.totalScheduled}`}
+                  >
+                    <span
+                      className={cn(
+                        "size-5 shrink-0 rounded-full",
+                        job.running
+                          ? "animate-pulse bg-action"
+                          : job.summary.failed > 0
+                            ? "bg-rose-500"
+                            : "bg-emerald-500",
+                      )}
+                    />
+                    <span className="max-w-[110px] truncate">{job.label}</span>
+                    <span className="font-mono text-[9.5px] tabular-nums opacity-80">
+                      {job.completedCount}/{job.totalScheduled}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {runner.hasOlderOnServer && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-control border border-line/70 bg-subtle/20 px-8 py-5 text-[10.5px] text-secondary">
+              <span className="font-mono tabular-nums">
+                Latest {runner.results.length} of {runner.completedCount}
+                {runner.storageBytes > 0 ? ` · ${formatBytes(runner.storageBytes)} saved` : ""}
+              </span>
+              <div className="flex items-center gap-6">
+                <button
+                  type="button"
+                  disabled={runner.loadingOlder}
+                  onClick={() => void runner.loadOlderResults()}
+                  className="cursor-pointer font-medium text-action hover:underline disabled:opacity-40"
+                >
+                  {runner.loadingOlder ? "Loading…" : "Load older"}
+                </button>
+                {runner.exportRunUrl && (
+                  <a
+                    href={runner.exportRunUrl}
+                    download
+                    className="font-medium text-action hover:underline"
+                  >
+                    Export all (.gz)
+                  </a>
+                )}
               </div>
             </div>
           )}

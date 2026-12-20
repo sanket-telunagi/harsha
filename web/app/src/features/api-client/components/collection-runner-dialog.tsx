@@ -54,6 +54,7 @@ import {
   RunnerResultsFeed,
   RunnerVariablesSummary,
 } from "./runner-results";
+import { formatBytes } from "./runner-storage";
 import { useCollectionRunner } from "./use-collection-runner";
 
 export interface CollectionRunnerDialogProps {
@@ -256,7 +257,7 @@ export function CollectionRunnerDialog({
                   <span className="text-[11px] text-secondary">Iterations</span>
                   <RunnerNumberInput
                     min={1}
-                    max={MAX_RUN_ITERATIONS}
+                    max={runner.maxIterations}
                     value={runner.iterations}
                     fallbackValue={1}
                     disabled={runner.running}
@@ -265,18 +266,44 @@ export function CollectionRunnerDialog({
                   />
                 </label>
 
-                <label className="space-y-3">
-                  <span className="text-[11px] text-secondary">Concurrency</span>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[11px] text-secondary">Concurrency</span>
+                    <button
+                      type="button"
+                      disabled={!isParallel || runner.running}
+                      onClick={() => runner.setAdaptiveConcurrency(!runner.adaptiveConcurrency)}
+                      title="Automatically tune concurrency in real time based on server latency and errors for fastest clean completion"
+                      className={cn(
+                        "cursor-pointer rounded px-4 font-mono text-[9.5px] transition-colors disabled:opacity-40",
+                        runner.adaptiveConcurrency && isParallel
+                          ? "bg-action/12 font-semibold text-action"
+                          : "text-secondary hover:text-primary",
+                      )}
+                    >
+                      {runner.adaptiveConcurrency && isParallel
+                        ? runner.running
+                          ? `Auto · ${runner.liveConcurrency}`
+                          : "Auto"
+                        : "Manual"}
+                    </button>
+                  </div>
                   <RunnerNumberInput
                     min={1}
-                    max={MAX_PARALLEL_CONCURRENCY}
-                    value={runner.parallelConcurrency}
+                    max={runner.maxConcurrency}
+                    value={
+                      runner.adaptiveConcurrency
+                        ? runner.running
+                          ? runner.liveConcurrency
+                          : runner.maxConcurrency
+                        : runner.parallelConcurrency
+                    }
                     fallbackValue={1}
                     disabled={!isParallel}
                     onValueChange={(v) => runner.setParallelConcurrency(v ?? 1)}
                     className="h-26 font-mono text-caption tabular-nums"
                   />
-                </label>
+                </div>
               </div>
 
               <div className="flex items-center gap-3">
@@ -365,7 +392,7 @@ export function CollectionRunnerDialog({
                         <span className="text-[10.5px] text-secondary">Rate limit (req/s)</span>
                         <RunnerNumberInput
                           min={0}
-                          max={1000}
+                          max={100000}
                           value={runner.rateLimitPerSec}
                           fallbackValue={0}
                           disabled={runner.running}
@@ -396,6 +423,32 @@ export function CollectionRunnerDialog({
                           fallbackValue={30000}
                           disabled={runner.running}
                           onValueChange={(v) => runner.setScriptTimeoutMs(v ?? 30000)}
+                          className="h-24 font-mono text-[11px]"
+                        />
+                      </label>
+                      <label className="space-y-3">
+                        <span className="text-[10.5px] text-secondary">Max iterations</span>
+                        <RunnerNumberInput
+                          min={1}
+                          max={10_000_000}
+                          step={1000}
+                          value={runner.maxIterations}
+                          fallbackValue={MAX_RUN_ITERATIONS}
+                          disabled={runner.running}
+                          onValueChange={(v) => runner.setMaxIterations(v ?? MAX_RUN_ITERATIONS)}
+                          className="h-24 font-mono text-[11px]"
+                        />
+                      </label>
+                      <label className="space-y-3">
+                        <span className="text-[10.5px] text-secondary">Max concurrency</span>
+                        <RunnerNumberInput
+                          min={1}
+                          max={5000}
+                          step={50}
+                          value={runner.maxConcurrency}
+                          fallbackValue={MAX_PARALLEL_CONCURRENCY}
+                          disabled={runner.running}
+                          onValueChange={(v) => runner.setMaxConcurrency(v ?? MAX_PARALLEL_CONCURRENCY)}
                           className="h-24 font-mono text-[11px]"
                         />
                       </label>
@@ -557,6 +610,15 @@ export function CollectionRunnerDialog({
                         <span className="truncate text-primary">{req.name}</span>
                       </label>
 
+                      <button
+                        type="button"
+                        onClick={() => void runner.startRequestRun(req)}
+                        title={`Run "${req.name}" as an independent run`}
+                        className="cursor-pointer rounded p-2 text-secondary opacity-0 transition-opacity hover:bg-action/10 hover:text-action group-hover/row:opacity-100"
+                      >
+                        <Play className="size-10" />
+                      </button>
+
                       <RequestOverridePopover
                         request={req}
                         override={runner.requestOverrides[req.id]}
@@ -640,6 +702,15 @@ export function CollectionRunnerDialog({
                     <Button variant="destructive" size="xs" onClick={runner.stop}>
                       <Square /> Stop
                     </Button>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={runner.selectedRequests.length === 0}
+                      onClick={handleStart}
+                      title="Launch another concurrent run in parallel"
+                    >
+                      <Play /> + Run
+                    </Button>
                   </>
                 ) : (
                   <Button
@@ -654,6 +725,77 @@ export function CollectionRunnerDialog({
               </div>
             </div>
 
+            {runner.runs.length > 0 && (
+              <div className="flex items-center gap-6 overflow-x-auto border-b border-line/70 bg-subtle/15 px-14 py-5 [scrollbar-width:thin]">
+                <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-secondary">
+                  Runs ({runner.runs.length})
+                </span>
+                {runner.runs.map((job) => {
+                  const isSelected = job.runId === runner.activeRunId;
+                  return (
+                    <button
+                      key={job.runId}
+                      type="button"
+                      onClick={() => {
+                        setSelectedResult(null);
+                        runner.selectRun(job.runId);
+                      }}
+                      className={cn(
+                        "flex shrink-0 cursor-pointer items-center gap-5 rounded-control border px-8 py-3 text-[11px] transition-colors",
+                        isSelected
+                          ? "border-action/60 bg-action/10 font-medium text-primary"
+                          : "border-line/70 bg-canvas text-secondary hover:text-primary",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-6 shrink-0 rounded-full",
+                          job.running
+                            ? "animate-pulse bg-action"
+                            : job.summary.failed > 0
+                              ? "bg-rose-500"
+                              : "bg-emerald-500",
+                        )}
+                      />
+                      <span className="max-w-[160px] truncate">{job.label}</span>
+                      <span className="font-mono text-[10px] tabular-nums opacity-80">
+                        {job.completedCount}/{job.totalScheduled}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {runner.hasOlderOnServer && (
+              <div className="flex flex-wrap items-center justify-between gap-8 border-b border-line/70 bg-subtle/20 px-14 py-5 text-[11px] text-secondary">
+                <span className="font-mono tabular-nums">
+                  Showing latest {runner.results.length} of {runner.completedCount} requests · All
+                  persisted on server
+                  {runner.storageBytes > 0 ? ` (${formatBytes(runner.storageBytes)})` : ""}
+                </span>
+                <div className="flex items-center gap-8">
+                  <button
+                    type="button"
+                    disabled={runner.loadingOlder}
+                    onClick={() => void runner.loadOlderResults()}
+                    className="cursor-pointer font-medium text-action hover:underline disabled:opacity-40"
+                  >
+                    {runner.loadingOlder ? "Loading…" : "Load older 200"}
+                  </button>
+                  {runner.exportRunUrl && (
+                    <a
+                      href={runner.exportRunUrl}
+                      download
+                      className="font-medium text-action hover:underline"
+                    >
+                      Export all (.ndjson.gz)
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+
             {(runner.running || runner.totalScheduled > 0) && (
               <div className="border-b border-line px-14 py-6">
                 <div className="mb-4 flex items-center justify-between text-[11px] text-secondary">
@@ -661,11 +803,15 @@ export function CollectionRunnerDialog({
                     {runner.running
                       ? runner.paused
                         ? "Execution paused"
-                        : `Running ${isParallel ? `up to ${runner.parallelConcurrency} workers` : "sequentially"}…`
+                        : isParallel
+                          ? runner.adaptiveConcurrency
+                            ? `Auto-tuning (${runner.liveConcurrency} workers)…`
+                            : `Running up to ${runner.parallelConcurrency} workers…`
+                          : "Running sequentially…"
                       : `Finished in ${formatDuration(runner.elapsedMs)}`}
                   </span>
                   <span className="font-mono tabular-nums">
-                    {runner.results.length}/{runner.totalScheduled} ({runner.progressPct}%)
+                    {runner.completedCount}/{runner.totalScheduled} ({runner.progressPct}%)
                   </span>
                 </div>
                 <div className="h-3 w-full overflow-hidden rounded-full bg-subtle">
@@ -698,9 +844,9 @@ export function CollectionRunnerDialog({
                     className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold"
                   >
                     <span>Runs</span>
-                    {runner.results.length > 0 && (
+                    {runner.completedCount > 0 && (
                       <span className="font-mono text-[10px] text-secondary">
-                        {runner.results.length}
+                        {runner.completedCount}
                       </span>
                     )}
                   </UiSdkTabsTab>
