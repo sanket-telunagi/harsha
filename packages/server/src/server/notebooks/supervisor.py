@@ -41,7 +41,7 @@ def _free_loopback_port() -> int:
 def _kill_process_tree(pid: int) -> None:
     try:
         root = psutil.Process(pid)
-    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+    except psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess:
         return
     children = []
     with contextlib.suppress(psutil.Error):
@@ -284,6 +284,11 @@ class MarimoSupervisor:
             inherit_external_libs=True,
             existing_pythonpath=None,
         )
+        from server.notebooks.packages import ensure_managed_site_packages_on_sys_path
+
+        managed_dir = str(ensure_managed_site_packages_on_sys_path())
+        if managed_dir not in pp_entries:
+            pp_entries.append(managed_dir)
         env["PYTHONPATH"] = os.pathsep.join(pp_entries)
         env["TESTER_API_URL"] = api_url.rstrip("/")
         env["TESTER_TOKEN"] = tester_token
@@ -326,7 +331,7 @@ class MarimoSupervisor:
                         )
                         if resp.status_code < 500:
                             break
-                    except (httpx.HTTPError, OSError):
+                    except httpx.HTTPError, OSError:
                         pass
                     await asyncio.sleep(0.15)
                 else:

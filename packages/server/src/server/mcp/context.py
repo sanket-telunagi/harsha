@@ -24,11 +24,11 @@ from server.loadtest.service import LoadTestService
 from server.paths import get_db_path
 from server.proxy.service import ProxyService
 from server.sequences.service import SequenceService
-from server.tables.service import TableService
 from server.tunnels.service import TunnelService
 
 if TYPE_CHECKING:
     from server.notebooks.service import NotebookService
+    from server.tables.service import TableService
 
 CancelHook = Callable[[], Awaitable[None]]
 
@@ -73,6 +73,7 @@ class ToolContext:
     @classmethod
     def from_state(cls, state: Any, actor: Actor, request_id: str) -> ToolContext:
         from server.notebooks.service import NotebookService
+        from server.tables.service import TableService
 
         return cls(
             actor=actor,

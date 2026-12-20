@@ -110,6 +110,26 @@ def get_external_lib_dir() -> Path:
     return get_lib_dir() / "external"
 
 
+def get_managed_packages_dir() -> Path:
+    """Deduplicated managed site-packages directory for Marimo notebooks (`lib/managed/site-packages`)."""
+    override = os.environ.get("HARSHA_MANAGED_PACKAGES_DIR") or os.environ.get(
+        "TESTER_MANAGED_PACKAGES_DIR"
+    )
+    if override:
+        return Path(override)
+    return get_lib_dir() / "managed" / "site-packages"
+
+
+def get_managed_uv_cache_dir() -> Path:
+    """Content-addressed uv cache shared across managed notebook package installs."""
+    override = os.environ.get("HARSHA_MANAGED_UV_CACHE_DIR") or os.environ.get(
+        "TESTER_MANAGED_UV_CACHE_DIR"
+    )
+    if override:
+        return Path(override)
+    return get_lib_dir() / "managed" / "uv-cache"
+
+
 def get_plugin_data_dir() -> Path:
     """Mutable per-plugin runtime storage (`plugin_data/<plugin-id>/`)."""
     override = os.environ.get("HARSHA_PLUGIN_DATA_DIR") or os.environ.get(

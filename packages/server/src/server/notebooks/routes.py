@@ -39,9 +39,17 @@ from server.auth.service import ALLOWED_ACCESS_TOKEN_SCOPES
 from server.connections.schemas import OkResponse
 from server.database.connection import open_connection
 from server.errors import TesterError
-from server.mcp.context import ToolContext
 from server.mcp.tools import call_tool as mcp_call_tool
 from server.mcp.tools import visible_tools as mcp_visible_tools
+from server.notebooks.packages import (
+    CheckPackagesRequest,
+    InstallPackagesRequest,
+    InstallPackagesResponse,
+    PackageCheckResponse,
+    PackagePolicyView,
+    PackagesListResponse,
+    UpdatePackagePolicyRequest,
+)
 from server.notebooks.schemas import (
     CreateNotebookRequest,
     GrantNotebookShareRequest,
@@ -224,6 +232,90 @@ async def notebooks_share_users(
 ) -> ShareableUsersResponse:
     actor, service, _ = _ctx(request)
     return ShareableUsersResponse(users=service.search_shareable_users(actor, q))
+
+
+# --- Secure Deduplicated Managed Packages ---
+
+
+@get("/api/notebooks/packages", guards=READ_GUARDS)
+async def notebooks_packages_list(
+    request: Request[Any, Any, Any],
+) -> PackagesListResponse:
+    _, service, _ = _ctx(request)
+    return service.packages.list_packages()
+
+
+@post(
+    "/api/notebooks/packages/check",
+    guards=READ_GUARDS,
+    status_code=200,
+    request_max_body_size=BODY_LIMIT,
+)
+async def notebooks_packages_check(
+    request: Request[Any, Any, Any],
+    data: CheckPackagesRequest,
+) -> PackageCheckResponse:
+    actor, service, _ = _ctx(request)
+    return service.packages.check_packages(actor, data.packages)
+
+
+@post(
+    "/api/notebooks/packages/install",
+    guards=WRITE_GUARDS,
+    status_code=200,
+    request_max_body_size=BODY_LIMIT,
+)
+async def notebooks_packages_install(
+    request: Request[Any, Any, Any],
+    data: InstallPackagesRequest,
+) -> InstallPackagesResponse:
+    actor, service, request_id = _ctx(request)
+    return await service.packages.install_packages(actor, data, request_id)
+
+
+@get("/api/notebooks/packages/policy", guards=READ_GUARDS)
+async def notebooks_packages_get_policy(
+    request: Request[Any, Any, Any],
+) -> PackagePolicyView:
+    _, service, _ = _ctx(request)
+    return service.packages.get_policy()
+
+
+@put(
+    "/api/notebooks/packages/policy",
+    guards=WRITE_GUARDS,
+    status_code=200,
+    request_max_body_size=BODY_LIMIT,
+)
+async def notebooks_packages_update_policy(
+    request: Request[Any, Any, Any],
+    data: UpdatePackagePolicyRequest,
+) -> PackagePolicyView:
+    actor, service, request_id = _ctx(request)
+    return await service.packages.update_policy(actor, data, request_id)
+
+
+@delete(
+    "/api/notebooks/packages/{package_name:str}",
+    guards=WRITE_GUARDS,
+    status_code=200,
+)
+async def notebooks_packages_uninstall(
+    request: Request[Any, Any, Any],
+    package_name: FromPath[str],
+) -> OkResponse:
+    actor, service, request_id = _ctx(request)
+    await service.packages.uninstall_package(actor, package_name, request_id)
+    return OkResponse()
+
+
+@get("/api/notebooks/{notebook_id:str}/dependencies", guards=READ_GUARDS)
+async def notebooks_dependencies(
+    request: Request[Any, Any, Any],
+    notebook_id: FromPath[str],
+) -> PackageCheckResponse:
+    actor, service, _ = _ctx(request)
+    return service.check_notebook_dependencies(actor, notebook_id)
 
 
 @get("/api/notebooks/{notebook_id:str}", guards=READ_GUARDS)
@@ -696,6 +788,8 @@ async def notebooks_sdk_call_tool(
     arguments: object = {}
     if isinstance(data, dict):
         arguments = data.get("arguments", {})
+    from server.mcp.context import ToolContext
+
     ctx = ToolContext.from_state(request.app.state, scoped, request_id)
     result = await mcp_call_tool(ctx, tool_name, arguments)
     if result.get("isError"):
@@ -720,9 +814,16 @@ notebook_handlers = [
     notebooks_list,
     notebooks_create,
     notebooks_share_users,
+    notebooks_packages_list,
+    notebooks_packages_check,
+    notebooks_packages_install,
+    notebooks_packages_get_policy,
+    notebooks_packages_update_policy,
+    notebooks_packages_uninstall,
     notebooks_sdk_list_tools,
     notebooks_sdk_call_tool,
     notebooks_get,
+    notebooks_dependencies,
     notebooks_update,
     notebooks_delete,
     notebooks_export,

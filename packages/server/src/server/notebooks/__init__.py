@@ -1,4 +1,5 @@
-from server.notebooks.routes import notebook_handlers
+"""Notebooks subsystem. Import `notebook_handlers` from `server.notebooks.routes`."""
+
 from server.notebooks.service import NotebookService
 
-__all__ = ["NotebookService", "notebook_handlers"]
+__all__ = ["NotebookService"]

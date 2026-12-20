@@ -1,6 +1,6 @@
 from typing import Annotated, Any
 
-from litestar import Request, delete, get, patch, post
+from litestar import Request, delete, get, patch, post, put
 from litestar.handlers.base import BaseRouteHandler
 from litestar.params import Parameter
 
@@ -13,10 +13,14 @@ from server.tables.schemas import (
     DeleteRowsRequest,
     ExportTableRequest,
     ExportTableResponse,
+    GrantTableShareRequest,
     TableRowsPageResponse,
     TableRowSpec,
+    TableShareableUserView,
+    TableShareView,
     UpdateRowRequest,
     UpdateTableMetaRequest,
+    UpdateTableSharingRequest,
     UpsertTableRequest,
     UserTableSpec,
 )
@@ -36,12 +40,24 @@ def _actor(request: Request[Any, Any, Any]) -> Actor:
     return request.scope["state"]["actor"]  # type: ignore[no-any-return]
 
 
+def _request_id(request: Request[Any, Any, Any]) -> str:
+    return str(request.scope["state"].get("request_id", ""))
+
+
 @get("/api/tables", guards=READ_GUARDS)
 async def list_tables(
     request: Request[Any, Any, Any],
     include_rows: Annotated[bool, Parameter(query="include_rows")] = True,
 ) -> list[UserTableSpec]:
     return _svc(request).list_tables(_actor(request), include_rows=include_rows)
+
+
+@get("/api/tables/share-users", guards=READ_GUARDS)
+async def search_table_share_users(
+    request: Request[Any, Any, Any],
+    q: Annotated[str, Parameter(query="q")] = "",
+) -> list[TableShareableUserView]:
+    return _svc(request).search_shareable_users(_actor(request), query=q)
 
 
 @get("/api/tables/{table_ref:str}", guards=READ_GUARDS)
@@ -160,6 +176,57 @@ async def export_table_records(
     return _svc(request).export_table(_actor(request), table_ref, data)
 
 
+@put(
+    "/api/tables/{table_ref:str}/sharing",
+    guards=WRITE_GUARDS,
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
+async def update_table_sharing(
+    request: Request[Any, Any, Any],
+    table_ref: str,
+    data: UpdateTableSharingRequest,
+) -> UserTableSpec:
+    return await _svc(request).update_sharing(
+        _actor(request), table_ref, data, request_id=_request_id(request)
+    )
+
+
+@get("/api/tables/{table_ref:str}/shares", guards=READ_GUARDS)
+async def list_table_shares(
+    request: Request[Any, Any, Any], table_ref: str
+) -> list[TableShareView]:
+    return _svc(request).list_shares(_actor(request), table_ref)
+
+
+@post(
+    "/api/tables/{table_ref:str}/shares",
+    guards=WRITE_GUARDS,
+    status_code=200,
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
+async def grant_table_share(
+    request: Request[Any, Any, Any],
+    table_ref: str,
+    data: GrantTableShareRequest,
+) -> list[TableShareView]:
+    return await _svc(request).grant_share(
+        _actor(request), table_ref, data, request_id=_request_id(request)
+    )
+
+
+@delete(
+    "/api/tables/{table_ref:str}/shares/{user_id:str}",
+    guards=WRITE_GUARDS,
+    status_code=200,
+)
+async def revoke_table_share(
+    request: Request[Any, Any, Any], table_ref: str, user_id: str
+) -> list[TableShareView]:
+    return await _svc(request).revoke_share(
+        _actor(request), table_ref, user_id, request_id=_request_id(request)
+    )
+
+
 @delete(
     "/api/tables/{table_id:str}",
     guards=WRITE_GUARDS,
@@ -171,12 +238,17 @@ async def delete_table(request: Request[Any, Any, Any], table_id: str) -> None:
 
 table_handlers: tuple[BaseRouteHandler, ...] = (
     list_tables,
+    search_table_share_users,
     get_table,
     get_table_rows,
     create_table_row,
     update_table_row,
     delete_table_rows,
     update_table_meta,
+    update_table_sharing,
+    list_table_shares,
+    grant_table_share,
+    revoke_table_share,
     upsert_table,
     capture_table_records,
     export_table_records,

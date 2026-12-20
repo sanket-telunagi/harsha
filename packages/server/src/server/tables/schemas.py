@@ -23,6 +23,8 @@ SchemaMode = Literal["auto_evolve", "strict"]
 ExportFormat = Literal["csv", "json", "ndjson", "sql", "markdown"]
 Visibility = Literal["private", "team", "public"]
 TeamAccess = Literal["none", "read", "write"]
+TableSharePermission = Literal["read", "write", "admin"]
+TableEffectivePermission = Literal["owner", "admin", "write", "read"]
 
 
 class TableColumnSpec(msgspec.Struct, kw_only=True):
@@ -43,6 +45,36 @@ class TableRowSpec(msgspec.Struct, kw_only=True):
     updated_at: str
 
 
+class TableShareView(msgspec.Struct, kw_only=True):
+    id: str
+    table_id: str
+    user_id: str
+    email: str
+    full_name: str
+    permission: TableSharePermission
+    granted_by: str
+    created_at: int
+    updated_at: int
+
+
+class TableShareableUserView(msgspec.Struct, kw_only=True):
+    user_id: str
+    email: str
+    full_name: str
+    in_active_team: bool = False
+    team_role: str | None = None
+
+
+class GrantTableShareRequest(msgspec.Struct, kw_only=True):
+    user_id_or_email: str
+    permission: TableSharePermission = "read"
+
+
+class UpdateTableSharingRequest(msgspec.Struct, kw_only=True):
+    visibility: Visibility
+    team_access: TeamAccess = "none"
+
+
 class UserTableSpec(msgspec.Struct, kw_only=True):
     id: str
     owner_user_id: str
@@ -59,6 +91,12 @@ class UserTableSpec(msgspec.Struct, kw_only=True):
     views: list[dict[str, Any]] = msgspec.field(default_factory=list)
     active_view_id: str = "view_default"
     metadata: dict[str, Any] = msgspec.field(default_factory=dict)
+    effective_permission: TableEffectivePermission = "owner"
+    can_read: bool = True
+    can_write: bool = True
+    can_manage: bool = True
+    is_owner: bool = True
+    share_count: int = 0
     created_at: int
     updated_at: int
 

@@ -115,9 +115,7 @@ def materialize_tool_notebook(
     path = runtime_file_path(owner_user_id, tool_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     content = (
-        sqlite_source
-        if sqlite_source is not None
-        else default_marimo_source(tool_name)
+        sqlite_source if sqlite_source is not None else default_marimo_source(tool_name)
     )
     path.write_text(content, encoding="utf-8")
     return path
@@ -131,14 +129,21 @@ def cleanup_runtime_notebook(owner_user_id: str, tool_id: str) -> None:
 
 def _ensure_sdk_on_sys_path() -> None:
     """Make the bundled `tester` notebook SDK importable by in-process & spawned kernels."""
+    from server.notebooks.packages import ensure_managed_site_packages_on_sys_path
+
     sdk_dir = str(Path(__file__).resolve().parents[1] / "notebooks" / "sdk")
     if sdk_dir not in sys.path:
         sys.path.insert(0, sdk_dir)
-    # Also propagate via PYTHONPATH so Marimo's Windows `spawn` edit-mode kernels can `import tester`.
+    managed_dir = str(ensure_managed_site_packages_on_sys_path())
+    # Also propagate via PYTHONPATH so Marimo's Windows `spawn` edit-mode kernels can `import tester`
+    # and access deduplicated managed packages (appended at END to prevent shadowing).
     existing_pp = os.environ.get("PYTHONPATH", "")
     parts = [p for p in existing_pp.split(os.pathsep) if p] if existing_pp else []
     if sdk_dir not in parts:
-        os.environ["PYTHONPATH"] = os.pathsep.join([sdk_dir, *parts])
+        parts.insert(0, sdk_dir)
+    if managed_dir not in parts:
+        parts.append(managed_dir)
+    os.environ["PYTHONPATH"] = os.pathsep.join(parts)
 
 
 _CACHED_BASE_CONFIG_MANAGER: Any = None
@@ -182,7 +187,7 @@ def _install_proactor_connection_distributor_fallback() -> None:
                             response = self.input_connection.recv()
                             for consumer in list(self.consumers):
                                 consumer(response)
-                    except (EOFError, OSError, StopIteration):
+                    except EOFError, OSError, StopIteration:
                         break
                     except Exception:
                         logger.debug(

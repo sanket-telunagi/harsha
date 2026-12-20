@@ -17,6 +17,12 @@ from server.auth.throttle import record_audit
 from server.database.connection import open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
+from server.notebooks.packages import (
+    NotebookPackageService,
+    PackageCheckResponse,
+    ensure_managed_site_packages_on_sys_path,
+    parse_pep723_dependencies,
+)
 from server.notebooks.paths import (
     get_notebook_file_size_bytes,
     notebook_file_path,
@@ -118,6 +124,7 @@ class NotebookService:
     def __init__(self, writer: DatabaseWriter) -> None:
         self.writer = writer
         self.supervisor = MarimoSupervisor()
+        self.packages = NotebookPackageService(writer)
         self._inprocess_tokens: dict[tuple[str, str], str] = {}
 
     def start(self) -> None:
@@ -812,6 +819,17 @@ class NotebookService:
         )
         self._revoke_inprocess_tokens(notebook_id, user_id=actor.user_id)
 
+    def check_notebook_dependencies(
+        self, actor: Actor, notebook_id: str
+    ) -> PackageCheckResponse:
+        """Inspect PEP 723 dependencies declared in a notebook against the managed package store."""
+        row, _ = self._require_access(actor, notebook_id)
+        nb_file = notebook_file_path(row.id)
+        if not nb_file.is_file():
+            raise TesterError("notebook.not_found", "Notebook file missing.", 404)
+        deps = parse_pep723_dependencies(nb_file.read_text(encoding="utf-8"))
+        return self.packages.check_packages(actor, deps)
+
     def verify_run_access_for_scheduler(
         self, actor: Actor, notebook_id: str
     ) -> tuple[NotebookRow, str]:
@@ -843,10 +861,13 @@ class NotebookService:
             env = dict(os.environ)
             sdk_dir = str(sdk_pythonpath())
             server_src_dir = _SERVER_SRC_DIR
+            managed_dir = str(ensure_managed_site_packages_on_sys_path())
             prev_pp = env.get("PYTHONPATH", "")
             parts = [sdk_dir, server_src_dir]
             if prev_pp:
                 parts.append(prev_pp)
+            if managed_dir not in parts:
+                parts.append(managed_dir)
             env["PYTHONPATH"] = os.pathsep.join(parts)
             env["TESTER_API_URL"] = api_url.rstrip("/")
             env["TESTER_TOKEN"] = token

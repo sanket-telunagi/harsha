@@ -13,10 +13,13 @@ from server.sequences.schemas import (
 from server.tables.schemas import (
     ColumnType,
     ExportTableRequest,
+    GrantTableShareRequest,
     SchemaMode,
     TableColumnSpec,
     TableRowSpec,
+    TableSharePermission,
     TeamAccess,
+    UpdateTableSharingRequest,
     UpsertTableRequest,
     Visibility,
 )
@@ -252,6 +255,69 @@ async def delete_table(ctx: ToolContext, args: TableRefArguments) -> Payload:
     table = ctx.require_tables().get_table(ctx.actor, args.table_ref)
     await ctx.require_tables().delete_table(ctx.actor, table.id)
     return {"ok": True, "tableId": table.id}
+
+
+class UpdateTableSharingArguments(Arguments):
+    table_ref: TableRef
+    visibility: Visibility
+    team_access: TeamAccess = "none"
+
+
+async def update_table_sharing(
+    ctx: ToolContext, args: UpdateTableSharingArguments
+) -> Payload:
+    table = await ctx.require_tables().update_sharing(
+        ctx.actor,
+        args.table_ref,
+        UpdateTableSharingRequest(
+            visibility=args.visibility, team_access=args.team_access
+        ),
+        request_id=ctx.request_id,
+    )
+    return {"table": msgspec.to_builtins(table)}
+
+
+async def list_table_shares(ctx: ToolContext, args: TableRefArguments) -> Payload:
+    shares = ctx.require_tables().list_shares(ctx.actor, args.table_ref)
+    return {"shares": [msgspec.to_builtins(s) for s in shares]}
+
+
+class GrantTableShareArguments(Arguments):
+    table_ref: TableRef
+    user_id_or_email: Annotated[str, msgspec.Meta(min_length=1, max_length=256)]
+    permission: TableSharePermission = "read"
+
+
+async def grant_table_share(
+    ctx: ToolContext, args: GrantTableShareArguments
+) -> Payload:
+    shares = await ctx.require_tables().grant_share(
+        ctx.actor,
+        args.table_ref,
+        GrantTableShareRequest(
+            user_id_or_email=args.user_id_or_email,
+            permission=args.permission,
+        ),
+        request_id=ctx.request_id,
+    )
+    return {"shares": [msgspec.to_builtins(s) for s in shares]}
+
+
+class RevokeTableShareArguments(Arguments):
+    table_ref: TableRef
+    user_id: Annotated[str, msgspec.Meta(min_length=1, max_length=128)]
+
+
+async def revoke_table_share(
+    ctx: ToolContext, args: RevokeTableShareArguments
+) -> Payload:
+    shares = await ctx.require_tables().revoke_share(
+        ctx.actor,
+        args.table_ref,
+        args.user_id,
+        request_id=ctx.request_id,
+    )
+    return {"shares": [msgspec.to_builtins(s) for s in shares]}
 
 
 # Sequences

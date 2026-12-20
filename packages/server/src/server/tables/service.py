@@ -16,12 +16,8 @@ import apsw
 import uuid_utils
 
 from server.auth.actor import Actor
-from server.authz import (
-    can_admin_shared,
-    can_read_shared,
-    can_write_shared,
-    resolve_visibility,
-)
+from server.auth.throttle import record_audit
+from server.authz import resolve_visibility
 from server.database.connection import open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
@@ -34,13 +30,62 @@ from server.tables.schemas import (
     DeleteRowsRequest,
     ExportTableRequest,
     ExportTableResponse,
+    GrantTableShareRequest,
     TableColumnSpec,
+    TableEffectivePermission,
     TableRowsPageResponse,
     TableRowSpec,
+    TableShareableUserView,
+    TableShareView,
     UpdateTableMetaRequest,
+    UpdateTableSharingRequest,
     UpsertTableRequest,
     UserTableSpec,
 )
+
+_PERM_RANK: dict[TableEffectivePermission, int] = {
+    "read": 1,
+    "write": 2,
+    "admin": 3,
+    "owner": 4,
+}
+
+
+def resolve_table_permission(
+    actor: Actor,
+    owner_user_id: str,
+    visibility: str,
+    team_id: str | None,
+    team_access: str,
+    direct_share_permission: str | None = None,
+) -> TableEffectivePermission | None:
+    """Resolve effective RBAC permission for a Notion Table (owner > admin > write > read > None)."""
+    if actor.platform_role == "admin" or owner_user_id == actor.user_id:
+        return "owner"
+
+    best: TableEffectivePermission | None = None
+
+    def _consider(perm: TableEffectivePermission) -> None:
+        nonlocal best
+        if best is None or _PERM_RANK[perm] > _PERM_RANK[best]:
+            best = perm
+
+    if direct_share_permission in ("read", "write", "admin"):
+        _consider(direct_share_permission)  # type: ignore[arg-type]
+
+    if visibility == "team" and actor.team_id is not None and team_id == actor.team_id:
+        if actor.team_role == "owner":
+            _consider("admin")
+        if team_access == "write":
+            _consider("write")
+        elif team_access == "read":
+            _consider("read")
+
+    if visibility == "public":
+        _consider("read")
+
+    return best
+
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?")
 _NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9]+")
@@ -105,7 +150,7 @@ def _normalize_cell_value(value: Any, col_type: ColumnType) -> Any:
     ):
         try:
             return float(value) if "." in str(value) else int(value)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return str(value)
     if col_type == "json" and isinstance(value, str):
         try:
@@ -320,6 +365,9 @@ class TableService:
         rows: list[TableRowSpec],
         *,
         row_count: int | None = None,
+        actor: Actor | None = None,
+        direct_share: str | None = None,
+        share_count: int = 0,
     ) -> UserTableSpec:
         raw_cols = json.loads(row["columns_json"] or "[]")
         cols = [
@@ -335,12 +383,27 @@ class TableService:
         ]
         views = json.loads(row["views_json"] or "[]")
         metadata = json.loads(row["metadata_json"] or "{}")
+        vis = row.get("visibility") or "private"
+        t_access = row.get("team_access") or "none"
+        eff_perm: TableEffectivePermission = "owner"
+        is_owner = True
+        if actor is not None:
+            resolved = resolve_table_permission(
+                actor,
+                row["owner_user_id"],
+                vis,
+                row.get("team_id"),
+                t_access,
+                direct_share,
+            )
+            eff_perm = resolved or "read"
+            is_owner = row["owner_user_id"] == actor.user_id
         return UserTableSpec(
             id=row["id"],
             owner_user_id=row["owner_user_id"],
             team_id=row.get("team_id"),
-            visibility=row.get("visibility") or "private",
-            team_access=row.get("team_access") or "none",
+            visibility=vis,
+            team_access=t_access,
             name=row["name"],
             description=row["description"],
             primary_key_column=row["primary_key_column"],
@@ -351,6 +414,12 @@ class TableService:
             views=views,
             active_view_id=row["active_view_id"] or "view_default",
             metadata=metadata,
+            effective_permission=eff_perm,
+            can_read=eff_perm in ("read", "write", "admin", "owner"),
+            can_write=eff_perm in ("write", "admin", "owner"),
+            can_manage=eff_perm in ("admin", "owner"),
+            is_owner=is_owner,
+            share_count=int(share_count),
             created_at=int(row["created_at"]),
             updated_at=int(row["updated_at"]),
         )
@@ -395,23 +464,54 @@ class TableService:
     )
     _TABLE_SELECT = f"SELECT {', '.join(_TABLE_COLS)} FROM user_tables"
 
+    @staticmethod
+    def _direct_share_for_user(
+        conn: apsw.Connection, table_id: str, user_id: str
+    ) -> str | None:
+        row = conn.execute(
+            "SELECT permission FROM user_table_shares WHERE table_id = ? AND user_id = ?",
+            (table_id, user_id),
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    @staticmethod
+    def _share_counts(conn: apsw.Connection, table_ids: list[str]) -> dict[str, int]:
+        if not table_ids:
+            return {}
+        placeholders = ",".join("?" for _ in table_ids)
+        cur = conn.execute(
+            f"SELECT table_id, COUNT(*) FROM user_table_shares "
+            f"WHERE table_id IN ({placeholders}) GROUP BY table_id",
+            table_ids,
+        )
+        return {str(tid): int(cnt) for tid, cnt in cur}
+
     def list_tables(
         self, actor: Actor, *, include_rows: bool = True
     ) -> list[UserTableSpec]:
         conn = self._conn()
         try:
-            if actor.team_id:
+            if actor.platform_role == "admin":
+                cur = conn.execute(f"{self._TABLE_SELECT} ORDER BY updated_at DESC")
+            elif actor.team_id:
                 cur = conn.execute(
-                    f"{self._TABLE_SELECT} WHERE owner_user_id = ? "
-                    "OR (visibility = 'team' AND team_id = ? AND team_access IN ('read', 'write')) "
-                    "OR visibility = 'public' ORDER BY updated_at DESC",
-                    (actor.user_id, actor.team_id),
+                    f"SELECT {', '.join(f't.{c}' for c in self._TABLE_COLS)} "
+                    "FROM user_tables t "
+                    "LEFT JOIN user_table_shares s ON s.table_id = t.id AND s.user_id = ? "
+                    "WHERE t.owner_user_id = ? "
+                    "OR s.user_id = ? "
+                    "OR (t.visibility = 'team' AND t.team_id = ? AND t.team_access IN ('read', 'write')) "
+                    "OR t.visibility = 'public' ORDER BY t.updated_at DESC",
+                    (actor.user_id, actor.user_id, actor.user_id, actor.team_id),
                 )
             else:
                 cur = conn.execute(
-                    f"{self._TABLE_SELECT} WHERE owner_user_id = ? OR visibility = 'public' "
-                    "ORDER BY updated_at DESC",
-                    (actor.user_id,),
+                    f"SELECT {', '.join(f't.{c}' for c in self._TABLE_COLS)} "
+                    "FROM user_tables t "
+                    "LEFT JOIN user_table_shares s ON s.table_id = t.id AND s.user_id = ? "
+                    "WHERE t.owner_user_id = ? OR s.user_id = ? OR t.visibility = 'public' "
+                    "ORDER BY t.updated_at DESC",
+                    (actor.user_id, actor.user_id, actor.user_id),
                 )
             rows = [dict(zip(self._TABLE_COLS, r, strict=True)) for r in cur]
             if not rows:
@@ -419,6 +519,14 @@ class TableService:
 
             table_ids = [r["id"] for r in rows]
             placeholders = ",".join("?" for _ in table_ids)
+            direct_cur = conn.execute(
+                f"SELECT table_id, permission FROM user_table_shares "
+                f"WHERE user_id = ? AND table_id IN ({placeholders})",
+                [actor.user_id, *table_ids],
+            )
+            direct_shares = {str(tid): str(perm) for tid, perm in direct_cur}
+            share_counts = self._share_counts(conn, table_ids)
+
             if not include_rows:
                 counts_cur = conn.execute(
                     f"SELECT table_id, COUNT(*) FROM user_table_rows "
@@ -427,7 +535,14 @@ class TableService:
                 )
                 counts = {str(tid): int(cnt) for tid, cnt in counts_cur}
                 return [
-                    self._row_to_spec(r, [], row_count=counts.get(r["id"], 0))
+                    self._row_to_spec(
+                        r,
+                        [],
+                        row_count=counts.get(r["id"], 0),
+                        actor=actor,
+                        direct_share=direct_shares.get(r["id"]),
+                        share_count=share_counts.get(r["id"], 0),
+                    )
                     for r in rows
                 ]
 
@@ -458,7 +573,16 @@ class TableService:
                         updated_at=str(updated_at),
                     )
                 )
-            return [self._row_to_spec(r, rows_by_table[r["id"]]) for r in rows]
+            return [
+                self._row_to_spec(
+                    r,
+                    rows_by_table[r["id"]],
+                    actor=actor,
+                    direct_share=direct_shares.get(r["id"]),
+                    share_count=share_counts.get(r["id"], 0),
+                )
+                for r in rows
+            ]
         finally:
             conn.close()
 
@@ -472,34 +596,54 @@ class TableService:
                 (table_ref, table_ref),
             )
             candidates = [dict(zip(self._TABLE_COLS, r, strict=True)) for r in cur]
-            accessible = [
-                r
-                for r in candidates
-                if can_read_shared(
+            accessible: list[tuple[dict[str, Any], str | None]] = []
+            for r in candidates:
+                direct = self._direct_share_for_user(conn, r["id"], actor.user_id)
+                perm = resolve_table_permission(
                     actor,
                     r["owner_user_id"],
                     r.get("visibility") or "private",
                     r.get("team_id"),
                     r.get("team_access") or "none",
+                    direct,
                 )
-            ]
+                if perm is not None:
+                    accessible.append((r, direct))
             if not accessible:
                 raise TesterError(
                     "table.not_found", f"Table '{table_ref}' not found.", 404
                 )
             # Prefer user's own table if multiple names match (e.g. own vs public/team)
-            row = next(
-                (r for r in accessible if r["owner_user_id"] == actor.user_id),
+            row, direct_share = next(
+                (
+                    pair
+                    for pair in accessible
+                    if pair[0]["owner_user_id"] == actor.user_id
+                ),
                 accessible[0],
             )
+            share_count = self._share_counts(conn, [row["id"]]).get(row["id"], 0)
             if not include_rows:
                 cnt_row = conn.execute(
                     "SELECT COUNT(*) FROM user_table_rows WHERE table_id = ?",
                     (row["id"],),
                 ).fetchone()
                 total = int(cnt_row[0]) if cnt_row else 0
-                return self._row_to_spec(row, [], row_count=total)
-            return self._row_to_spec(row, self._load_table_rows(conn, row["id"]))
+                return self._row_to_spec(
+                    row,
+                    [],
+                    row_count=total,
+                    actor=actor,
+                    direct_share=direct_share,
+                    share_count=share_count,
+                )
+            return self._row_to_spec(
+                row,
+                self._load_table_rows(conn, row["id"]),
+                actor=actor,
+                direct_share=direct_share,
+                share_count=share_count,
+            )
         finally:
             conn.close()
 
@@ -635,7 +779,7 @@ class TableService:
                 if col_type in ("number", "rating", "progress"):
                     try:
                         return (0, float(val))  # type: ignore[arg-type]
-                    except (TypeError, ValueError):
+                    except TypeError, ValueError:
                         return (1, str(val).lower())
                 if col_type == "checkbox":
                     return 1 if val else 0
@@ -680,7 +824,11 @@ class TableService:
                     existing[3] or "private",
                     existing[4] or "none",
                 )
-                if not can_write_shared(actor, ex_owner, ex_vis, ex_team, ex_access):
+                direct = self._direct_share_for_user(conn, table_id, actor.user_id)
+                perm = resolve_table_permission(
+                    actor, ex_owner, ex_vis, ex_team, ex_access, direct
+                )
+                if perm not in ("write", "admin", "owner"):
                     raise TesterError(
                         "table.forbidden",
                         "You do not have write access to this table.",
@@ -689,10 +837,10 @@ class TableService:
                 if (
                     (req.visibility is not None and vis != ex_vis)
                     or (req.team_access is not None and team_access != ex_access)
-                ) and not can_admin_shared(actor, ex_owner, ex_vis, ex_team):
+                ) and perm not in ("admin", "owner"):
                     raise TesterError(
                         "table.forbidden",
-                        "Only the table owner can change visibility settings.",
+                        "Only the table owner or admin can change visibility settings.",
                         403,
                     )
                 eff_vis = vis if req.visibility is not None else ex_vis
@@ -820,6 +968,9 @@ class TableService:
                     "updated_at": now_ms,
                 },
                 req.rows,
+                actor=actor,
+                direct_share=self._direct_share_for_user(conn, table_id, actor.user_id),
+                share_count=self._share_counts(conn, [table_id]).get(table_id, 0),
             )
 
         async with self._lock_for(f"{table_id}"):
@@ -835,13 +986,7 @@ class TableService:
         notes: str | None = None,
     ) -> TableRowSpec:
         table = self.get_table(actor, table_ref, include_rows=False)
-        if not can_write_shared(
-            actor,
-            table.owner_user_id,
-            table.visibility,
-            table.team_id,
-            table.team_access,
-        ):
+        if not table.can_write:
             raise TesterError(
                 "table.forbidden",
                 "You do not have write access to this table.",
@@ -924,13 +1069,7 @@ class TableService:
         self, actor: Actor, table_ref: str, req: CreateRowRequest
     ) -> TableRowSpec:
         table = self.get_table(actor, table_ref, include_rows=False)
-        if not can_write_shared(
-            actor,
-            table.owner_user_id,
-            table.visibility,
-            table.team_id,
-            table.team_access,
-        ):
+        if not table.can_write:
             raise TesterError(
                 "table.forbidden",
                 "You do not have write access to this table.",
@@ -985,13 +1124,7 @@ class TableService:
         self, actor: Actor, table_ref: str, req: DeleteRowsRequest
     ) -> int:
         table = self.get_table(actor, table_ref, include_rows=False)
-        if not can_write_shared(
-            actor,
-            table.owner_user_id,
-            table.visibility,
-            table.team_id,
-            table.team_access,
-        ):
+        if not table.can_write:
             raise TesterError(
                 "table.forbidden",
                 "You do not have write access to this table.",
@@ -1020,13 +1153,7 @@ class TableService:
         self, actor: Actor, table_ref: str, req: UpdateTableMetaRequest
     ) -> UserTableSpec:
         table = self.get_table(actor, table_ref, include_rows=False)
-        if not can_write_shared(
-            actor,
-            table.owner_user_id,
-            table.visibility,
-            table.team_id,
-            table.team_access,
-        ):
+        if not table.can_write:
             raise TesterError(
                 "table.forbidden",
                 "You do not have write access to this table.",
@@ -1038,12 +1165,10 @@ class TableService:
         if (
             (req.visibility is not None and vis != table.visibility)
             or (req.team_access is not None and team_access != table.team_access)
-        ) and not can_admin_shared(
-            actor, table.owner_user_id, table.visibility, table.team_id
-        ):
+        ) and not table.can_manage:
             raise TesterError(
                 "table.forbidden",
-                "Only the table owner can change visibility settings.",
+                "Only the table owner or admin can change visibility settings.",
                 403,
             )
 
@@ -1143,32 +1268,31 @@ class TableService:
                     (target, target),
                 )
                 candidates = [dict(zip(self._TABLE_COLS, r, strict=True)) for r in cur]
-                # Prefer own table; otherwise any accessible team/public table
+                # Prefer own table; otherwise any accessible shared/team/public table
                 row = next(
                     (r for r in candidates if r["owner_user_id"] == actor.user_id), None
                 )
+                row_perm: TableEffectivePermission | None = (
+                    "owner" if row is not None else None
+                )
                 if row is None:
-                    row = next(
-                        (
-                            r
-                            for r in candidates
-                            if can_read_shared(
-                                actor,
-                                r["owner_user_id"],
-                                r.get("visibility") or "private",
-                                r.get("team_id"),
-                                r.get("team_access") or "none",
-                            )
-                        ),
-                        None,
-                    )
-                if row is not None and not can_write_shared(
-                    actor,
-                    row["owner_user_id"],
-                    row.get("visibility") or "private",
-                    row.get("team_id"),
-                    row.get("team_access") or "none",
-                ):
+                    for candidate in candidates:
+                        direct = self._direct_share_for_user(
+                            conn, candidate["id"], actor.user_id
+                        )
+                        perm = resolve_table_permission(
+                            actor,
+                            candidate["owner_user_id"],
+                            candidate.get("visibility") or "private",
+                            candidate.get("team_id"),
+                            candidate.get("team_access") or "none",
+                            direct,
+                        )
+                        if perm is not None:
+                            row = candidate
+                            row_perm = perm
+                            break
+                if row is not None and row_perm not in ("write", "admin", "owner"):
                     raise TesterError(
                         "table.forbidden",
                         "You do not have write permission to capture into this table.",
@@ -1365,20 +1489,274 @@ class TableService:
     async def delete_table(self, actor: Actor, table_id: str) -> None:
         def _del(conn: apsw.Connection) -> None:
             row = conn.execute(
-                "SELECT owner_user_id, visibility, team_id FROM user_tables WHERE id = ?",
+                "SELECT owner_user_id, visibility, team_id, team_access FROM user_tables WHERE id = ?",
                 (table_id,),
             ).fetchone()
             if row is None:
                 return
-            if not can_admin_shared(actor, row[0], row[1] or "private", row[2]):
+            direct = self._direct_share_for_user(conn, table_id, actor.user_id)
+            perm = resolve_table_permission(
+                actor,
+                row[0],
+                row[1] or "private",
+                row[2],
+                row[3] or "none",
+                direct,
+            )
+            if perm not in ("admin", "owner"):
                 raise TesterError(
                     "table.forbidden",
-                    "Only the table owner can delete this table.",
+                    "Only the table owner or admin can delete this table.",
                     403,
                 )
             conn.execute("DELETE FROM user_tables WHERE id = ?", (table_id,))
 
         await self.writer.execute_write(_del)
+
+    # --- Per-User & Team RBAC Sharing ---
+
+    def _list_shares_conn(
+        self, conn: apsw.Connection, table_id: str
+    ) -> list[TableShareView]:
+        cur = conn.execute(
+            """
+            SELECT s.id, s.table_id, s.user_id, u.email, u.full_name,
+                   s.permission, s.granted_by, s.created_at, s.updated_at
+            FROM user_table_shares s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.table_id = ?
+            ORDER BY s.created_at ASC
+            """,
+            (table_id,),
+        )
+        return [
+            TableShareView(
+                id=str(r[0]),
+                table_id=str(r[1]),
+                user_id=str(r[2]),
+                email=str(r[3]),
+                full_name=str(r[4]),
+                permission=r[5],  # type: ignore[arg-type]
+                granted_by=str(r[6]),
+                created_at=int(r[7]),
+                updated_at=int(r[8]),
+            )
+            for r in cur
+        ]
+
+    def search_shareable_users(
+        self, actor: Actor, query: str = ""
+    ) -> list[TableShareableUserView]:
+        from server.notebooks.repository import list_shareable_users
+
+        conn = self._conn()
+        try:
+            users = list_shareable_users(conn, actor, query=query)
+            return [
+                TableShareableUserView(
+                    user_id=u.id,
+                    email=u.email,
+                    full_name=u.full_name,
+                    in_active_team=u.in_active_team,
+                    team_role=u.team_role,
+                )
+                for u in users
+            ]
+        finally:
+            conn.close()
+
+    async def update_sharing(
+        self,
+        actor: Actor,
+        table_ref: str,
+        req: UpdateTableSharingRequest,
+        request_id: str = "",
+    ) -> UserTableSpec:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        if not table.can_manage:
+            raise TesterError(
+                "table.forbidden",
+                "Only the table owner or admin can manage sharing settings.",
+                403,
+            )
+        vis, team_id, team_access = resolve_visibility(
+            actor, req.visibility, req.team_access
+        )
+        now_ms = int(time.time() * 1000)
+
+        def _write(conn: apsw.Connection) -> None:
+            conn.execute(
+                """
+                UPDATE user_tables
+                SET visibility = ?, team_id = ?, team_access = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (vis, team_id, team_access, now_ms, table.id),
+            )
+            record_audit(
+                conn,
+                "table.share.general",
+                "success",
+                request_id,
+                actor_user_id=actor.user_id,
+                team_id=actor.team_id,
+                credential=actor.credential,
+                details={
+                    "tableId": table.id,
+                    "visibility": vis,
+                    "teamAccess": team_access,
+                    "teamId": team_id,
+                },
+            )
+
+        async with self._lock_for(f"{table.id}"):
+            await self.writer.execute_write(_write)
+        return self.get_table(actor, table.id, include_rows=False)
+
+    def list_shares(self, actor: Actor, table_ref: str) -> list[TableShareView]:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        if not table.can_manage:
+            raise TesterError(
+                "table.forbidden",
+                "Only the table owner or admin can view table shares.",
+                403,
+            )
+        conn = self._conn()
+        try:
+            return self._list_shares_conn(conn, table.id)
+        finally:
+            conn.close()
+
+    async def grant_share(
+        self,
+        actor: Actor,
+        table_ref: str,
+        req: GrantTableShareRequest,
+        request_id: str = "",
+    ) -> list[TableShareView]:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        if not table.can_manage:
+            raise TesterError(
+                "table.forbidden",
+                "Only the table owner or admin can grant table access.",
+                403,
+            )
+        if req.permission not in ("read", "write", "admin"):
+            raise TesterError(
+                "table.invalid_permission",
+                "Permission must be 'read', 'write', or 'admin'.",
+                400,
+            )
+
+        from server.notebooks.repository import find_active_user_by_id_or_email
+
+        conn = self._conn()
+        try:
+            target = find_active_user_by_id_or_email(conn, req.user_id_or_email)
+        finally:
+            conn.close()
+
+        if target is None:
+            raise TesterError(
+                "table.user_not_found",
+                "No active user found with that email or user ID.",
+                404,
+            )
+        if target["id"] == table.owner_user_id:
+            raise TesterError(
+                "table.invalid_share",
+                "The table owner already has full control.",
+                400,
+            )
+
+        share_id = f"tsh_{uuid_utils.uuid7()}"
+        now_ms = int(time.time() * 1000)
+
+        def _write(conn: apsw.Connection) -> None:
+            conn.execute(
+                """
+                INSERT INTO user_table_shares (
+                    id, table_id, user_id, permission, granted_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(table_id, user_id) DO UPDATE SET
+                    permission = excluded.permission,
+                    granted_by = excluded.granted_by,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    share_id,
+                    table.id,
+                    target["id"],
+                    req.permission,
+                    actor.user_id,
+                    now_ms,
+                    now_ms,
+                ),
+            )
+            conn.execute(
+                "UPDATE user_tables SET updated_at = ? WHERE id = ?",
+                (now_ms, table.id),
+            )
+            record_audit(
+                conn,
+                "table.share.grant",
+                "success",
+                request_id,
+                actor_user_id=actor.user_id,
+                team_id=actor.team_id,
+                credential=actor.credential,
+                details={
+                    "tableId": table.id,
+                    "targetUserId": target["id"],
+                    "permission": req.permission,
+                },
+            )
+
+        await self.writer.execute_write(_write)
+        return self.list_shares(actor, table.id)
+
+    async def revoke_share(
+        self,
+        actor: Actor,
+        table_ref: str,
+        user_id: str,
+        request_id: str = "",
+    ) -> list[TableShareView]:
+        table = self.get_table(actor, table_ref, include_rows=False)
+        if not table.can_manage:
+            raise TesterError(
+                "table.forbidden",
+                "Only the table owner or admin can revoke table access.",
+                403,
+            )
+        now_ms = int(time.time() * 1000)
+
+        def _write(conn: apsw.Connection) -> bool:
+            conn.execute(
+                "DELETE FROM user_table_shares WHERE table_id = ? AND user_id = ?",
+                (table.id, user_id),
+            )
+            removed = conn.changes() > 0
+            if removed:
+                conn.execute(
+                    "UPDATE user_tables SET updated_at = ? WHERE id = ?",
+                    (now_ms, table.id),
+                )
+                record_audit(
+                    conn,
+                    "table.share.revoke",
+                    "success",
+                    request_id,
+                    actor_user_id=actor.user_id,
+                    team_id=actor.team_id,
+                    credential=actor.credential,
+                    details={"tableId": table.id, "targetUserId": user_id},
+                )
+            return removed
+
+        if not await self.writer.execute_write(_write):
+            raise TesterError("table.share_not_found", "Share grant not found.", 404)
+        return self.list_shares(actor, table.id)
 
     def export_table(
         self, actor: Actor, table_ref: str, req: ExportTableRequest

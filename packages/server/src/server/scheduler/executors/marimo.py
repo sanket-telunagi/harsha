@@ -144,11 +144,15 @@ class MarimoExecutor(JobExecutor):
                 "-o",
                 str(out_file),
             ]
+            from server.notebooks.packages import (
+                ensure_managed_site_packages_on_sys_path,
+            )
             from server.security.env import scrubbed_subprocess_env
 
             env = scrubbed_subprocess_env()
             sdk_dir = str(sdk_pythonpath())
-            env["PYTHONPATH"] = sdk_dir
+            managed_dir = str(ensure_managed_site_packages_on_sys_path())
+            env["PYTHONPATH"] = os.pathsep.join([sdk_dir, managed_dir])
             env["TESTER_API_URL"] = self._api_url_getter().rstrip("/")
             if ephemeral_token:
                 env["TESTER_TOKEN"] = ephemeral_token

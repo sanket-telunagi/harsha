@@ -1,6 +1,5 @@
-"""Backend persistent storage, concurrent capture, and extendable export for Tables."""
+"""Tables subsystem. Import `table_handlers` from `server.tables.routes`."""
 
-from server.tables.routes import table_handlers
 from server.tables.service import TableService
 
-__all__ = ["TableService", "table_handlers"]
+__all__ = ["TableService"]
