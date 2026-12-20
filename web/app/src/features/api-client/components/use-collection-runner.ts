@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { runScript } from "../../api-studio/scripts/run";
-import { preallocateSequences } from "../../tables/sequences-api";
+import { preallocateSequencesForCode } from "../../tables/sequences-api";
 import { tablesApi } from "../../tables/tables-api";
 import { apiClient, type CollectionDetail, type RequestSummary } from "../api";
 import {
@@ -460,7 +460,7 @@ export function useCollectionRunner({
           loadRequest: apiClient.getRequest,
           send: apiClient.send,
           runScript: (input, timeoutMs, options) => runScript(input, timeoutMs, options),
-          sequences: preallocateSequences,
+          sequences: preallocateSequencesForCode,
           capture: async (op, source) => {
             await tablesApi.capture({
               table: op.table,
