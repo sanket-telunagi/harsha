@@ -730,13 +730,13 @@ export function PropertyInspector({
                     UI Renderer
                   </label>
                   <StyledSelect
-                    value={String(widgetNode.config?.renderMode ?? "native")}
+                    value={String(widgetNode.config?.renderMode ?? "iframe")}
                     onValueChange={(v) => handleConfigChange("renderMode", v)}
                     testId="inspector-marimo-rendermode"
                     className={selectClass}
                     options={[
-                      { value: "native", label: "Native UI (No Iframe)" },
-                      { value: "iframe", label: "Marimo App (Iframe)" },
+                      { value: "iframe", label: "Full Marimo UI (Reactive)" },
+                      { value: "native", label: "Headless Static Preview" },
                     ]}
                   />
                 </div>

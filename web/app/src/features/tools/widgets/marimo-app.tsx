@@ -52,7 +52,7 @@ export function MarimoAppWidget({ node }: { node: WidgetInstanceNode }) {
   const notebookId = String(inputs.notebookId ?? node.config?.notebookId ?? "").trim();
   const configuredMode: NotebookMode = node.config?.mode === "edit" ? "edit" : "run";
   const configuredRenderMode: MarimoRenderMode =
-    node.config?.renderMode === "iframe" || configuredMode === "edit" ? "iframe" : "native";
+    node.config?.renderMode === "native" && configuredMode !== "edit" ? "native" : "iframe";
   const height = Math.max(280, Number(node.config?.height ?? 620));
   const passStateParams = node.config?.passParams !== false;
 

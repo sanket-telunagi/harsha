@@ -830,3 +830,108 @@ def test_inprocess_marimo_asgi_notebooks_and_custom_tools() -> None:
         # Outsider cannot access Alice's private custom tool marimo app
         _as(client, outsider.session)
         assert client.get(f"/api/marimo/{tid}/").status_code == 404
+
+
+def test_inprocess_marimo_live_execution_print_imports_and_reactivity() -> None:
+    """Verify real in-process Marimo execution (run + edit modes) over WebSocket:
+    - Python imports (`math`, `tester`) work
+    - `print()` statements stream to cell console output
+    - Reactive cells propagate values and report execution status/timing
+    - Edit mode works on Windows ProactorEventLoop via ConnectionDistributor fallback
+    """
+    import json
+
+    env = _seed_team_users()
+    alice = env["alice"]
+
+    reactive_source = """import marimo
+
+__generated_with = "0.26.1"
+app = marimo.App()
+
+
+@app.cell
+def _():
+    import math
+    import marimo as mo
+    import tester
+
+    print("HELLO_FROM_MARIMO_PRINT")
+    base_val = int(math.sqrt(25))
+    mo.md(f"Base={base_val} sdk={hasattr(tester, 'whoami')}")
+    return base_val, math, mo, tester
+
+
+@app.cell
+def _(base_val, mo):
+    doubled = base_val * 7
+    print(f"REACTIVE_DOUBLED={doubled}")
+    mo.md(f"Doubled={doubled}")
+    return (doubled,)
+
+
+if __name__ == "__main__":
+    app.run()
+"""
+
+    with TestClient(app=create_app()) as client:
+        _as(client, alice.session)
+        nb_res = client.post(
+            "/api/notebooks",
+            headers=WEB_HEADERS,
+            json={
+                "title": "Live Reactive Test",
+                "template": "blank",
+                "visibility": "private",
+            },
+        )
+        assert nb_res.status_code == 201, nb_res.text
+        nb_id = nb_res.json()["notebook"]["id"]
+
+        patch_res = client.patch(
+            f"/api/notebooks/{nb_id}",
+            headers=WEB_HEADERS,
+            json={"sourceCode": reactive_source},
+        )
+        assert patch_res.status_code == 200, patch_res.text
+
+        for mode in ("run", "edit"):
+            r_html = client.get(f"/api/marimo/notebooks/{nb_id}/{mode}/")
+            assert r_html.status_code == 200, r_html.text
+
+            session_id = f"sess-live-{mode}"
+
+            with client.websocket_connect(
+                f"/api/marimo/notebooks/{nb_id}/{mode}/ws?session_id={session_id}"
+            ) as ws:
+                # Drain messages until completed-run (auto_instantiate=True runs cells automatically)
+                raw_events: list[str] = []
+                for _ in range(160):
+                    raw = ws.receive_text()
+                    raw_events.append(raw)
+                    msg = json.loads(raw)
+                    marimo_msg = (
+                        msg.get("data", {}).get("marimo")
+                        if msg.get("event") == "marimo"
+                        else msg
+                    )
+                    if (
+                        isinstance(marimo_msg, dict)
+                        and marimo_msg.get("op") == "completed-run"
+                    ):
+                        break
+
+            all_events_blob = "\n".join(raw_events)
+            assert "HELLO_FROM_MARIMO_PRINT" in all_events_blob, (
+                f"[{mode}] print() output missing from WS stream"
+            )
+            assert "REACTIVE_DOUBLED=35" in all_events_blob, (
+                f"[{mode}] reactive cell print() missing from WS stream"
+            )
+            assert "Base=5 sdk=True" in all_events_blob, (
+                f"[{mode}] import/output missing from WS stream"
+            )
+            assert "Doubled=35" in all_events_blob, (
+                f"[{mode}] reactive output missing from WS stream"
+            )
+

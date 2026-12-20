@@ -1,8 +1,25 @@
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { Field, FieldLabel } from "@/components/ui/field";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "@/components/ui/pagination";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
-export const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
+export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 export function getViewportPageSize(): number {
   if (typeof window === "undefined") return 15;
@@ -32,10 +49,7 @@ export function usePagination<T>(items: T[], defaultPageSize?: number, resetKey?
   const startIdx = (safePage - 1) * pageSize;
   const endIdx = Math.min(startIdx + pageSize, totalItems);
 
-  const pageItems = useMemo(
-    () => items.slice(startIdx, endIdx),
-    [items, startIdx, endIdx],
-  );
+  const pageItems = useMemo(() => items.slice(startIdx, endIdx), [items, startIdx, endIdx]);
 
   const handlePageSizeChange = (nextSize: number) => {
     setPageSize(nextSize);
@@ -77,6 +91,20 @@ export interface TablePaginationBarProps {
   className?: string;
 }
 
+function getVisiblePages(page: number, totalPages: number): (number | "ellipsis")[] {
+  if (totalPages <= 5) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages: (number | "ellipsis")[] = [1];
+  const start = Math.max(2, page - 1);
+  const end = Math.min(totalPages - 1, page + 1);
+  if (start > 2) pages.push("ellipsis");
+  for (let p = start; p <= end; p += 1) pages.push(p);
+  if (end < totalPages - 1) pages.push("ellipsis");
+  pages.push(totalPages);
+  return pages;
+}
+
 export function TablePaginationBar({
   page,
   pageSize,
@@ -89,98 +117,112 @@ export function TablePaginationBar({
   onPageSizeChange,
   className,
 }: TablePaginationBarProps) {
+  const selectId = useId();
   if (totalItems === 0) return null;
 
   const fitSize = getViewportPageSize();
-  const isFitActive = !PAGE_SIZE_OPTIONS.includes(pageSize as (typeof PAGE_SIZE_OPTIONS)[number]);
+  const isPreset = PAGE_SIZE_OPTIONS.includes(pageSize as (typeof PAGE_SIZE_OPTIONS)[number]);
+  const selectValue = isPreset ? String(pageSize) : "fit";
+  const visiblePages = getVisiblePages(page, totalPages);
 
   return (
     <div
       className={cn(
-        "flex h-34 shrink-0 items-center justify-between gap-12 border-t border-[var(--notion-border,var(--color-line))] bg-[var(--notion-bg,var(--color-canvas))] px-14 text-[11.5px] text-secondary select-none",
+        "flex h-44 shrink-0 items-center justify-between gap-16 border-t border-[var(--notion-border,var(--color-line))] bg-[var(--notion-bg,var(--color-canvas))] px-14 text-[12px] text-secondary select-none",
         className,
       )}
     >
-      <div className="flex items-center gap-10">
-        <span className="font-mono tabular-nums">
+      <div className="flex shrink-0 items-center gap-16">
+        <span className="whitespace-nowrap font-mono text-[11.5px] tabular-nums text-secondary">
           {startIdx + 1}–{endIdx} of {totalItems.toLocaleString()}
         </span>
-        <div className="flex items-center gap-4">
-          <span className="text-secondary/75">Per page</span>
-          <div className="inline-flex items-center gap-1 rounded-md border border-line/70 bg-subtle/60 p-1">
-            <button
-              type="button"
-              onClick={() => onPageSizeChange(fitSize)}
-              title={`Fit to screen (${fitSize} rows)`}
-              className={cn(
-                "rounded px-5 py-1 font-mono text-[10.5px] transition-colors cursor-pointer",
-                isFitActive
-                  ? "bg-canvas text-primary font-semibold shadow-2xs"
-                  : "text-secondary hover:text-primary",
-              )}
+        <Field orientation="horizontal" className="!w-fit shrink-0 !gap-8">
+          <FieldLabel
+            htmlFor={selectId}
+            className="!flex-none whitespace-nowrap text-[12px] font-medium text-primary/90"
+          >
+            Rows per page
+          </FieldLabel>
+          <Select
+            value={selectValue}
+            onValueChange={(val) => {
+              if (val === "fit") {
+                onPageSizeChange(fitSize);
+              } else {
+                const parsed = Number(val);
+                if (Number.isFinite(parsed) && parsed > 0) onPageSizeChange(parsed);
+              }
+            }}
+          >
+            <SelectTrigger
+              id={selectId}
+              className="!h-28 !w-auto min-w-[78px] shrink-0 !px-10 !py-0 !text-[12px] font-mono"
             >
-              Fit ({isFitActive ? pageSize : fitSize})
-            </button>
-            {PAGE_SIZE_OPTIONS.map((sz) => (
-              <button
-                key={sz}
-                type="button"
-                onClick={() => onPageSizeChange(sz)}
-                className={cn(
-                  "rounded px-5 py-1 font-mono text-[10.5px] transition-colors cursor-pointer",
-                  pageSize === sz
-                    ? "bg-canvas text-primary font-semibold shadow-2xs"
-                    : "text-secondary hover:text-primary",
-                )}
-              >
-                {sz}
-              </button>
-            ))}
-          </div>
-        </div>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectGroup>
+                <SelectItem value="fit">Fit ({isPreset ? fitSize : pageSize})</SelectItem>
+                {PAGE_SIZE_OPTIONS.map((sz) => (
+                  <SelectItem key={sz} value={String(sz)}>
+                    {sz}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
       </div>
 
-      <div className="flex items-center gap-4">
-        <button
-          type="button"
-          onClick={() => onPageChange(1)}
-          disabled={page <= 1}
-          aria-label="First page"
-          className="inline-flex size-22 items-center justify-center rounded border border-transparent hover:border-line hover:bg-subtle disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-        >
-          <ChevronsLeft className="size-13" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onPageChange(Math.max(1, page - 1))}
-          disabled={page <= 1}
-          aria-label="Previous page"
-          className="inline-flex size-22 items-center justify-center rounded border border-transparent hover:border-line hover:bg-subtle disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-        >
-          <ChevronLeft className="size-13" />
-        </button>
-        <span className="px-6 font-mono text-[11px] text-primary tabular-nums">
-          {loading ? "Loading..." : `Page ${page} of ${totalPages}`}
-        </span>
-        <button
-          type="button"
-          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-          disabled={page >= totalPages}
-          aria-label="Next page"
-          className="inline-flex size-22 items-center justify-center rounded border border-transparent hover:border-line hover:bg-subtle disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-        >
-          <ChevronRight className="size-13" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onPageChange(totalPages)}
-          disabled={page >= totalPages}
-          aria-label="Last page"
-          className="inline-flex size-22 items-center justify-center rounded border border-transparent hover:border-line hover:bg-subtle disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-        >
-          <ChevronsRight className="size-13" />
-        </button>
-      </div>
+      <Pagination className="shrink-0">
+        <PaginationContent className="gap-4">
+          <PaginationItem>
+            <PaginationPrevious
+              href="#"
+              disabled={page <= 1 || loading}
+              onClick={(event) => {
+                event.preventDefault();
+                onPageChange(Math.max(1, page - 1));
+              }}
+            />
+          </PaginationItem>
+
+          {visiblePages.map((entry, idx) =>
+            entry === "ellipsis" ? (
+              <PaginationItem key={`ellipsis-${idx}`}>
+                <PaginationEllipsis />
+              </PaginationItem>
+            ) : (
+              <PaginationItem key={entry}>
+                <PaginationLink
+                  href="#"
+                  size="icon"
+                  isActive={entry === page}
+                  disabled={loading}
+                  className="tabular-nums"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    onPageChange(entry);
+                  }}
+                >
+                  {entry}
+                </PaginationLink>
+              </PaginationItem>
+            ),
+          )}
+
+          <PaginationItem>
+            <PaginationNext
+              href="#"
+              disabled={page >= totalPages || loading}
+              onClick={(event) => {
+                event.preventDefault();
+                onPageChange(Math.min(totalPages, page + 1));
+              }}
+            />
+          </PaginationItem>
+        </PaginationContent>
+      </Pagination>
     </div>
   );
 }

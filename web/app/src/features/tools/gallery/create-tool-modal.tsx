@@ -192,7 +192,7 @@ const TEMPLATES: StarterTemplate[] = [
           title: "Marimo Reactive App",
           config: {
             notebookId: marimoNotebookId || "",
-            renderMode: "native",
+            renderMode: "iframe",
             mode: "run",
             height: 640,
             passParams: true,

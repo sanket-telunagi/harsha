@@ -142,6 +142,73 @@ def _ensure_sdk_on_sys_path() -> None:
 
 
 _CACHED_BASE_CONFIG_MANAGER: Any = None
+_PROACTOR_DISTRIBUTOR_PATCHED = False
+
+
+def _install_proactor_connection_distributor_fallback() -> None:
+    """Allow Marimo's edit-mode ConnectionDistributor to run on Windows ProactorEventLoop.
+
+    Uvicorn on Windows runs ``ProactorEventLoop``, which does not implement
+    ``loop.add_reader()``. Marimo's ``ConnectionDistributor.start()`` calls
+    ``add_reader`` directly and raises ``NotImplementedError`` on Windows.
+    Falling back to a lightweight polling daemon thread lets in-process Edit mode
+    work natively inside Harsha without replacing Harsha's event loop.
+    """
+    global _PROACTOR_DISTRIBUTOR_PATCHED
+    if _PROACTOR_DISTRIBUTOR_PATCHED:
+        return
+    try:
+        from marimo._session.queue import ConnectionDistributor
+    except ImportError:
+        from marimo._session.extensions.extensions import ConnectionDistributor
+
+    orig_start = ConnectionDistributor.start
+    orig_stop = ConnectionDistributor.stop
+
+    def _patched_start(self: Any) -> Any:
+        try:
+            return orig_start(self)
+        except NotImplementedError:
+            stop_event = threading.Event()
+            self._proactor_stop = stop_event
+            self._loop = None
+
+            def _pump() -> None:
+                while not stop_event.is_set():
+                    try:
+                        if self.input_connection.closed:
+                            break
+                        if self.input_connection.poll(0.02):
+                            response = self.input_connection.recv()
+                            for consumer in list(self.consumers):
+                                consumer(response)
+                    except (EOFError, OSError, StopIteration):
+                        break
+                    except Exception:
+                        logger.debug(
+                            "Error reading Marimo kernel connection", exc_info=True
+                        )
+                        break
+
+            thread = threading.Thread(
+                target=_pump, name="marimo-conn-reader", daemon=True
+            )
+            self._proactor_thread = thread
+            thread.start()
+            from marimo._utils.disposable import Disposable
+
+            return Disposable(self.stop)
+
+    def _patched_stop(self: Any) -> None:
+        stop_event = getattr(self, "_proactor_stop", None)
+        if stop_event is not None:
+            stop_event.set()
+            self._proactor_stop = None
+        orig_stop(self)
+
+    ConnectionDistributor.start = _patched_start  # type: ignore[method-assign]
+    ConnectionDistributor.stop = _patched_stop  # type: ignore[method-assign]
+    _PROACTOR_DISTRIBUTOR_PATCHED = True
 
 
 def _get_base_config_manager() -> Any:
@@ -194,7 +261,6 @@ def _build_inprocess_starlette_app(
     from marimo._server.registry import LIFESPAN_REGISTRY
     from marimo._server.session_manager import SessionManager
     from marimo._server.tokens import AuthToken
-    from marimo._server.utils import initialize_asyncio
     from marimo._server.workspace import SingleFileWorkspace
     from marimo._session.model import SessionMode
     from marimo._utils.lifespans import Lifespans
@@ -203,13 +269,22 @@ def _build_inprocess_starlette_app(
     DependencyManager.zmq.require(
         "for running in-process Marimo notebooks inside Harsha"
     )
-    initialize_asyncio()
+    _install_proactor_connection_distributor_fallback()
 
     session_mode = SessionMode.EDIT if mode == "edit" else SessionMode.RUN
     config_reader = _get_base_config_manager().with_overrides(
         cast(
             PartialMarimoConfig,
-            {"runtime": {"show_tracebacks": show_tracebacks}},
+            {
+                "runtime": {
+                    "show_tracebacks": show_tracebacks,
+                    "auto_instantiate": True,
+                    "on_cell_change": "autorun",
+                },
+                "server": {
+                    "redirect_console_to_browser": True,
+                },
+            },
         )
     )
     config = config_reader.get_config(hide_secrets=False)

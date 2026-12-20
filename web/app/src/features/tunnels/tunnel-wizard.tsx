@@ -1213,31 +1213,21 @@ export function TunnelWizard({
               <form.Field
                 name="acknowledged"
                 children={(field) => (
-                  <div
-                    className="rounded-lg border border-border bg-subtle/40 p-14 cursor-pointer hover:bg-subtle/60 transition-colors"
-                    onClick={() => field.handleChange(!field.state.value)}
+                  <label
+                    htmlFor="acknowledge-shared-identity"
+                    className="flex items-start gap-10 rounded-lg border border-border bg-subtle/40 p-14 cursor-pointer hover:bg-subtle/60 transition-colors"
                   >
-                    <div className="flex items-start gap-10">
-                      <Checkbox
-                        id="acknowledge-shared-identity"
-                        checked={field.state.value}
-                        onCheckedChange={(checked) => field.handleChange(checked === true)}
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                      <label
-                        htmlFor="acknowledge-shared-identity"
-                        className="text-xs text-primary leading-normal cursor-pointer select-none"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          field.handleChange(!field.state.value);
-                        }}
-                      >
-                        I understand that every authorized user of this tunnel connects through the
-                        shared jump host account. Tester audit logs track the specific individual;
-                        the bastion logs show the service account.
-                      </label>
-                    </div>
-                  </div>
+                    <Checkbox
+                      id="acknowledge-shared-identity"
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked === true)}
+                    />
+                    <span className="text-xs text-primary leading-normal select-none">
+                      I understand that every authorized user of this tunnel connects through the
+                      shared jump host account. Tester audit logs track the specific individual; the
+                      bastion logs show the service account.
+                    </span>
+                  </label>
                 )}
               />
             )}
@@ -1256,18 +1246,22 @@ export function TunnelWizard({
                 <Button variant="outline" onClick={() => void runCheck()} disabled={busy}>
                   <RefreshCw className={cn("size-16", busy && "animate-spin")} /> Check Again
                 </Button>
-                <Button
-                  type="submit"
-                  variant="default"
-                  disabled={
-                    busy ||
-                    !form.state.values.acknowledged ||
-                    !allTrusted ||
-                    !check?.hops.every((h) => h.status === "ok")
-                  }
-                >
-                  <Shield className="size-16" /> Create Tunnel & Route
-                </Button>
+                <form.Subscribe selector={(state) => state.values.acknowledged}>
+                  {(acknowledged) => (
+                    <Button
+                      type="submit"
+                      variant="default"
+                      disabled={
+                        busy ||
+                        !acknowledged ||
+                        !allTrusted ||
+                        !check?.hops.every((h) => h.status === "ok")
+                      }
+                    >
+                      <Shield className="size-16" /> Create Tunnel & Route
+                    </Button>
+                  )}
+                </form.Subscribe>
               </div>
             </div>
           </div>

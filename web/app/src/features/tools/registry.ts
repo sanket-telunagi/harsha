@@ -337,7 +337,7 @@ export const BUILTIN_WIDGET_CATALOG: WidgetCatalogItem[] = [
     icon: "file-code",
     defaultConfig: {
       notebookId: "",
-      renderMode: "native",
+      renderMode: "iframe",
       mode: "run",
       height: 620,
       passParams: true,

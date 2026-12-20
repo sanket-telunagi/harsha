@@ -155,10 +155,10 @@ describe("no-AI tools creator, UI primitives, and Marimo integration", () => {
       </ToolRenderContext.Provider>,
     );
     expect(editHtml).toContain("Billing Diagnostics");
-    expect(editHtml).toContain("mode: native-ui");
+    expect(editHtml).toContain("mode: run");
     expect(editHtml).toContain("Live Preview");
 
-    const iframeEditHtml = renderToString(
+    const nativeEditHtml = renderToString(
       <ToolRenderContext.Provider value={{ builderEditMode: true }}>
         <ToolStateProvider>
           <MarimoAppWidget
@@ -166,11 +166,11 @@ describe("no-AI tools creator, UI primitives, and Marimo integration", () => {
               id: "nb_2",
               type: "widget",
               widgetId: "core.marimo-app",
-              title: "Billing Diagnostics Iframe",
+              title: "Billing Diagnostics Native",
               config: {
                 notebookId: "019a0000-0000-7000-8000-000000000001",
                 mode: "run",
-                renderMode: "iframe",
+                renderMode: "native",
                 height: 500,
               },
             }}
@@ -178,7 +178,7 @@ describe("no-AI tools creator, UI primitives, and Marimo integration", () => {
         </ToolStateProvider>
       </ToolRenderContext.Provider>,
     );
-    expect(iframeEditHtml).toContain("mode: run");
+    expect(nativeEditHtml).toContain("mode: native-ui");
   });
 
   test("buildSandboxDocument injects Harsha theme CSS while preserving CSP", () => {
