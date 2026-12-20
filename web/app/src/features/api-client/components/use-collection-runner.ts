@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { runScript } from "../../api-studio/scripts/run";
 import type { ScriptSequenceValue } from "../../api-studio/scripts/types";
-import { sequencesApi } from "../../tables/sequences-api";
+import { preallocateSequencesForCode } from "../../tables/sequences-api";
 import { tablesApi } from "../../tables/tables-api";
 import { apiClient, type CollectionDetail } from "../api";
 import {
@@ -28,19 +28,8 @@ export interface UseCollectionRunnerArgs {
   resetOnCollectionChange?: boolean;
 }
 
-async function preallocateSequences(code: string): Promise<Record<string, ScriptSequenceValue[]>> {
-  const counts = new Map<string, number>();
-  for (const match of code.matchAll(/\.seq\.next\(\s*(['"`])([A-Za-z_][A-Za-z0-9_.-]*)\1\s*\)/g)) {
-    const name = match[2]!;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  const sequences: Record<string, ScriptSequenceValue[]> = {};
-  await Promise.all(
-    [...counts].map(async ([name, count]) => {
-      sequences[name] = (await sequencesApi.nextBatch(name, count)).items;
-    }),
-  );
-  return sequences;
+async function preallocateSequences(code: string) {
+  return preallocateSequencesForCode(code);
 }
 
 export function useCollectionRunner({
@@ -285,7 +274,7 @@ export function useCollectionRunner({
         signal: abortController.signal,
         loadRequest: apiClient.getRequest,
         send: apiClient.send,
-        runScript: (input, timeoutMs) => runScript(input, timeoutMs),
+        runScript: (input, timeoutMs, options) => runScript(input, timeoutMs, options),
         sequences: preallocateSequences,
         capture: async (op, source) => {
           await tablesApi.capture({

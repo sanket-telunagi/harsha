@@ -247,3 +247,72 @@ def test_dev_mode_loopback_origins(monkeypatch: pytest.MonkeyPatch) -> None:
         )
         assert bad_origin.status_code == 403
         assert bad_origin.json()["error"]["code"] == "auth.forbidden"
+
+
+def test_serve_custom_port_allows_bound_origin_without_manual_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.auth.guards import is_origin_allowed
+    from server.cli import _configure_serve_runtime_env
+
+    data_dir = tmp_path / "custom_port"
+    data_dir.mkdir()
+    monkeypatch.setenv("TESTER_DATA_DIR", str(data_dir))
+    for key in (
+        "HARSHA_HOST",
+        "TESTER_HOST",
+        "HARSHA_PORT",
+        "TESTER_PORT",
+        "HARSHA_ORIGIN",
+        "TESTER_ORIGIN",
+        "HARSHA_ALLOWED_ORIGINS",
+        "TESTER_ALLOWED_ORIGINS",
+        "HARSHA_DEV_MODE",
+        "TESTER_DEV_MODE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    initial = load_settings()
+    _configure_serve_runtime_env(
+        "127.0.0.1",
+        8000,
+        cli_host="127.0.0.1",
+        cli_port=8000,
+        settings=initial,
+    )
+
+    loaded = load_settings()
+    assert loaded.port == 8000
+    assert loaded.origin == "http://127.0.0.1:8000"
+    assert is_origin_allowed("http://127.0.0.1:8000", loaded)
+    assert is_origin_allowed("http://localhost:8000", loaded)
+    assert not is_origin_allowed("http://evil.com", loaded)
+
+
+def test_serve_explicit_origin_env_is_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.auth.guards import is_origin_allowed
+    from server.cli import _configure_serve_runtime_env
+
+    data_dir = tmp_path / "explicit_origin"
+    data_dir.mkdir()
+    monkeypatch.setenv("TESTER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("HARSHA_ORIGIN", "https://tester.corp.internal")
+    monkeypatch.delenv("HARSHA_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.delenv("TESTER_ALLOWED_ORIGINS", raising=False)
+
+    initial = load_settings()
+    _configure_serve_runtime_env(
+        "0.0.0.0",
+        8000,
+        cli_host="0.0.0.0",
+        cli_port=8000,
+        settings=initial,
+    )
+
+    loaded = load_settings()
+    assert loaded.origin == "https://tester.corp.internal"
+    assert is_origin_allowed("https://tester.corp.internal", loaded)
+    assert is_origin_allowed("http://127.0.0.1:8000", loaded)
+    assert is_origin_allowed("http://localhost:8000", loaded)

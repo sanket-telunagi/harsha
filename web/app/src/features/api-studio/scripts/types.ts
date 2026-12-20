@@ -63,11 +63,17 @@ export interface ScriptInput {
   phase: ScriptPhase;
   code: string;
   requestName: string;
+  requestId?: string;
+  iteration?: number;
+  iterationCount?: number;
+  environmentName?: string;
   variables: Record<string, string>;
+  iterationData?: Record<string, string>;
   vault?: Record<string, string>;
   cookies?: Record<string, string>;
   location?: string[];
   sequences?: Record<string, ScriptSequenceValue[]>;
+  sequenceErrors?: Record<string, string>;
   request: ScriptRequestInfo;
   response: ScriptResponseInfo | null;
 }

@@ -4,6 +4,7 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import uuid_utils
 
@@ -14,6 +15,67 @@ if _src_dir not in sys.path:
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
+
+
+def _local_origins_for_bind(bind_host: str, bind_port: int) -> list[str]:
+    """Return the browser origins that reach a server bound to (bind_host, bind_port)."""
+    origins: list[str] = []
+    if bind_host in ("", "0.0.0.0", "::", "127.0.0.1", "localhost", "::1"):
+        origins.append(f"http://127.0.0.1:{bind_port}")
+        origins.append(f"http://localhost:{bind_port}")
+        if bind_host == "::1":
+            origins.append(f"http://[::1]:{bind_port}")
+    else:
+        host_fmt = (
+            f"[{bind_host}]"
+            if ":" in bind_host and not bind_host.startswith("[")
+            else bind_host
+        )
+        origins.append(f"http://{host_fmt}:{bind_port}")
+    return origins
+
+
+def _configure_serve_runtime_env(
+    bind_host: str,
+    bind_port: int,
+    *,
+    cli_host: str | None,
+    cli_port: int | None,
+    settings: Any,
+) -> None:
+    """Propagate effective host/port and matching origins to the ASGI worker process."""
+    if cli_host is not None:
+        os.environ["HARSHA_HOST"] = bind_host
+        os.environ["TESTER_HOST"] = bind_host
+    if cli_port is not None:
+        os.environ["HARSHA_PORT"] = str(bind_port)
+        os.environ["TESTER_PORT"] = str(bind_port)
+
+    bound_origins = _local_origins_for_bind(bind_host, bind_port)
+    explicit_origin = os.environ.get("HARSHA_ORIGIN") or os.environ.get("TESTER_ORIGIN")
+    if not explicit_origin and (
+        settings.origin == "http://127.0.0.1:5173"
+        or cli_port is not None
+        or cli_host is not None
+    ):
+        primary_origin = bound_origins[0]
+        os.environ["HARSHA_ORIGIN"] = primary_origin
+        os.environ["TESTER_ORIGIN"] = primary_origin
+
+    existing_allowed_raw = (
+        os.environ.get("HARSHA_ALLOWED_ORIGINS")
+        or os.environ.get("TESTER_ALLOWED_ORIGINS")
+        or ""
+    )
+    merged: list[str] = [
+        item.strip() for item in existing_allowed_raw.split(",") if item.strip()
+    ]
+    for origin in bound_origins:
+        if origin not in merged:
+            merged.append(origin)
+    merged_str = ",".join(merged)
+    os.environ["HARSHA_ALLOWED_ORIGINS"] = merged_str
+    os.environ["TESTER_ALLOWED_ORIGINS"] = merged_str
 
 
 def serve(
@@ -27,6 +89,14 @@ def serve(
     settings = load_settings()
     bind_host = host or settings.host or HOST
     bind_port = port if port is not None else (settings.port or DEFAULT_PORT)
+
+    _configure_serve_runtime_env(
+        bind_host,
+        bind_port,
+        cli_host=host,
+        cli_port=port,
+        settings=settings,
+    )
 
     Server(
         "server.app:app",
@@ -248,17 +318,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     serve_command.add_argument(
         "--host",
         type=str,
-        default=None,
+        default=argparse.SUPPRESS,
         help="Host address to bind to (e.g. 0.0.0.0 or 127.0.0.1)",
     )
     serve_command.add_argument(
         "--dir",
         type=str,
-        default=None,
+        default=argparse.SUPPRESS,
         help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
     )
-    serve_command.add_argument("--port", type=int, default=None)
-    serve_command.add_argument("--reload", action="store_true")
+    serve_command.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    serve_command.add_argument("--reload", action="store_true", default=argparse.SUPPRESS)
     serve_command.add_argument(
         "--totp",
         choices=["all", "admin", "off", "enabled", "disabled", "admin-only"],

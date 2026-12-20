@@ -59,7 +59,7 @@ import { ApiError } from "../../api/client";
 import { AppLayout } from "../../shell/app-layout";
 import { runScript } from "../api-studio/scripts/run";
 import type { ScriptOutput, ScriptTableWriteOp, VariableScope } from "../api-studio/scripts/types";
-import { sequencesApi } from "../tables/sequences-api";
+import { preallocateSequencesForCode } from "../tables/sequences-api";
 import { tablesApi } from "../tables/tables-api";
 import {
   apiClient,
@@ -971,29 +971,12 @@ export function ApiClientScreen() {
         }
       };
 
-      const preallocateSequencesForScript = async (code: string) => {
-        const preallocatedSeqs: Record<
-          string,
-          Awaited<ReturnType<typeof sequencesApi.nextBatch>>["items"]
-        > = {};
-        const seqCallCounts = new Map<string, number>();
-        for (const match of code.matchAll(
-          /\.seq\.next\(\s*(['"`])([A-Za-z_][A-Za-z0-9_.-]*)\1\s*\)/g,
-        )) {
-          const seqName = match[2]!;
-          seqCallCounts.set(seqName, (seqCallCounts.get(seqName) ?? 0) + 1);
-        }
-        for (const [seqName, count] of seqCallCounts) {
-          const batch = await sequencesApi.nextBatch(seqName, count);
-          const items = batch.items;
-          preallocatedSeqs[seqName] = items;
-          const lastItem = items[items.length - 1];
-          if (lastItem?.warning) {
-            toast.warning(`Sequence "${seqName}" alert`, lastItem.warning);
-          }
-        }
-        return preallocatedSeqs;
-      };
+      const preallocateSequencesForScript = async (code: string) =>
+        preallocateSequencesForCode(code, {
+          onWarning: (seqName, warning) => {
+            toast.warning(`Sequence "${seqName}" alert`, warning);
+          },
+        });
 
       const vaultVars: Record<string, string> = Object.create(null);
       for (const v of activeEnvironmentRef.current?.variables ?? []) {
@@ -1038,11 +1021,16 @@ export function ApiClientScreen() {
               phase: "pre-request",
               code: tab.data.pre_request_script,
               requestName: tab.name,
+              requestId: tab.requestId ?? tab.key,
+              environmentName: activeEnvironmentRef.current?.summary.name ?? "",
               variables: mergedVariables,
               vault: vaultVars,
               cookies: jarCookies,
               location: scriptLocation,
-              sequences: preallocatedSeqs,
+              sequences: preallocatedSeqs.sequences,
+              ...(Object.keys(preallocatedSeqs.errors).length
+                ? { sequenceErrors: preallocatedSeqs.errors }
+                : {}),
               request: {
                 method: tab.method,
                 url: tab.url,
@@ -1109,7 +1097,19 @@ export function ApiClientScreen() {
             return;
           }
         } catch (scriptErr) {
+          const errMsg = errorText(scriptErr);
           console.error("Pre-request script error:", scriptErr);
+          preScriptResult = {
+            ok: false,
+            error: errMsg,
+            logs: [{ level: "error", message: `Pre-request script error: ${errMsg}` }],
+            tests: [],
+            variables: {},
+            headers: {},
+            query: {},
+            durationMs: 0,
+          };
+          toast.error("Pre-request script error", errMsg);
         }
       }
       if (Object.keys(overrides).length) input.variables = overrides;
@@ -1138,11 +1138,14 @@ export function ApiClientScreen() {
                 phase: "post-response",
                 code: tab.data.post_request_script,
                 requestName: tab.name,
+                requestId: tab.requestId ?? tab.key,
+                environmentName: activeEnvironmentRef.current?.summary.name ?? "",
                 variables: mergedVariables,
                 vault: vaultVars,
                 cookies: mergedCookies,
                 location: scriptLocation,
-                sequences: postSeqs,
+                sequences: postSeqs.sequences,
+                ...(Object.keys(postSeqs.errors).length ? { sequenceErrors: postSeqs.errors } : {}),
                 request: {
                   method: input.method,
                   url: response.url || input.url,
@@ -1175,7 +1178,19 @@ export function ApiClientScreen() {
               persistScriptVariables(postScriptResult.variables, postScopes, tab.collectionId);
             }
           } catch (scriptErr) {
+            const errMsg = errorText(scriptErr);
             console.error("Post-request script error:", scriptErr);
+            postScriptResult = {
+              ok: false,
+              error: errMsg,
+              logs: [{ level: "error", message: `Post-request script error: ${errMsg}` }],
+              tests: [],
+              variables: {},
+              headers: {},
+              query: {},
+              durationMs: 0,
+            };
+            toast.error("Post-request script error", errMsg);
           }
         }
 

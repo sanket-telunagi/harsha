@@ -325,6 +325,14 @@ export function runScript(
       event.preventDefault();
       finish(failedOutput(event.message || "The script sandbox stopped unexpectedly."));
     };
-    worker.postMessage(input);
+    try {
+      worker.postMessage(input);
+    } catch (error) {
+      finish(
+        failedOutput(
+          `The script input could not be sent to the sandbox. ${error instanceof Error ? error.message : ""}`.trim(),
+        ),
+      );
+    }
   });
 }

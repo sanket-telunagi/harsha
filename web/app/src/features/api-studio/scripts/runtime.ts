@@ -83,6 +83,147 @@ function stringValue(value: unknown): string {
   return String(value);
 }
 
+function randomUuidFallback(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function resolveDynamicVariable(name: string): string | undefined {
+  switch (name) {
+    case "$guid":
+    case "$randomUUID":
+      return randomUuidFallback();
+    case "$timestamp":
+      return String(Math.floor(Date.now() / 1000));
+    case "$isoTimestamp":
+      return new Date().toISOString();
+    case "$randomInt":
+      return String(Math.floor(Math.random() * 1001));
+    case "$randomBoolean":
+      return Math.random() < 0.5 ? "true" : "false";
+    case "$randomAlphaNumeric": {
+      const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+      return chars[Math.floor(Math.random() * chars.length)]!;
+    }
+    case "$randomFirstName": {
+      const list = ["Ada", "Grace", "Alan", "Linus", "Maya", "Liam", "Noah", "Zara"];
+      return list[Math.floor(Math.random() * list.length)]!;
+    }
+    case "$randomLastName": {
+      const list = ["Lovelace", "Hopper", "Turing", "Torvalds", "Patel", "Kim", "Silva", "Chen"];
+      return list[Math.floor(Math.random() * list.length)]!;
+    }
+    case "$randomFullName":
+      return `${resolveDynamicVariable("$randomFirstName")} ${resolveDynamicVariable("$randomLastName")}`;
+    case "$randomUserName":
+      return `user_${Math.floor(1000 + Math.random() * 9000)}`;
+    case "$randomEmail":
+      return `user${Math.floor(1000 + Math.random() * 9000)}@example.com`;
+    case "$randomWord": {
+      const words = ["alpha", "bravo", "delta", "nova", "pulse", "orbit", "vector", "nexus"];
+      return words[Math.floor(Math.random() * words.length)]!;
+    }
+    case "$randomHexColor":
+      return `#${Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, "0")}`;
+    case "$randomIP":
+      return `${Math.floor(1 + Math.random() * 254)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${Math.floor(1 + Math.random() * 254)}`;
+    default:
+      return undefined;
+  }
+}
+
+function validateJsonSchema(data: unknown, schema: unknown, path = "$"): string | null {
+  if (typeof schema !== "object" || schema === null) return null;
+  const s = schema as Record<string, unknown>;
+
+  if (Array.isArray(s.allOf)) {
+    for (const sub of s.allOf) {
+      const err = validateJsonSchema(data, sub, path);
+      if (err) return err;
+    }
+  }
+  if (Array.isArray(s.anyOf)) {
+    const ok = s.anyOf.some((sub) => validateJsonSchema(data, sub, path) === null);
+    if (!ok) return `${path} did not match anyOf schema`;
+  }
+  if (Array.isArray(s.oneOf)) {
+    const matches = s.oneOf.filter((sub) => validateJsonSchema(data, sub, path) === null).length;
+    if (matches !== 1) return `${path} matched ${matches} of oneOf schemas (expected 1)`;
+  }
+
+  if (s.nullable === true && data === null) return null;
+
+  if (s.type !== undefined) {
+    const allowed = Array.isArray(s.type) ? (s.type as string[]) : [String(s.type)];
+    const matchesType = allowed.some((t) => {
+      if (t === "null") return data === null;
+      if (t === "array") return Array.isArray(data);
+      if (t === "object") return typeof data === "object" && data !== null && !Array.isArray(data);
+      if (t === "integer") return typeof data === "number" && Number.isInteger(data);
+      return typeof data === t;
+    });
+    if (!matchesType) {
+      return `${path} expected type ${allowed.join("|")} but got ${data === null ? "null" : Array.isArray(data) ? "array" : typeof data}`;
+    }
+  }
+
+  if ("const" in s && !Object.is(data, s.const)) {
+    return `${path} expected const ${describe(s.const)} but got ${describe(data)}`;
+  }
+  if (Array.isArray(s.enum) && !s.enum.some((v) => Object.is(v, data))) {
+    return `${path} expected one of ${describe(s.enum)} but got ${describe(data)}`;
+  }
+
+  if (typeof data === "number") {
+    if (typeof s.minimum === "number" && data < s.minimum) return `${path} (${data}) < minimum ${s.minimum}`;
+    if (typeof s.maximum === "number" && data > s.maximum) return `${path} (${data}) > maximum ${s.maximum}`;
+  }
+  if (typeof data === "string") {
+    if (typeof s.minLength === "number" && data.length < s.minLength) return `${path} length ${data.length} < minLength ${s.minLength}`;
+    if (typeof s.maxLength === "number" && data.length > s.maxLength) return `${path} length ${data.length} > maxLength ${s.maxLength}`;
+    if (typeof s.pattern === "string" && !new RegExp(s.pattern).test(data)) return `${path} did not match pattern /${s.pattern}/`;
+  }
+  if (Array.isArray(data)) {
+    if (typeof s.minItems === "number" && data.length < s.minItems) return `${path} length ${data.length} < minItems ${s.minItems}`;
+    if (typeof s.maxItems === "number" && data.length > s.maxItems) return `${path} length ${data.length} > maxItems ${s.maxItems}`;
+    if (s.items && typeof s.items === "object") {
+      for (let i = 0; i < data.length; i += 1) {
+        const err = validateJsonSchema(data[i], s.items, `${path}[${i}]`);
+        if (err) return err;
+      }
+    }
+  }
+  if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+    const obj = data as Record<string, unknown>;
+    if (Array.isArray(s.required)) {
+      for (const reqKey of s.required) {
+        const k = String(reqKey);
+        if (!(k in obj)) return `${path} missing required property ${describe(k)}`;
+      }
+    }
+    if (typeof s.properties === "object" && s.properties !== null) {
+      for (const [propKey, propSchema] of Object.entries(s.properties as Record<string, unknown>)) {
+        if (propKey in obj) {
+          const err = validateJsonSchema(obj[propKey], propSchema, `${path}.${propKey}`);
+          if (err) return err;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof AssertionError) return error.message;
   if (error instanceof Error) return `${error.name}: ${error.message}`;
@@ -130,36 +271,58 @@ function jestExpect(actual: unknown) {
   return build(false);
 }
 
+type HeaderEntry = { key: string; value: string };
+
+function parseHeaderSpec(header: string | { key: string; value: unknown }): {
+  key: string;
+  value: string;
+} {
+  if (typeof header === "string") {
+    const colon = header.indexOf(":");
+    if (colon < 0) return { key: header.trim(), value: "" };
+    return { key: header.slice(0, colon).trim(), value: header.slice(colon + 1).trim() };
+  }
+  return { key: String(header.key), value: stringValue(header.value) };
+}
+
 class HeaderList {
-  private readonly values = new Map<string, string>();
+  private entries: HeaderEntry[] = [];
 
   constructor(
     entries: [string, string][],
     private readonly onChange: ((name: string, value: string | null) => void) | null,
   ) {
     for (const [name, value] of entries) {
-      const key = name.toLowerCase();
-      const existing = this.values.get(key);
-      this.values.set(key, existing === undefined ? value : `${existing}, ${value}`);
+      this.entries.push({ key: name, value });
     }
   }
 
   private mutate(name: string, value: string | null): void {
     if (!this.onChange) throw new Error("Response headers are read-only.");
-    const key = String(name).trim().toLowerCase();
-    if (DANGEROUS_KEYS.has(key) || !HEADER_NAME_RE.test(key)) {
+    const trimmed = String(name).trim();
+    const lower = trimmed.toLowerCase();
+    if (DANGEROUS_KEYS.has(lower) || !HEADER_NAME_RE.test(lower)) {
       throw new Error(`Invalid header name ${describe(name)}.`);
     }
     if (value !== null && HEADER_VALUE_DISALLOWED_RE.test(value)) {
       throw new Error("Header values cannot contain CR, LF, or NUL characters.");
     }
-    if (value === null) this.values.delete(key);
-    else this.values.set(key, value);
-    this.onChange(key, value);
+    this.entries = this.entries.filter((e) => e.key.toLowerCase() !== lower);
+    if (value !== null) {
+      this.entries.push({ key: trimmed, value });
+    }
+    this.onChange(lower, value);
   }
 
   get(name: string): string | undefined {
-    return this.values.get(String(name).toLowerCase());
+    const lower = String(name).toLowerCase();
+    let result: string | undefined;
+    for (const entry of this.entries) {
+      if (entry.key.toLowerCase() === lower) {
+        result = result === undefined ? entry.value : `${result}, ${entry.value}`;
+      }
+    }
+    return result;
   }
 
   has(name: string, value?: string): boolean {
@@ -167,29 +330,112 @@ class HeaderList {
     return found !== undefined && (value === undefined || found === value);
   }
 
-  toObject(): Record<string, string> {
-    return Object.fromEntries(this.values);
+  one(name: string): HeaderEntry | undefined {
+    const lower = String(name).toLowerCase();
+    const found = this.entries.find((e) => e.key.toLowerCase() === lower);
+    return found ? { key: found.key, value: found.value } : undefined;
   }
 
-  all(): { key: string; value: string }[] {
-    return [...this.values].map(([key, value]) => ({ key, value }));
+  toObject(): Record<string, string> {
+    const out: Record<string, string> = {};
+    const seenLower = new Map<string, string>();
+    for (const { key, value } of this.entries) {
+      const lower = key.toLowerCase();
+      if (DANGEROUS_KEYS.has(lower)) continue;
+      const canonical = seenLower.get(lower);
+      if (canonical === undefined) {
+        seenLower.set(lower, key);
+        out[key] = value;
+      } else {
+        out[canonical] = `${out[canonical]}, ${value}`;
+      }
+    }
+    return out;
+  }
+
+  all(): HeaderEntry[] {
+    return this.entries.map(({ key, value }) => ({ key, value }));
+  }
+
+  toJSON(): HeaderEntry[] {
+    return this.all();
+  }
+
+  count(): number {
+    return this.entries.length;
+  }
+
+  idx(index: number): HeaderEntry | undefined {
+    const item = this.entries[index];
+    return item ? { key: item.key, value: item.value } : undefined;
+  }
+
+  indexOf(item: string | { key: string }): number {
+    const needle = (typeof item === "string" ? item : item?.key ?? "").toLowerCase();
+    return this.entries.findIndex((e) => e.key.toLowerCase() === needle);
+  }
+
+  each(callback: (header: HeaderEntry, index: number) => void): void {
+    this.all().forEach(callback);
+  }
+
+  map<T>(callback: (header: HeaderEntry, index: number) => T): T[] {
+    return this.all().map(callback);
+  }
+
+  filter(callback: (header: HeaderEntry, index: number) => boolean): HeaderEntry[] {
+    return this.all().filter(callback);
+  }
+
+  find(callback: (header: HeaderEntry, index: number) => boolean): HeaderEntry | undefined {
+    return this.all().find(callback);
+  }
+
+  [Symbol.iterator](): IterableIterator<HeaderEntry> {
+    return this.all()[Symbol.iterator]();
   }
 
   set(name: string, value: unknown): void {
     this.mutate(name, stringValue(value));
   }
 
-  add(header: { key: string; value: unknown }): void {
-    this.mutate(header.key, stringValue(header.value));
+  add(header: string | { key: string; value: unknown }): void {
+    const { key, value } = parseHeaderSpec(header);
+    this.mutate(key, value);
   }
 
-  upsert(header: { key: string; value: unknown }): void {
-    this.mutate(header.key, stringValue(header.value));
+  upsert(header: string | { key: string; value: unknown }): void {
+    const { key, value } = parseHeaderSpec(header);
+    this.mutate(key, value);
   }
 
   remove(name: string): void {
     this.mutate(name, null);
   }
+
+  clear(): void {
+    if (!this.onChange) throw new Error("Response headers are read-only.");
+    for (const key of [...new Set(this.entries.map((e) => e.key.toLowerCase()))]) {
+      this.onChange(key, null);
+    }
+    this.entries = [];
+  }
+}
+
+function createHeaderList(
+  entries: [string, string][],
+  onChange: ((name: string, value: string | null) => void) | null,
+): HeaderList & Record<string, unknown> {
+  const list = new HeaderList(entries, onChange);
+  return new Proxy(list as HeaderList & Record<string, unknown>, {
+    get(target, prop) {
+      if (typeof prop === "symbol" || prop in target) {
+        const val = Reflect.get(target, prop, target);
+        return typeof val === "function" ? val.bind(target) : val;
+      }
+      return target.get(prop);
+    },
+  });
 }
 
 /** Convert a raw/TypedArray/ArrayBuffer/object input into a Uint8Array when binary, or string otherwise. */
@@ -414,14 +660,30 @@ export async function executeScript(
     },
     toObject: () => Object.fromEntries(variables),
     replaceIn: (template: string) =>
-      String(template).replace(
-        /\{\{\s*([^{}\s]+)\s*\}\}/g,
-        (match, name: string) => variables.get(name) ?? match,
-      ),
+      String(template).replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, name: string) => {
+        if (variables.has(name)) return variables.get(name)!;
+        const dynamic = resolveDynamicVariable(name);
+        return dynamic !== undefined ? dynamic : match;
+      }),
   });
-  const environmentStore = makeStore("environment");
+  const environmentStore = Object.assign(makeStore("environment"), {
+    name: input.environmentName ?? "",
+  });
   const collectionStore = makeStore("collection");
   const localStore = makeStore("local");
+  const iterationDataMap = new Map<string, string>(Object.entries(input.iterationData ?? {}));
+  const iterationDataStore = {
+    get: (name: string) => iterationDataMap.get(String(name)),
+    has: (name: string) => iterationDataMap.has(String(name)),
+    toObject: () => Object.fromEntries(iterationDataMap),
+    replaceIn: (template: string) =>
+      String(template).replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, name: string) => {
+        if (iterationDataMap.has(name)) return iterationDataMap.get(name)!;
+        if (variables.has(name)) return variables.get(name)!;
+        const dynamic = resolveDynamicVariable(name);
+        return dynamic !== undefined ? dynamic : match;
+      }),
+  };
 
   const requestUrl = (() => {
     try {
@@ -442,7 +704,7 @@ export async function executeScript(
     queryChanges[key] = value;
   };
 
-  const requestHeaders = new HeaderList(input.request.headers, (name, value) => {
+  const requestHeaders = createHeaderList(input.request.headers, (name, value) => {
     if (!preRequest) throw new Error("The request can only be changed in a pre-request script.");
     if (!(name in headerChanges) && Object.keys(headerChanges).length >= LIMITS.headers) {
       throw new Error("Scripts can change at most 100 headers per run.");
@@ -646,6 +908,8 @@ export async function executeScript(
       methodMutation = next;
     },
     headers: requestHeaders,
+    addHeader: (header: string | { key: string; value: unknown }) => requestHeaders.add(header),
+    removeHeader: (name: string) => requestHeaders.remove(name),
     params: queryHelper,
     body: requestBody,
     url: {
@@ -664,6 +928,61 @@ export async function executeScript(
           return requestUrl?.pathname ?? "";
         }
       },
+      getPathWithQuery: () => {
+        try {
+          const parsedUrl = new URL(currentUrlString);
+          return `${parsedUrl.pathname}${parsedUrl.search}`;
+        } catch {
+          return requestUrl ? `${requestUrl.pathname}${requestUrl.search}` : "";
+        }
+      },
+      getQueryString: () => {
+        try {
+          return new URL(currentUrlString).search.replace(/^\?/, "");
+        } catch {
+          return requestUrl ? requestUrl.search.replace(/^\?/, "") : "";
+        }
+      },
+      getRaw: () => currentUrlString,
+      get protocol() {
+        try {
+          return new URL(currentUrlString).protocol.replace(/:$/, "");
+        } catch {
+          return requestUrl?.protocol.replace(/:$/, "") ?? "";
+        }
+      },
+      get port() {
+        try {
+          return new URL(currentUrlString).port;
+        } catch {
+          return requestUrl?.port ?? "";
+        }
+      },
+      addQueryParams: (
+        params:
+          | string
+          | { key: string; value: unknown }
+          | Array<string | { key: string; value: unknown }>,
+      ) => {
+        const list = Array.isArray(params) ? params : [params];
+        for (const item of list) {
+          if (typeof item === "string") {
+            for (const pair of item.replace(/^\?/, "").split("&")) {
+              if (!pair) continue;
+              const eq = pair.indexOf("=");
+              const k = eq >= 0 ? decodeURIComponent(pair.slice(0, eq)) : decodeURIComponent(pair);
+              const v = eq >= 0 ? decodeURIComponent(pair.slice(eq + 1)) : "";
+              changeQuery(k, v);
+            }
+          } else if (item && typeof item === "object") {
+            changeQuery(String(item.key), stringValue(item.value));
+          }
+        }
+      },
+      removeQueryParams: (params: string | string[]) => {
+        const list = Array.isArray(params) ? params : [params];
+        for (const name of list) changeQuery(String(name), null);
+      },
       update: (next: string | { raw?: string }) => {
         if (!preRequest) throw new Error("The request URL can only be changed in a pre-request script.");
         const nextUrl = typeof next === "string" ? next : stringValue(next?.raw ?? "");
@@ -677,7 +996,7 @@ export async function executeScript(
   const response = (() => {
     const source = input.response;
     if (!source) return undefined;
-    const headers = new HeaderList(source.headers, null);
+    const headers = createHeaderList(source.headers, null);
     let parsed: { value: unknown } | null = null;
     const json = () => {
       if (parsed) return parsed.value;
@@ -690,92 +1009,163 @@ export async function executeScript(
       }
       return parsed.value;
     };
-    const statusAssertion = (check: (code: number) => boolean, label: string) => {
-      if (!check(source.status))
-        throw new AssertionError(`expected response to be ${label} but got ${source.status}`);
-    };
-    const to = {
-      have: {
-        status: (expected: number | string) => {
-          const pass =
-            typeof expected === "number"
-              ? source.status === expected
-              : source.statusText === expected;
-          if (!pass)
-            throw new AssertionError(
+    const headerBytes = source.headers.reduce(
+      (sum, [k, v]) => sum + k.length + v.length + 4,
+      0,
+    );
+    const buildAssertions = (negated: boolean) => {
+      const check = (pass: boolean, message: string) => {
+        if (pass === negated) {
+          throw new AssertionError(negated ? `not: ${message}` : message);
+        }
+      };
+      const statusAssertion = (pred: (code: number) => boolean, label: string) => {
+        check(pred(source.status), `expected response to be ${label} but got ${source.status}`);
+      };
+      return {
+        have: {
+          status: (expected: number | string) => {
+            const pass =
+              typeof expected === "number"
+                ? source.status === expected
+                : source.statusText === expected;
+            check(
+              pass,
               `expected response to have status ${describe(expected)} but got ${source.status} ${source.statusText}`.trim(),
             );
-        },
-        header: (name: string, value?: string) => {
-          if (!headers.has(name))
-            throw new AssertionError(`expected response to have header ${describe(name)}`);
-          if (value !== undefined && headers.get(name) !== value) {
-            throw new AssertionError(
-              `expected header ${describe(name)} to be ${describe(value)} but got ${describe(headers.get(name))}`,
-            );
-          }
-        },
-        body: (expected: string) => {
-          if (!source.body.includes(expected))
-            throw new AssertionError(`expected response body to include ${describe(expected)}`);
-        },
-        jsonBody: (path?: string) => {
-          let value = json();
-          for (const part of path ? path.split(".") : []) {
-            if (typeof value !== "object" || value === null || !(part in value)) {
-              throw new AssertionError(`expected response JSON to have ${describe(path)}`);
+          },
+          header: (name: string, value?: string) => {
+            const hasHeader = headers.has(name);
+            if (value === undefined) {
+              check(hasHeader, `expected response to have header ${describe(name)}`);
+            } else {
+              check(
+                hasHeader && headers.get(name) === value,
+                `expected header ${describe(name)} to be ${describe(value)} but got ${describe(headers.get(name))}`,
+              );
             }
-            value = (value as Record<string, unknown>)[part];
-          }
+          },
+          body: (expected: string | RegExp) => {
+            const pass =
+              expected instanceof RegExp
+                ? expected.test(source.body)
+                : source.body.includes(expected);
+            check(pass, `expected response body to match ${describe(expected)}`);
+          },
+          jsonBody: (path?: string, expectedValue?: unknown) => {
+            let value = json();
+            let found = true;
+            for (const part of path ? path.split(".") : []) {
+              if (typeof value !== "object" || value === null || !(part in value)) {
+                found = false;
+                break;
+              }
+              value = (value as Record<string, unknown>)[part];
+            }
+            if (arguments.length >= 2) {
+              check(
+                found && Object.is(value, expectedValue),
+                `expected response JSON ${describe(path)} to equal ${describe(expectedValue)} but got ${describe(value)}`,
+              );
+            } else {
+              check(found, `expected response JSON to have ${describe(path)}`);
+            }
+          },
+          jsonSchema: (schema: unknown) => {
+            const err = validateJsonSchema(json(), schema);
+            check(err === null, err ?? "expected response JSON to match schema");
+          },
         },
-      },
-      be: {
-        get ok() {
-          statusAssertion((code) => code >= 200 && code < 300, "ok (2xx)");
-          return true;
+        be: {
+          get ok() {
+            statusAssertion((code) => code >= 200 && code < 300, "ok (2xx)");
+            return true;
+          },
+          get success() {
+            statusAssertion((code) => code >= 200 && code < 300, "successful (2xx)");
+            return true;
+          },
+          get redirection() {
+            statusAssertion((code) => code >= 300 && code < 400, "a redirect (3xx)");
+            return true;
+          },
+          get clientError() {
+            statusAssertion((code) => code >= 400 && code < 500, "a client error (4xx)");
+            return true;
+          },
+          get serverError() {
+            statusAssertion((code) => code >= 500, "a server error (5xx)");
+            return true;
+          },
+          get error() {
+            statusAssertion((code) => code >= 400, "an error (4xx or 5xx)");
+            return true;
+          },
+          get json() {
+            let isJson = true;
+            try {
+              json();
+            } catch {
+              isJson = false;
+            }
+            check(isJson, "expected response to be valid JSON");
+            return true;
+          },
         },
-        get success() {
-          statusAssertion((code) => code >= 200 && code < 300, "successful (2xx)");
-          return true;
-        },
-        get redirection() {
-          statusAssertion((code) => code >= 300 && code < 400, "a redirect (3xx)");
-          return true;
-        },
-        get clientError() {
-          statusAssertion((code) => code >= 400 && code < 500, "a client error (4xx)");
-          return true;
-        },
-        get serverError() {
-          statusAssertion((code) => code >= 500, "a server error (5xx)");
-          return true;
-        },
-        get error() {
-          statusAssertion((code) => code >= 400, "an error (4xx or 5xx)");
-          return true;
-        },
-        get json() {
-          json();
-          return true;
-        },
-      },
+      };
+    };
+    const to = {
+      ...buildAssertions(false),
+      not: buildAssertions(true),
     };
     const responseCookiesMap = parseSetCookieHeaders(source.headers);
+    const responseCookiesList = () =>
+      [...responseCookiesMap].map(([name, value]) => ({ name, value }));
     const responseCookies = {
       get: (name: string) => responseCookiesMap.get(String(name)),
       has: (name: string) => responseCookiesMap.has(String(name)),
       toObject: () => Object.fromEntries(responseCookiesMap),
-      all: () => [...responseCookiesMap].map(([name, value]) => ({ name, value })),
+      all: responseCookiesList,
+      toJSON: responseCookiesList,
+      count: () => responseCookiesMap.size,
+      idx: (index: number) => responseCookiesList()[index],
+      each: (cb: (cookie: { name: string; value: string }, index: number) => void) =>
+        responseCookiesList().forEach(cb),
+    };
+    const jsonp = () => {
+      const trimmed = source.body.trim();
+      const match = /^[A-Za-z_$][\w$.]*\s*\(([\s\S]*)\)\s*;?$/.exec(trimmed);
+      const rawJson = match ? match[1]! : trimmed;
+      try {
+        return JSON.parse(rawJson) as unknown;
+      } catch {
+        throw new Error("The response body is not valid JSONP.");
+      }
+    };
+    const dataURI = () => {
+      const mime = (headers.get("content-type") ?? "application/octet-stream")
+        .split(";")[0]!
+        .trim();
+      const b64 = bytesToBase64(new TextEncoder().encode(source.body));
+      return `data:${mime};base64,${b64}`;
     };
     return {
       code: source.status,
       status: source.statusText,
+      reason: () => source.statusText,
       headers,
       cookies: responseCookies,
       responseTime: source.responseTimeMs,
       responseSize: source.sizeBytes,
+      size: () => ({
+        body: source.sizeBytes,
+        header: headerBytes,
+        total: source.sizeBytes + headerBytes,
+      }),
       text: () => source.body,
       json,
+      jsonp,
+      dataURI,
       to,
     };
   })();
@@ -810,6 +1200,7 @@ export async function executeScript(
       });
     }
   };
+  test.index = () => tests.length;
 
   const seqQueues = new Map(
     Object.entries(input.sequences ?? {}).map(([k, list]) => [k, [...list]]),
@@ -819,6 +1210,10 @@ export async function executeScript(
       const key = String(name).trim();
       const queue = seqQueues.get(key);
       if (!queue || queue.length === 0) {
+        const preallocError = input.sequenceErrors?.[key];
+        if (preallocError) {
+          throw new Error(`Sequence '${key}' could not be loaded: ${preallocError}`);
+        }
         throw new Error(
           `Sequence '${key}' was not pre-allocated. Use pw.seq.next("${key}") or {{$seq('${key}')}}.`,
         );
@@ -946,11 +1341,17 @@ export async function executeScript(
     },
     toObject: () => Object.fromEntries(cookieMap),
   });
+  const cookiesList = () => [...cookieMap].map(([name, value]) => ({ name, value }));
   const cookiesApi = {
     get: (name: string) => cookieMap.get(String(name)),
     has: (name: string) => cookieMap.has(String(name)),
     toObject: () => Object.fromEntries(cookieMap),
-    all: () => [...cookieMap].map(([name, value]) => ({ name, value })),
+    all: cookiesList,
+    toJSON: cookiesList,
+    count: () => cookieMap.size,
+    idx: (index: number) => cookiesList()[index],
+    each: (cb: (cookie: { name: string; value: string }, index: number) => void) =>
+      cookiesList().forEach(cb),
     jar: cookieJar,
   };
 
@@ -958,6 +1359,12 @@ export async function executeScript(
   const vaultApi = {
     get: async (key: string) => vaultMap.get(String(key)),
     has: (key: string) => vaultMap.has(String(key)),
+    set: async (key: string, value: unknown) => {
+      vaultMap.set(String(key), stringValue(value));
+    },
+    unset: async (key: string) => {
+      vaultMap.delete(String(key));
+    },
   };
 
   const visualizerApi = {
@@ -1016,7 +1423,7 @@ export async function executeScript(
       }
       try {
         const resInfo = await sendRequestBridge(normalized);
-        const subHeaders = new HeaderList(resInfo.headers, null);
+        const subHeaders = createHeaderList(resInfo.headers, null);
         const subCookiesMap = parseSetCookieHeaders(resInfo.headers);
         const wrapped = {
           code: resInfo.status,
@@ -1049,8 +1456,20 @@ export async function executeScript(
     return task;
   };
 
-  const sharedResponse = response
-    ? Object.assign(response, {
+  const pmResponse = response
+    ? Object.assign(Object.create(null), response, {
+        get body(): unknown {
+          try {
+            return response.json();
+          } catch {
+            return response.text();
+          }
+        },
+      })
+    : undefined;
+
+  const pwResponse = response
+    ? Object.assign(Object.create(null), response, {
         status: response.code,
         get body(): unknown {
           try {
@@ -1066,14 +1485,18 @@ export async function executeScript(
     info: {
       eventName: preRequest ? "prerequest" : "test",
       requestName: input.requestName,
+      requestId: input.requestId ?? "",
+      iteration: input.iteration ?? 0,
+      iterationCount: input.iterationCount ?? 1,
     },
     environment: sharedEnv,
     env: sharedEnv,
     variables: localStore,
     collectionVariables: collectionStore,
+    iterationData: iterationDataStore,
     globals: localStore,
     request,
-    response: sharedResponse,
+    response: pmResponse,
     cookies: cookiesApi,
     execution: executionApi,
     vault: vaultApi,
@@ -1089,6 +1512,7 @@ export async function executeScript(
   // Alias pw to pm's shared stores so every capability works identically on both
   const pw = {
     ...pm,
+    response: pwResponse,
     expect: jestExpect,
   };
 

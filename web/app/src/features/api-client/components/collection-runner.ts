@@ -195,7 +195,12 @@ export interface CollectionRunOptions {
       durationMs: number;
     },
   ) => Promise<void>;
-  sequences?: (code: string) => Promise<Record<string, ScriptSequenceValue[]>>;
+  sequences?: (
+    code: string,
+  ) => Promise<
+    | Record<string, ScriptSequenceValue[]>
+    | { sequences: Record<string, ScriptSequenceValue[]>; errors?: Record<string, string> }
+  >;
   onResult?: (result: CollectionRunResult) => void;
   onVariablesCommit?: (variables: Record<string, string>) => void;
   onControllerReady?: (controller: CollectionRunController) => void;
@@ -625,18 +630,39 @@ async function executeRequestOnce(
 
     if (data.pre_request_script?.trim()) {
       const preStarted = performance.now();
+      const preSeqResult = options.sequences
+        ? await options.sequences(data.pre_request_script)
+        : undefined;
+      const preSeqFields =
+        preSeqResult &&
+        "sequences" in preSeqResult &&
+        typeof preSeqResult.sequences === "object" &&
+        !Array.isArray(preSeqResult.sequences)
+          ? {
+              sequences: preSeqResult.sequences,
+              ...(preSeqResult.errors && Object.keys(preSeqResult.errors).length
+                ? { sequenceErrors: preSeqResult.errors }
+                : {}),
+            }
+          : preSeqResult
+            ? { sequences: preSeqResult as Record<string, ScriptSequenceValue[]> }
+            : {};
       preScript = await options.runScript(
         {
           phase: "pre-request",
           code: data.pre_request_script,
           requestName: detail.summary.name,
+          requestId: detail.summary.id,
+          iteration: Math.max(0, iteration - 1),
+          iterationCount: Math.max(1, options.iterations),
+          ...(options.iterationData?.[iteration - 1]
+            ? { iterationData: options.iterationData[iteration - 1] }
+            : {}),
           variables,
           ...(trustConfirmed && options.vaultVariables ? { vault: options.vaultVariables } : {}),
           ...(iterationJar ? { cookies: jarCookies } : {}),
           location: scriptLocation,
-          ...(options.sequences
-            ? { sequences: await options.sequences(data.pre_request_script) }
-            : {}),
+          ...preSeqFields,
           request: {
             method,
             url,
@@ -732,11 +758,34 @@ async function executeRequestOnce(
 
       if (data.post_request_script?.trim()) {
         const postStarted = performance.now();
+        const postSeqResult = options.sequences
+          ? await options.sequences(data.post_request_script)
+          : undefined;
+        const postSeqFields =
+          postSeqResult &&
+          "sequences" in postSeqResult &&
+          typeof postSeqResult.sequences === "object" &&
+          !Array.isArray(postSeqResult.sequences)
+            ? {
+                sequences: postSeqResult.sequences,
+                ...(postSeqResult.errors && Object.keys(postSeqResult.errors).length
+                  ? { sequenceErrors: postSeqResult.errors }
+                  : {}),
+              }
+            : postSeqResult
+              ? { sequences: postSeqResult as Record<string, ScriptSequenceValue[]> }
+              : {};
         postScript = await options.runScript(
           {
             phase: "post-response",
             code: data.post_request_script,
             requestName: detail.summary.name,
+            requestId: detail.summary.id,
+            iteration: Math.max(0, iteration - 1),
+            iterationCount: Math.max(1, options.iterations),
+            ...(options.iterationData?.[iteration - 1]
+              ? { iterationData: options.iterationData[iteration - 1] }
+              : {}),
             variables,
             ...(trustConfirmed && options.vaultVariables ? { vault: options.vaultVariables } : {}),
             cookies: {
@@ -744,9 +793,7 @@ async function executeRequestOnce(
               ...extractResponseCookies(response.headers),
             },
             location: scriptLocation,
-            ...(options.sequences
-              ? { sequences: await options.sequences(data.post_request_script) }
-              : {}),
+            ...postSeqFields,
             request: {
               method,
               url,

@@ -388,16 +388,34 @@ function ResponseBody({
     [preResult, postResult],
   );
 
-  const allLogs = useMemo(
-    () => [...(preResult?.logs ?? []), ...(postResult?.logs ?? [])],
-    [preResult, postResult],
-  );
+  const allLogs = useMemo(() => {
+    const entries: ConsoleLogEntry[] = [...(preResult?.logs ?? [])];
+    if (preResult?.error) {
+      const msg = `Pre-request script error: ${preResult.error}`;
+      if (!entries.some((e) => e.level === "error" && e.message === msg)) {
+        entries.push({ level: "error", message: msg });
+      }
+    }
+    const requestError = runtime?.error || response?.error_message || null;
+    if (requestError) {
+      entries.push({ level: "error", message: `Request error: ${requestError}` });
+    }
+    entries.push(...(postResult?.logs ?? []));
+    if (postResult?.error) {
+      const msg = `Post-request script error: ${postResult.error}`;
+      if (!entries.some((e) => e.level === "error" && e.message === msg)) {
+        entries.push({ level: "error", message: msg });
+      }
+    }
+    return entries;
+  }, [preResult, postResult, runtime?.error, response?.error_message]);
 
   const passedTests = allTests.filter((t) => t.passed).length;
   const totalTests = allTests.length;
   const hasFailedTests = allTests.some((t) => !t.passed && !t.skipped);
   const visualizerHtml = postResult?.visualizer?.html || preResult?.visualizer?.html || null;
   const hasScripts = Boolean(preResult || postResult);
+  const hasConsole = Boolean(hasScripts || allLogs.length > 0);
 
   const [section, setSection] = useState<Section>(() =>
     response ? "body" : timeline.length > 0 ? "timeline" : preResult ? "tests" : "body",
@@ -562,7 +580,7 @@ function ResponseBody({
                 )}
               </TabsTab>
             )}
-            {hasScripts && (
+            {hasConsole && (
               <TabsTab value="console" data-tab="console" className={SECTION_TAB_CLASS}>
                 <span>Console</span>
                 {allLogs.length > 0 && (
@@ -1239,7 +1257,7 @@ function ResponseBody({
             </TabsPanel>
           )}
 
-          {hasScripts && (
+          {hasConsole && (
             <TabsPanel value="console" className="min-h-0 h-full overflow-auto p-12">
               {allLogs.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-6 py-32 text-caption text-secondary">

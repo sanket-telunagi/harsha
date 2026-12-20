@@ -466,6 +466,175 @@ describe("script runtime", () => {
     expect(postOut.visualizer?.html).toBe("<ul><li>&lt;b&gt;Widget&lt;/b&gt;: ok</li></ul>");
   });
 
+  test("pm.response.headers logs actual headers and supports Postman PropertyList + bracket access", async () => {
+    const out = await executeScript(
+      scriptInput({
+        phase: "post-response",
+        request: {
+          method: "GET",
+          url: "https://api.example.com:8443/v1/orders?page=2&sort=desc",
+          headers: [["X-Req", "1"]],
+          body: null,
+        },
+        response: {
+          status: 200,
+          statusText: "OK",
+          headers: [
+            ["Content-Type", "application/json"],
+            ["X-Request-Id", "req-99"],
+            ["Set-Cookie", "a=1; Path=/"],
+            ["Set-Cookie", "b=2; Path=/"],
+          ],
+          body: JSON.stringify({ ok: true, message: "hello world" }),
+          bodyTruncated: false,
+          responseTimeMs: 42,
+          sizeBytes: 36,
+        },
+        code: `
+          console.log(pm.response.headers);
+          const keys = [];
+          pm.response.headers.each((h) => keys.push(h.key));
+          pm.test("headers match actual response headers", () => {
+            pm.expect(pm.response.headers.count()).to.equal(4);
+            pm.expect(pm.response.headers.get("content-type")).to.equal("application/json");
+            pm.expect(pm.response.headers["content-type"]).to.equal("application/json");
+            pm.expect(pm.response.headers["X-Request-Id"]).to.equal("req-99");
+            pm.expect(pw.response.headers["content-type"]).to.equal("application/json");
+            pm.expect(pm.response.headers.one("X-Request-Id").value).to.equal("req-99");
+            pm.expect(pm.response.headers.idx(1).key).to.equal("X-Request-Id");
+            pm.expect(keys.length).to.equal(4);
+            pm.expect(pm.response.headers.filter((h) => h.key === "Set-Cookie").length).to.equal(2);
+            pm.expect([...pm.response.headers].length).to.equal(4);
+            pm.expect(pm.response.headers.toObject()["Content-Type"]).to.equal("application/json");
+          });
+          pm.test("pm.response and pw.response parity", () => {
+            pm.expect(pm.response.code).to.equal(200);
+            pm.expect(pm.response.status).to.equal("OK");
+            pm.expect(pm.response.reason()).to.equal("OK");
+            pw.expect(pw.response.status).toBe(200);
+            pm.expect(pm.response.size().body).to.equal(36);
+            pm.expect(pm.response.size().header).to.be.above(0);
+            pm.response.to.not.be.error;
+            pm.response.to.not.have.header("X-Does-Not-Exist");
+            pm.response.to.have.body(/hello/);
+            pm.response.to.have.jsonBody("ok", true);
+          });
+          pm.test("pm.request.url helpers", () => {
+            pm.expect(pm.request.url.getPathWithQuery()).to.equal("/v1/orders?page=2&sort=desc");
+            pm.expect(pm.request.url.getQueryString()).to.equal("page=2&sort=desc");
+            pm.expect(pm.request.url.protocol).to.equal("https");
+            pm.expect(pm.request.url.port).to.equal("8443");
+          });
+        `,
+      }),
+    );
+
+    expect(out.error).toBeNull();
+    expect(out.ok).toBe(true);
+    expect(out.tests.every((t) => t.passed)).toBe(true);
+    const logged = JSON.parse(out.logs[0]!.message);
+    expect(logged).toEqual([
+      { key: "Content-Type", value: "application/json" },
+      { key: "X-Request-Id", value: "req-99" },
+      { key: "Set-Cookie", value: "a=1; Path=/" },
+      { key: "Set-Cookie", value: "b=2; Path=/" },
+    ]);
+  });
+
+  test("full Postman v12 sandbox APIs (pm.info, pm.iterationData, dynamic replaceIn, jsonSchema, jsonp, dataURI, vault, url query helpers)", async () => {
+    const preOut = await executeScript(
+      scriptInput({
+        phase: "pre-request",
+        requestId: "req-123",
+        iteration: 2,
+        iterationCount: 5,
+        environmentName: "Staging",
+        iterationData: { csvUser: "alice", csvRole: "admin" },
+        vault: { secretKey: "s3cr3t" },
+        code: `
+          pm.request.addHeader("X-Custom: hello");
+          pm.request.url.addQueryParams([{ key: "env", value: "stage" }, "debug=1"]);
+          pm.request.url.removeQueryParams("old");
+          await pm.vault.set("runtimeSecret", "top");
+          const v = await pm.vault.get("runtimeSecret");
+          await pm.vault.unset("secretKey");
+          const dyn = pm.variables.replaceIn("{{$guid}}|{{$timestamp}}|{{$randomInt}}|{{csvUser}}");
+          pm.environment.set("dyn", dyn);
+          pm.environment.set("vaultVal", v);
+          pm.environment.set("envName", pm.environment.name);
+          pm.environment.set("iterInfo", [pm.info.requestId, pm.info.iteration, pm.info.iterationCount, pm.iterationData.get("csvRole")].join(":"));
+        `,
+      }),
+    );
+    expect(preOut.error).toBeNull();
+    expect(preOut.headers["x-custom"]).toBe("hello");
+    expect(preOut.query).toEqual({ env: "stage", debug: "1", old: null });
+    expect(preOut.variables.vaultVal).toBe("top");
+    expect(preOut.variables.envName).toBe("Staging");
+    expect(preOut.variables.iterInfo).toBe("req-123:2:5:admin");
+    const [guid, ts, randInt] = (preOut.variables.dyn ?? "").split("|");
+    expect(guid).toMatch(/^[0-9a-f-]{36}$/);
+    expect(Number(ts)).toBeGreaterThan(1_000_000_000);
+    expect(Number(randInt)).toBeGreaterThanOrEqual(0);
+
+    const postOut = await executeScript(
+      scriptInput({
+        phase: "post-response",
+        response: {
+          status: 200,
+          statusText: "OK",
+          headers: [["Content-Type", "application/json"]],
+          body: JSON.stringify({ id: 42, name: "Widget", tags: ["a", "b"] }),
+          bodyTruncated: false,
+          responseTimeMs: 12,
+          sizeBytes: 42,
+        },
+        code: `
+          pm.test("jsonSchema validation passes", () => {
+            pm.response.to.have.jsonSchema({
+              type: "object",
+              required: ["id", "name", "tags"],
+              properties: {
+                id: { type: "integer", minimum: 1 },
+                name: { type: "string", minLength: 1 },
+                tags: { type: "array", items: { type: "string" }, minItems: 1 },
+              },
+            });
+          });
+          pm.test("dataURI and pm.test.index", () => {
+            pm.expect(pm.response.dataURI()).to.include("data:application/json;base64,");
+            pm.expect(pm.test.index()).to.equal(2);
+          });
+        `,
+      }),
+    );
+    expect(postOut.error).toBeNull();
+    expect(postOut.ok).toBe(true);
+    expect(postOut.tests.every((t) => t.passed)).toBe(true);
+
+    const jsonpOut = await executeScript(
+      scriptInput({
+        phase: "post-response",
+        response: {
+          status: 200,
+          statusText: "OK",
+          headers: [["Content-Type", "application/javascript"]],
+          body: 'cb({"status":"wrapped"})',
+          bodyTruncated: false,
+          responseTimeMs: 5,
+          sizeBytes: 24,
+        },
+        code: `
+          pm.test("jsonp parses callback wrapper", () => {
+            pm.expect(pm.response.jsonp().status).to.equal("wrapped");
+          });
+        `,
+      }),
+    );
+    expect(jsonpOut.error).toBeNull();
+    expect(jsonpOut.ok).toBe(true);
+  });
+
   test("require built-ins (crypto-js, crypto, buffer, lodash, xml2js, cheerio, uuid) match spec", async () => {
     const expectedHmac = createHmac("sha256", "my-key").update("hello-world").digest("hex");
     const expectedMd5 = createHash("md5").update("abc").digest("hex");
