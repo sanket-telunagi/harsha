@@ -72,6 +72,60 @@ def get_notebooks_dir() -> Path:
     return get_data_dir() / "notebooks"
 
 
+def get_marimo_dir() -> Path:
+    """App-managed directory for Marimo config, cache, and state (never `~/.config/marimo`)."""
+    override = os.environ.get("HARSHA_MARIMO_DIR") or os.environ.get(
+        "TESTER_MARIMO_DIR"
+    )
+    if override:
+        return Path(override)
+    return get_data_dir() / "marimo"
+
+
+def get_marimo_config_home() -> Path:
+    return get_marimo_dir() / "config"
+
+
+def get_marimo_cache_home() -> Path:
+    return get_marimo_dir() / "cache"
+
+
+def get_marimo_state_home() -> Path:
+    return get_marimo_dir() / "state"
+
+
+def marimo_env_vars() -> dict[str, str]:
+    """Ensure app-scoped XDG dirs exist and return env vars isolating Marimo metadata."""
+    config_home = get_marimo_config_home()
+    cache_home = get_marimo_cache_home()
+    state_home = get_marimo_state_home()
+    for d in (config_home / "marimo", cache_home / "marimo", state_home / "marimo"):
+        d.mkdir(parents=True, exist_ok=True)
+    config_file = config_home / "marimo" / "marimo.toml"
+    if not config_file.exists():
+        config_file.touch()
+    return {
+        "XDG_CONFIG_HOME": str(config_home),
+        "XDG_CACHE_HOME": str(cache_home),
+        "XDG_STATE_HOME": str(state_home),
+    }
+
+
+def ensure_marimo_xdg_env() -> dict[str, str]:
+    """Apply app-scoped XDG env vars to the current process before Marimo reads config."""
+    env_vars = marimo_env_vars()
+    changed = any(os.environ.get(k) != v for k, v in env_vars.items())
+    os.environ.update(env_vars)
+    if changed:
+        mod = sys.modules.get("marimo._config.utils")
+        if mod is not None:
+            getter = getattr(mod, "get_user_config_path", None)
+            cache_clear = getattr(getter, "cache_clear", None)
+            if callable(cache_clear):
+                cache_clear()
+    return env_vars
+
+
 def get_lib_dir() -> Path:
     """Root JMeter-style library directory (`internal/`, `ext/`, `external/`)."""
     override = os.environ.get("HARSHA_LIB_DIR") or os.environ.get("TESTER_LIB_DIR")

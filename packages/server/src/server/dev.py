@@ -327,6 +327,8 @@ def run(
         os.environ["TESTER_TOTP_MODE"] = norm_totp
 
     os.environ.setdefault("TESTER_DEV_MODE", "1")
+    os.environ["HARSHA_API_PORT"] = str(api_port)
+    os.environ["TESTER_API_PORT"] = str(api_port)
 
     root = workspace_root()
 

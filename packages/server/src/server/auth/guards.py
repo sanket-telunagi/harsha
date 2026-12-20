@@ -16,20 +16,50 @@ def _request_actor(
     return connection.scope["state"].get("actor")
 
 
-def is_origin_allowed(origin: str | None, settings: Settings) -> bool:
-    if not origin:
+def _normalize_authority(host: str, scheme: str) -> str:
+    cleaned = host.strip().lower()
+    if not cleaned:
+        return ""
+    parsed = urlsplit(f"{scheme}://{cleaned}")
+    hostname = parsed.hostname or ""
+    if not hostname:
+        return ""
+    port = parsed.port
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    if (
+        port is None
+        or (scheme == "http" and port == 80)
+        or (scheme == "https" and port == 443)
+    ):
+        return host_part
+    return f"{host_part}:{port}"
+
+
+def is_origin_allowed(
+    origin: str | None,
+    settings: Settings,
+    *,
+    host: str | None = None,
+) -> bool:
+    if not origin or origin.strip().lower() == "null":
         return False
     if origin == settings.origin or origin in settings.allowed_origins:
         return True
 
-    if settings.dev_mode:
-        parsed = urlsplit(origin)
-        if parsed.scheme in ("http", "https"):
-            hostname = parsed.hostname
-            if hostname in ("127.0.0.1", "localhost", "::1"):
-                return True
+    parsed = urlsplit(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
 
-    return False
+    # Same-origin request: browser Origin authority matches the request Host header.
+    if host:
+        origin_authority = _normalize_authority(parsed.netloc, parsed.scheme)
+        request_authority = _normalize_authority(host, parsed.scheme)
+        if origin_authority and origin_authority == request_authority:
+            return True
+
+    return bool(
+        settings.dev_mode and parsed.hostname in ("127.0.0.1", "localhost", "::1")
+    )
 
 
 def web_client_guard(
@@ -55,7 +85,8 @@ def web_client_guard(
 
         settings: Settings = connection.app.state.settings
         origin = connection.headers.get("origin")
-        if not is_origin_allowed(origin, settings):
+        host = connection.headers.get("host")
+        if not is_origin_allowed(origin, settings, host=host):
             raise TesterError("auth.forbidden", "Request origin is not allowed.", 403)
 
 

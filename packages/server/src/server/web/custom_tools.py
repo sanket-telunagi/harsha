@@ -420,7 +420,9 @@ def _resolve_ws_actor(scope: Any) -> Actor | None:
         from server.auth.guards import is_origin_allowed
 
         origin = origin_raw.decode("latin1")
-        if not is_origin_allowed(origin, settings):
+        host_raw = headers.get(b"host")
+        host = host_raw.decode("latin1") if host_raw else None
+        if not is_origin_allowed(origin, settings, host=host):
             return None
 
     cookie_raw = headers.get(b"cookie")
@@ -538,11 +540,13 @@ async def marimo_tool_asgi(scope: Any, receive: Any, send: Any) -> None:
         auth_raw = headers.get(b"authorization", b"").decode("latin1")
         if not auth_raw.strip().lower().startswith("bearer "):
             origin_raw = headers.get(b"origin")
+            host_raw = headers.get(b"host")
+            host = host_raw.decode("latin1") if host_raw else None
             settings = getattr(app.state, "settings", None) if app is not None else None
             if origin_raw and settings is not None:
                 from server.auth.guards import is_origin_allowed
 
-                if not is_origin_allowed(origin_raw.decode("latin1"), settings):
+                if not is_origin_allowed(origin_raw.decode("latin1"), settings, host=host):
                     await _send_asgi_error(
                         scope,
                         send,

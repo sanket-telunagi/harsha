@@ -159,6 +159,9 @@ class MarimoExecutor(JobExecutor):
             if notebook_id:
                 env["TESTER_NOTEBOOK_ID"] = str(notebook_id)
             env["PYTHONIOENCODING"] = "utf-8"
+            from server.paths import marimo_env_vars
+
+            env.update(marimo_env_vars())
 
             proc = await asyncio.create_subprocess_exec(
                 *cmd,

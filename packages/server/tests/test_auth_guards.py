@@ -316,3 +316,43 @@ def test_serve_explicit_origin_env_is_preserved(
     assert is_origin_allowed("https://tester.corp.internal", loaded)
     assert is_origin_allowed("http://127.0.0.1:8000", loaded)
     assert is_origin_allowed("http://localhost:8000", loaded)
+
+
+def test_is_origin_allowed_accepts_same_origin_host_and_rejects_cross_origin() -> None:
+    from server.auth.guards import is_origin_allowed
+    from server.config import Settings
+
+    settings = Settings(origin="http://127.0.0.1:5173", dev_mode=False)
+    assert is_origin_allowed("http://localhost:8787", settings, host="localhost:8787")
+    assert is_origin_allowed("http://127.0.0.1:8001", settings, host="127.0.0.1:8001")
+    assert is_origin_allowed("https://harsha.internal", settings, host="harsha.internal:443")
+    assert not is_origin_allowed("http://evil.com", settings, host="localhost:8787")
+    assert not is_origin_allowed("null", settings, host="localhost:8787")
+    assert not is_origin_allowed("http://localhost:8787", settings, host="127.0.0.1:8787")
+
+
+def test_marimo_metadata_isolated_in_app_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.custom_tools.marimo_embed import _get_base_config_manager
+    from server.paths import get_marimo_dir, marimo_env_vars
+
+    data_dir = tmp_path / "isolated_marimo"
+    data_dir.mkdir()
+    monkeypatch.setenv("TESTER_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("HARSHA_DATA_DIR", raising=False)
+    monkeypatch.delenv("HARSHA_MARIMO_DIR", raising=False)
+    monkeypatch.delenv("TESTER_MARIMO_DIR", raising=False)
+
+    env = marimo_env_vars()
+    marimo_root = get_marimo_dir()
+    assert marimo_root == data_dir / "marimo"
+    assert env["XDG_CONFIG_HOME"] == str(marimo_root / "config")
+    assert env["XDG_CACHE_HOME"] == str(marimo_root / "cache")
+    assert env["XDG_STATE_HOME"] == str(marimo_root / "state")
+
+    mgr = _get_base_config_manager()
+    cfg_path = Path(mgr.user_config_mgr.get_config_path())
+    assert cfg_path == marimo_root / "config" / "marimo" / "marimo.toml"
+    assert cfg_path.is_file()
+

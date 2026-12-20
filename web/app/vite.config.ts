@@ -108,10 +108,10 @@ export default defineConfig({
     },
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8787",
+        target: `http://127.0.0.1:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
         ws: true,
       },
-      "/mcp": "http://127.0.0.1:8787",
+      "/mcp": `http://127.0.0.1:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
     },
   },
   // ── Self-hosted WASM asset handling ──

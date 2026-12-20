@@ -121,13 +121,17 @@ def _api_url_from_request(request: Request[Any, Any, Any]) -> str:
 def _allowed_origins_for_marimo(request: Request[Any, Any, Any]) -> tuple[str, ...]:
     origins: list[str] = []
     settings = getattr(request.app.state, "settings", None)
+    host = request.headers.get("host")
+    if host:
+        scheme = request.url.scheme or "http"
+        origins.append(f"{scheme}://{host}")
     if settings is not None:
         if getattr(settings, "origin", None):
             origins.append(str(settings.origin))
         for item in getattr(settings, "allowed_origins", ()):
             origins.append(str(item))
         req_origin = request.headers.get("origin")
-        if req_origin and is_origin_allowed(req_origin, settings):
+        if req_origin and is_origin_allowed(req_origin, settings, host=host):
             origins.append(req_origin)
     return tuple(dict.fromkeys(origins))
 
@@ -139,8 +143,9 @@ def _check_proxy_origin(request: Request[Any, Any, Any]) -> None:
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         settings = request.app.state.settings
         origin = request.headers.get("origin")
+        host = request.headers.get("host")
         if origin is not None:
-            if not is_origin_allowed(origin, settings):
+            if not is_origin_allowed(origin, settings, host=host):
                 raise TesterError(
                     "auth.forbidden", "Request origin is not allowed.", 403
                 )
@@ -171,7 +176,8 @@ def _resolve_ws_actor(socket: WebSocket[Any, Any, Any]) -> Actor | None:
 
     settings = getattr(socket.app.state, "settings", None)
     origin = socket.headers.get("origin")
-    if settings is None or not is_origin_allowed(origin, settings):
+    host = socket.headers.get("host")
+    if settings is None or not is_origin_allowed(origin, settings, host=host):
         return None
 
     cookie_raw = socket.headers.get("cookie")

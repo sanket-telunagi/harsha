@@ -294,6 +294,9 @@ class MarimoSupervisor:
         env["TESTER_TOKEN"] = tester_token
         env["TESTER_NOTEBOOK_ID"] = notebook_id
         env["PYTHONIOENCODING"] = "utf-8"
+        from server.paths import marimo_env_vars
+
+        env.update(marimo_env_vars())
 
         proc = await asyncio.create_subprocess_exec(
             *cmd,

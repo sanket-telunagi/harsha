@@ -146,7 +146,7 @@ def _ensure_sdk_on_sys_path() -> None:
     os.environ["PYTHONPATH"] = os.pathsep.join(parts)
 
 
-_CACHED_BASE_CONFIG_MANAGER: Any = None
+_cached_base_config_manager: Any = None
 _PROACTOR_DISTRIBUTOR_PATCHED = False
 
 
@@ -217,12 +217,42 @@ def _install_proactor_connection_distributor_fallback() -> None:
 
 
 def _get_base_config_manager() -> Any:
-    global _CACHED_BASE_CONFIG_MANAGER
-    if _CACHED_BASE_CONFIG_MANAGER is None:
-        from marimo._config.manager import get_default_config_manager
+    global _cached_base_config_manager
+    from server.paths import ensure_marimo_xdg_env, get_marimo_config_home
 
-        _CACHED_BASE_CONFIG_MANAGER = get_default_config_manager(current_path=None)
-    return _CACHED_BASE_CONFIG_MANAGER
+    ensure_marimo_xdg_env()
+    config_file = get_marimo_config_home() / "marimo" / "marimo.toml"
+    config_key = str(config_file)
+    if (
+        isinstance(_cached_base_config_manager, tuple)
+        and _cached_base_config_manager[0] == config_key
+    ):
+        return _cached_base_config_manager[1]
+
+    from marimo._config.manager import (
+        EnvVarReader,
+        MarimoConfigManager,
+        SecurityConfigReader,
+        UserConfigStore,
+    )
+
+    class _AppScopedUserConfigStore(UserConfigStore):
+        """Pin Marimo user config strictly inside Harsha's data dir (never `~/.config/marimo`)."""
+
+        def get_config_path(self) -> str:
+            config_file.parent.mkdir(parents=True, exist_ok=True)
+            if not config_file.exists():
+                config_file.touch()
+            return str(config_file)
+
+    mgr = MarimoConfigManager(
+        _AppScopedUserConfigStore(create_if_missing=True),
+        EnvVarReader(deprecated=True),
+        EnvVarReader(),
+        SecurityConfigReader(),
+    )
+    _cached_base_config_manager = (config_key, mgr)
+    return mgr
 
 
 def warmup_marimo_imports() -> None:
