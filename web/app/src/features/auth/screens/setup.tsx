@@ -7,7 +7,6 @@ import {
   CodeField,
   CodeList,
   FormMessage,
-  InlineCode,
   Notice,
   PageIntro,
   PrimaryAction,
@@ -15,7 +14,6 @@ import {
   QrFrame,
   SetupSteps,
   TextAction,
-  TextField,
 } from "ui";
 import { post } from "@/api/client";
 import type {
@@ -23,10 +21,11 @@ import type {
   SetupRecoveryCodesResponse,
   SetupTokenResponse,
 } from "../api";
-import { DevResetButton } from "../dev-reset";
 import { apiErrorState, formDataRecord } from "../form";
 import { setupEyebrow, setupSteps } from "../setup";
 import { SetupAdminForm } from "../setup-admin-form";
+import { SetupPageFrame } from "../setup-chrome";
+import { SetupTokenForm } from "../setup-token-form";
 import { invalidateAuthStatus } from "../status";
 
 function steps(current: number) {
@@ -34,71 +33,18 @@ function steps(current: number) {
 }
 
 export function SetupTokenScreen() {
-  const navigate = useNavigate();
-  const [pending, setPending] = useState(false);
-  const [formMessage, setFormMessage] = useState<string | null>(null);
-  const [validationErrors, setValidationErrors] = useState<Record<string, string | string[]>>({});
-
   return (
-    <AuthLayout steps={steps(0)}>
-      <PageIntro
-        eyebrow={setupEyebrow}
-        title="First-time setup"
-        description="Create the first platform administrator for this installation."
-      />
-      <AuthForm
-        validationErrors={validationErrors}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          const body = formDataRecord(form);
-          setPending(true);
-          setFormMessage(null);
-          setValidationErrors({});
-          void post<SetupTokenResponse>("/api/setup/token", {
-            setupToken: body.setupToken,
-          })
-            .then(async () => {
-              invalidateAuthStatus();
-              await navigate({ to: "/setup/administrator" });
-            })
-            .catch((error: unknown) => {
-              const state = apiErrorState(error);
-              setFormMessage(state.formMessage);
-              setValidationErrors(state.validationErrors);
-            })
-            .finally(() => setPending(false));
-        }}
-      >
-        {formMessage && <FormMessage>{formMessage}</FormMessage>}
-        <TextField
-          name="setupToken"
-          label="One-time setup token"
-          autoComplete="off"
-          description={
-            <>
-              Run <InlineCode>tester setup</InlineCode> on this machine to print a single-use token.
-              Setup is available only from this machine, and the token expires after one hour.
-            </>
-          }
-          isRequired
-        />
-        <PrimaryAction isDisabled={pending}>
-          {pending ? "Continuing…" : "Continue setup"}
-        </PrimaryAction>
-      </AuthForm>
-      <DevResetButton />
-    </AuthLayout>
+    <SetupPageFrame>
+      <SetupTokenForm />
+    </SetupPageFrame>
   );
 }
 
 export function SetupAdministratorScreen() {
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-[24px] bg-white p-[24px] font-[family-name:var(--font-geist)] text-[#0a0a0a] antialiased md:p-[40px] dark:bg-[#09090b] dark:text-[#fafafa]">
-      <div className="w-full max-w-[384px]">
-        <SetupAdminForm />
-      </div>
-    </div>
+    <SetupPageFrame>
+      <SetupAdminForm />
+    </SetupPageFrame>
   );
 }
 
