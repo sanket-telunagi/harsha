@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { registerSessionResetHandler } from "@/features/auth/status";
 import { runScript } from "../../api-studio/scripts/run";
 import { preallocateSequencesForCode } from "../../tables/sequences-api";
 import { tablesApi } from "../../tables/tables-api";
@@ -92,6 +93,19 @@ let drainedOnStartup = false;
 function emitStoreChange() {
   for (const listener of storeListeners) listener();
 }
+
+registerSessionResetHandler(() => {
+  for (const job of jobsMap.values()) {
+    if (job.flushTimer !== null) {
+      clearTimeout(job.flushTimer);
+      job.flushTimer = null;
+    }
+    job.abortController.abort();
+  }
+  jobsMap.clear();
+  drainedOnStartup = false;
+  emitStoreChange();
+});
 
 function getOrderedSnapshots(): RunnerJobSnapshot[] {
   return Array.from(jobsMap.values())

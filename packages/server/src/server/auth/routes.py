@@ -110,12 +110,16 @@ def clear_session_cookie(response: Response[Any], secure: bool = False) -> None:
 
 
 @get("/api/auth/status")
-async def get_status(request: Request[Any, Any, Any]) -> StatusResponse:
+async def get_status(request: Request[Any, Any, Any]) -> Response[StatusResponse]:
     auth_service: AuthService = request.app.state.auth_service
     actor_or_pending = request.scope["state"].get("actor")
     conn = open_connection(get_db_path())
     try:
-        return await auth_service.get_status(actor_or_pending, conn)
+        status = await auth_service.get_status(actor_or_pending, conn)
+        return Response(
+            status,
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
     finally:
         conn.close()
 

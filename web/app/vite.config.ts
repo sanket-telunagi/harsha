@@ -95,8 +95,8 @@ export default defineConfig({
     dedupe: ["react", "react-dom", "react-aria-components"],
   },
   server: {
-    host: "127.0.0.1",
-    port: 5173,
+    host: process.env.HARSHA_WEB_HOST || process.env.TESTER_WEB_HOST || "127.0.0.1",
+    port: Number(process.env.HARSHA_WEB_PORT || process.env.TESTER_WEB_PORT || "5173"),
     strictPort: false,
     // Pre-transform the app shell so React dep URLs are ready before the browser requests them.
     warmup: {
@@ -108,10 +108,10 @@ export default defineConfig({
     },
     proxy: {
       "/api": {
-        target: `http://127.0.0.1:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
+        target: `http://${process.env.HARSHA_API_HOST || process.env.TESTER_API_HOST || "127.0.0.1"}:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
         ws: true,
       },
-      "/mcp": `http://127.0.0.1:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
+      "/mcp": `http://${process.env.HARSHA_API_HOST || process.env.TESTER_API_HOST || "127.0.0.1"}:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
     },
   },
   // ── Self-hosted WASM asset handling ──

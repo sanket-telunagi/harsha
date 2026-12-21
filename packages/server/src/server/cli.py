@@ -78,6 +78,82 @@ def _configure_serve_runtime_env(
     os.environ["TESTER_ALLOWED_ORIGINS"] = merged_str
 
 
+def _attach_windows_kill_on_close_job() -> int | None:
+    """Attach the current server process on Windows to a kill-on-close Job Object.
+
+    Ensures spawned child workers (e.g. multiprocessing.spawn / Marimo / plugins)
+    are automatically terminated by the OS if the server exits or is killed,
+    preventing orphaned processes from locking runtime DLLs during rebuilds.
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", _IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            wintypes.INT,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0x00002000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            kernel32.CloseHandle(job)
+            return None
+        if not kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()):
+            kernel32.CloseHandle(job)
+            return None
+        return int(job)
+    except Exception:
+        return None
+
+
 def serve(
     host: str | None = None, port: int | None = None, reload: bool = False
 ) -> None:
@@ -97,6 +173,8 @@ def serve(
         cli_port=port,
         settings=settings,
     )
+
+    _job_handle = _attach_windows_kill_on_close_job()
 
     Server(
         "server.app:app",
@@ -217,7 +295,7 @@ def setup_cmd(reset: bool = False) -> None:
 
 
 def reset_password_cmd(email: str) -> None:
-    from server.config import load_settings
+    from server.config import effective_origin, load_settings
     from server.database.connection import open_connection
     from server.database.migrate import run_migrations
     from server.paths import get_db_path
@@ -254,7 +332,7 @@ def reset_password_cmd(email: str) -> None:
         )
 
     settings = load_settings()
-    link = f"{settings.origin}/reset-password/new#token={raw_token}"
+    link = f"{effective_origin(settings).rstrip('/')}/reset-password/new#token={raw_token}"
     print(f"\nPassword reset link for {email} (expires in 30 minutes):")
     print(f"  {link}\n")
     conn.close()
@@ -285,26 +363,43 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="Enable auto-reload on code changes",
     )
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Reset local data, re-run migrations, and start fresh with a new setup token.",
+    )
     commands = parser.add_subparsers(dest="command", required=False)
 
     dev_command = commands.add_parser("dev", help="Run the API and web app together")
-    dev_command.add_argument("--api-port", type=int, default=DEFAULT_PORT)
+    dev_command.add_argument(
+        "--api-port",
+        type=int,
+        default=None,
+        help="API server port (defaults to --port or 8787)",
+    )
+    dev_command.add_argument(
+        "--web-port",
+        type=int,
+        default=None,
+        help="Frontend Vite dev server port (default: 5173)",
+    )
     dev_command.add_argument(
         "--host",
         type=str,
-        default=None,
+        default=argparse.SUPPRESS,
         help="Host address to bind to (e.g. 0.0.0.0 or 127.0.0.1)",
     )
     dev_command.add_argument(
         "--dir",
         type=str,
-        default=None,
+        default=argparse.SUPPRESS,
         help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
     )
     dev_command.add_argument("--no-reload", action="store_true")
     dev_command.add_argument(
         "--reset",
         action="store_true",
+        default=argparse.SUPPRESS,
         help="Reset local data, re-run migrations, and start fresh with a new setup token.",
     )
     dev_command.add_argument(
@@ -330,6 +425,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     serve_command.add_argument("--port", type=int, default=argparse.SUPPRESS)
     serve_command.add_argument("--reload", action="store_true", default=argparse.SUPPRESS)
     serve_command.add_argument(
+        "--reset",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Reset local data, re-run migrations, and start fresh with a new setup token.",
+    )
+    serve_command.add_argument(
         "--totp",
         choices=["all", "admin", "off", "enabled", "disabled", "admin-only"],
         default=None,
@@ -342,7 +443,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     doctor_command.add_argument(
         "--dir",
         type=str,
-        default=None,
+        default=argparse.SUPPRESS,
         help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
     )
 
@@ -350,11 +451,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     setup_parser.add_argument(
         "--dir",
         type=str,
-        default=None,
+        default=argparse.SUPPRESS,
         help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
     )
     setup_parser.add_argument(
-        "--reset", action="store_true", help="Reset unfinished setup and generate token"
+        "--reset",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Reset unfinished setup and generate token",
     )
 
     reset_pw_parser = commands.add_parser(
@@ -363,7 +467,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     reset_pw_parser.add_argument(
         "--dir",
         type=str,
-        default=None,
+        default=argparse.SUPPRESS,
         help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
     )
     reset_pw_parser.add_argument("email", type=str, help="Email of the active user")
@@ -412,8 +516,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     build_parser.add_argument(
         "--origin",
         type=str,
-        default="http://localhost:8787",
-        help="Primary HTTP origin",
+        default=None,
+        help="Primary HTTP origin (default: derived from --host and --port)",
+    )
+    build_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Terminate running processes holding file locks inside the target output directory before rebuilding",
     )
 
     tools_parser = commands.add_parser(
@@ -463,22 +572,38 @@ def main(argv: Sequence[str] | None = None) -> None:
                 port=args.port,
                 host=args.host,
                 origin=args.origin,
+                force=args.force,
             )
         )
     if args.command == "dev":
-        from server.dev import run
+        from server.dev import DEFAULT_API_PORT, run
 
+        resolved_api_port = (
+            args.api_port
+            if args.api_port is not None
+            else (getattr(args, "port", None) or DEFAULT_API_PORT)
+        )
         raise SystemExit(
             run(
-                api_port=args.api_port,
+                api_port=resolved_api_port,
+                web_port=getattr(args, "web_port", None),
                 host=getattr(args, "host", None),
                 data_dir=data_dir,
                 reload=not args.no_reload,
-                reset=args.reset,
+                reset=getattr(args, "reset", False),
                 totp=args.totp,
             )
         )
     if args.command is None or args.command == "serve":
+        if getattr(args, "reset", False):
+            from server.dev import reset_dev_environment
+
+            print("Resetting Tester local data and starting fresh...")
+            setup_token = reset_dev_environment()
+            print("\n=======================================================")
+            print("Tester setup token generated (valid for 1 hour):")
+            print(f"  {setup_token}")
+            print("=======================================================\n")
         totp = getattr(args, "totp", None)
         if totp is not None:
             from server.config import normalize_totp_mode
@@ -494,7 +619,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif args.command == "doctor":
         raise SystemExit(doctor())
     elif args.command == "setup":
-        setup_cmd(reset=args.reset)
+        setup_cmd(reset=getattr(args, "reset", False))
     elif args.command == "reset-password":
         reset_password_cmd(args.email)
 

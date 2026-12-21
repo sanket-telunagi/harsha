@@ -59,6 +59,7 @@ def test_dev_reset_clears_installation(dev_app: TestClient) -> None:
 
     status = dev_app.get("/api/auth/status", headers=WEB_HEADERS)
     assert status.json()["initialized"] is False
+    assert status.json()["installationEpoch"] != "uninitialized"
 
     conn = open_connection(get_db_path())
     try:
@@ -91,14 +92,34 @@ def test_reset_dev_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
     # Seed data, subdirectories, and lock file
     _seed_user()
-    (data_dir / "teams").mkdir()
-    (data_dir / "users").mkdir()
+    for subdir in (
+        "teams",
+        "users",
+        "notebooks",
+        "workbooks",
+        "runner_runs",
+        "loadtest",
+        "marimo",
+        "ai-cursor",
+        "plugin_data",
+    ):
+        (data_dir / subdir).mkdir()
     (data_dir / "tunnels.lock").write_text("lock", encoding="utf-8")
 
     token = reset_dev_environment()
     assert token.startswith("tst_setup_")
-    assert not (data_dir / "teams").exists()
-    assert not (data_dir / "users").exists()
+    for subdir in (
+        "teams",
+        "users",
+        "notebooks",
+        "workbooks",
+        "runner_runs",
+        "loadtest",
+        "marimo",
+        "ai-cursor",
+        "plugin_data",
+    ):
+        assert not (data_dir / subdir).exists()
     assert not (data_dir / "tunnels.lock").exists()
 
     conn = open_connection(get_db_path())
@@ -117,9 +138,50 @@ def test_reset_dev_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     finally:
         conn.close()
 
-    # Verify idempotency on second run
+    # Verify idempotency and strictly advancing installation epoch on second run
+    conn = open_connection(get_db_path())
+    try:
+        epoch1 = int(conn.execute("SELECT created_at FROM installation WHERE id = 1").fetchone()[0])
+    finally:
+        conn.close()
+
     token2 = reset_dev_environment()
     assert token2.startswith("tst_setup_")
+
+    conn = open_connection(get_db_path())
+    try:
+        epoch2 = int(conn.execute("SELECT created_at FROM installation WHERE id = 1").fetchone()[0])
+    finally:
+        conn.close()
+    assert epoch2 > epoch1
+
+
+def test_cli_reset_and_dir_flags_work_before_and_after_subcommand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server.cli as cli
+    import server.dev as dev
+
+    captured: list[dict[str, object]] = []
+
+    def fake_run(**kwargs: object) -> int:
+        captured.append(kwargs)
+        return 0
+
+    monkeypatch.setattr(dev, "run", fake_run)
+    monkeypatch.setenv("TESTER_DATA_DIR", "")
+    monkeypatch.setenv("HARSHA_DATA_DIR", "")
+    monkeypatch.delenv("TESTER_DATA_DIR", raising=False)
+    monkeypatch.delenv("HARSHA_DATA_DIR", raising=False)
+
+    custom_dir = tmp_path / "custom_data"
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["--dir", str(custom_dir), "--reset", "dev", "--api-port", "9443"])
+    assert exc_info.value.code == 0
+    assert len(captured) == 1
+    assert captured[0]["reset"] is True
+    assert captured[0]["api_port"] == 9443
+    assert captured[0]["data_dir"] == str(custom_dir)
 
 
 def test_dev_cli_reset_flag() -> None:
@@ -149,6 +211,12 @@ def test_dev_cli_reset_flag() -> None:
     args = cli_parser.parse_args(["dev", "--reset"])
     assert args.command == "dev"
     assert args.reset is True
+
+    serve_cmd = commands.add_parser("serve")
+    serve_cmd.add_argument("--reset", action="store_true", default=argparse.SUPPRESS)
+    serve_args = cli_parser.parse_args(["serve", "--reset"])
+    assert serve_args.command == "serve"
+    assert serve_args.reset is True
 
 
 def test_dev_warns_when_web_port_is_occupied(

@@ -1,7 +1,7 @@
 import contextlib
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import msgspec
 
@@ -79,6 +79,54 @@ class Settings(msgspec.Struct, rename="camel"):
         if self.totp_disabled:
             return "off"
         return normalize_totp_mode(self.totp_mode)
+
+
+def internal_api_host(host: str | None) -> str:
+    """Return the connectable host component for internal server-to-server URLs."""
+    cleaned = (host or "").strip()
+    if cleaned in ("", "0.0.0.0", "::", "127.0.0.1", "localhost"):
+        return "127.0.0.1"
+    if cleaned == "::1":
+        return "[::1]"
+    if ":" in cleaned and not cleaned.startswith("["):
+        return f"[{cleaned}]"
+    return cleaned
+
+
+def internal_api_url(settings: Settings | None = None, *, port: int | None = None) -> str:
+    """Return the local HTTP base URL for internal server-to-server calls."""
+    resolved = settings if settings is not None else load_settings()
+    host_part = internal_api_host(resolved.host)
+    resolved_port = port if port is not None else resolved.port
+    return f"http://{host_part}:{resolved_port}"
+
+
+def api_url_from_scope(scope: Any) -> str:
+    """Resolve the active server API URL from an ASGI scope or loaded settings."""
+    app = scope.get("app") if isinstance(scope, dict) else getattr(scope, "app", None)
+    settings = getattr(getattr(app, "state", None), "settings", None) if app is not None else None
+    server_info = scope.get("server") if isinstance(scope, dict) else None
+    scoped_port: int | None = None
+    if (
+        isinstance(server_info, (tuple, list))
+        and len(server_info) >= 2
+        and isinstance(server_info[1], (int, str))
+        and server_info[1]
+    ):
+        with contextlib.suppress(ValueError):
+            scoped_port = int(server_info[1])
+    if isinstance(settings, Settings):
+        return internal_api_url(settings, port=scoped_port)
+    if scoped_port is not None:
+        return internal_api_url(load_settings(), port=scoped_port)
+    return internal_api_url()
+
+
+def effective_origin(settings: Settings) -> str:
+    """Return the browser-facing origin, deriving from host/port when still at dev default."""
+    if settings.origin and settings.origin != "http://127.0.0.1:5173":
+        return settings.origin
+    return f"http://{internal_api_host(settings.host)}:{settings.port}"
 
 
 def load_dotenv_if_present() -> None:

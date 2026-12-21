@@ -782,15 +782,20 @@ class NotebookService:
         notebook_id: str,
         mode: NotebookMode,
         *,
-        port: int = 8787,
+        port: int | None = None,
+        api_url: str | None = None,
     ) -> Any:
         """Authorize caller and return an in-process Marimo ASGI app for `notebook_id`."""
         self._require_access(actor, notebook_id, require_edit=(mode == "edit"))
         nb_file = notebook_file_path(notebook_id)
         if not nb_file.is_file():
             raise TesterError("notebook.not_found", "Notebook file missing.", 404)
+        from server.config import internal_api_url, load_settings
         from server.custom_tools.marimo_embed import marimo_registry
 
+        settings = load_settings()
+        resolved_port = port if port is not None else settings.port
+        resolved_api_url = api_url or internal_api_url(settings, port=resolved_port)
         token = self._ensure_inprocess_token(notebook_id, actor)
         return marimo_registry.get_or_build(
             f"notebook:{notebook_id}",
@@ -798,9 +803,9 @@ class NotebookService:
             mode=mode,
             user_id=actor.user_id,
             include_code=True,
-            port=port,
+            port=resolved_port,
             tester_token=token,
-            api_url=f"http://127.0.0.1:{port}",
+            api_url=resolved_api_url,
             notebook_id=notebook_id,
         )
 

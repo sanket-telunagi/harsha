@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerSessionResetHandler } from "@/features/auth/status";
 import type { WorkbookQueryResult, WorkbookSchema } from "../api";
 import { registerDatabaseSchema, setExternalSchemaResolver } from "../sql-autocomplete";
 import {
@@ -165,6 +166,12 @@ class EphemeralStore {
     return null;
   }
 
+  public clearAll() {
+    for (const id of Array.from(this.databases.keys())) {
+      this.remove(id);
+    }
+  }
+
   public async downloadExport(id: string) {
     const exportData = await this.exportBuffer(id);
     if (!exportData) {
@@ -186,6 +193,7 @@ class EphemeralStore {
 
 export const ephemeralStore = new EphemeralStore();
 setExternalSchemaResolver((id) => ephemeralStore.getSchema(id));
+registerSessionResetHandler(() => ephemeralStore.clearAll());
 
 export function useEphemeralDatabases(): EphemeralDatabase[] {
   return useSyncExternalStore(

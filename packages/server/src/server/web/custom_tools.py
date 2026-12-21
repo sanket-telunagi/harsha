@@ -494,9 +494,19 @@ def _server_port_from_scope(scope: Any) -> int:
             return int(server_info[1])
         except ValueError:
             pass
+    from server.config import load_settings
+
     app = scope.get("app")
     settings = getattr(app.state, "settings", None) if app is not None else None
-    return int(getattr(settings, "port", 8787))
+    if settings is not None and getattr(settings, "port", None):
+        return int(settings.port)
+    return load_settings().port
+
+
+def _api_url_from_scope(scope: Any) -> str:
+    from server.config import api_url_from_scope
+
+    return api_url_from_scope(scope)
 
 
 def _is_marimo_static_asset(tail: str) -> bool:
@@ -571,6 +581,7 @@ async def marimo_tool_asgi(scope: Any, receive: Any, send: Any) -> None:
         return
 
     port = _server_port_from_scope(scope)
+    api_url = _api_url_from_scope(scope)
     mount_prefix: str
     sub_path: str
     sub_app: Any
@@ -627,6 +638,7 @@ async def marimo_tool_asgi(scope: Any, receive: Any, send: Any) -> None:
                     notebook_id,
                     nb_mode,
                     port=port,
+                    api_url=api_url,
                 )
         elif segments[0] == "tools" and len(segments) >= 3 and segments[2] in ("edit", "run"):
             tool_id = segments[1]
@@ -664,6 +676,7 @@ async def marimo_tool_asgi(scope: Any, receive: Any, send: Any) -> None:
                     tool_id,
                     mode=tool_mode,
                     port=port,
+                    api_url=api_url,
                 )
         else:
             tool_id = segments[0]
@@ -698,6 +711,7 @@ async def marimo_tool_asgi(scope: Any, receive: Any, send: Any) -> None:
                     tool_id,
                     mode="run",
                     port=port,
+                    api_url=api_url,
                 )
     except TesterError as exc:
         ws_code = 4403 if exc.status_code == 403 else 4404

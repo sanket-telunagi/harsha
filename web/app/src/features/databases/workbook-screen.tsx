@@ -20,7 +20,7 @@ import { toast } from "sonner";
 import { ApiError, del, get, post } from "@/api/client";
 import { useServerChanges } from "@/api/live-sync";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { apiErrorState } from "@/features/auth";
+import { apiErrorState, getSessionResetGeneration, registerSessionResetHandler } from "@/features/auth";
 import { GEIST_MONO_STACK, GEIST_SANS_STACK } from "@/lib/fonts";
 import { useDarkMode } from "@/lib/use-dark-mode";
 import { cn } from "@/lib/utils";
@@ -566,8 +566,38 @@ export function WorkbookScreen() {
 
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0]?.id ?? "tab-1");
 
+  const resetGenRef = useRef(getSessionResetGeneration());
+
   useEffect(() => {
+    return registerSessionResetHandler(() => {
+      resetGenRef.current = getSessionResetGeneration();
+      const freshId = `tab-${Date.now()}`;
+      setDatabases([]);
+      setConnections([]);
+      setScripts([]);
+      setSelectedTable(null);
+      setTabs([
+        {
+          id: freshId,
+          title: "Query 1",
+          sql: DEFAULT_SQL,
+          databaseId: null,
+          dialect: "all",
+          result: null,
+          runError: null,
+          running: false,
+          activeScriptId: null,
+          isMaximized: false,
+        },
+      ]);
+      setActiveTabId(freshId);
+    });
+  }, []);
+
+  useEffect(() => {
+    const scheduledGen = resetGenRef.current;
     const timer = setTimeout(() => {
+      if (getSessionResetGeneration() !== scheduledGen) return;
       try {
         localStorage.setItem(STORAGE_TABS_KEY, JSON.stringify(tabs));
       } catch {
@@ -724,7 +754,9 @@ export function WorkbookScreen() {
           prev.map((t) => {
             const existsInDbs = loadedDbs.some((d) => d.id === t.databaseId);
             const matchedConn = loadedConns.find((c) => c.id === t.databaseId);
-            const isEphemeral = Boolean(t.databaseId?.startsWith("ephemeral-"));
+            const isEphemeral = Boolean(
+              t.databaseId?.startsWith("ephemeral-") && ephemeralStore.get(t.databaseId),
+            );
 
             if (matchedConn) {
               const connDialect: SqlDialect =
@@ -794,6 +826,7 @@ export function WorkbookScreen() {
               ...t,
               databaseId: fallbackId,
               dialect: fallbackDialect,
+              activeScriptId: null,
             };
           }),
         );

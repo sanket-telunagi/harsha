@@ -1,5 +1,6 @@
 import * as monaco from "monaco-editor";
 import { get } from "@/api/client";
+import { registerSessionResetHandler } from "@/features/auth/status";
 import type { WorkbookSchema, WorkbookTable } from "./api";
 import { getFunctionsForDialect, SQL_FUNCTION_MAP, type SqlDialect } from "./sql-functions";
 
@@ -115,6 +116,21 @@ export function registerDatabaseSchema(databaseId: string, schema: WorkbookSchem
 }
 
 const inFlightPreloads = new Map<string, Promise<WorkbookSchema | null>>();
+
+export function clearSqlAutocompleteCache(): void {
+  schemaCache.clear();
+  activeDatabaseId = null;
+  activeDialect = "all";
+  couchbaseConnectionIds.clear();
+  postgresConnectionIds.clear();
+  oracleConnectionIds.clear();
+  mysqlConnectionIds.clear();
+  mariadbConnectionIds.clear();
+  mssqlConnectionIds.clear();
+  inFlightPreloads.clear();
+}
+
+registerSessionResetHandler(clearSqlAutocompleteCache);
 
 export async function preloadDatabaseSchema(
   databaseId: string,

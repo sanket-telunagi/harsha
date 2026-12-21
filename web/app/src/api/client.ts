@@ -127,6 +127,9 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     headers,
   };
   if (!response.ok) {
+    if (response.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tester:auth-unauthorized"));
+    }
     const apiErr = envelopeError(data);
     if (apiErr) {
       throw new ApiError(response.status, apiErr.code, apiErr.message, apiErr.fields, details);

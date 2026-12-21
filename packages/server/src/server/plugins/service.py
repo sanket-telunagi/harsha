@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from server.auth.actor import Actor
-from server.config import Settings, load_settings
+from server.config import Settings, internal_api_url, load_settings
 from server.errors import TesterError
 from server.paths import (
     get_data_dir,
@@ -48,10 +48,10 @@ class PluginService:
         self,
         settings: Settings | None = None,
         *,
-        api_url: str = "http://127.0.0.1:8787",
+        api_url: str | None = None,
     ) -> None:
         self._settings = settings or load_settings()
-        self._api_url = api_url
+        self._api_url = api_url or internal_api_url(self._settings)
         self._registry = PluginRegistry()
         self._supervisor = PluginSupervisor()
         self._plugins: dict[str, PluginRecord] = {}

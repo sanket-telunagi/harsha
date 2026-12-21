@@ -12,7 +12,83 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 )
+
+const (
+	jobObjectExtendedLimitInfoClass = 9
+	jobObjectLimitKillOnJobClose    = 0x00002000
+	processSetQuota                 = 0x0100
+	processTerminate                = 0x0001
+)
+
+type ioCounters struct {
+	ReadOperationCount  uint64
+	WriteOperationCount uint64
+	OtherOperationCount uint64
+	ReadTransferCount   uint64
+	WriteTransferCount  uint64
+	OtherTransferCount  uint64
+}
+
+type jobObjectBasicLimitInformation struct {
+	PerProcessUserTimeLimit int64
+	PerJobUserTimeLimit     int64
+	LimitFlags              uint32
+	MinimumWorkingSetSize   uintptr
+	MaximumWorkingSetSize   uintptr
+	ActiveProcessLimit      uint32
+	Affinity                uintptr
+	PriorityClass           uint32
+	SchedulingClass         uint32
+}
+
+type jobObjectExtendedLimitInformation struct {
+	BasicLimitInformation jobObjectBasicLimitInformation
+	IoInfo                ioCounters
+	ProcessMemoryLimit    uintptr
+	JobMemoryLimit        uintptr
+	PeakProcessMemoryUsed uintptr
+	PeakJobMemoryUsed     uintptr
+}
+
+var (
+	kernel32                    = syscall.NewLazyDLL("kernel32.dll")
+	procCreateJobObjectW        = kernel32.NewProc("CreateJobObjectW")
+	procSetInformationJobObject = kernel32.NewProc("SetInformationJobObject")
+	procAssignProcessToJobObj   = kernel32.NewProc("AssignProcessToJobObject")
+)
+
+func attachKillOnCloseJob(pid int) syscall.Handle {
+	job, _, _ := procCreateJobObjectW.Call(0, 0)
+	if job == 0 {
+		return 0
+	}
+	var info jobObjectExtendedLimitInformation
+	info.BasicLimitInformation.LimitFlags = jobObjectLimitKillOnJobClose
+	ok, _, _ := procSetInformationJobObject.Call(
+		job,
+		jobObjectExtendedLimitInfoClass,
+		uintptr(unsafe.Pointer(&info)),
+		unsafe.Sizeof(info),
+	)
+	if ok == 0 {
+		syscall.CloseHandle(syscall.Handle(job))
+		return 0
+	}
+	procHandle, err := syscall.OpenProcess(processSetQuota|processTerminate, false, uint32(pid))
+	if err != nil {
+		syscall.CloseHandle(syscall.Handle(job))
+		return 0
+	}
+	defer syscall.CloseHandle(procHandle)
+	assigned, _, _ := procAssignProcessToJobObj.Call(job, uintptr(procHandle))
+	if assigned == 0 {
+		syscall.CloseHandle(syscall.Handle(job))
+		return 0
+	}
+	return syscall.Handle(job)
+}
 
 func main() {
 	exePath, err := os.Executable()
@@ -154,7 +230,14 @@ func main() {
 	cmd.Stderr = os.Stderr
 	cmd.Env = os.Environ()
 
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error starting Python runtime: %v\n", err)
+		os.Exit(1)
+	}
+	if job := attachKillOnCloseJob(cmd.Process.Pid); job != 0 {
+		defer syscall.CloseHandle(job)
+	}
+	if err := cmd.Wait(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
 				os.Exit(status.ExitStatus())

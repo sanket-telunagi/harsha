@@ -22,7 +22,11 @@ import {
   UiSdkTooltipContent,
   UiSdkTooltipTrigger,
 } from "@/components/ui-sdk/tooltip";
-import { fetchAuthStatus } from "@/features/auth";
+import {
+  fetchAuthStatus,
+  getSessionResetGeneration,
+  registerSessionResetHandler,
+} from "@/features/auth";
 import { cn } from "@/lib/utils";
 import { AppLayout } from "../../shell/app-layout";
 import {
@@ -176,6 +180,19 @@ const memoryCache: LoadTestCache = {
   fileContents: {},
 };
 
+function clearLoadTestMemoryCache(): void {
+  memoryCache.projects = [];
+  memoryCache.runners = [];
+  memoryCache.schedules = [];
+  memoryCache.canShare = false;
+  memoryCache.lastProjectId = null;
+  memoryCache.details = {};
+  memoryCache.runs = {};
+  memoryCache.fileContents = {};
+}
+
+registerSessionResetHandler(clearLoadTestMemoryCache);
+
 export function LoadTestingScreen() {
   const [bootId, setBootId] = useState(0);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -315,7 +332,23 @@ export function LoadTestingScreen() {
   }, [detail]);
 
   useEffect(() => {
+    return registerSessionResetHandler(() => {
+      setProjects([]);
+      setProjectId(null);
+      setDetail(null);
+      setBuffers([]);
+      setActiveId(null);
+      setRuns([]);
+      setRunners([]);
+      setSchedules([]);
+      setSelectedRunId(null);
+      setBooted(false);
+    });
+  }, []);
+
+  useEffect(() => {
     let cancel = false;
+    const startGen = getSessionResetGeneration();
     setBootError(null);
 
     const stored = localStorage.getItem(PROJECT_KEY) || memoryCache.lastProjectId;
@@ -329,7 +362,7 @@ export function LoadTestingScreen() {
       stored ? fetchRuns({ projectId: stored, limit: 50 }).catch(() => []) : Promise.resolve([]),
     ])
       .then(async ([list, runnerList, auth, scheduleList, initialProjDetail, initialProjRuns]) => {
-        if (cancel) return;
+        if (cancel || getSessionResetGeneration() !== startGen) return;
         memoryCache.runners = runnerList;
         memoryCache.schedules = scheduleList;
         memoryCache.canShare = Boolean(auth.team);

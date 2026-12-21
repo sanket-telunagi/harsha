@@ -331,6 +331,43 @@ def test_is_origin_allowed_accepts_same_origin_host_and_rejects_cross_origin() -
     assert not is_origin_allowed("http://localhost:8787", settings, host="127.0.0.1:8787")
 
 
+def test_internal_api_url_and_plugin_same_origin_on_custom_host_port() -> None:
+    from starlette.datastructures import Headers
+
+    from server.config import internal_api_url
+    from server.plugins.routes import _check_proxy_origin
+
+    assert internal_api_url(Settings(host="0.0.0.0", port=9443)) == "http://127.0.0.1:9443"
+    assert internal_api_url(Settings(host="::1", port=9443)) == "http://[::1]:9443"
+    assert internal_api_url(Settings(host="10.20.30.40", port=9443)) == "http://10.20.30.40:9443"
+
+    class _FakeState:
+        settings = Settings(origin="http://localhost:8787", dev_mode=False)
+
+    class _FakeApp:
+        state = _FakeState()
+
+    class _FakeRequest:
+        method = "POST"
+        app = _FakeApp()
+        headers = Headers(
+            {
+                "origin": "http://10.20.30.40:9443",
+                "host": "10.20.30.40:9443",
+            }
+        )
+
+    _check_proxy_origin(_FakeRequest())  # type: ignore[arg-type]
+
+    from server.config import api_url_from_scope, effective_origin
+
+    assert api_url_from_scope(
+        {"app": _FakeApp(), "server": ("10.20.30.40", 9555)}
+    ) == "http://127.0.0.1:9555"
+    assert effective_origin(Settings(host="0.0.0.0", port=9443)) == "http://127.0.0.1:9443"
+    assert effective_origin(Settings(host="10.20.30.40", port=9443)) == "http://10.20.30.40:9443"
+
+
 def test_marimo_metadata_isolated_in_app_data_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

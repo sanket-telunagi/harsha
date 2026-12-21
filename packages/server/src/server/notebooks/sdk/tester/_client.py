@@ -73,13 +73,33 @@ def _marimo_cli_arg(name: str) -> str:
     return ""
 
 
+def _env_api_url() -> str:
+    explicit = (
+        os.environ.get("TESTER_API_URL") or os.environ.get("HARSHA_API_URL") or ""
+    ).strip()
+    if explicit:
+        return explicit.rstrip("/")
+    raw_host = (
+        os.environ.get("TESTER_HOST") or os.environ.get("HARSHA_HOST") or ""
+    ).strip()
+    if raw_host in ("", "0.0.0.0", "::", "127.0.0.1", "localhost"):
+        host_part = "127.0.0.1"
+    elif raw_host == "::1":
+        host_part = "[::1]"
+    elif ":" in raw_host and not raw_host.startswith("["):
+        host_part = f"[{raw_host}]"
+    else:
+        host_part = raw_host
+    port = (
+        os.environ.get("TESTER_PORT") or os.environ.get("HARSHA_PORT") or "8787"
+    ).strip()
+    return f"http://{host_part}:{port}"
+
+
 def base_url() -> str:
     if _override_api_url is not None:
         return _override_api_url
-    url = (
-        _marimo_cli_arg("__tester_api_url__")
-        or os.environ.get("TESTER_API_URL", "http://127.0.0.1:8787")
-    ).rstrip("/")
+    url = (_marimo_cli_arg("__tester_api_url__") or _env_api_url()).rstrip("/")
     return url
 
 

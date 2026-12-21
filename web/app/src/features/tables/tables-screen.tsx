@@ -19,6 +19,7 @@ import {
   UiSdkMenuTrigger,
 } from "@/components/ui-sdk/menu";
 import { toast } from "@/components/ui/toast";
+import { getSessionResetGeneration, registerSessionResetHandler } from "@/features/auth";
 import { AppLayout } from "../../shell/app-layout";
 import { CreateTableDialog } from "./components/create-table-dialog";
 import { TableWorkspace } from "./components/table-workspace";
@@ -74,6 +75,7 @@ export function TablesScreen() {
   const [loadingTableId, setLoadingTableId] = useState<string | null>(null);
   const [serverTableIds, setServerTableIds] = useState<Set<string>>(() => new Set());
   const [serverSyncVersion, setServerSyncVersion] = useState(0);
+  const resetGenRef = useRef(getSessionResetGeneration());
   const saveTimers = useRef(new Map<string, number>());
   const pendingSaves = useRef(new Map<string, UserTable>());
   const tableSaveQueue = useRef(new TableSaveQueue());
@@ -201,7 +203,31 @@ export function TablesScreen() {
   }, [syncFromServer]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => saveStoredTables(tables), 250);
+    return registerSessionResetHandler(() => {
+      resetGenRef.current = getSessionResetGeneration();
+      for (const timer of saveTimers.current.values()) window.clearTimeout(timer);
+      saveTimers.current.clear();
+      pendingSaves.current.clear();
+      inflightTableLoads.current.clear();
+      localDatasetCache.current.clear();
+      serverDatasetIds.current.clear();
+      serverTableRefs.current.clear();
+      serverVersionsRef.current.clear();
+      datasetLoadStarted.current = false;
+      setTables([]);
+      setDatasets([]);
+      setActiveDataset(null);
+      setActiveId("");
+      setServerTableIds(new Set());
+    });
+  }, []);
+
+  useEffect(() => {
+    const scheduledGen = resetGenRef.current;
+    const timer = window.setTimeout(() => {
+      if (getSessionResetGeneration() !== scheduledGen) return;
+      saveStoredTables(tables);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [tables]);
 

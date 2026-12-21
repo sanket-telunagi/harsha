@@ -1,6 +1,13 @@
+import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import type { TeamInfo, TeamJoinRequestsResponse } from "@/features/auth";
+import {
+  fetchAuthStatus,
+  guardRedirect,
+  invalidateAuthStatus,
+  type TeamInfo,
+  type TeamJoinRequestsResponse,
+} from "@/features/auth";
 import { get } from "../api/client";
 import { useServerSyncEvents } from "../api/live-sync";
 import { AssistantDock } from "../features/ai/assistant-dock";
@@ -47,6 +54,7 @@ export function AppLayout({
   topBarRight,
 }: AppLayoutProps) {
   useServerSyncEvents();
+  const navigate = useNavigate();
 
   const [dockPinned, setDockPinned] = useState(() => {
     return localStorage.getItem("tester_dock_pinned") === "true";
@@ -84,6 +92,35 @@ export function AppLayout({
       });
     }
   };
+
+  useEffect(() => {
+    let checking = false;
+    const verifySessionEpoch = () => {
+      if (checking) return;
+      checking = true;
+      invalidateAuthStatus();
+      void fetchAuthStatus(true)
+        .then((status) => {
+          const target = guardRedirect(status, window.location.pathname);
+          if (target) {
+            void navigate({ to: target.to, search: target.search, replace: true });
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          checking = false;
+        });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") verifySessionEpoch();
+    };
+    window.addEventListener("tester:auth-unauthorized", verifySessionEpoch);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("tester:auth-unauthorized", verifySessionEpoch);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [navigate]);
 
   useEffect(() => {
     const onSchemaPanel = (event: Event) => {

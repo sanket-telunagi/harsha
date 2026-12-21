@@ -146,6 +146,10 @@ class AuthService:
 
         def _reset(conn: apsw.Connection) -> None:
             cursor = conn.cursor()
+            prev_row = cursor.execute(
+                "SELECT created_at FROM installation WHERE id = 1"
+            ).fetchone()
+            epoch = max(now, int(prev_row[0]) + 1) if prev_row and prev_row[0] is not None else now
             cursor.execute("PRAGMA defer_foreign_keys = ON")
             cursor.execute(
                 "SELECT name FROM sqlite_master "
@@ -178,7 +182,7 @@ class AuthService:
                     initialized_at = NULL,
                     created_at = excluded.created_at
                 """,
-                (now,),
+                (epoch,),
             )
             cursor.execute(
                 """
@@ -196,7 +200,23 @@ class AuthService:
                 os.chmod(path, stat.S_IWRITE)
                 func(path)
 
-        for name in ("teams", "users"):
+        with contextlib.suppress(Exception):
+            from server.custom_tools.marimo_embed import marimo_registry
+
+            marimo_registry.shutdown_all()
+
+        for name in (
+            "teams",
+            "users",
+            "notebooks",
+            "workbooks",
+            "runner_runs",
+            "loadtest",
+            "marimo",
+            "ai-cursor",
+            "plugin_data",
+            "k6",
+        ):
             path = data_dir / name
             if path.is_dir():
                 for _ in range(5):
@@ -233,6 +253,9 @@ class AuthService:
 
         inst = get_installation(db_conn)
         initialized = inst is not None and inst[1] is not None
+        installation_epoch = (
+            str(inst[0]) if inst is not None else "uninitialized"
+        )
         pw_reset_mode: Literal["email", "administrator"] = (
             "email"
             if (self.settings.mail and self.settings.mail.host)
@@ -297,6 +320,7 @@ class AuthService:
                 allow_personal_workbook=policy.allow_personal_workbook,
                 allow_create_team=policy.allow_create_team,
                 default_landing_page=policy.default_landing_page,
+                installation_epoch=installation_epoch,
             )
 
         if isinstance(actor_or_pending, PendingSession):
@@ -318,6 +342,7 @@ class AuthService:
                 allow_personal_workbook=policy.allow_personal_workbook,
                 allow_create_team=policy.allow_create_team,
                 default_landing_page=policy.default_landing_page,
+                installation_epoch=installation_epoch,
             )
 
         if isinstance(actor_or_pending, Actor):
@@ -365,6 +390,7 @@ class AuthService:
                 allow_personal_workbook=policy.allow_personal_workbook,
                 allow_create_team=policy.allow_create_team,
                 default_landing_page=policy.default_landing_page,
+                installation_epoch=installation_epoch,
             )
 
         return StatusResponse(
@@ -378,6 +404,7 @@ class AuthService:
             allow_personal_workbook=policy.allow_personal_workbook,
             allow_create_team=policy.allow_create_team,
             default_landing_page=policy.default_landing_page,
+            installation_epoch=installation_epoch,
         )
 
     async def redeem_setup_token(

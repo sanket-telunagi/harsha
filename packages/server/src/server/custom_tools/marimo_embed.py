@@ -277,7 +277,7 @@ def _build_inprocess_starlette_app(
     mode: InProcessMode = "run",
     include_code: bool = True,
     show_tracebacks: bool = True,
-    port: int = 8787,
+    port: int | None = None,
     tester_token: str | None = None,
     api_url: str | None = None,
     notebook_id: str | None = None,
@@ -324,13 +324,19 @@ def _build_inprocess_starlette_app(
     )
     config = config_reader.get_config(hide_secrets=False)
 
+    from server.config import internal_api_host, internal_api_url, load_settings
+
+    settings = load_settings()
+    resolved_port = port if port is not None else settings.port
+    resolved_host = internal_api_host(settings.host)
+
     cli_args: dict[str, str] = {}
     if tester_token:
         cli_args["__tester_token__"] = tester_token
     if api_url:
         cli_args["__tester_api_url__"] = api_url.rstrip("/")
     else:
-        cli_args["__tester_api_url__"] = f"http://127.0.0.1:{port}"
+        cli_args["__tester_api_url__"] = internal_api_url(settings, port=resolved_port)
     if notebook_id:
         cli_args["__tester_notebook_id__"] = notebook_id
 
@@ -368,14 +374,14 @@ def _build_inprocess_starlette_app(
     sub_app.state.config_manager = config_reader
     sub_app.state.enable_auth = False
     sub_app.state.html_head = None
-    sub_app.state.host = "127.0.0.1"
-    sub_app.state.port = port
+    sub_app.state.host = resolved_host
+    sub_app.state.port = resolved_port
     sub_app.state.headless = True
     sub_app.state.watch = False
     sub_app.state.skew_protection = False
     # Marimo's Edit-mode WebSocket host bridge (`ensure_host`) reads `state.server.config`
     sub_app.state.server = SimpleNamespace(
-        config=SimpleNamespace(host="127.0.0.1", port=port)
+        config=SimpleNamespace(host=resolved_host, port=resolved_port)
     )
     return sub_app
 
@@ -433,7 +439,7 @@ class MarimoEmbedRegistry:
         mode: InProcessMode = "run",
         user_id: str = "",
         include_code: bool = True,
-        port: int = 8787,
+        port: int | None = None,
         tester_token: str | None = None,
         api_url: str | None = None,
         notebook_id: str | None = None,

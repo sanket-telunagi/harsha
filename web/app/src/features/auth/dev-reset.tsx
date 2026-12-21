@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { TextAction } from "ui";
 import { post } from "@/api/client";
 import type { DevResetResponse, SetupTokenResponse } from "./api";
-import { invalidateAuthStatus } from "./status";
+import { clearSessionClientStorage, invalidateAuthStatus } from "./status";
 
 export interface DevResetButtonProps {
   prompt?: string;
@@ -37,6 +37,12 @@ export function DevResetButton({
     setPending(true);
     void post<DevResetResponse>("/api/dev/reset", {})
       .then(async (data) => {
+        clearSessionClientStorage();
+        try {
+          localStorage.removeItem("tester_installation_epoch");
+        } catch {
+          // ignore
+        }
         invalidateAuthStatus();
         await post<SetupTokenResponse>("/api/setup/token", {
           setupToken: data.setupToken,

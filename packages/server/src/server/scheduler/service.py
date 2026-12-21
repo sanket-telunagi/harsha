@@ -15,6 +15,7 @@ import msgspec
 import uuid_utils
 
 from server.auth.actor import Actor
+from server.config import internal_api_url
 from server.connections.service import ConnectionService
 from server.custom_tools.service import CustomToolsService
 from server.database.connection import open_connection
@@ -86,7 +87,7 @@ class SchedulerService:
         tunnels_getter: Callable[[], TunnelService | None] = lambda: None,
         loadtest_getter: Callable[[], LoadTestService | None] = lambda: None,
         notebooks_getter: Callable[[], NotebookService | None] = lambda: None,
-        api_url_getter: Callable[[], str] = lambda: "http://127.0.0.1:8787",
+        api_url_getter: Callable[[], str] = internal_api_url,
     ) -> None:
         self.writer = writer
         self.vault = vault

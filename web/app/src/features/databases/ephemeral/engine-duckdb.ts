@@ -55,8 +55,10 @@ async function getOrCreateDuckDB(): Promise<duckdb.AsyncDuckDB> {
       const origin =
         typeof window !== "undefined" && window.location?.origin
           ? window.location.origin
-          : "http://localhost:5173";
-      const workerAbsoluteUrl = new URL(bundle.mainWorker!, origin).href;
+          : globalThis.location?.origin || "";
+      const toAbsoluteUrl = (path: string) =>
+        origin ? new URL(path, origin).href : path;
+      const workerAbsoluteUrl = toAbsoluteUrl(bundle.mainWorker!);
       const workerBlob = new Blob([`importScripts(${JSON.stringify(workerAbsoluteUrl)});`], {
         type: "application/javascript",
       });
@@ -65,9 +67,9 @@ async function getOrCreateDuckDB(): Promise<duckdb.AsyncDuckDB> {
       const worker = new Worker(workerUrl);
       const logger = new duckdb.ConsoleLogger();
       const db = new duckdb.AsyncDuckDB(logger, worker);
-      const mainModuleAbsoluteUrl = new URL(bundle.mainModule, origin).href;
+      const mainModuleAbsoluteUrl = toAbsoluteUrl(bundle.mainModule);
       const pthreadWorkerAbsoluteUrl = bundle.pthreadWorker
-        ? new URL(bundle.pthreadWorker, origin).href
+        ? toAbsoluteUrl(bundle.pthreadWorker)
         : undefined;
       await db.instantiate(mainModuleAbsoluteUrl, pthreadWorkerAbsoluteUrl);
       URL.revokeObjectURL(workerUrl);

@@ -105,17 +105,9 @@ def _ctx(request: Request[Any, Any, Any]) -> tuple[Actor, NotebookService, str]:
 
 
 def _api_url_from_request(request: Request[Any, Any, Any]) -> str:
-    server_info = request.scope.get("server")
-    if (
-        isinstance(server_info, (tuple, list))
-        and len(server_info) >= 2
-        and isinstance(server_info[1], (int, str))
-        and server_info[1]
-    ):
-        return f"http://127.0.0.1:{int(server_info[1])}"
-    settings = getattr(request.app.state, "settings", None)
-    port = getattr(settings, "port", 8787)
-    return f"http://127.0.0.1:{port}"
+    from server.config import api_url_from_scope
+
+    return api_url_from_scope(request.scope)
 
 
 def _allowed_origins_for_marimo(request: Request[Any, Any, Any]) -> tuple[str, ...]:

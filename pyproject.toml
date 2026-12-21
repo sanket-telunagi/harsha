@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Harsha - local-first developer workbench"
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
-dependencies = ["server"]
+dependencies = [
+    "requests>=2.34.2",
+    "server",
+]
 
 [project.scripts]
 harsha = "server.cli:main"

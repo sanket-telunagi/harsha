@@ -48,7 +48,18 @@ def reset_dev_environment() -> str:
             func(path)
 
     # Clean subdirectories and locks created by the server
-    for name in ("teams", "users", "notebooks"):
+    for name in (
+        "teams",
+        "users",
+        "notebooks",
+        "workbooks",
+        "runner_runs",
+        "loadtest",
+        "marimo",
+        "ai-cursor",
+        "plugin_data",
+        "k6",
+    ):
         path = data_dir / name
         if path.is_dir():
             for _ in range(5):
@@ -77,6 +88,19 @@ def reset_dev_environment() -> str:
 
             keyring.delete_password("tester", "data-key")
 
+    prev_created_at = 0
+    if db_path.is_file():
+        with contextlib.suppress(Exception):
+            prev_conn = open_connection(db_path)
+            try:
+                prev_row = prev_conn.cursor().execute(
+                    "SELECT created_at FROM installation WHERE id = 1"
+                ).fetchone()
+                if prev_row and prev_row[0] is not None:
+                    prev_created_at = int(prev_row[0])
+            finally:
+                prev_conn.close()
+
     # Delete database and WAL/SHM files
     for p in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
         if p.exists():
@@ -96,6 +120,11 @@ def reset_dev_environment() -> str:
     ]
     if existing_tables:
         with conn:
+            prev_row = cursor.execute(
+                "SELECT created_at FROM installation WHERE id = 1"
+            ).fetchone()
+            if prev_row and prev_row[0] is not None:
+                prev_created_at = max(prev_created_at, int(prev_row[0]))
             cursor.execute("PRAGMA foreign_keys = OFF")
             for table in existing_tables:
                 escaped_table = table.replace('"', '""')
@@ -113,6 +142,7 @@ def reset_dev_environment() -> str:
     run_migrations(conn)
 
     now = int(time.time() * 1000)
+    epoch = max(now, prev_created_at + 1)
     raw_token = generate_setup_token()
     token_h = hash_token(raw_token)
     token_id = str(uuid_utils.uuid7())
@@ -126,7 +156,7 @@ def reset_dev_environment() -> str:
             VALUES (1, ?, NULL)
             ON CONFLICT(id) DO UPDATE SET initialized_at = NULL, created_at = excluded.created_at
             """,
-            (now,),
+            (epoch,),
         )
         cursor.execute(
             """
@@ -185,10 +215,12 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
             os.killpg(process.pid, signal.SIGKILL)
 
 
-def _port_is_occupied(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+def _port_is_occupied(port: int, host: str = "127.0.0.1") -> bool:
+    probe_host = "127.0.0.1" if host in ("", "0.0.0.0", "::", "127.0.0.1", "localhost") else host
+    family = socket.AF_INET6 if ":" in probe_host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
         try:
-            probe.bind(("127.0.0.1", port))
+            probe.bind((probe_host, port))
         except OSError:
             return True
     return False
@@ -214,11 +246,18 @@ def _port_owner(port: int) -> tuple[int | None, str | None]:
     return None, None
 
 
-def _warn_if_web_port_occupied() -> bool:
-    if not _port_is_occupied(DEFAULT_WEB_PORT):
+def _warn_if_web_port_occupied(
+    web_port: int = DEFAULT_WEB_PORT, host: str = "127.0.0.1"
+) -> bool:
+    occupied = (
+        _port_is_occupied(web_port)
+        if host in ("", "0.0.0.0", "::", "127.0.0.1", "localhost")
+        else _port_is_occupied(web_port, host=host)
+    )
+    if not occupied:
         return False
 
-    pid, process_name = _port_owner(DEFAULT_WEB_PORT)
+    pid, process_name = _port_owner(web_port)
     if pid is not None and process_name:
         owner = f"{process_name} (PID {pid})"
     elif pid is not None:
@@ -226,15 +265,15 @@ def _warn_if_web_port_occupied() -> bool:
     else:
         owner = "an unidentified process"
     warning = [
-        f"Warning: web port {DEFAULT_WEB_PORT} is already occupied by {owner}.",
+        f"Warning: web port {web_port} is already occupied by {owner}.",
         "PowerShell - check:",
-        f"  Get-NetTCPConnection -LocalPort {DEFAULT_WEB_PORT} -State Listen | "
+        f"  Get-NetTCPConnection -LocalPort {web_port} -State Listen | "
         "ForEach-Object { Get-Process -Id $_.OwningProcess }",
         "PowerShell - stop:",
-        f"  $listenerPid = (Get-NetTCPConnection -LocalPort {DEFAULT_WEB_PORT} "
+        f"  $listenerPid = (Get-NetTCPConnection -LocalPort {web_port} "
         "-State Listen).OwningProcess; Stop-Process -Id $listenerPid -Force",
         "Linux - check:",
-        f"  sudo lsof -nP -iTCP:{DEFAULT_WEB_PORT} -sTCP:LISTEN",
+        f"  sudo lsof -nP -iTCP:{web_port} -sTCP:LISTEN",
         "Linux - stop:",
         "  kill <PID>  # PID shown by lsof above (use sudo kill <PID> if needed)",
         "Starting the web app on the next available port.",
@@ -294,6 +333,7 @@ def _ensure_web_dependencies(bun: str, root: Path) -> int:
 
 def run(
     api_port: int = DEFAULT_API_PORT,
+    web_port: int | None = None,
     host: str | None = None,
     data_dir: str | None = None,
     reload: bool = True,
@@ -301,7 +341,9 @@ def run(
     totp: str | None = None,
 ) -> int:
     if data_dir:
-        os.environ["TESTER_DATA_DIR"] = str(Path(data_dir).resolve())
+        resolved_dir = str(Path(data_dir).resolve())
+        os.environ["HARSHA_DATA_DIR"] = resolved_dir
+        os.environ["TESTER_DATA_DIR"] = resolved_dir
 
     bun = shutil.which("bun")
     if bun is None:
@@ -326,13 +368,74 @@ def run(
         os.environ["HARSHA_TOTP_MODE"] = norm_totp
         os.environ["TESTER_TOTP_MODE"] = norm_totp
 
+    resolved_web_port = web_port or int(
+        os.environ.get("HARSHA_WEB_PORT")
+        or os.environ.get("TESTER_WEB_PORT")
+        or DEFAULT_WEB_PORT
+    )
+    bind_host = host or os.environ.get("TESTER_HOST") or "127.0.0.1"
+    connect_host = (
+        "127.0.0.1"
+        if bind_host in ("", "0.0.0.0", "::", "127.0.0.1", "localhost")
+        else bind_host
+    )
+
     os.environ.setdefault("TESTER_DEV_MODE", "1")
+    os.environ["HARSHA_HOST"] = bind_host
+    os.environ["TESTER_HOST"] = bind_host
+    os.environ["HARSHA_PORT"] = str(api_port)
+    os.environ["TESTER_PORT"] = str(api_port)
+    os.environ["HARSHA_API_HOST"] = connect_host
+    os.environ["TESTER_API_HOST"] = connect_host
     os.environ["HARSHA_API_PORT"] = str(api_port)
     os.environ["TESTER_API_PORT"] = str(api_port)
+    os.environ["HARSHA_WEB_HOST"] = bind_host
+    os.environ["TESTER_WEB_HOST"] = bind_host
+    os.environ["HARSHA_WEB_PORT"] = str(resolved_web_port)
+    os.environ["TESTER_WEB_PORT"] = str(resolved_web_port)
+
+    dev_origins = [
+        f"http://127.0.0.1:{resolved_web_port}",
+        f"http://localhost:{resolved_web_port}",
+        f"http://127.0.0.1:{api_port}",
+        f"http://localhost:{api_port}",
+    ]
+    if connect_host not in ("127.0.0.1", "localhost"):
+        host_fmt = (
+            f"[{connect_host}]"
+            if ":" in connect_host and not connect_host.startswith("[")
+            else connect_host
+        )
+        dev_origins.extend(
+            [
+                f"http://{host_fmt}:{resolved_web_port}",
+                f"http://{host_fmt}:{api_port}",
+            ]
+        )
+    if not (os.environ.get("HARSHA_ORIGIN") or os.environ.get("TESTER_ORIGIN")):
+        os.environ["HARSHA_ORIGIN"] = dev_origins[0]
+        os.environ["TESTER_ORIGIN"] = dev_origins[0]
+    existing_allowed = (
+        os.environ.get("HARSHA_ALLOWED_ORIGINS")
+        or os.environ.get("TESTER_ALLOWED_ORIGINS")
+        or ""
+    )
+    merged_origins = list(
+        dict.fromkeys(
+            [*(o.strip() for o in existing_allowed.split(",") if o.strip()), *dev_origins]
+        )
+    )
+    os.environ["HARSHA_ALLOWED_ORIGINS"] = ",".join(merged_origins)
+    os.environ["TESTER_ALLOWED_ORIGINS"] = ",".join(merged_origins)
 
     root = workspace_root()
 
-    if _port_is_occupied(api_port):
+    api_occupied = (
+        _port_is_occupied(api_port)
+        if bind_host in ("", "0.0.0.0", "::", "127.0.0.1", "localhost")
+        else _port_is_occupied(api_port, host=bind_host)
+    )
+    if api_occupied:
         pid, owner = _port_owner(api_port)
         owner_name = f"{owner} (PID {pid})" if pid else "an existing process"
         print(
@@ -354,23 +457,22 @@ def run(
     if install_status != 0:
         return install_status
 
-    bind_host = host or "127.0.0.1"
     backend_code = f"from server.cli import serve; serve(host={bind_host!r}, port={api_port!r}, reload={reload!r})"
-    web_cmd = [bun, "run", "dev"]
+    web_cmd = [bun, "run", "dev", "--", "--port", str(resolved_web_port)]
     if host:
-        web_cmd.extend(["--", "--host", host])
+        web_cmd.extend(["--host", host])
     commands = {
         "api": [sys.executable, "-c", backend_code],
         "web": web_cmd,
     }
     processes: dict[str, subprocess.Popen[bytes]] = {}
 
-    display_host = host or "127.0.0.1"
+    display_host = bind_host
     print(f"Starting Tester API at http://{display_host}:{api_port}")
-    if _warn_if_web_port_occupied():
+    if _warn_if_web_port_occupied(resolved_web_port, host=bind_host):
         print("Starting Tester web app on the next available port.")
     else:
-        print(f"Starting Tester web app at http://{display_host}:{DEFAULT_WEB_PORT}")
+        print(f"Starting Tester web app at http://{display_host}:{resolved_web_port}")
     from server.config import load_settings
 
     active_settings = load_settings()
@@ -406,6 +508,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         description="Run the Tester API and web app together.",
     )
     parser.add_argument("--api-port", type=int, default=DEFAULT_API_PORT)
+    parser.add_argument("--web-port", type=int, default=None)
     parser.add_argument(
         "--host",
         type=str,
@@ -438,6 +541,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     raise SystemExit(
         run(
             api_port=args.api_port,
+            web_port=args.web_port,
             host=args.host,
             data_dir=args.dir,
             reload=not args.no_reload,

@@ -476,8 +476,9 @@ async def ide_preview_marimo_ws(
         await socket.close(code=WS_1008_POLICY_VIOLATION, reason="Unauthorized")
         return
     try:
+        api_url = _api_url_from_request(cast(Request[Any, Any, Any], socket))
         _, worker = await svc.ensure_preview_worker(
-            actor, project_id, api_url="http://127.0.0.1:8787"
+            actor, project_id, api_url=api_url
         )
     except TesterError:
         await socket.close(code=WS_1008_POLICY_VIOLATION, reason="Unavailable")

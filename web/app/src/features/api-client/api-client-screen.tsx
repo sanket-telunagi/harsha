@@ -53,6 +53,7 @@ import {
   UiSdkTooltipContent,
   UiSdkTooltipTrigger,
 } from "@/components/ui-sdk/tooltip";
+import { getSessionResetGeneration, registerSessionResetHandler } from "@/features/auth/status";
 import { type TunnelsResponse, TunnelWizard, tunnelsApi } from "@/features/tunnels";
 import { cn } from "@/lib/utils";
 import { ApiError } from "../../api/client";
@@ -208,6 +209,7 @@ function isPristine(tab: DraftTab): boolean {
 
 export function ApiClientScreen() {
   const initial = useMemo(loadTabs, []);
+  const resetGenRef = useRef(getSessionResetGeneration());
   const [tabs, setTabs] = useState<DraftTab[]>(initial.tabs);
   const navigate = useNavigate();
   const [activeKey, setActiveKey] = useState(initial.activeKey);
@@ -495,12 +497,25 @@ export function ApiClientScreen() {
         if (cancelled) return;
         setCollections(list);
         if (list[0]) setExpanded(new Set([list[0].id]));
+        const liveCollectionIds = new Set(list.map((c) => c.id));
+        closeTabsMatchingRef.current(
+          (t) =>
+            t.requestId !== null &&
+            (t.collectionId === null || !liveCollectionIds.has(t.collectionId)),
+        );
         // Prefetch so sidebar search covers every request without blocking first paint.
         const queue = list.map((c) => c.id);
         const worker = async () => {
           while (!cancelled && queue.length) await loadDetail(queue.shift()!);
         };
         await Promise.all(Array.from({ length: PREFETCH_CONCURRENCY }, worker));
+        if (!cancelled) {
+          closeTabsMatchingRef.current((t) => {
+            if (t.requestId === null || t.collectionId === null) return false;
+            const col = detailsRef.current[t.collectionId];
+            return col !== undefined && !col.requests.some((r) => r.id === t.requestId);
+          });
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -520,6 +535,29 @@ export function ApiClientScreen() {
   }, [loadDetail, refreshEnvironments, refreshTunnels]);
 
   useEffect(() => {
+    return registerSessionResetHandler(() => {
+      resetGenRef.current = getSessionResetGeneration();
+      for (const c of aborts.current.values()) c.abort();
+      aborts.current.clear();
+      const fresh = newDraft();
+      setTabs([fresh]);
+      setActiveKey(fresh.key);
+      setRuntime({});
+      setCollections([]);
+      setDetails({});
+      setExpanded(new Set());
+      setHistory([]);
+      setEnvironments([]);
+      setActiveEnvId(null);
+      envDetailsCache.current.clear();
+      envDetailInflight.current.clear();
+      syncEnvironmentState(null);
+      updateCookieJar([]);
+    });
+  }, [syncEnvironmentState, updateCookieJar]);
+
+  useEffect(() => {
+    if (getSessionResetGeneration() !== resetGenRef.current) return;
     if (activeEnvId) localStorage.setItem(ENV_KEY, activeEnvId);
     else localStorage.removeItem(ENV_KEY);
     if (!activeEnvId) {
@@ -618,7 +656,9 @@ export function ApiClientScreen() {
   );
 
   useEffect(() => {
+    const scheduledGen = resetGenRef.current;
     const id = window.setTimeout(() => {
+      if (getSessionResetGeneration() !== scheduledGen) return;
       const persisted = tabs.map((t) => {
         const sanitizedAuth = t.data.auth
           ? {
@@ -725,6 +765,9 @@ export function ApiClientScreen() {
       return next;
     });
   }, []);
+
+  const closeTabsMatchingRef = useRef(closeTabsMatching);
+  closeTabsMatchingRef.current = closeTabsMatching;
 
   const closeOtherTabs = useCallback(
     (keepKey: string) => closeTabsMatching((t) => t.key !== keepKey),

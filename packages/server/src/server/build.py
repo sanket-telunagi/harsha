@@ -11,15 +11,18 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import contextlib
+import gc
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 _src_dir = str(Path(__file__).resolve().parent.parent)
 if _src_dir not in sys.path:
@@ -55,6 +58,142 @@ class BuildContext:
     port: int
     host: str
     origin: str
+    force: bool = False
+
+
+def _format_host_for_url(host: str) -> str:
+    cleaned = host.strip()
+    if ":" in cleaned and not cleaned.startswith("["):
+        return f"[{cleaned}]"
+    return cleaned
+
+
+def _default_origin_for(host: str, port: int) -> str:
+    cleaned = host.strip()
+    if cleaned in ("", "0.0.0.0", "::", "127.0.0.1", "localhost", "::1"):
+        return f"http://localhost:{port}"
+    return f"http://{_format_host_for_url(cleaned)}:{port}"
+
+
+def _format_allowed_origins(host: str, port: int, origin: str) -> list[str]:
+    origins: list[str] = [origin]
+    cleaned = host.strip()
+    if cleaned in ("", "0.0.0.0", "::"):
+        origins.extend([f"http://localhost:{port}", f"http://127.0.0.1:{port}"])
+    elif cleaned in ("127.0.0.1", "localhost", "::1"):
+        origins.extend([f"http://localhost:{port}", f"http://127.0.0.1:{port}"])
+        if cleaned == "::1":
+            origins.append(f"http://[::1]:{port}")
+    else:
+        origins.append(f"http://{_format_host_for_url(cleaned)}:{port}")
+    return list(dict.fromkeys(origins))
+
+
+def _remove_readonly(
+    func: Callable[[str], Any], path: str, _excinfo: BaseException
+) -> None:
+    with contextlib.suppress(OSError):
+        os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def _find_locking_processes(target_dir: Path) -> list[tuple[int, str, str]]:
+    """Return (pid, name, path) for active processes executing or mapping files inside target_dir."""
+    matches: list[tuple[int, str, str]] = []
+    try:
+        import psutil
+    except ImportError:
+        return matches
+
+    resolved_target = os.path.normcase(str(target_dir.resolve()))
+    prefix = resolved_target.rstrip("\\/") + os.sep
+    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
+        try:
+            exe = proc.info.get("exe") or ""
+            exe_norm = os.path.normcase(os.path.abspath(exe)) if exe else ""
+            if exe_norm and (exe_norm == resolved_target or exe_norm.startswith(prefix)):
+                matches.append((proc.pid, proc.info.get("name") or "process", exe))
+                continue
+            cmdline = proc.info.get("cmdline") or []
+            if any(
+                resolved_target in os.path.normcase(str(arg))
+                for arg in cmdline
+                if arg
+            ):
+                matches.append(
+                    (
+                        proc.pid,
+                        proc.info.get("name") or "process",
+                        " ".join(str(a) for a in cmdline[:3]),
+                    )
+                )
+                continue
+            if os.name == "nt":
+                for mmap in proc.memory_maps():
+                    mp = os.path.normcase(os.path.abspath(mmap.path))
+                    if mp.startswith(prefix):
+                        matches.append(
+                            (proc.pid, proc.info.get("name") or "process", mmap.path)
+                        )
+                        break
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+            continue
+    return matches
+
+
+def _remove_tree(path: Path, *, force: bool = False) -> None:
+    """Remove a build directory tree, clearing read-only attributes and reporting locked processes."""
+    if not path.exists():
+        return
+
+    last_exc: PermissionError | None = None
+    for attempt in range(5):
+        try:
+            shutil.rmtree(path, onexc=_remove_readonly)
+            return
+        except PermissionError as exc:
+            last_exc = exc
+            if force and attempt == 0:
+                locking = _find_locking_processes(path)
+                if locking:
+                    try:
+                        import psutil
+
+                        for pid, name, _ in locking:
+                            print(
+                                f"[*] Stopping process holding lock in {path.name}: {name} (PID {pid})",
+                                flush=True,
+                            )
+                            with contextlib.suppress(psutil.Error):
+                                psutil.Process(pid).terminate()
+                        psutil.wait_procs(
+                            [psutil.Process(pid) for pid, _, _ in locking if psutil.pid_exists(pid)],
+                            timeout=3,
+                        )
+                        for pid, _, _ in locking:
+                            with contextlib.suppress(psutil.Error):
+                                p = psutil.Process(pid)
+                                if p.is_running():
+                                    p.kill()
+                    except ImportError:
+                        pass
+            gc.collect()
+            time.sleep(0.15 * (attempt + 1))
+
+    locking = _find_locking_processes(path)
+    if locking:
+        details = "\n".join(
+            f"  - PID {pid} ({name}): {proc_path}" for pid, name, proc_path in locking
+        )
+        pids_csv = ", ".join(str(pid) for pid, _, _ in locking)
+        raise RuntimeError(
+            f"Cannot clean output directory '{path}' because running process(es) still lock files inside it:\n"
+            f"{details}\n"
+            f"Stop those process(es) (e.g. `Stop-Process -Id {pids_csv} -Force` in PowerShell) "
+            f"or re-run build with `--force`."
+        ) from last_exc
+    if last_exc is not None:
+        raise last_exc
 
 
 def get_repo_root() -> Path:
@@ -599,7 +738,7 @@ param(
     [string]$InstallDir = "C:\\TesterApp",
     [string]$DataDir    = "C:\\TesterData",
     [Alias("Host")]
-    [string]$BindHost   = "0.0.0.0",
+    [string]$BindHost   = "{ctx.host}",
     [int]$Port          = {ctx.port},
     [string]$TaskName   = "TesterServer"
 )
@@ -649,12 +788,25 @@ if (-not (Test-Path $keyPath)) {{
     Write-Host "  -> Existing data-key found at $keyPath" -ForegroundColor Gray
 }}
 
-# 5. Copy configuration template if not present
+# 5. Copy configuration template if not present, applying chosen Host and Port
 Write-Host "[5/6] Checking tester.toml configuration..." -ForegroundColor Cyan
 $configPath = "$DataDir\\tester.toml"
+$urlHost = if ($BindHost -in @("0.0.0.0", "::", "")) {{ "localhost" }} elseif ($BindHost -match ":" -and -not $BindHost.StartsWith("[")) {{ "[$BindHost]" }} else {{ $BindHost }}
+$primaryOrigin = "http://${{urlHost}}:$Port"
+$originList = @("`"$primaryOrigin`"")
+if ($BindHost -in @("0.0.0.0", "::", "", "127.0.0.1", "localhost")) {{
+    if ($primaryOrigin -ne "http://localhost:$Port") {{ $originList += "`"http://localhost:$Port`"" }}
+    if ($primaryOrigin -ne "http://127.0.0.1:$Port") {{ $originList += "`"http://127.0.0.1:$Port`"" }}
+}}
+$allowedOriginsToml = "[" + ($originList -join ", ") + "]"
 if (-not (Test-Path $configPath)) {{
-    Copy-Item "$InstallDir\\config\\tester.toml.template" $configPath
-    Write-Host "  -> Created default configuration at $configPath" -ForegroundColor Green
+    $tmpl = Get-Content "$InstallDir\\config\\tester.toml.template" -Raw
+    $tmpl = [regex]::Replace($tmpl, '(?m)^host\\s*=.*$', "host = `"$BindHost`"")
+    $tmpl = [regex]::Replace($tmpl, '(?m)^port\\s*=.*$', "port = $Port")
+    $tmpl = [regex]::Replace($tmpl, '(?m)^origin\\s*=.*$', "origin = `"$primaryOrigin`"")
+    $tmpl = [regex]::Replace($tmpl, '(?ms)^allowed_origins\\s*=\\s*\\[.*?\\]', "allowed_origins = $allowedOriginsToml")
+    Set-Content -Path $configPath -Value $tmpl -Encoding UTF8
+    Write-Host "  -> Created configuration at $configPath (host=$BindHost, port=$Port)" -ForegroundColor Green
 }} else {{
     Write-Host "  -> Existing configuration found at $configPath" -ForegroundColor Gray
 }}
@@ -690,7 +842,7 @@ if (Test-Path "$InstallDir\\tester.exe") {{
 }} else {{
     & "$pythonExe" -m server.cli setup --dir "$DataDir"
 }}
-Write-Host "``nOpen your browser to: http://localhost:$Port/setup" -ForegroundColor Green
+Write-Host "``nOpen your browser to: $primaryOrigin/setup" -ForegroundColor Green
 "@ | Set-Content -Path $adminScript -Encoding UTF8
 
 # 8. Register Windows Task Scheduler Task
@@ -722,8 +874,12 @@ Register-ScheduledTask -TaskName $TaskName `
 Start-ScheduledTask -TaskName $TaskName
 Start-Sleep -Seconds 2
 
-Write-Host "`nSUCCESS! Tester Server is running 24/7 on port $Port." -ForegroundColor Green
-Write-Host "URL: http://localhost:$Port or http://$($env:COMPUTERNAME):$Port" -ForegroundColor Green
+Write-Host "`nSUCCESS! Tester Server is running 24/7 on ${{BindHost}}:${{Port}}." -ForegroundColor Green
+if ($BindHost -in @("0.0.0.0", "::", "")) {{
+    Write-Host "URL: http://localhost:$Port or http://$($env:COMPUTERNAME):$Port" -ForegroundColor Green
+}} else {{
+    Write-Host "URL: $primaryOrigin" -ForegroundColor Green
+}}
 Write-Host "Next step: Run setup-admin to generate your First Administrator setup link:" -ForegroundColor Yellow
 Write-Host "  & `"$adminScript`"" -ForegroundColor Cyan
 Write-Host "  (or: .\\scripts\\setup-admin.ps1 -InstallDir `"$InstallDir`" -DataDir `"$DataDir`")" -ForegroundColor Gray
@@ -751,7 +907,7 @@ Write-Host "Tester scheduled task and firewall rule removed." -ForegroundColor G
 param(
     [string]$DataDir = "C:\\TesterData",
     [Alias("Host")]
-    [string]$BindHost = "0.0.0.0",
+    [string]$BindHost = "{ctx.host}",
     [int]$Port       = {ctx.port}
 )
 $env:TESTER_DATA_DIR = $DataDir
@@ -767,6 +923,9 @@ if (Test-Path $testerExe) {{
 }} else {{
     $pythonExe = Join-Path $root "app\\runtime\\python.exe"
     if (-not (Test-Path $pythonExe)) {{
+        $pythonExe = Join-Path $root ".venv\\Scripts\\python.exe"
+    }}
+    if (-not (Test-Path $pythonExe)) {{
         $pythonExe = "C:\\TesterApp\\.venv\\Scripts\\python.exe"
     }}
     & $pythonExe -m server.cli --dir $DataDir --host $BindHost --port $Port *>> $logFile
@@ -775,9 +934,10 @@ if (Test-Path $testerExe) {{
     (scripts_dir / "run-server.ps1").write_text(run_server_ps1, encoding="utf-8")
 
     # setup-firewall.ps1
-    firewall_ps1 = f"""# Open port {ctx.port} in Windows Defender Firewall
-New-NetFirewallRule -DisplayName "Tester Standalone Web Server (Port {ctx.port})" `
-    -Direction Inbound -LocalPort {ctx.port} -Protocol TCP -Action Allow
+    firewall_ps1 = f"""# Open TCP port in Windows Defender Firewall
+param([int]$Port = {ctx.port})
+New-NetFirewallRule -DisplayName "Tester Standalone Web Server (Port $Port)" `
+    -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow
 """
     (scripts_dir / "setup-firewall.ps1").write_text(firewall_ps1, encoding="utf-8")
 
@@ -796,6 +956,8 @@ Write-Host "Generated secret data-key at $KeyPath" -ForegroundColor Green
 param(
     [string]$InstallDir = "C:\\TesterApp",
     [string]$DataDir    = "C:\\TesterData",
+    [Alias("Host")]
+    [string]$BindHost   = "{ctx.host}",
     [int]$Port          = {ctx.port}
 )
 
@@ -829,7 +991,8 @@ if (Test-Path $testerExe) {{
     exit 1
 }}
 
-Write-Host "`nOpen your browser to: http://localhost:$Port/setup" -ForegroundColor Green
+$urlHost = if ($BindHost -in @("0.0.0.0", "::", "")) {{ "localhost" }} elseif ($BindHost -match ":" -and -not $BindHost.StartsWith("[")) {{ "[$BindHost]" }} else {{ $BindHost }}
+Write-Host "`nOpen your browser to: http://${{urlHost}}:$Port/setup" -ForegroundColor Green
 """
     (scripts_dir / "setup-admin.ps1").write_text(admin_ps1, encoding="utf-8")
 
@@ -855,16 +1018,17 @@ Write-Host "Backup completed successfully." -ForegroundColor Green
     (scripts_dir / "backup-database.ps1").write_text(backup_ps1, encoding="utf-8")
 
     # config/tester.toml.template
+    allowed_origins_toml = ",\n    ".join(
+        f'"{o}"' for o in _format_allowed_origins(ctx.host, ctx.port, ctx.origin)
+    )
     toml_template = f"""# ===================================================================
 # Tester Direct Standalone Production Configuration
 # ===================================================================
-host = "0.0.0.0"
+host = "{ctx.host}"
 port = {ctx.port}
-origin = "http://localhost:{ctx.port}"
+origin = "{ctx.origin}"
 allowed_origins = [
-    "http://localhost:{ctx.port}",
-    "http://127.0.0.1:{ctx.port}",
-    "http://{ctx.host}:{ctx.port}"
+    {allowed_origins_toml}
 ]
 cookie_secure = false
 dev_mode = false
@@ -898,47 +1062,52 @@ def generate_windows_proxy(ctx: BuildContext, target_dir: Path) -> None:
     build_wheel(ctx.repo_root, wheel_dir)
     export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
 
+    proxy_bind_host = (
+        "127.0.0.1" if ctx.host.strip() in ("", "0.0.0.0", "::") else ctx.host.strip()
+    )
+    proxy_connect_host = _format_host_for_url(proxy_bind_host)
+
     # Caddyfile
-    caddyfile = """tester.example.com {
-    header {
+    caddyfile = f"""tester.example.com {{
+    header {{
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
-    }
-    handle /api/* {
-        reverse_proxy 127.0.0.1:8787
-    }
-    handle /mcp* {
-        reverse_proxy 127.0.0.1:8787
-    }
-    handle {
+    }}
+    handle /api/* {{
+        reverse_proxy {proxy_connect_host}:{ctx.port}
+    }}
+    handle /mcp* {{
+        reverse_proxy {proxy_connect_host}:{ctx.port}
+    }}
+    handle {{
         root * C:\\TesterApp\\app\\dist
-        try_files {path} /index.html
+        try_files {{path}} /index.html
         file_server
-    }
-}
+    }}
+}}
 """
     (scripts_dir / "Caddyfile").write_text(caddyfile, encoding="utf-8")
 
     # web.config for IIS
-    web_config = """<?xml version="1.0" encoding="UTF-8"?>
+    web_config = f"""<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
   <system.webServer>
     <rewrite>
       <rules>
         <rule name="API" stopProcessing="true">
           <match url="^api/(.*)" />
-          <action type="Rewrite" url="http://127.0.0.1:8787/api/{R:1}" />
+          <action type="Rewrite" url="http://{proxy_connect_host}:{ctx.port}/api/{{R:1}}" />
         </rule>
         <rule name="MCP" stopProcessing="true">
           <match url="^mcp(.*)" />
-          <action type="Rewrite" url="http://127.0.0.1:8787/mcp{R:1}" />
+          <action type="Rewrite" url="http://{proxy_connect_host}:{ctx.port}/mcp{{R:1}}" />
         </rule>
         <rule name="SPA" stopProcessing="true">
           <match url=".*" />
           <conditions logicalGrouping="MatchAll">
-            <add input="{REQUEST_FILENAME}" matchType="IsFile" negate="true" />
-            <add input="{REQUEST_FILENAME}" matchType="IsDirectory" negate="true" />
+            <add input="{{REQUEST_FILENAME}}" matchType="IsFile" negate="true" />
+            <add input="{{REQUEST_FILENAME}}" matchType="IsDirectory" negate="true" />
           </conditions>
           <action type="Rewrite" url="/index.html" />
         </rule>
@@ -951,27 +1120,38 @@ def generate_windows_proxy(ctx: BuildContext, target_dir: Path) -> None:
     (scripts_dir / "web.config").write_text(web_config, encoding="utf-8")
 
     # install-service.ps1
-    install_service = """# NSSM Windows Service Installer
-param([string]$AppDir = "C:\\TesterApp", [string]$DataDir = "C:\\TesterData")
-if (Test-Path "$AppDir\\tester.exe") {
-    nssm install TesterService "$AppDir\\tester.exe" "serve --port 8787"
-} else {
+    install_service = f"""# NSSM Windows Service Installer
+param(
+    [string]$AppDir   = "C:\\TesterApp",
+    [string]$DataDir  = "C:\\TesterData",
+    [Alias("Host")]
+    [string]$BindHost = "{proxy_bind_host}",
+    [int]$Port        = {ctx.port}
+)
+if (Test-Path "$AppDir\\tester.exe") {{
+    nssm install TesterService "$AppDir\\tester.exe" "serve --host $BindHost --port $Port"
+}} else {{
     $pythonExe = "$AppDir\\.venv\\Scripts\\python.exe"
-    nssm install TesterService $pythonExe "-m server.cli serve --port 8787"
-}
+    nssm install TesterService $pythonExe "-m server.cli serve --host $BindHost --port $Port"
+}}
 nssm set TesterService AppDirectory $AppDir
-nssm set TesterService AppEnvironmentExtra "TESTER_DATA_DIR=$DataDir" "TESTER_DATA_KEY_FILE=$DataDir\\data-key" "PYTHONUNBUFFERED=1"
+nssm set TesterService AppEnvironmentExtra "TESTER_DATA_DIR=$DataDir" "TESTER_DATA_KEY_FILE=$DataDir\\data-key" "TESTER_STATIC_DIR=$AppDir\\app\\dist" "PYTHONUNBUFFERED=1"
 nssm set TesterService Start SERVICE_AUTO_START
 nssm start TesterService
-Write-Host "TesterService installed and started with NSSM." -ForegroundColor Green
+Write-Host "TesterService installed and started with NSSM on ${{BindHost}}:${{Port}}." -ForegroundColor Green
 """
     (scripts_dir / "install-service.ps1").write_text(install_service, encoding="utf-8")
 
     # config/tester.toml.template
-    toml_template = """host = "127.0.0.1"
-port = 8787
-origin = "https://tester.example.com"
-allowed_origins = ["https://tester.example.com"]
+    proxy_origin = (
+        ctx.origin
+        if ctx.origin != _default_origin_for(ctx.host, ctx.port)
+        else "https://tester.example.com"
+    )
+    toml_template = f"""host = "{proxy_bind_host}"
+port = {ctx.port}
+origin = "{proxy_origin}"
+allowed_origins = ["{proxy_origin}"]
 cookie_secure = true
 dev_mode = false
 totp_mode = "all"
@@ -996,8 +1176,13 @@ def generate_linux_systemd(ctx: BuildContext, target_dir: Path) -> None:
     build_wheel(ctx.repo_root, wheel_dir)
     export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
 
+    proxy_bind_host = (
+        "127.0.0.1" if ctx.host.strip() in ("", "0.0.0.0", "::") else ctx.host.strip()
+    )
+    proxy_connect_host = _format_host_for_url(proxy_bind_host)
+
     # tester.service
-    service = """[Unit]
+    service = f"""[Unit]
 Description=Tester Application Server
 After=network.target
 
@@ -1008,8 +1193,9 @@ Group=tester
 WorkingDirectory=/opt/tester
 Environment=TESTER_DATA_DIR=/var/lib/tester/data
 Environment=TESTER_DATA_KEY_FILE=/var/lib/tester/data-key
+Environment=TESTER_STATIC_DIR=/opt/tester/app/dist
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/tester/.venv/bin/python -m server.cli serve --port 8787
+ExecStart=/opt/tester/.venv/bin/python -m server.cli serve --host {proxy_bind_host} --port {ctx.port}
 Restart=always
 RestartSec=3s
 LimitNOFILE=65535
@@ -1020,13 +1206,13 @@ WantedBy=multi-user.target
     (scripts_dir / "tester.service").write_text(service, encoding="utf-8")
 
     # nginx.conf
-    nginx = """server {
+    nginx = f"""server {{
     listen 80;
     server_name tester.example.com;
     return 301 https://$host$request_uri;
-}
+}}
 
-server {
+server {{
     listen 443 ssl http2;
     server_name tester.example.com;
 
@@ -1036,27 +1222,27 @@ server {
     root /opt/tester/app/dist;
     index index.html;
 
-    location /api/ {
-        proxy_pass http://127.0.0.1:8787/api/;
+    location /api/ {{
+        proxy_pass http://{proxy_connect_host}:{ctx.port}/api/;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-    }
+    }}
 
-    location /mcp {
-        proxy_pass http://127.0.0.1:8787/mcp;
+    location /mcp {{
+        proxy_pass http://{proxy_connect_host}:{ctx.port}/mcp;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-    }
+    }}
 
-    location / {
+    location / {{
         try_files $uri $uri/ /index.html;
-    }
-}
+    }}
+}}
 """
     (scripts_dir / "nginx.conf").write_text(nginx, encoding="utf-8")
 
@@ -1081,10 +1267,15 @@ echo "Tester service started."
     (scripts_dir / "install.sh").write_text(install_sh, encoding="utf-8")
 
     # config/tester.toml.template
-    toml_template = """host = "127.0.0.1"
-port = 8787
-origin = "https://tester.example.com"
-allowed_origins = ["https://tester.example.com"]
+    proxy_origin = (
+        ctx.origin
+        if ctx.origin != _default_origin_for(ctx.host, ctx.port)
+        else "https://tester.example.com"
+    )
+    toml_template = f"""host = "{proxy_bind_host}"
+port = {ctx.port}
+origin = "{proxy_origin}"
+allowed_origins = ["{proxy_origin}"]
 cookie_secure = true
 dev_mode = false
 totp_mode = "all"
@@ -1110,13 +1301,15 @@ def generate_docker(ctx: BuildContext, target_dir: Path) -> None:
     export_requirements(ctx.repo_root, wheel_dir / "requirements.txt")
 
     # Dockerfile
-    dockerfile = """FROM python:3.14-slim-bookworm
+    dockerfile = f"""FROM python:3.14-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \\
     PYTHONDONTWRITEBYTECODE=1 \\
     TESTER_DATA_DIR=/var/lib/tester/data \\
     TESTER_DATA_KEY_FILE=/var/lib/tester/data-key \\
-    TESTER_STATIC_DIR=/var/www/tester
+    TESTER_STATIC_DIR=/var/www/tester \\
+    TESTER_HOST={ctx.host} \\
+    TESTER_PORT={ctx.port}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \\
     curl \\
@@ -1134,17 +1327,17 @@ COPY app/wheel /tmp/wheel
 RUN pip install --no-cache-dir /tmp/wheel/server-*.whl && rm -rf /tmp/wheel
 
 USER tester
-EXPOSE 8787
+EXPOSE {ctx.port}
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \\
-  CMD curl -f http://127.0.0.1:8787/api/health || exit 1
+  CMD sh -c 'curl -f "http://127.0.0.1:${{TESTER_PORT:-{ctx.port}}}/api/health"' || exit 1
 
-ENTRYPOINT ["tester", "serve", "--host", "0.0.0.0", "--port", "8787"]
+ENTRYPOINT ["tester", "serve"]
 """
     (scripts_dir / "Dockerfile").write_text(dockerfile, encoding="utf-8")
 
     # docker-compose.yml
-    compose = """version: "3.8"
+    compose = f"""version: "3.8"
 
 services:
   tester:
@@ -1152,8 +1345,11 @@ services:
       context: .
       dockerfile: scripts/Dockerfile
     restart: unless-stopped
+    environment:
+      - TESTER_HOST=${{TESTER_HOST:-{ctx.host}}}
+      - TESTER_PORT=${{TESTER_PORT:-{ctx.port}}}
     ports:
-      - "8787:8787"
+      - "${{TESTER_PORT:-{ctx.port}}}:${{TESTER_PORT:-{ctx.port}}}"
     volumes:
       - tester-data:/var/lib/tester
 
@@ -1163,10 +1359,13 @@ volumes:
     (scripts_dir / "docker-compose.yml").write_text(compose, encoding="utf-8")
 
     # config/tester.toml.template
-    toml_template = """host = "0.0.0.0"
-port = 8787
-origin = "http://localhost:8787"
-allowed_origins = ["http://localhost:8787"]
+    allowed_origins_toml = ", ".join(
+        f'"{o}"' for o in _format_allowed_origins(ctx.host, ctx.port, ctx.origin)
+    )
+    toml_template = f"""host = "{ctx.host}"
+port = {ctx.port}
+origin = "{ctx.origin}"
+allowed_origins = [{allowed_origins_toml}]
 cookie_secure = false
 dev_mode = false
 totp_mode = "all"
@@ -1189,7 +1388,7 @@ def generate_target_readme(
     target_descriptions = {
         "windows-direct": (
             "Zero-dependency Standalone Windows Server deployment. The backend directly serves "
-            "both the Vite SPA frontend and API/MCP WebSocket streams on port 8787 without needing "
+            f"both the Vite SPA frontend and API/MCP WebSocket streams on port {port} without needing "
             "Caddy, Nginx, or NSSM. Background supervision is handled natively by Windows Task Scheduler."
         ),
         "windows-proxy": (
@@ -1596,8 +1795,7 @@ def build_single_target(
 ) -> tuple[Path, float, int]:
     t0 = time.perf_counter()
     target_out = ctx.out_dir / target
-    if target_out.exists():
-        shutil.rmtree(target_out)
+    _remove_tree(target_out, force=ctx.force)
     target_out.mkdir(parents=True, exist_ok=True)
 
     print("\n========================================================")
@@ -1654,11 +1852,13 @@ def run_build(
     out_dir: Path | None = None,
     port: int = 8787,
     host: str = "0.0.0.0",
-    origin: str = "http://localhost:8787",
+    origin: str | None = None,
+    force: bool = False,
 ) -> int:
     repo_root = get_repo_root()
     base_out = out_dir or (repo_root / "target" / "release")
     base_out.mkdir(parents=True, exist_ok=True)
+    resolved_origin = origin or _default_origin_for(host, port)
 
     ctx = BuildContext(
         repo_root=repo_root,
@@ -1670,7 +1870,8 @@ def run_build(
         zip_output=zip_output,
         port=port,
         host=host,
-        origin=origin,
+        origin=resolved_origin,
+        force=force,
     )
 
     t_start = time.perf_counter()
@@ -1693,6 +1894,7 @@ def run_build(
         port=ctx.port,
         host=ctx.host,
         origin=ctx.origin,
+        force=ctx.force,
     )
 
     results: list[tuple[TargetType, float, int]] = []
@@ -1768,8 +1970,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--origin",
         type=str,
-        default="http://localhost:8787",
-        help="Primary HTTP origin for web client CSRF/CORS (default: http://localhost:8787)",
+        default=None,
+        help="Primary HTTP origin for web client CSRF/CORS (default: derived from --host and --port)",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Terminate running processes holding file locks inside the target output directory before rebuilding",
     )
 
     args = parser.parse_args(argv)
@@ -1783,6 +1990,7 @@ def main(argv: list[str] | None = None) -> int:
         port=args.port,
         host=args.host,
         origin=args.origin,
+        force=args.force,
     )
 
 

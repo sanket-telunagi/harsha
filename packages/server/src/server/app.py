@@ -33,7 +33,7 @@ from server.auth.repository import (
 from server.auth.routes import auth_handlers
 from server.auth.service import AuthService
 from server.backup.routes import backup_handlers
-from server.config import load_settings
+from server.config import internal_api_url, load_settings
 from server.connections.routes import connection_handlers
 from server.connections.service import ConnectionService
 from server.custom_tools.repository import CustomToolRepository
@@ -681,7 +681,8 @@ async def on_startup(app: Litestar) -> None:
     app.state.notebooks = notebooks
     notebooks.start()
 
-    plugins = PluginService(settings, api_url=f"http://127.0.0.1:{settings.port}")
+    api_base_url = internal_api_url(settings)
+    plugins = PluginService(settings, api_url=api_base_url)
     app.state.plugins = plugins
     await plugins.start()
 
@@ -696,7 +697,7 @@ async def on_startup(app: Litestar) -> None:
         tunnels_getter=lambda: _tunnel_service(app),
         loadtest_getter=lambda: getattr(app.state, "loadtest", None),
         notebooks_getter=lambda: getattr(app.state, "notebooks", None),
-        api_url_getter=lambda: f"http://127.0.0.1:{settings.port}",
+        api_url_getter=lambda: api_base_url,
     )
     app.state.scheduler = scheduler
     app.state.is_shutting_down = False

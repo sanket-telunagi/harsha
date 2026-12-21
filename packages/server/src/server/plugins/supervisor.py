@@ -205,18 +205,33 @@ class PluginSupervisor:
             base_url = (
                 marimo_base_url_override or f"/api/plugins/{record.manifest.id}/marimo"
             )
-            origins = list(
-                dict.fromkeys(
+            bound_host = (settings.host or "").strip()
+            extra_origins: list[str] = [
+                settings.origin,
+                *settings.allowed_origins,
+                f"http://127.0.0.1:{settings.port}",
+                f"http://localhost:{settings.port}",
+            ]
+            if settings.dev_mode:
+                web_port = (
+                    os.environ.get("HARSHA_WEB_PORT")
+                    or os.environ.get("TESTER_WEB_PORT")
+                    or "5173"
+                ).strip()
+                extra_origins.extend(
                     [
-                        settings.origin,
-                        *settings.allowed_origins,
-                        f"http://127.0.0.1:{settings.port}",
-                        f"http://localhost:{settings.port}",
-                        "http://127.0.0.1:5173",
-                        "http://localhost:5173",
+                        f"http://127.0.0.1:{web_port}",
+                        f"http://localhost:{web_port}",
                     ]
                 )
-            )
+            if bound_host and bound_host not in ("0.0.0.0", "::", "127.0.0.1", "localhost"):
+                host_part = (
+                    f"[{bound_host}]"
+                    if ":" in bound_host and not bound_host.startswith("[")
+                    else bound_host
+                )
+                extra_origins.append(f"http://{host_part}:{settings.port}")
+            origins = list(dict.fromkeys(extra_origins))
             marimo_args = [
                 "-m",
                 "marimo",

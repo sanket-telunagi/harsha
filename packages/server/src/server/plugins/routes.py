@@ -28,7 +28,7 @@ from server.auth.repository import (
     resolve_actor_from_access_token,
     resolve_actor_from_session,
 )
-from server.config import Settings
+from server.config import Settings, api_url_from_scope
 from server.database.connection import open_connection
 from server.errors import TesterError
 from server.paths import get_db_path
@@ -189,17 +189,7 @@ def _service_only(request: Request[Any, Any, Any]) -> PluginService:
 
 
 def _api_url_from_request(request: Request[Any, Any, Any]) -> str:
-    server_info = request.scope.get("server")
-    if (
-        isinstance(server_info, (tuple, list))
-        and len(server_info) >= 2
-        and isinstance(server_info[1], (int, str))
-        and server_info[1]
-    ):
-        return f"http://127.0.0.1:{int(server_info[1])}"
-    settings = getattr(request.app.state, "settings", None)
-    port = getattr(settings, "port", 8787)
-    return f"http://127.0.0.1:{port}"
+    return api_url_from_scope(request.scope)
 
 
 def _check_proxy_origin(request: Request[Any, Any, Any]) -> None:
@@ -209,7 +199,8 @@ def _check_proxy_origin(request: Request[Any, Any, Any]) -> None:
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         settings: Settings = request.app.state.settings
         origin = request.headers.get("origin")
-        if origin is not None and not is_origin_allowed(origin, settings):
+        host = request.headers.get("host")
+        if origin is not None and not is_origin_allowed(origin, settings, host=host):
             raise TesterError("auth.forbidden", "Request origin is not allowed.", 403)
         if origin is None and request.headers.get("x-tester-client") != "web":
             raise TesterError("auth.forbidden", "Missing request origin.", 403)
@@ -292,7 +283,8 @@ def _resolve_ws_actor(socket: WebSocket[Any, Any, Any]) -> Actor | None:
 
     settings = getattr(socket.app.state, "settings", None)
     origin = socket.headers.get("origin")
-    if settings is None or not is_origin_allowed(origin, settings):
+    host = socket.headers.get("host")
+    if settings is None or not is_origin_allowed(origin, settings, host=host):
         return None
 
     cookie_raw = socket.headers.get("cookie")

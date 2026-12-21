@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from server.auth.actor import Actor
+from server.config import internal_api_url
 from server.custom_tools.service import member_actor
 from server.errors import TesterError
 from server.notebooks.paths import notebook_file_path, notebook_workspace_dir
@@ -29,7 +30,7 @@ class MarimoExecutor(JobExecutor):
     def __init__(
         self,
         notebooks_getter: Callable[[], NotebookService | None] = lambda: None,
-        api_url_getter: Callable[[], str] = lambda: "http://127.0.0.1:8787",
+        api_url_getter: Callable[[], str] = internal_api_url,
     ) -> None:
         self._notebooks_getter = notebooks_getter
         self._api_url_getter = api_url_getter

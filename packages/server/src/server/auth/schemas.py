@@ -45,6 +45,7 @@ class StatusResponse(msgspec.Struct, rename="camel"):
     allow_personal_workbook: bool = True
     allow_create_team: bool = False
     default_landing_page: str = "account"
+    installation_epoch: str = "uninitialized"
 
 
 class PlatformPolicySettings(msgspec.Struct, rename="camel"):

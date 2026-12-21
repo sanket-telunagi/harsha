@@ -887,7 +887,8 @@ class CustomToolsService:
         tool_id: str,
         *,
         mode: marimo_embed.InProcessMode = "run",
-        port: int = 8787,
+        port: int | None = None,
+        api_url: str | None = None,
     ) -> Any:
         """Authorize caller and return the in-process marimo ASGI app for `tool_id`."""
         row = self.repo.get_by_id(tool_id, actor.user_id, actor.team_id)
@@ -913,15 +914,29 @@ class CustomToolsService:
         nb_svc = getattr(self.app_state, "notebooks", None) if self.app_state is not None else None
         if nb_svc is not None and hasattr(nb_svc, "_ensure_inprocess_token"):
             tester_token = nb_svc._ensure_inprocess_token(f"tool:{tool_id}", actor)
+        from server.config import Settings, internal_api_url, load_settings
+
+        app_settings = (
+            getattr(self.app_state, "settings", None)
+            if self.app_state is not None
+            else None
+        )
+        resolved_settings = (
+            app_settings if isinstance(app_settings, Settings) else load_settings()
+        )
+        resolved_port = port if port is not None else resolved_settings.port
+        resolved_api_url = api_url or internal_api_url(
+            resolved_settings, port=resolved_port
+        )
         return marimo_embed.marimo_registry.get_or_build(
             f"tool:{tool_id}",
             path,
             mode=mode,
             user_id=actor.user_id,
             include_code=True,
-            port=port,
+            port=resolved_port,
             tester_token=tester_token,
-            api_url=f"http://127.0.0.1:{port}",
+            api_url=resolved_api_url,
             notebook_id=tool_id,
         )
 
