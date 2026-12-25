@@ -42,6 +42,17 @@ def get_config_path() -> Path:
     return get_data_dir() / "tester.toml"
 
 
+def _portable_app_dir() -> Path | None:
+    """Return `<release>/app` when executing from a portable runtime (`app/runtime/python.exe`)."""
+    pkg_path = Path(__file__).resolve()
+    # .../app/runtime/Lib/site-packages/server/paths.py -> parents[4] is `app`
+    if len(pkg_path.parents) >= 5:
+        candidate = pkg_path.parents[4]
+        if candidate.name == "app" and (candidate / "runtime").is_dir():
+            return candidate
+    return None
+
+
 def get_tools_dir() -> Path:
     """Directory of in-tree tool packages (`<package>/tool.json`)."""
     override = os.environ.get("HARSHA_TOOLS_DIR") or os.environ.get("TESTER_TOOLS_DIR")
@@ -49,6 +60,9 @@ def get_tools_dir() -> Path:
         return Path(override)
     if getattr(sys, "frozen", False):
         return get_bundle_dir() / "tools"
+    portable_app = _portable_app_dir()
+    if portable_app is not None and (portable_app / "tools").is_dir():
+        return portable_app / "tools"
     return Path(__file__).resolve().parents[4] / "tools"
 
 
@@ -203,6 +217,9 @@ def get_plugin_templates_dir() -> Path:
         return Path(override)
     if getattr(sys, "frozen", False):
         return get_bundle_dir() / "plugin-templates"
+    portable_app = _portable_app_dir()
+    if portable_app is not None and (portable_app / "plugin-templates").is_dir():
+        return portable_app / "plugin-templates"
     return Path(__file__).resolve().parents[4] / "plugin-templates"
 
 

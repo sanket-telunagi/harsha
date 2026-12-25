@@ -19,17 +19,44 @@ import { post } from "@/api/client";
 import type {
   SetupAuthenticatorResponse,
   SetupRecoveryCodesResponse,
+  SetupStep,
   SetupTokenResponse,
 } from "../api";
 import { apiErrorState, formDataRecord } from "../form";
-import { setupEyebrow, setupSteps } from "../setup";
+import {
+  getSetupStepIndex,
+  getSetupSteps,
+  isAdminMfaEnabled,
+  type SetupAuthMode,
+  setupEyebrow,
+} from "../setup";
 import { SetupAdminForm } from "../setup-admin-form";
 import { SetupPageFrame } from "../setup-chrome";
 import { SetupTokenForm } from "../setup-token-form";
-import { invalidateAuthStatus } from "../status";
+import { fetchAuthStatus, getCachedAuthStatus, invalidateAuthStatus } from "../status";
 
-function steps(current: number) {
-  return <SetupSteps steps={setupSteps} current={current} />;
+function useSetupAuthStatus(): SetupAuthMode {
+  const [status, setStatus] = useState<SetupAuthMode>(() => getCachedAuthStatus() ?? null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchAuthStatus()
+      .then((next) => {
+        if (active) setStatus(next);
+      })
+      .catch(() => {
+        // Keep cached/default steps on transient failure.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return status;
+}
+
+function steps(step: SetupStep, status: SetupAuthMode) {
+  return <SetupSteps steps={getSetupSteps(status)} current={getSetupStepIndex(step, status)} />;
 }
 
 export function SetupTokenScreen() {
@@ -50,6 +77,7 @@ export function SetupAdministratorScreen() {
 
 export function SetupAuthenticatorScreen() {
   const navigate = useNavigate();
+  const status = useSetupAuthStatus();
   const [keyVisible, setKeyVisible] = useState(false);
   const [pending, setPending] = useState(false);
   const [loadingQr, setLoadingQr] = useState(true);
@@ -75,7 +103,7 @@ export function SetupAuthenticatorScreen() {
   }, []);
 
   return (
-    <AuthLayout steps={steps(1)}>
+    <AuthLayout steps={steps("authenticator", status)}>
       <PageIntro
         eyebrow={[setupEyebrow, "Authenticator"]}
         title="Secure the admin account"
@@ -128,6 +156,7 @@ export function SetupAuthenticatorScreen() {
 
 export function SetupRecoveryCodesScreen() {
   const navigate = useNavigate();
+  const status = useSetupAuthStatus();
   const [copied, setCopied] = useState(false);
   const [pending, setPending] = useState(false);
   const [codes, setCodes] = useState<string[]>([]);
@@ -147,7 +176,7 @@ export function SetupRecoveryCodesScreen() {
   }, []);
 
   return (
-    <AuthLayout steps={steps(2)}>
+    <AuthLayout steps={steps("recovery-codes", status)}>
       <PageIntro
         eyebrow={[setupEyebrow, "Recovery codes"]}
         title="Save your recovery codes"
@@ -196,12 +225,19 @@ export function SetupRecoveryCodesScreen() {
 }
 
 export function SetupCompleteScreen() {
+  const status = useSetupAuthStatus();
+  const mfaEnabled = isAdminMfaEnabled(status);
+
   return (
-    <AuthLayout steps={steps(3)}>
+    <AuthLayout steps={steps("ready", status)}>
       <PageIntro
         eyebrow={[setupEyebrow, "Complete"]}
         title="Admin account ready"
-        description="The first platform administrator is configured and MFA is enrolled."
+        description={
+          mfaEnabled
+            ? "The first platform administrator is configured and MFA is enrolled."
+            : "The first platform administrator is configured."
+        }
       />
       <Notice title="Before inviting the team">
         Install a trusted TLS certificate, create teams, invite named users, and grant only the

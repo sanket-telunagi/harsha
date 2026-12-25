@@ -159,7 +159,9 @@ export function SetupTokenForm({ className, ...props }: React.ComponentProps<"di
       </form>
 
       <div className="flex flex-col items-center gap-[12px]">
-        <DevResetButton />
+        <div className="dark:[--color-primary:#fafafa] dark:[--color-secondary:#a3a3a3]">
+          <DevResetButton />
+        </div>
         <SetupBrandFooter />
       </div>
     </div>

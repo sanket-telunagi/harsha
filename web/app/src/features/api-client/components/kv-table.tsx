@@ -13,7 +13,7 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, useCallback, useId, useRef, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "../model";
@@ -293,6 +293,7 @@ const KvRowView = memo(function KvRowView({
       file_data: btoa(binary),
     });
   };
+  const descId = useId();
 
   return (
     <div
@@ -476,9 +477,12 @@ const KvRowView = memo(function KvRowView({
       {allowDescription && (
         <div className="flex h-full min-w-0 items-center border-l border-line">
           <input
+            id={descId}
+            name={descId}
             value={row.description ?? ""}
             readOnly={readOnly}
             placeholder={effectiveDescPlaceholder}
+            aria-label={effectiveDescPlaceholder}
             onChange={(e) => onUpdate(index, { description: e.target.value })}
             className={cn(cellInput, "font-sans")}
             spellCheck={false}

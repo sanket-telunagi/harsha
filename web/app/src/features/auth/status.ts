@@ -126,6 +126,10 @@ function syncInstallationEpoch(status: AuthStatus): void {
   }
 }
 
+export function getCachedAuthStatus(): AuthStatus | null | undefined {
+  return cached;
+}
+
 export function invalidateAuthStatus(): void {
   cached = undefined;
   inflight = null;

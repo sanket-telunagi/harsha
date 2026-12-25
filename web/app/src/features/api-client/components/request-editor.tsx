@@ -724,44 +724,28 @@ export const RequestSendBar = memo(function RequestSendBar({
             </div>
           )}
 
-          <div className="flex shrink-0 items-center gap-6">
-            <UiSdkMenu>
-              <div className="inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas text-primary transition-colors">
-                <button
-                  type="button"
-                  onClick={onSave}
-                  disabled={!canSave}
-                  aria-label="Save request"
-                  className="inline-flex h-full cursor-pointer items-center justify-center gap-6 rounded-none px-10 text-[12px] font-medium leading-none text-primary transition-colors hover:bg-subtle/70 active:bg-subtle disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Save className="size-14 text-secondary" />
-                  <span className="hidden leading-none @[760px]/toolbar:inline">Save</span>
-                </button>
-                <UiSdkMenuTrigger
-                  disabled={!canSave}
-                  aria-label="Save options"
-                  className="inline-flex h-full w-24 shrink-0 items-center justify-center border-l border-line text-secondary transition-colors hover:bg-subtle/70 hover:text-primary disabled:pointer-events-none disabled:opacity-50"
-                >
-                  <ChevronDown className="size-13" />
-                </UiSdkMenuTrigger>
-              </div>
-              <UiSdkMenuContent align="end" sideOffset={6} className="w-180">
-                <UiSdkMenuItem onSelect={onSave} disabled={!canSave}>
-                  <Save className="size-14 text-secondary" />
-                  <span>Save</span>
-                  <span className="ml-auto text-eyebrow text-secondary">Ctrl+S</span>
-                </UiSdkMenuItem>
-                <UiSdkMenuItem onSelect={onSave} disabled={!canSave}>
-                  <FileUp className="size-14 text-secondary" />
-                  <span>Save As...</span>
-                </UiSdkMenuItem>
-                <UiSdkMenuSeparator />
-                <UiSdkMenuItem onSelect={onShowCode}>
-                  <Code2 className="size-14 text-secondary" />
-                  <span>Generate Code</span>
-                </UiSdkMenuItem>
-              </UiSdkMenuContent>
-            </UiSdkMenu>
+          <div className="flex shrink-0 items-center gap-4">
+            {canSave && tab.dirty && (
+              <UiSdkTooltip delay={280}>
+                <UiSdkTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={onSave}
+                      aria-label="Save unsaved changes"
+                      className="relative inline-flex h-36 w-34 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line bg-canvas text-primary transition-colors hover:bg-subtle/70 active:bg-subtle"
+                    >
+                      <Save className="size-14 text-secondary" />
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-6 top-6 size-5 rounded-full bg-amber-500"
+                      />
+                    </button>
+                  }
+                />
+                <UiSdkTooltipContent side="bottom">Save changes (Ctrl+S)</UiSdkTooltipContent>
+              </UiSdkTooltip>
+            )}
 
             {sending ? (
               <Button
@@ -791,13 +775,13 @@ export const RequestSendBar = memo(function RequestSendBar({
                     <span className="hidden leading-none @[760px]/toolbar:inline">Send</span>
                   </button>
                   <UiSdkMenuTrigger
-                    aria-label="Send options"
+                    aria-label="Send and save options"
                     className="inline-flex h-full w-24 shrink-0 items-center justify-center border-l border-on-action/25 text-on-action transition-colors hover:bg-black/10 hover:text-on-action active:bg-black/20 data-[popup-open]:bg-black/15"
                   >
                     <ChevronDown className="size-13" />
                   </UiSdkMenuTrigger>
                 </div>
-                <UiSdkMenuContent align="end" sideOffset={6} className="w-180">
+                <UiSdkMenuContent align="end" sideOffset={6} className="w-192">
                   <UiSdkMenuItem
                     onSelect={() => {
                       setAcOpen(false);
@@ -808,6 +792,20 @@ export const RequestSendBar = memo(function RequestSendBar({
                     <Send className="size-14 text-secondary" />
                     <span>Send Request</span>
                     <span className="ml-auto text-eyebrow text-secondary">Ctrl+↵</span>
+                  </UiSdkMenuItem>
+                  <UiSdkMenuItem onSelect={onSave} disabled={!canSave}>
+                    <Save className="size-14 text-secondary" />
+                    <span>Save</span>
+                    <span className="ml-auto text-eyebrow text-secondary">Ctrl+S</span>
+                  </UiSdkMenuItem>
+                  <UiSdkMenuItem onSelect={onSave} disabled={!canSave}>
+                    <FileUp className="size-14 text-secondary" />
+                    <span>Save As...</span>
+                  </UiSdkMenuItem>
+                  <UiSdkMenuSeparator />
+                  <UiSdkMenuItem onSelect={onShowCode}>
+                    <Code2 className="size-14 text-secondary" />
+                    <span>Generate Code</span>
                   </UiSdkMenuItem>
                   <UiSdkMenuItem onSelect={onCopyCurl}>
                     {copiedCurl ? (
@@ -2167,6 +2165,8 @@ export function AuthEditor({
           <Field label="Password">
             <div className="relative flex items-center">
               <Input
+                id="api-client-auth-password"
+                name="api-client-auth-password"
                 type={showPassword ? "text" : "password"}
                 value={auth.password ?? ""}
                 readOnly={readOnly}
@@ -2342,6 +2342,8 @@ function SettingsEditor({
     <div className="flex max-w-560 flex-col gap-14">
       <Field label="Timeout (seconds)">
         <Input
+          id="api-client-timeout-seconds"
+          name="api-client-timeout-seconds"
           type="number"
           min={1}
           max={120}

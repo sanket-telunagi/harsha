@@ -368,6 +368,24 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="Reset local data, re-run migrations, and start fresh with a new setup token.",
     )
+    parser.add_argument(
+        "--update",
+        type=Path,
+        default=None,
+        help="Shorthand alias for `tester update apply <patch.tpatch>`",
+    )
+    parser.add_argument(
+        "--patch",
+        type=Path,
+        default=None,
+        help="Shorthand alias for `tester update apply <patch.tpatch>`",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable verbose output for update/patch operations",
+    )
     commands = parser.add_subparsers(dest="command", required=False)
 
     dev_command = commands.add_parser("dev", help="Run the API and web app together")
@@ -524,6 +542,52 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="Terminate running processes holding file locks inside the target output directory before rebuilding",
     )
+    build_parser.add_argument(
+        "--manifest-out",
+        type=Path,
+        default=None,
+        help="Write BLAKE3 release manifest JSON to this path",
+    )
+    build_parser.add_argument(
+        "--patch",
+        action="store_true",
+        help="Emit a signed .tpatch delta bundle against --base manifest",
+    )
+    build_parser.add_argument(
+        "--base",
+        type=Path,
+        default=None,
+        help="Base release manifest.json used when --patch is set",
+    )
+    build_parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output .tpatch file path when --patch is set",
+    )
+    build_parser.add_argument(
+        "--signing-key",
+        type=Path,
+        default=None,
+        help="Offline Ed25519 private key PEM used to sign .tpatch manifests",
+    )
+    build_parser.add_argument(
+        "--key-id",
+        type=str,
+        default="harsha-release-2026-01",
+        help="Signing key_id embedded in manifest.sig",
+    )
+    build_parser.add_argument(
+        "--cumulative",
+        action="store_true",
+        help="Build a cumulative non-WASM patch instead of a minimal delta",
+    )
+    build_parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Verbose build and patch output",
+    )
 
     tools_parser = commands.add_parser(
         "tools", help="Validate tool packages (tool.json)"
@@ -540,9 +604,11 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     from server.backup.cli import add_db_subparser, db_cmd
     from server.plugins.cli import add_plugins_subparser, plugins_cmd
+    from server.update.cli import add_update_subparser, update_cmd
 
     add_db_subparser(commands)
     add_plugins_subparser(commands)
+    add_update_subparser(commands)
 
     args = parser.parse_args(argv)
     data_dir = getattr(args, "dir", None)
@@ -551,12 +617,27 @@ def main(argv: Sequence[str] | None = None) -> None:
         os.environ["HARSHA_DATA_DIR"] = resolved_dir
         os.environ["TESTER_DATA_DIR"] = resolved_dir
 
+    shortcut_patch = getattr(args, "update", None) or getattr(args, "patch", None)
+    if args.command is None and shortcut_patch is not None:
+        from server.update.applier import apply_patch
+
+        raise SystemExit(
+            apply_patch(
+                Path(shortcut_patch).resolve(),
+                Path.cwd().resolve(),
+                data_dir=Path(data_dir).resolve() if data_dir else None,
+                verbose=bool(getattr(args, "verbose", False)),
+            )
+        )
+
     if args.command == "db":
         raise SystemExit(db_cmd(args))
     if args.command == "tools":
         raise SystemExit(tools_cmd(args))
     if args.command == "plugins":
         raise SystemExit(plugins_cmd(args))
+    if args.command == "update":
+        raise SystemExit(update_cmd(args))
 
     if args.command == "build":
         from server.build import run_build
@@ -573,6 +654,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                 host=args.host,
                 origin=args.origin,
                 force=args.force,
+                manifest_out=args.manifest_out,
+                patch=args.patch,
+                base_manifest=args.base,
+                patch_out=args.out,
+                signing_key=args.signing_key,
+                key_id=args.key_id,
+                cumulative=args.cumulative,
+                verbose=args.verbose,
             )
         )
     if args.command == "dev":

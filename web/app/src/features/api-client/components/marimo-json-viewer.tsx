@@ -511,6 +511,8 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
           <div className="flex min-w-0 flex-1 items-center gap-6">
             <Search className="size-12 shrink-0 text-secondary" />
             <input
+              id="api-client-json-filter"
+              name="api-client-json-filter"
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}

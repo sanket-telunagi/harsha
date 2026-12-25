@@ -1520,10 +1520,13 @@ function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
         <div className="relative flex min-w-[140px] flex-1 items-center">
           <Filter className="pointer-events-none absolute left-6 size-12 text-secondary/70" />
           <input
+            id="api-client-console-filter"
+            name="api-client-console-filter"
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter console output..."
+            aria-label="Filter console output"
             className="h-22 w-full rounded border border-line/70 bg-canvas pl-22 pr-8 font-mono text-[11px] text-primary placeholder:text-secondary/60 focus:border-line focus:outline-none"
           />
         </div>

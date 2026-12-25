@@ -1,7 +1,8 @@
-import { AlertCircle, GalleryVerticalEnd } from "lucide-react";
-import type { ReactNode } from "react";
+import { AlertCircle, Check, GalleryVerticalEnd } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { setupSteps } from "./setup";
+import { getSetupSteps, type SetupAuthMode } from "./setup";
+import { fetchAuthStatus, getCachedAuthStatus } from "./status";
 
 export const setupInputClass =
   "flex h-[36px] w-full min-w-0 rounded-[6px] border border-[#e5e5e5] bg-transparent px-[12px] py-[4px] text-[14px] leading-[20px] text-[#0a0a0a] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] transition-[color,box-shadow,border-color] outline-none placeholder:text-[#737373] focus-visible:border-[#a3a3a3] focus-visible:ring-[3px] focus-visible:ring-[#a3a3a3]/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-[#dc2626] aria-invalid:ring-[3px] aria-invalid:ring-[#dc2626]/20 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa] dark:placeholder:text-[#a3a3a3] dark:focus-visible:border-[#737373] dark:focus-visible:ring-[#737373]/50 dark:aria-invalid:border-[#ef4444] dark:aria-invalid:ring-[#ef4444]/30";
@@ -31,15 +32,46 @@ export function SetupPageFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function SetupStepper({ current = 0 }: { current?: number }) {
+export function SetupStepper({
+  current = 0,
+  steps: explicitSteps,
+  status: explicitStatus,
+}: {
+  current?: number;
+  steps?: readonly string[];
+  status?: SetupAuthMode;
+}) {
+  const [status, setStatus] = useState<SetupAuthMode>(
+    () => explicitStatus ?? getCachedAuthStatus() ?? null,
+  );
+
+  useEffect(() => {
+    if (explicitSteps || explicitStatus !== undefined) return;
+    let active = true;
+    void fetchAuthStatus()
+      .then((next) => {
+        if (active) setStatus(next);
+      })
+      .catch(() => {
+        // Keep current fallback steps when status cannot be loaded.
+      });
+    return () => {
+      active = false;
+    };
+  }, [explicitSteps, explicitStatus]);
+
+  const resolvedSteps = explicitSteps ?? getSetupSteps(explicitStatus ?? status);
+
   return (
     <nav
       aria-label="Setup steps"
       className="flex items-center justify-center self-center whitespace-nowrap text-[12px] leading-[16px] text-[#737373] dark:text-[#a3a3a3]"
     >
       <ol className="flex items-center gap-[10px]">
-        {setupSteps.map((step, index) => {
-          const isCurrent = index === current;
+        {resolvedSteps.map((step, index) => {
+          const state = index < current ? "complete" : index === current ? "current" : "upcoming";
+          const isCurrent = state === "current";
+          const isComplete = state === "complete";
           return (
             <li
               key={step}
@@ -51,23 +83,34 @@ export function SetupStepper({ current = 0 }: { current?: number }) {
                   "inline-flex size-[20px] shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums",
                   isCurrent
                     ? "bg-[#171717] text-[#fafafa] dark:bg-[#fafafa] dark:text-[#171717]"
-                    : "border border-[#e5e5e5] bg-transparent text-[#737373] dark:border-white/20 dark:text-[#a3a3a3]",
+                    : isComplete
+                      ? "bg-[#171717]/10 text-[#0a0a0a] dark:bg-white/15 dark:text-[#fafafa]"
+                      : "border border-[#e5e5e5] bg-transparent text-[#737373] dark:border-white/20 dark:text-[#a3a3a3]",
                 )}
               >
-                {index + 1}
+                {isComplete ? <Check className="size-[11px]" strokeWidth={2.5} /> : index + 1}
               </span>
               <span
                 className={cn(
                   "whitespace-nowrap",
-                  isCurrent ? "font-medium text-[#0a0a0a] dark:text-[#fafafa]" : "hidden sm:inline",
+                  isCurrent
+                    ? "font-medium text-[#0a0a0a] dark:text-[#fafafa]"
+                    : isComplete
+                      ? "hidden text-[#0a0a0a] sm:inline dark:text-[#fafafa]"
+                      : "hidden sm:inline",
                 )}
               >
                 {step}
               </span>
-              {index < setupSteps.length - 1 && (
+              {index < resolvedSteps.length - 1 && (
                 <span
                   aria-hidden="true"
-                  className="ml-[4px] h-px w-[16px] shrink-0 bg-[#e5e5e5] dark:bg-white/15"
+                  className={cn(
+                    "ml-[4px] h-px w-[16px] shrink-0",
+                    isComplete
+                      ? "bg-[#0a0a0a]/40 dark:bg-white/40"
+                      : "bg-[#e5e5e5] dark:bg-white/15",
+                  )}
                 />
               )}
             </li>

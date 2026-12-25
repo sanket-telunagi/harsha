@@ -6,6 +6,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +15,82 @@ import (
 	"syscall"
 	"unsafe"
 )
+
+type releaseState struct {
+	Active          string `json:"active"`
+	Previous        string `json:"previous"`
+	LastKnownGood   string `json:"last_known_good"`
+	Pending         string `json:"pending"`
+	BootAttempts    int    `json:"boot_attempts"`
+	MaxBootAttempts int    `json:"max_boot_attempts"`
+}
+
+func sweepOldLauncherBackups(dir string) {
+	matches, err := filepath.Glob(filepath.Join(dir, "tester.exe.*.old"))
+	if err != nil {
+		return
+	}
+	for _, m := range matches {
+		_ = os.Remove(m)
+	}
+}
+
+func isValidReleaseID(id string) bool {
+	if id == "" || strings.Contains(id, "..") || strings.ContainsAny(id, `/\:`) {
+		return false
+	}
+	return true
+}
+
+func isUpdateCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	return args[0] == "update" || args[0] == "--update" || args[0] == "--patch"
+}
+
+func resolveActiveReleaseDir(dir string, bumpBoot bool) string {
+	statePath := filepath.Join(dir, "release-state.json")
+	if raw, err := os.ReadFile(statePath); err == nil {
+		var st releaseState
+		if json.Unmarshal(raw, &st) == nil && isValidReleaseID(st.Active) {
+			// Boot-loop protection: if a pending release keeps failing before promoting, revert automatically.
+			if bumpBoot && st.Pending != "" && st.Pending == st.Active && isValidReleaseID(st.LastKnownGood) && st.LastKnownGood != st.Active {
+				maxAttempts := st.MaxBootAttempts
+				if maxAttempts <= 0 {
+					maxAttempts = 2
+				}
+				if st.BootAttempts >= maxAttempts {
+					st.Active = st.LastKnownGood
+					st.Pending = ""
+					st.BootAttempts = 0
+				} else {
+					st.BootAttempts++
+				}
+				if updated, mErr := json.MarshalIndent(st, "", "  "); mErr == nil {
+					tmp := statePath + ".tmp"
+					if os.WriteFile(tmp, append(updated, '\n'), 0644) == nil {
+						_ = os.Rename(tmp, statePath)
+					}
+				}
+			}
+			relDir := filepath.Join(dir, "releases", st.Active)
+			if info, sErr := os.Stat(filepath.Join(relDir, "app")); sErr == nil && info.IsDir() {
+				return relDir
+			}
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "current.txt")); err == nil {
+		id := strings.TrimSpace(string(raw))
+		if isValidReleaseID(id) {
+			relDir := filepath.Join(dir, "releases", id)
+			if info, sErr := os.Stat(filepath.Join(relDir, "app")); sErr == nil && info.IsDir() {
+				return relDir
+			}
+		}
+	}
+	return dir
+}
 
 const (
 	jobObjectExtendedLimitInfoClass = 9
@@ -99,7 +176,12 @@ func main() {
 	dir := filepath.Dir(exePath)
 
 	// Restrict discovery strictly to the executable's own directory to prevent ancestor hijacking
-	searchDirs := []string{dir}
+	sweepOldLauncherBackups(dir)
+	activeRoot := resolveActiveReleaseDir(dir, !isUpdateCommand(os.Args[1:]))
+	searchDirs := []string{activeRoot}
+	if activeRoot != dir {
+		searchDirs = append(searchDirs, dir)
+	}
 
 	// Candidate python paths in order of preference:
 	var candidates []string
@@ -153,6 +235,17 @@ func main() {
 				}
 			}
 			if found {
+				break
+			}
+		}
+	}
+
+	// Release identity file auto-detection
+	if _, ok := envMap["TESTER_RELEASE_INFO_FILE"]; !ok {
+		for _, d := range searchDirs {
+			candidateInfo := filepath.Join(d, "release-info.json")
+			if _, err := os.Stat(candidateInfo); err == nil {
+				os.Setenv("TESTER_RELEASE_INFO_FILE", candidateInfo)
 				break
 			}
 		}

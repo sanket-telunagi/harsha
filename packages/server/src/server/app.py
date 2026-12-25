@@ -1,5 +1,6 @@
 import html
 import logging
+import mimetypes
 import os
 from pathlib import Path
 from typing import Any, cast
@@ -13,7 +14,6 @@ from litestar.middleware.base import ASGIMiddleware
 from litestar.static_files import create_static_files_router
 from litestar.types import ASGIApp, Receive, Scope, Send
 
-from server import __version__
 from server.ai.routes import ai_handlers
 from server.ai.service import AIService
 from server.ai.vault import AIKeyVault
@@ -74,6 +74,7 @@ from server.tunnels.lock import SupervisorLock
 from server.tunnels.routes import tunnel_handlers
 from server.tunnels.service import TunnelService
 from server.tunnels.vault import TunnelVault
+from server.version import get_release_identity
 from server.web.custom_tools import custom_tools_handlers
 from server.workbook.routes import workbook_handlers
 
@@ -83,21 +84,32 @@ logger = logging.getLogger(__name__)
 class Health(msgspec.Struct, frozen=True):
     status: str
     version: str
+    git_sha: str = "unknown"
+    build_seq: int = 0
 
 
 @get("/api/health", sync_to_thread=False)
 def health() -> Health:
-    return Health(status="ok", version=__version__)
+    ident = get_release_identity()
+    return Health(
+        status="ok",
+        version=ident.version,
+        git_sha=ident.git_sha,
+        build_seq=ident.build_seq,
+    )
 
 
 @get("/api/ready", sync_to_thread=False)
-def ready(request: Request) -> Response[dict[str, str]]:
+def ready(request: Request) -> Response[dict[str, str | int]]:
+    ident = get_release_identity()
     state = request.app.state
     if getattr(state, "is_shutting_down", False):
         return Response(
             content={
                 "status": "not_ready",
-                "version": __version__,
+                "version": ident.version,
+                "git_sha": ident.git_sha,
+                "build_seq": ident.build_seq,
                 "reason": "shutting_down",
             },
             status_code=503,
@@ -106,7 +118,9 @@ def ready(request: Request) -> Response[dict[str, str]]:
         return Response(
             content={
                 "status": "not_ready",
-                "version": __version__,
+                "version": ident.version,
+                "git_sha": ident.git_sha,
+                "build_seq": ident.build_seq,
                 "reason": "starting",
             },
             status_code=503,
@@ -121,13 +135,20 @@ def ready(request: Request) -> Response[dict[str, str]]:
         return Response(
             content={
                 "status": "not_ready",
-                "version": __version__,
+                "version": ident.version,
+                "git_sha": ident.git_sha,
+                "build_seq": ident.build_seq,
                 "reason": "database_unavailable",
             },
             status_code=503,
         )
     return Response(
-        content={"status": "ready", "version": __version__},
+        content={
+            "status": "ready",
+            "version": ident.version,
+            "git_sha": ident.git_sha,
+            "build_seq": ident.build_seq,
+        },
         status_code=200,
     )
 
@@ -275,6 +296,44 @@ class SandboxWorkerCspMiddleware(ASGIMiddleware):
             await send(message)
 
         await next_app(scope, receive, send_with_csp)
+
+
+class StaticCacheControlMiddleware(ASGIMiddleware):
+    """Ensure index.html is always revalidated while content-hashed /assets/* stay immutable."""
+
+    scopes = (ScopeType.HTTP,)
+
+    async def handle(
+        self, scope: Scope, receive: Receive, send: Send, next_app: ASGIApp
+    ) -> None:
+        path = str(scope.get("path") or "")
+        if _is_api_or_mcp_path(path):
+            await next_app(scope, receive, send)
+            return
+
+        cache_header: bytes | None = None
+        if path.startswith("/assets/"):
+            cache_header = b"public, max-age=31536000, immutable"
+        elif path in ("/", "/index.html") or "." not in path.rsplit("/", 1)[-1]:
+            cache_header = b"no-store, no-cache, must-revalidate"
+
+        if cache_header is None:
+            await next_app(scope, receive, send)
+            return
+
+        async def send_with_cache(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                headers = [
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if k.lower() != b"cache-control"
+                ]
+                headers.append((b"cache-control", cache_header))
+                await send(cast(Any, {**message, "headers": headers}))
+                return
+            await send(message)
+
+        await next_app(scope, receive, send_with_cache)
 
 
 def _is_api_or_mcp_path(path: str) -> bool:
@@ -492,21 +551,46 @@ def tester_exception_handler(
         return Response(envelope, status_code=exc.status_code)
 
     if isinstance(exc, HTTPException):
-        if (
-            exc.status_code == 404
-            and request.method == "GET"
-            and not is_api
-            and ("text/html" in accept or not has_file_ext)
-        ):
+        if exc.status_code == 404 and request.method == "GET" and not is_api:
             static_dir = _resolve_static_dir()
             if static_dir is not None:
-                index_file = static_dir / "index.html"
-                if index_file.is_file():
-                    return Response(
-                        content=index_file.read_bytes(),
-                        media_type="text/html",
-                        status_code=200,
-                    )
+                if has_file_ext:
+                    rel = path.lstrip("/")
+                    try:
+                        root_resolved = static_dir.resolve()
+                        candidate = (root_resolved / rel).resolve()
+                        if candidate.is_relative_to(root_resolved) and candidate.is_file():
+                            mime, _ = mimetypes.guess_type(candidate.name)
+                            if candidate.suffix.lower() in (".js", ".mjs"):
+                                mime = "text/javascript"
+                            elif candidate.suffix.lower() == ".css":
+                                mime = "text/css"
+                            elif candidate.suffix.lower() == ".wasm":
+                                mime = "application/wasm"
+                            return Response(
+                                content=candidate.read_bytes(),
+                                media_type=mime or "application/octet-stream",
+                                status_code=200,
+                                headers=(
+                                    {"Cache-Control": "public, max-age=31536000, immutable"}
+                                    if path.startswith("/assets/")
+                                    else {"Cache-Control": "no-cache"}
+                                ),
+                            )
+                    except (OSError, ValueError):
+                        pass
+                if "text/html" in accept or not has_file_ext:
+                    index_file = static_dir / "index.html"
+                    if index_file.is_file():
+                        return Response(
+                            content=index_file.read_bytes(),
+                            media_type="text/html",
+                            status_code=200,
+                            headers={
+                                "Cache-Control": "no-store, no-cache, must-revalidate",
+                                "Pragma": "no-cache",
+                            },
+                        )
             settings = getattr(request.app.state, "settings", None)
             if (
                 settings
@@ -836,7 +920,11 @@ def create_app() -> Litestar:
 
     app = Litestar(
         route_handlers=handlers,
-        middleware=[SandboxWorkerCspMiddleware(), RequestIdAndAuthMiddleware()],
+        middleware=[
+            SandboxWorkerCspMiddleware(),
+            StaticCacheControlMiddleware(),
+            RequestIdAndAuthMiddleware(),
+        ],
         exception_handlers={
             TesterError: tester_exception_handler,
             Exception: tester_exception_handler,

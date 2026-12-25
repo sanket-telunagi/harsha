@@ -178,18 +178,21 @@ export interface VariableInputProps
  */
 export const VariableInput = React.forwardRef<HTMLInputElement, VariableInputProps>(
   function VariableInput(props, ref) {
+    const autoId = React.useId();
     const resolve = useVariableResolver();
+    const id = props.id ?? autoId;
+    const name = props.name ?? id;
     if (!resolve || (props.type && props.type !== "text")) {
       const { wrapperClassName, suppressHover: _suppressHover, ...rest } = props;
       return (
         <div className={cn("relative min-w-0", wrapperClassName)}>
-          <input ref={ref} {...rest} />
+          <input ref={ref} {...rest} id={id} name={name} />
         </div>
       );
     }
     return (
       <HoverCard openDelay={260}>
-        <HighlightedInput {...props} resolve={resolve} forwardedRef={ref} />
+        <HighlightedInput {...props} id={id} name={name} resolve={resolve} forwardedRef={ref} />
       </HoverCard>
     );
   },

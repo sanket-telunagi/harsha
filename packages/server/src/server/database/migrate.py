@@ -1,7 +1,10 @@
+import re
 import time
 from pathlib import Path
 
 import apsw
+
+_FK_OFF_RE = re.compile(r"PRAGMA\s+foreign_keys\s*=\s*(OFF|0)\b", re.IGNORECASE)
 
 
 def run_migrations(conn: apsw.Connection) -> None:
@@ -37,10 +40,25 @@ def run_migrations(conn: apsw.Connection) -> None:
             continue
 
         sql = m_file.read_text(encoding="utf-8")
-        with conn:
-            cursor.execute(sql)
-            now = int(time.time() * 1000)
-            cursor.execute(
-                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-                (version, filename, now),
-            )
+        # SQLite ignores PRAGMA foreign_keys = OFF inside a transaction.
+        # Toggle it outside the transaction for table-rebuild migrations and verify integrity.
+        needs_fk_off = _FK_OFF_RE.search(sql) is not None and not conn.in_transaction
+        if needs_fk_off:
+            cursor.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            with conn:
+                cursor.execute(sql)
+                if needs_fk_off:
+                    fk_errors = list(cursor.execute("PRAGMA foreign_key_check;"))
+                    if fk_errors:
+                        raise RuntimeError(
+                            f"Migration {filename} violated foreign key constraints: {fk_errors[:5]}"
+                        )
+                now = int(time.time() * 1000)
+                cursor.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                    (version, filename, now),
+                )
+        finally:
+            if needs_fk_off:
+                cursor.execute("PRAGMA foreign_keys = ON;")

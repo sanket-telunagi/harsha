@@ -304,9 +304,12 @@ export const Sidebar = memo(function Sidebar({
               <div className="relative">
                 <Search className="pointer-events-none absolute left-0 top-1/2 size-12 -translate-y-1/2 text-secondary/70" />
                 <Input
+                  id="api-client-sidebar-search"
+                  name="api-client-sidebar-search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search"
+                  aria-label="Search collections and history"
                   className="h-22 border-0 bg-transparent pl-18 pr-4 text-[11.5px] shadow-none focus-visible:ring-0"
                 />
               </div>
@@ -667,7 +670,7 @@ function EmptyBoxIllustration({ className }: { className?: string }) {
 function CollectionsEmptyState({ onAdd, onImport }: { onAdd: () => void; onImport?: () => void }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-[16px] py-[32px] text-center font-[family-name:var(--font-geist)] select-none animate-in fade-in duration-200">
-      <EmptyBoxIllustration className="mb-[12px]" />
+      <EmptyBoxIllustration className="mb-[12px] h-[56px] w-[70px]" />
       <div className="mb-[16px] flex flex-col items-center gap-[4px]">
         <h4 className="text-[14px] leading-[20px] font-semibold text-primary">
           Collections are empty
@@ -679,8 +682,9 @@ function CollectionsEmptyState({ onAdd, onImport }: { onAdd: () => void; onImpor
 
       <div className="flex w-full max-w-[176px] flex-col items-center gap-[8px]">
         <Button
+          variant="default"
           size="md"
-          className="w-full bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className="w-full"
           aria-label="Import collection"
           onClick={onImport || onAdd}
         >

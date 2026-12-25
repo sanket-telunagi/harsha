@@ -28,7 +28,9 @@ _src_dir = str(Path(__file__).resolve().parent.parent)
 if _src_dir not in sys.path:
     sys.path.insert(0, _src_dir)
 
+from server import __version__  # noqa: E402
 from server.format import format_bytes, format_duration  # noqa: E402
+from server.version import compute_release_version, get_git_commit_count, get_git_sha  # noqa: E402
 
 TargetType = Literal[
     "windows-direct", "windows-proxy", "linux-systemd", "docker", "all"
@@ -59,6 +61,7 @@ class BuildContext:
     host: str
     origin: str
     force: bool = False
+    verbose: bool = False
 
 
 def _format_host_for_url(host: str) -> str:
@@ -304,7 +307,7 @@ def build_wheel(repo_root: Path, destination_dir: Path) -> Path:
 
     # Fallback: assemble pure-python wheel directly using zipfile
     print("[*] Assembling pure-python wheel for server...")
-    wheel_name = "server-0.1.0-py3-none-any.whl"
+    wheel_name = f"server-{__version__}-py3-none-any.whl"
     wheel_path = destination_dir / wheel_name
 
     src_server = server_dir / "src" / "server"
@@ -319,19 +322,19 @@ def build_wheel(repo_root: Path, destination_dir: Path) -> Path:
                 zf.write(file_path, str(rel_path).replace("\\", "/"))
 
         # Add dist-info metadata
-        dist_info = "server-0.1.0.dist-info"
+        dist_info = f"server-{__version__}.dist-info"
         zf.writestr(
             f"{dist_info}/METADATA",
             "Metadata-Version: 2.1\n"
             "Name: server\n"
-            "Version: 0.1.0\n"
+            f"Version: {__version__}\n"
             "Summary: Tester application server\n"
-            "Requires-Python: >=3.12\n",
+            "Requires-Python: >=3.14,<3.15\n",
         )
         zf.writestr(
             f"{dist_info}/WHEEL",
             "Wheel-Version: 1.0\n"
-            "Generator: tester-build (0.1.0)\n"
+            f"Generator: tester-build ({__version__})\n"
             "Root-Is-Purelib: true\n"
             "Tag: py3-none-any\n",
         )
@@ -499,8 +502,8 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
                         and item.suffix.lower() not in (".pyc", ".pyo", ".pdb")
                     ):
                         shutil.copy2(item, dest)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[!] Warning: skipped copying {item.name}: {exc}")
         return True
 
     # 2. Fallback: Copy current venv directly
@@ -609,8 +612,8 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
                 try:
                     precompiled_bin.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(target_exe, precompiled_bin)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[!] Warning: could not update cached launcher {precompiled_bin.name}: {exc}")
                 print(
                     f"[OK] Native PE binary compiled: {target_exe.name} ({format_size(target_exe.stat().st_size)})"
                 )
@@ -698,6 +701,17 @@ def generate_windows_direct(ctx: BuildContext, target_dir: Path) -> None:
     # 1. Copy Frontend
     frontend_dist = build_frontend(ctx.repo_root, ctx.skip_frontend)
     shutil.copytree(frontend_dist, app_dir / "dist", dirs_exist_ok=True)
+
+    # 1b. Bundle in-tree tool packages and plugin templates for portable mode
+    for extra_name in ("tools", "plugin-templates"):
+        extra_src = ctx.repo_root / extra_name
+        if extra_src.is_dir():
+            shutil.copytree(
+                extra_src,
+                app_dir / extra_name,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "node_modules"),
+            )
 
     # 2. Build / Place Native Windows PE Launcher (tester.exe) & Batch script (tester.cmd)
     build_windows_launcher(ctx.repo_root, target_dir)
@@ -817,17 +831,17 @@ $ruleName = "Tester Standalone Web Server (Port $Port)"
 Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Out-Null
 New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow | Out-Null
 
-# 7. Create runner script
+# 7. Create runner script (do NOT hardcode TESTER_STATIC_DIR so launcher.go resolves it from release-state.json)
 $runnerScript = "$InstallDir\\run-server.ps1"
 @"
 `$env:TESTER_DATA_DIR = "$DataDir"
 `$env:TESTER_DATA_KEY_FILE = "$keyPath"
-`$env:TESTER_STATIC_DIR = "$InstallDir\\app\\dist"
 `$env:PYTHONUNBUFFERED = "1"
 Set-Location "$InstallDir"
 if (Test-Path "$InstallDir\\tester.exe") {{
     & "$InstallDir\\tester.exe" --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
 }} else {{
+    `$env:TESTER_STATIC_DIR = "$InstallDir\\app\\dist"
     & "$pythonExe" -m server.cli --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
 }}
 "@ | Set-Content -Path $runnerScript -Encoding UTF8
@@ -912,7 +926,6 @@ param(
 )
 $env:TESTER_DATA_DIR = $DataDir
 $env:TESTER_DATA_KEY_FILE = "$DataDir\\data-key"
-$env:TESTER_STATIC_DIR = (Join-Path (Split-Path -Parent $PSScriptRoot) "app\\dist")
 $env:PYTHONUNBUFFERED = "1"
 $logFile = "$DataDir\\logs\\server.log"
 
@@ -921,6 +934,7 @@ $testerExe = Join-Path $root "tester.exe"
 if (Test-Path $testerExe) {{
     & $testerExe --dir $DataDir --host $BindHost --port $Port *>> $logFile
 }} else {{
+    $env:TESTER_STATIC_DIR = (Join-Path $root "app\\dist")
     $pythonExe = Join-Path $root "app\\runtime\\python.exe"
     if (-not (Test-Path $pythonExe)) {{
         $pythonExe = Join-Path $root ".venv\\Scripts\\python.exe"
@@ -1832,7 +1846,8 @@ def build_single_target(
 
     # Zip if requested
     if ctx.zip_output:
-        zip_path = ctx.out_dir / f"tester-{target}-{ctx.format}-0.1.0.zip"
+        rel_ver = compute_release_version(__version__, repo_root=ctx.repo_root).replace("+", "-")
+        zip_path = ctx.out_dir / f"tester-{target}-{ctx.format}-{rel_ver}.zip"
         zip_directory(target_out, zip_path)
         duration = time.perf_counter() - t0
 
@@ -1854,6 +1869,14 @@ def run_build(
     host: str = "0.0.0.0",
     origin: str | None = None,
     force: bool = False,
+    manifest_out: Path | None = None,
+    patch: bool = False,
+    base_manifest: Path | None = None,
+    patch_out: Path | None = None,
+    signing_key: Path | None = None,
+    key_id: str = "harsha-release-2026-01",
+    cumulative: bool = False,
+    verbose: bool = False,
 ) -> int:
     repo_root = get_repo_root()
     base_out = out_dir or (repo_root / "target" / "release")
@@ -1872,6 +1895,7 @@ def run_build(
         host=host,
         origin=resolved_origin,
         force=force,
+        verbose=verbose,
     )
 
     t_start = time.perf_counter()
@@ -1895,12 +1919,56 @@ def run_build(
         host=ctx.host,
         origin=ctx.origin,
         force=ctx.force,
+        verbose=ctx.verbose,
     )
+
+    from server.update.builder import (
+        build_release_manifest,
+        create_patch,
+        write_release_info,
+    )
+    from server.update.logging_utils import UpdateLogger
 
     results: list[tuple[TargetType, float, int]] = []
     for tgt in targets_to_build:
-        _, dur, sz = build_single_target(target_ctx, tgt)
+        tgt_out, dur, sz = build_single_target(target_ctx, tgt)
         results.append((tgt, dur, sz))
+
+        rel_manifest = build_release_manifest(
+            tgt_out,
+            repo_root=repo_root,
+            base_version=__version__,
+            git_sha=get_git_sha(repo_root),
+            build_seq=get_git_commit_count(repo_root),
+        )
+        write_release_info(tgt_out, rel_manifest)
+        (tgt_out / "manifest.json").write_bytes(rel_manifest.to_bytes())
+        if manifest_out is not None and len(targets_to_build) == 1:
+            manifest_out.parent.mkdir(parents=True, exist_ok=True)
+            manifest_out.write_bytes(rel_manifest.to_bytes())
+            print(f"[OK] Wrote release manifest: {manifest_out}")
+
+        if patch:
+            if base_manifest is None:
+                raise RuntimeError("--patch requires --base <release-manifest.json>.")
+            out_patch = patch_out or (
+                base_out
+                / f"harsha-patch-{rel_manifest.version.replace('+', '-')}.tpatch"
+            )
+            with UpdateLogger(verbose=verbose) as logger:
+                create_patch(
+                    base_manifest_path=base_manifest,
+                    target_dir=tgt_out,
+                    out_path=out_patch,
+                    repo_root=repo_root,
+                    private_key_path=signing_key,
+                    key_id=key_id,
+                    cumulative=cumulative,
+                    base_version=__version__,
+                    build_seq=rel_manifest.build_seq,
+                    target_manifest=rel_manifest,
+                    logger=logger,
+                )
 
     total_duration = time.perf_counter() - t_start
 
@@ -1978,6 +2046,52 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Terminate running processes holding file locks inside the target output directory before rebuilding",
     )
+    parser.add_argument(
+        "--manifest-out",
+        type=Path,
+        default=None,
+        help="Write BLAKE3 release manifest JSON to this path",
+    )
+    parser.add_argument(
+        "--patch",
+        action="store_true",
+        help="Build a signed .tpatch delta bundle against --base manifest",
+    )
+    parser.add_argument(
+        "--base",
+        type=Path,
+        default=None,
+        help="Base release manifest.json used when --patch is set",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output .tpatch file path when --patch is set",
+    )
+    parser.add_argument(
+        "--signing-key",
+        type=Path,
+        default=None,
+        help="Offline Ed25519 private key PEM used to sign .tpatch manifests",
+    )
+    parser.add_argument(
+        "--key-id",
+        type=str,
+        default="harsha-release-2026-01",
+        help="Signing key_id embedded in manifest.sig",
+    )
+    parser.add_argument(
+        "--cumulative",
+        action="store_true",
+        help="Emit a cumulative non-WASM patch instead of a minimal delta",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Verbose build and patch output",
+    )
 
     args = parser.parse_args(argv)
     return run_build(
@@ -1991,6 +2105,14 @@ def main(argv: list[str] | None = None) -> int:
         host=args.host,
         origin=args.origin,
         force=args.force,
+        manifest_out=args.manifest_out,
+        patch=args.patch,
+        base_manifest=args.base,
+        patch_out=args.out,
+        signing_key=args.signing_key,
+        key_id=args.key_id,
+        cumulative=args.cumulative,
+        verbose=args.verbose,
     )
 
 
