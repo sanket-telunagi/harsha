@@ -35,7 +35,7 @@ import {
   Variable,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { fieldClass, Input, Label } from "@/components/ui/input";
@@ -99,6 +99,7 @@ import type {
   HttpMethod,
   KeyValue,
   RequestData,
+  RouteConfig,
 } from "../api";
 import { HTTP_METHODS } from "../api";
 import {
@@ -108,6 +109,7 @@ import {
   formatBytes,
   formatDuration,
   formatJsonWithTemplates,
+  loadToolbarRoutingVisibility,
   looksLikeCurl,
   METHOD_COLORS,
   mergeParams,
@@ -117,12 +119,16 @@ import {
   parseQuery,
   prettyFormatMarkup,
   relativeTime,
+  resolveEffectiveRoute,
+  routeConfigToValue,
   STATUS_TEXT,
   serializeBinaryMeta,
   serializeFormRows,
   statusVariant,
+  subscribeToolbarRoutingVisibility,
   toSnippet,
   urlWithParams,
+  valueToRequestRoutePatch,
 } from "../model";
 import { CodeEditor, type CodeEditorProps } from "./code-editor";
 import { KvSection } from "./kv-section";
@@ -187,12 +193,23 @@ export interface RequestEditorProps {
   hideSendBar?: boolean;
 }
 
+export function shortRouteLabel(value: string, tunnelOptions: TunnelOption[]): string {
+  if (value === "direct") return "No proxy";
+  const opt = tunnelOptions.find((o) => o.value === value);
+  if (!opt) return value;
+  if (value.startsWith("tunnel:")) {
+    return opt.label.split(" · ")[0]?.split(" (")[0] ?? opt.label;
+  }
+  return opt.label.split(" (")[0]?.split(" · ")[0] ?? opt.label;
+}
+
 export interface RequestSendBarProps {
   tab: DraftTab;
   sending: boolean;
   canSave: boolean;
   missingVariables: string[];
   tunnelOptions: TunnelOption[];
+  activeCollection?: CollectionDetail | null;
   endpointSuggestions?: EndpointSuggestions;
   onDeleteRecentUrl?: (url: string) => void;
   onClearHistory?: () => void;
@@ -210,6 +227,7 @@ export const RequestSendBar = memo(function RequestSendBar({
   canSave,
   missingVariables,
   tunnelOptions,
+  activeCollection,
   endpointSuggestions,
   onDeleteRecentUrl,
   onClearHistory,
@@ -224,6 +242,11 @@ export const RequestSendBar = memo(function RequestSendBar({
   const [filterActive, setFilterActive] = useState(false);
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [urlBarEl, setUrlBarEl] = useState<HTMLDivElement | null>(null);
+  const routingVisibility = useSyncExternalStore(
+    subscribeToolbarRoutingVisibility,
+    loadToolbarRoutingVisibility,
+    () => "active" as const,
+  );
 
   const { key, data } = tab;
   const patch = useCallback((p: Partial<DraftTab>) => onChange(key, p), [key, onChange]);
@@ -232,11 +255,17 @@ export const RequestSendBar = memo(function RequestSendBar({
     [key, data, onChange],
   );
 
-  const route = data.tunnel_target_id
-    ? `target:${data.tunnel_target_id}`
-    : data.tunnel_id
-      ? `tunnel:${data.tunnel_id}`
-      : "direct";
+  const resolvedRoute = useMemo(
+    () => resolveEffectiveRoute(data, activeCollection?.content),
+    [data, activeCollection],
+  );
+  const collectionRouteValue = useMemo(
+    () => routeConfigToValue(activeCollection?.content.route),
+    [activeCollection],
+  );
+  const hasCollection = Boolean(activeCollection);
+  const routeSelectValue =
+    resolvedRoute.selected === "inherit" && !hasCollection ? "direct" : resolvedRoute.selected;
 
   const setRoute = useCallback(
     (value: string) => {
@@ -244,24 +273,20 @@ export const RequestSendBar = memo(function RequestSendBar({
         onOpenTunnelWizard?.();
         return;
       }
-      if (value.startsWith("target:"))
-        patchData({ tunnel_target_id: value.slice(7), tunnel_id: null });
-      else if (value.startsWith("tunnel:"))
-        patchData({ tunnel_id: value.slice(7), tunnel_target_id: null });
-      else patchData({ tunnel_id: null, tunnel_target_id: null });
+      patchData(valueToRequestRoutePatch(value));
     },
     [patchData, onOpenTunnelWizard],
   );
 
   const activeRouteLabel = useMemo(() => {
-    if (route === "direct") return "Direct";
-    const opt = tunnelOptions.find((o) => o.value === route);
-    if (!opt) return route;
-    if (route.startsWith("tunnel:")) {
-      return opt.label.split(" · ")[0]?.split(" (")[0] ?? opt.label;
-    }
-    return opt.label.split(" (")[0]?.split(" · ")[0] ?? opt.label;
-  }, [route, tunnelOptions]);
+    const base = shortRouteLabel(resolvedRoute.value, tunnelOptions);
+    if (resolvedRoute.mode === "direct") return "No proxy";
+    return resolvedRoute.inherited && hasCollection ? `${base} (col)` : base;
+  }, [resolvedRoute, tunnelOptions, hasCollection]);
+
+  const showRouteInToolbar =
+    routingVisibility === "always" ||
+    (routingVisibility === "active" && resolvedRoute.mode !== "direct");
 
   const groups = useMemo(() => {
     const map = new Map<string, TunnelOption[]>();
@@ -583,96 +608,121 @@ export const RequestSendBar = memo(function RequestSendBar({
 
         {/* Route selector + Save + Send strip (always single-line; collapses labels to icons on narrow viewports) */}
         <div className="flex shrink-0 items-center gap-6">
-          {/* Network Route / Tunnel / Proxy Selector */}
-          <div className="flex h-36 min-w-0 max-w-160 items-center rounded-md border border-line bg-canvas transition-colors">
-            <UiSdkSelect value={route} onValueChange={setRoute}>
-              <UiSdkSelectTrigger
-                variant="flush"
-                aria-label="Network routing"
-                className={cn(
-                  "h-full w-auto max-w-160 gap-5 rounded-md px-10 text-[12px] font-medium leading-none hover:bg-subtle/60",
-                  route === "direct" ? "text-secondary" : "font-semibold text-primary",
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-5 truncate">
-                  {route === "direct" ? (
-                    <Globe className="size-14 shrink-0 text-secondary" />
-                  ) : route.startsWith("tunnel:") ? (
-                    <Shield className="size-14 shrink-0 text-[#3730a3]" />
-                  ) : (
-                    <Target className="size-14 shrink-0 text-[#047857]" />
+          {/* Proxy / Tunnel Selector (configurable in Settings: Active / Always / Hidden) */}
+          {showRouteInToolbar && (
+            <div className="flex h-36 min-w-0 max-w-180 items-center rounded-md border border-line bg-canvas transition-colors">
+              <UiSdkSelect value={routeSelectValue} onValueChange={setRoute}>
+                <UiSdkSelectTrigger
+                  variant="flush"
+                  aria-label="Proxy or tunnel routing"
+                  className={cn(
+                    "h-full w-auto max-w-180 gap-5 rounded-md px-10 text-[12px] font-medium leading-none hover:bg-subtle/60",
+                    resolvedRoute.mode === "direct"
+                      ? "text-secondary"
+                      : "font-semibold text-primary",
                   )}
-                  <span className="hidden truncate leading-none @[760px]/toolbar:inline">
-                    {activeRouteLabel}
+                >
+                  <span className="flex min-w-0 items-center gap-5 truncate">
+                    {resolvedRoute.mode === "direct" ? (
+                      <Globe className="size-14 shrink-0 text-secondary" />
+                    ) : resolvedRoute.mode === "tunnel" ? (
+                      <Shield className="size-14 shrink-0 text-[#3730a3] dark:text-[#818cf8]" />
+                    ) : (
+                      <Target className="size-14 shrink-0 text-[#047857] dark:text-[#34d399]" />
+                    )}
+                    <span className="hidden truncate leading-none @[760px]/toolbar:inline">
+                      {activeRouteLabel}
+                    </span>
                   </span>
-                </span>
-              </UiSdkSelectTrigger>
-              <UiSdkSelectContent align="end" side="bottom" sideOffset={6} className="w-280">
-                <UiSdkSelectItem value="direct" label="Direct (Default)" className="text-caption">
-                  <div className="flex items-center gap-8 py-2">
-                    <Globe className="size-14 shrink-0 text-secondary" />
-                    <div className="flex flex-col text-left">
-                      <span className="font-medium text-primary">Direct (Default)</span>
-                      <span className="text-[11px] text-secondary">
-                        Direct egress from server (no tunnel)
-                      </span>
-                    </div>
-                  </div>
-                </UiSdkSelectItem>
-
-                {groups.length > 0 ? (
-                  groups.map(([group, options]) => (
-                    <UiSdkSelectGroup key={group}>
-                      <UiSdkSelectSeparator />
-                      <UiSdkSelectGroupLabel>{group}</UiSdkSelectGroupLabel>
-                      {options.map((o) => (
-                        <UiSdkSelectItem
-                          key={o.value}
-                          value={o.value}
-                          label={o.label}
-                          className="text-caption"
-                        >
-                          <div className="flex min-w-0 items-center gap-8 py-1">
-                            {o.value.startsWith("tunnel:") ? (
-                              <Shield className="size-14 shrink-0 text-[#3730a3]" />
-                            ) : (
-                              <Target className="size-14 shrink-0 text-[#047857]" />
-                            )}
-                            <span className="truncate font-sans font-medium text-primary">
-                              {o.label}
-                            </span>
-                          </div>
-                        </UiSdkSelectItem>
-                      ))}
-                    </UiSdkSelectGroup>
-                  ))
-                ) : (
-                  <>
-                    <UiSdkSelectSeparator />
-                    <div className="px-10 py-6 text-[11px] text-secondary/80">
-                      No SSH tunnels or proxies configured yet.
-                    </div>
-                  </>
-                )}
-
-                {onOpenTunnelWizard && (
-                  <>
-                    <UiSdkSelectSeparator />
+                </UiSdkSelectTrigger>
+                <UiSdkSelectContent align="end" side="bottom" sideOffset={6} className="w-280">
+                  {hasCollection && (
                     <UiSdkSelectItem
-                      value="__add_tunnel__"
-                      label="Configure Tunnels & Proxies..."
-                      className="cursor-pointer text-caption font-medium text-secondary hover:text-primary"
+                      value="inherit"
+                      label="Inherit from collection"
+                      className="text-caption"
                     >
-                      <div className="flex items-center gap-8 py-1">
-                        <Plus className="size-13 text-secondary" />
-                        <span>Configure Tunnels & Proxies...</span>
+                      <div className="flex items-center gap-8 py-2">
+                        <Globe className="size-14 shrink-0 text-action" />
+                        <div className="flex flex-col text-left">
+                          <span className="font-medium text-primary">Inherit from collection</span>
+                          <span className="text-[11px] text-secondary">
+                            Currently: {shortRouteLabel(collectionRouteValue, tunnelOptions)}
+                          </span>
+                        </div>
                       </div>
                     </UiSdkSelectItem>
-                  </>
-                )}
-              </UiSdkSelectContent>
-            </UiSdkSelect>
-          </div>
+                  )}
+                  <UiSdkSelectItem
+                    value="direct"
+                    label="No proxy (Direct)"
+                    className="text-caption"
+                  >
+                    <div className="flex items-center gap-8 py-2">
+                      <Globe className="size-14 shrink-0 text-secondary" />
+                      <div className="flex flex-col text-left">
+                        <span className="font-medium text-primary">No proxy (Direct)</span>
+                        <span className="text-[11px] text-secondary">
+                          Direct egress from server (no tunnel or proxy)
+                        </span>
+                      </div>
+                    </div>
+                  </UiSdkSelectItem>
+
+                  {groups.length > 0 ? (
+                    groups.map(([group, options]) => (
+                      <UiSdkSelectGroup key={group}>
+                        <UiSdkSelectSeparator />
+                        <UiSdkSelectGroupLabel>{group}</UiSdkSelectGroupLabel>
+                        {options.map((o) => (
+                          <UiSdkSelectItem
+                            key={o.value}
+                            value={o.value}
+                            label={o.label}
+                            className="text-caption"
+                          >
+                            <div className="flex min-w-0 items-center gap-8 py-1">
+                              {o.value.startsWith("tunnel:") ? (
+                                <Shield className="size-14 shrink-0 text-[#3730a3] dark:text-[#818cf8]" />
+                              ) : (
+                                <Target className="size-14 shrink-0 text-[#047857] dark:text-[#34d399]" />
+                              )}
+                              <span className="truncate font-sans font-medium text-primary">
+                                {o.label}
+                              </span>
+                            </div>
+                          </UiSdkSelectItem>
+                        ))}
+                      </UiSdkSelectGroup>
+                    ))
+                  ) : (
+                    <>
+                      <UiSdkSelectSeparator />
+                      <div className="px-10 py-6 text-[11px] text-secondary/80">
+                        No SSH tunnels or proxies configured yet.
+                      </div>
+                    </>
+                  )}
+
+                  {onOpenTunnelWizard && (
+                    <>
+                      <UiSdkSelectSeparator />
+                      <UiSdkSelectItem
+                        value="__add_tunnel__"
+                        label="Configure Tunnels & Proxies..."
+                        className="cursor-pointer text-caption font-medium text-secondary hover:text-primary"
+                      >
+                        <div className="flex items-center gap-8 py-1">
+                          <Plus className="size-13 text-secondary" />
+                          <span>Configure Tunnels & Proxies...</span>
+                        </div>
+                      </UiSdkSelectItem>
+                    </>
+                  )}
+                </UiSdkSelectContent>
+              </UiSdkSelect>
+            </div>
+          )}
 
           <div className="flex shrink-0 items-center gap-6">
             <UiSdkMenu>
@@ -887,6 +937,7 @@ export const RequestEditor = memo(function RequestEditor({
           canSave={canSave}
           missingVariables={missingVariables}
           tunnelOptions={tunnelOptions}
+          activeCollection={activeCollection}
           endpointSuggestions={endpointSuggestions}
           onDeleteRecentUrl={onDeleteRecentUrl}
           onClearHistory={onClearHistory}
@@ -1105,7 +1156,13 @@ export const RequestEditor = memo(function RequestEditor({
           </TabsContent>
 
           <TabsContent value="settings" className="mt-0 min-h-0 flex-1 overflow-auto p-10">
-            <SettingsEditor data={data} onChange={patchData} tunnelOptions={tunnelOptions} />
+            <SettingsEditor
+              data={data}
+              onChange={patchData}
+              tunnelOptions={tunnelOptions}
+              activeCollection={activeCollection}
+              onOpenTunnelWizard={onOpenTunnelWizard}
+            />
           </TabsContent>
         </div>
       </Tabs>
@@ -2183,33 +2240,103 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function SettingsEditor({
-  data,
+export function RouteEditor({
+  value,
   onChange,
   tunnelOptions,
+  allowInherit = false,
+  inheritedRoute,
+  readOnly = false,
+  onOpenTunnelWizard,
 }: {
-  data: RequestData;
-  onChange: (p: Partial<RequestData>) => void;
+  value: string;
+  onChange: (value: string) => void;
   tunnelOptions: TunnelOption[];
+  allowInherit?: boolean;
+  inheritedRoute?: RouteConfig | null;
+  readOnly?: boolean;
+  onOpenTunnelWizard?: () => void;
 }) {
-  const route = data.tunnel_target_id
-    ? `target:${data.tunnel_target_id}`
-    : data.tunnel_id
-      ? `tunnel:${data.tunnel_id}`
-      : "direct";
   const groups = useMemo(() => {
     const map = new Map<string, TunnelOption[]>();
     for (const o of tunnelOptions) map.set(o.group, [...(map.get(o.group) ?? []), o]);
     return [...map.entries()];
   }, [tunnelOptions]);
+  const inheritedValue = useMemo(() => routeConfigToValue(inheritedRoute), [inheritedRoute]);
+  const selectValue = value === "inherit" && !allowInherit ? "direct" : value;
 
-  const setRoute = (value: string) => {
-    if (value.startsWith("target:"))
-      onChange({ tunnel_target_id: value.slice(7), tunnel_id: null });
-    else if (value.startsWith("tunnel:"))
-      onChange({ tunnel_id: value.slice(7), tunnel_target_id: null });
-    else onChange({ tunnel_id: null, tunnel_target_id: null });
-  };
+  return (
+    <div className="flex flex-col gap-6">
+      <Select
+        value={selectValue}
+        disabled={readOnly}
+        onValueChange={(next) => {
+          if (next === "__add_tunnel__") {
+            onOpenTunnelWizard?.();
+            return;
+          }
+          onChange(next);
+        }}
+      >
+        <SelectTrigger className="h-30 w-full max-w-360 text-caption" disabled={readOnly}>
+          <SelectValue placeholder="No proxy (Direct)" />
+        </SelectTrigger>
+        <SelectContent className="w-360">
+          {allowInherit && (
+            <SelectItem value="inherit" className="text-caption">
+              Inherit from collection ({shortRouteLabel(inheritedValue, tunnelOptions)})
+            </SelectItem>
+          )}
+          <SelectItem value="direct" className="text-caption">
+            No proxy (Direct server egress)
+          </SelectItem>
+          {groups.map(([group, options]) => (
+            <SelectGroup key={group}>
+              <SelectSeparator />
+              <SelectLabel>{group}</SelectLabel>
+              {options.map((o) => (
+                <SelectItem key={o.value} value={o.value} className="text-caption">
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          ))}
+          {onOpenTunnelWizard && (
+            <>
+              <SelectSeparator />
+              <SelectItem value="__add_tunnel__" className="text-caption font-medium text-action">
+                Configure Tunnels &amp; Proxies...
+              </SelectItem>
+            </>
+          )}
+        </SelectContent>
+      </Select>
+      <span className="text-caption text-secondary">
+        Choose <span className="font-medium text-primary">No proxy (Direct)</span> for normal server
+        egress, or route through an SSH tunnel / proxy target to reach private services. A target
+        pins the URL to its origin.
+      </span>
+    </div>
+  );
+}
+
+function SettingsEditor({
+  data,
+  onChange,
+  tunnelOptions,
+  activeCollection,
+  onOpenTunnelWizard,
+}: {
+  data: RequestData;
+  onChange: (p: Partial<RequestData>) => void;
+  tunnelOptions: TunnelOption[];
+  activeCollection?: CollectionDetail | null;
+  onOpenTunnelWizard?: () => void;
+}) {
+  const resolved = useMemo(
+    () => resolveEffectiveRoute(data, activeCollection?.content),
+    [data, activeCollection],
+  );
 
   return (
     <div className="flex max-w-560 flex-col gap-14">
@@ -2237,32 +2364,20 @@ function SettingsEditor({
         checked={data.tls_verify}
         onChange={(tls_verify) => onChange({ tls_verify })}
       />
-      <Field label="Network route">
-        <Select value={route} onValueChange={setRoute}>
-          <SelectTrigger className="h-30 w-360 text-caption">
-            <SelectValue placeholder="Direct" />
-          </SelectTrigger>
-          <SelectContent className="w-360">
-            <SelectItem value="direct" className="text-caption">
-              Direct (server egress)
-            </SelectItem>
-            {groups.map(([group, options]) => (
-              <SelectGroup key={group}>
-                <SelectSeparator />
-                <SelectLabel>{group}</SelectLabel>
-                {options.map((o) => (
-                  <SelectItem key={o.value} value={o.value} className="text-caption">
-                    {o.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            ))}
-          </SelectContent>
-        </Select>
-        <span className="text-caption text-secondary">
-          Route through an SSH tunnel target to reach private services. A target pins the URL to its
-          origin.
-        </span>
+      <Field label="Proxy / Tunnel">
+        <RouteEditor
+          value={resolved.selected}
+          onChange={(v) => onChange(valueToRequestRoutePatch(v))}
+          tunnelOptions={tunnelOptions}
+          allowInherit={Boolean(activeCollection)}
+          inheritedRoute={activeCollection?.content.route}
+          onOpenTunnelWizard={onOpenTunnelWizard}
+        />
+        {resolved.inherited && activeCollection && resolved.mode !== "direct" && (
+          <span className="mt-2 inline-flex w-fit items-center gap-4 rounded bg-subtle px-6 py-2 text-[11px] text-secondary">
+            Inherited from collection “{activeCollection.summary.name}”
+          </span>
+        )}
       </Field>
       {sendingHint}
     </div>

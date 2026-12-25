@@ -20,6 +20,8 @@ import {
   parseFormRows,
   parseQuery,
   prettyFormatMarkup,
+  resolveEffectiveRoute,
+  routeConfigToValue,
   rowsToBulkText,
   type StoredCookie,
   serializeFormRows,
@@ -27,6 +29,8 @@ import {
   toSnippet,
   unresolvedVariables,
   urlWithParams,
+  valueToRequestRoutePatch,
+  valueToRouteConfig,
 } from "../src/features/api-client/model";
 
 describe("query params", () => {
@@ -194,6 +198,67 @@ describe("toSnippet", () => {
       },
     });
     expect(toSnippet(tab, "fetch")).toContain('fetch("https://x.test/a?k=v"');
+  });
+
+  it("normalizes missing scheme, inherits collection headers/auth, and supports PowerShell/compact/verbose/timeout", () => {
+    const tab = newDraft({
+      method: "POST",
+      url: "api.example.com/orders",
+      data: {
+        ...newDraft().data,
+        auth: { type: "inherit" },
+        headers: [{ name: "X-Req", value: "1", enabled: true }],
+        timeout_seconds: 15,
+        body_type: "json",
+        body_content: '{"a":1}',
+      },
+    });
+    const col = {
+      summary: {
+        id: "c1",
+        name: "Orders",
+        description: null,
+        owner: { id: "u1", full_name: "Ada" },
+        team_id: null,
+        team_access: "none" as const,
+        access: "owner" as const,
+        can_manage: true,
+        revision: 1,
+        request_count: 1,
+        created_at: 0,
+        updated_at: 0,
+      },
+      content: {
+        folders: [],
+        auth: { type: "bearer" as const, token: "{{col_token}}" },
+        headers: [
+          { name: "X-Col", value: "yes", enabled: true },
+          { name: "X-Req", value: "override-me", enabled: true },
+        ],
+        variables: [],
+      },
+      requests: [],
+    };
+    const curl = toSnippet(tab, "curl", {
+      collection: col,
+      includeCollection: true,
+      compact: true,
+      verbose: true,
+      includeTimeout: true,
+    });
+    expect(curl).toContain("curl -X POST 'https://api.example.com/orders'");
+    expect(curl).toContain("-H 'X-Col: yes'");
+    expect(curl).toContain("-H 'X-Req: 1'");
+    expect(curl).not.toContain("override-me");
+    expect(curl).toContain("-H 'Authorization: Bearer {{col_token}}'");
+    expect(curl).toContain("-v");
+    expect(curl).toContain("--max-time 15");
+    expect(curl).not.toContain("\\\n");
+
+    const ps = toSnippet(tab, "curl-ps", { collection: col, includeCollection: true });
+    expect(ps).toContain('curl.exe -X POST "https://api.example.com/orders"');
+    expect(ps).toContain("`\n  ");
+    expect(ps).toContain('`\"a`\":1');
   });
 });
 
@@ -571,6 +636,87 @@ describe("session cookie jar helpers", () => {
     jar = applyCookieJarUpdates(jar, { dtCookie: null }, "https://app.example.com/e/tenant");
     expect(getMatchingCookies(jar, "https://app.example.com/e/tenant/rest")).toEqual({
       scoped: "1",
+    });
+  });
+});
+
+describe("proxy / tunnel route inheritance", () => {
+  it("resolves request -> collection -> direct precedence cleanly", () => {
+    const colTunnel = {
+      route: { mode: "tunnel" as const, tunnel_id: "tun_1", tunnel_target_id: null },
+    };
+    const colTarget = {
+      route: { mode: "target" as const, tunnel_id: null, tunnel_target_id: "tgt_1" },
+    };
+
+    expect(
+      resolveEffectiveRoute(
+        { route_mode: "inherit", tunnel_id: null, tunnel_target_id: null },
+        colTunnel,
+      ),
+    ).toEqual({
+      selected: "inherit",
+      value: "tunnel:tun_1",
+      mode: "tunnel",
+      tunnel_id: "tun_1",
+      tunnel_target_id: null,
+      inherited: true,
+    });
+
+    expect(
+      resolveEffectiveRoute(
+        { route_mode: null, tunnel_id: null, tunnel_target_id: null },
+        colTarget,
+      ),
+    ).toEqual({
+      selected: "inherit",
+      value: "target:tgt_1",
+      mode: "target",
+      tunnel_id: null,
+      tunnel_target_id: "tgt_1",
+      inherited: true,
+    });
+
+    expect(
+      resolveEffectiveRoute(
+        { route_mode: "direct", tunnel_id: null, tunnel_target_id: null },
+        colTunnel,
+      ),
+    ).toEqual({
+      selected: "direct",
+      value: "direct",
+      mode: "direct",
+      tunnel_id: null,
+      tunnel_target_id: null,
+      inherited: false,
+    });
+
+    expect(
+      resolveEffectiveRoute(
+        { route_mode: "tunnel", tunnel_id: "tun_req", tunnel_target_id: null },
+        colTarget,
+      ),
+    ).toEqual({
+      selected: "tunnel:tun_req",
+      value: "tunnel:tun_req",
+      mode: "tunnel",
+      tunnel_id: "tun_req",
+      tunnel_target_id: null,
+      inherited: false,
+    });
+
+    expect(routeConfigToValue(valueToRouteConfig("tunnel:abc"))).toBe("tunnel:abc");
+    expect(routeConfigToValue(valueToRouteConfig("target:xyz"))).toBe("target:xyz");
+    expect(routeConfigToValue(valueToRouteConfig("direct"))).toBe("direct");
+    expect(valueToRequestRoutePatch("inherit")).toEqual({
+      route_mode: "inherit",
+      tunnel_id: null,
+      tunnel_target_id: null,
+    });
+    expect(valueToRequestRoutePatch("direct")).toEqual({
+      route_mode: "direct",
+      tunnel_id: null,
+      tunnel_target_id: null,
     });
   });
 });

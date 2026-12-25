@@ -29,7 +29,7 @@ import {
   Type,
   Users,
 } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useState, useSyncExternalStore } from "react";
 import { FontSettingsDialog } from "@/components/font-settings-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -66,7 +66,17 @@ import type {
   HistoryEntry,
   RequestSummary,
 } from "../api";
-import { formatDuration, METHOD_COLORS, relativeTime, STATUS_TEXT, statusVariant } from "../model";
+import {
+  formatDuration,
+  loadToolbarRoutingVisibility,
+  METHOD_COLORS,
+  relativeTime,
+  saveToolbarRoutingVisibility,
+  STATUS_TEXT,
+  statusVariant,
+  subscribeToolbarRoutingVisibility,
+  type ToolbarRoutingVisibility,
+} from "../model";
 import { SidebarRunnerPanel } from "./sidebar-runner-panel";
 
 export interface SidebarActions {
@@ -358,6 +368,11 @@ export const Sidebar = memo(function Sidebar({
 function SidebarSettingsPanel() {
   const { settings, updateSettings, resetSettings } = useFontSettings();
   const [previewOpen, setPreviewOpen] = useState(false);
+  const routingVisibility = useSyncExternalStore(
+    subscribeToolbarRoutingVisibility,
+    loadToolbarRoutingVisibility,
+    () => "active" as ToolbarRoutingVisibility,
+  );
 
   const monoItems = useMemo(() => MONO_FONTS.map((f) => ({ value: f.id, label: f.name })), []);
   const sansItems = useMemo(() => SANS_FONTS.map((f) => ({ value: f.id, label: f.name })), []);
@@ -478,6 +493,63 @@ function SidebarSettingsPanel() {
           <Type className="size-12" />
           <span>Open Live Font Preview</span>
         </Button>
+      </div>
+
+      <div className="flex flex-col gap-10 border-t border-line/70 pt-14">
+        <span className="flex items-center gap-6 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+          <Globe className="size-12" />
+          <span>Proxy / Tunnel</span>
+        </span>
+        <div className="flex flex-col gap-5">
+          <span className="text-caption font-medium text-primary">Toolbar routing button</span>
+          <UiSdkSelect
+            value={routingVisibility}
+            items={[
+              { value: "active", label: "Only when active" },
+              { value: "always", label: "Always show" },
+              { value: "hidden", label: "Hidden (Settings only)" },
+            ]}
+            onValueChange={(val) => {
+              if (val === "active" || val === "always" || val === "hidden") {
+                saveToolbarRoutingVisibility(val);
+              }
+            }}
+          >
+            <UiSdkSelectTrigger className="h-30 w-full bg-field text-caption">
+              <UiSdkSelectValue placeholder="Only when active" />
+            </UiSdkSelectTrigger>
+            <UiSdkSelectContent align="end" side="bottom" className="w-260">
+              <UiSdkSelectItem value="active" label="Only when active">
+                <div className="flex flex-col text-left">
+                  <span className="font-medium text-primary">Only when active</span>
+                  <span className="text-[11px] text-secondary">
+                    Show pill when a tunnel or proxy is used
+                  </span>
+                </div>
+              </UiSdkSelectItem>
+              <UiSdkSelectItem value="always" label="Always show">
+                <div className="flex flex-col text-left">
+                  <span className="font-medium text-primary">Always show</span>
+                  <span className="text-[11px] text-secondary">
+                    Keep routing selector visible in send bar
+                  </span>
+                </div>
+              </UiSdkSelectItem>
+              <UiSdkSelectItem value="hidden" label="Hidden (Settings only)">
+                <div className="flex flex-col text-left">
+                  <span className="font-medium text-primary">Hidden (Settings only)</span>
+                  <span className="text-[11px] text-secondary">
+                    Manage in request &amp; collection Settings
+                  </span>
+                </div>
+              </UiSdkSelectItem>
+            </UiSdkSelectContent>
+          </UiSdkSelect>
+          <span className="text-[11px] text-secondary">
+            Per-request overrides sit in the request Settings tab; collection defaults live in
+            Collection Settings.
+          </span>
+        </div>
       </div>
 
       <FontSettingsDialog open={previewOpen} onOpenChange={setPreviewOpen} />

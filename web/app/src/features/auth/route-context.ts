@@ -1,6 +1,6 @@
 import { redirect } from "@tanstack/react-router";
 import { ApiError, NetworkError } from "@/api/client";
-import { guardRedirect } from "./guard";
+import { guardRedirect, safeReturnPath } from "./guard";
 import { fetchAuthStatus } from "./status";
 
 export async function loadAuthGuard(pathname: string) {
@@ -39,7 +39,8 @@ export async function loadAuthGuard(pathname: string) {
           },
         };
       }
-      throw redirect({ to: "/sign-in" });
+      const next = safeReturnPath(pathname);
+      throw redirect({ to: "/sign-in", search: next ? { next } : undefined });
     }
     throw error;
   }

@@ -8,12 +8,15 @@ import {
   FolderInput,
   Gauge,
   Globe,
+  Hash,
   Import,
   Loader2,
   Lock,
+  Minimize2,
   Plus,
   Terminal,
   Trash2,
+  WrapText,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -61,6 +64,7 @@ import {
   type EnvironmentVariable,
   type RequestData,
   type RequestSummary,
+  type RouteConfig,
   type TeamAccess,
 } from "../api";
 import { mergeVariables } from "../environment-import";
@@ -72,12 +76,20 @@ import {
   serializeEnvironmentExport,
 } from "../export-service";
 import { generateLoadScriptBundle, type LoadScriptTab } from "../load-generators";
-import { type DraftTab, type SnippetLang, toSnippet } from "../model";
+import {
+  type DraftTab,
+  formatBytes,
+  routeConfigToValue,
+  type SnippetLang,
+  toSnippet,
+  valueToRouteConfig,
+} from "../model";
 import { CodeEditor } from "./code-editor";
+import { type CodeMirrorLanguage, CodeMirrorView } from "./codemirror-view";
 import { EnvironmentImportDialog } from "./environment-import-dialog";
 import { KvSection } from "./kv-section";
 import { type KvRow, KvTable } from "./kv-table";
-import { AuthEditor } from "./request-editor";
+import { AuthEditor, RouteEditor, type TunnelOption } from "./request-editor";
 
 export function errorText(err: unknown): string {
   if (err instanceof ApiError) {
@@ -814,10 +826,14 @@ function SharingSelect({
 
 export function CollectionSettingsDialog({
   detail,
+  tunnelOptions = [],
+  onOpenTunnelWizard,
   onClose,
   onSaved,
 }: {
   detail: CollectionDetail | null;
+  tunnelOptions?: TunnelOption[];
+  onOpenTunnelWizard?: () => void;
   onClose: () => void;
   onSaved: (detail: CollectionDetail) => void;
 }) {
@@ -827,6 +843,7 @@ export function CollectionSettingsDialog({
   const [variables, setVariables] = useState<KvRow[]>([]);
   const [headers, setHeaders] = useState<KvRow[]>([]);
   const [auth, setAuth] = useState<AuthConfig>({ type: "none" });
+  const [route, setRoute] = useState<RouteConfig>({ mode: "direct", tunnel_id: null, tunnel_target_id: null });
   const [section, setSection] = useState("general");
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -845,6 +862,11 @@ export function CollectionSettingsDialog({
     }
     latestDetailRef.current = detail;
     const nextAuth = detail.content.auth.type === "inherit" ? { type: "none" as const } : detail.content.auth;
+    const nextRoute: RouteConfig = detail.content.route ?? {
+      mode: "direct",
+      tunnel_id: null,
+      tunnel_target_id: null,
+    };
     const nextVars = detail.content.variables.map((v) => ({
       key: v.key,
       value: v.value,
@@ -861,6 +883,7 @@ export function CollectionSettingsDialog({
       description: (detail.summary.description ?? "").trim() || null,
       sharing: detail.summary.team_access,
       auth: nextAuth,
+      route: nextRoute,
       variables: nextVars.filter((v) => v.key),
       headers: nextHeaders.filter((h) => h.key),
     });
@@ -870,6 +893,7 @@ export function CollectionSettingsDialog({
     setVariables(nextVars);
     setHeaders(nextHeaders);
     setAuth(nextAuth);
+    setRoute(nextRoute);
     setSection("general");
     setSaveStatus("idle");
     setError(null);
@@ -887,6 +911,7 @@ export function CollectionSettingsDialog({
       description: description.trim() || null,
       sharing,
       auth,
+      route,
       variables: variables.filter((v) => v.key),
       headers: headers.filter((h) => h.key),
     });
@@ -903,6 +928,7 @@ export function CollectionSettingsDialog({
           content: {
             ...current.content,
             auth,
+            route,
             variables: variables
               .filter((v) => v.key)
               .map((v) => ({ key: v.key, value: v.value, enabled: v.enabled })),
@@ -940,6 +966,7 @@ export function CollectionSettingsDialog({
       description: description.trim() || null,
       sharing,
       auth,
+      route,
       variables: variables.filter((v) => v.key),
       headers: headers.filter((h) => h.key),
     });
@@ -978,6 +1005,7 @@ export function CollectionSettingsDialog({
             <TabsTrigger value="variables">Variables</TabsTrigger>
             <TabsTrigger value="headers">Headers</TabsTrigger>
             <TabsTrigger value="auth">Auth</TabsTrigger>
+            <TabsTrigger value="routing">Proxy / Tunnel</TabsTrigger>
           </TabsList>
           <TabsContent
             value="general"
@@ -1063,6 +1091,26 @@ export function CollectionSettingsDialog({
             <p className="mt-10 text-caption text-secondary">
               Requests set to “Inherit from collection” use this.
             </p>
+          </TabsContent>
+          <TabsContent
+            value="routing"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal pt-12"
+          >
+            <div className="flex flex-col gap-8">
+              <Label>Default Proxy / Tunnel</Label>
+              <RouteEditor
+                value={routeConfigToValue(route)}
+                onChange={(v) => setRoute(valueToRouteConfig(v))}
+                tunnelOptions={tunnelOptions}
+                allowInherit={false}
+                readOnly={readOnly}
+                onOpenTunnelWizard={onOpenTunnelWizard}
+              />
+              <p className="text-caption text-secondary">
+                Saved inside the collection. Requests set to “Inherit from collection” automatically
+                route through this unless overridden.
+              </p>
+            </div>
           </TabsContent>
         </Tabs>
         <DialogFooter>
@@ -1631,58 +1679,237 @@ export function EnvironmentsDialog({
 
 // --- code export ---
 
-const LANGS: { value: SnippetLang; label: string; language: string }[] = [
-  { value: "curl", label: "cURL", language: "shell" },
-  { value: "fetch", label: "JavaScript", language: "javascript" },
-  { value: "python", label: "Python", language: "python" },
-  { value: "httpie", label: "HTTPie", language: "shell" },
+const LANGS: { value: SnippetLang; label: string; language: CodeMirrorLanguage; ext: string }[] = [
+  { value: "curl", label: "cURL", language: "shell", ext: "sh" },
+  { value: "curl-ps", label: "PowerShell", language: "powershell", ext: "ps1" },
+  { value: "fetch", label: "JavaScript", language: "javascript", ext: "js" },
+  { value: "python", label: "Python", language: "python", ext: "py" },
+  { value: "httpie", label: "HTTPie", language: "shell", ext: "sh" },
 ];
 
-export function CodeDialog({ tab, onClose }: { tab: DraftTab | null; onClose: () => void }) {
+export function CodeDialog({
+  tab,
+  activeCollection,
+  onClose,
+}: {
+  tab: DraftTab | null;
+  activeCollection?: CollectionDetail | null;
+  onClose: () => void;
+}) {
   const [lang, setLang] = useState<SnippetLang>("curl");
   const [copied, setCopied] = useState(false);
-  const code = useMemo(() => (tab ? toSnippet(tab, lang) : ""), [tab, lang]);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [lineNumbers, setLineNumbers] = useState(true);
+  const [compact, setCompact] = useState(false);
+  const [verbose, setVerbose] = useState(false);
+  const [includeTimeout, setIncludeTimeout] = useState(false);
+  const [includeCollection, setIncludeCollection] = useState(true);
+
+  const langSpec = LANGS.find((l) => l.value === lang) ?? LANGS[0]!;
+  const supportsShellOpts = lang === "curl" || lang === "curl-ps" || lang === "httpie";
+  const hasCollection = Boolean(activeCollection);
+
+  const code = useMemo(
+    () =>
+      tab
+        ? toSnippet(tab, lang, {
+            collection: activeCollection,
+            includeCollection: hasCollection && includeCollection,
+            compact,
+            verbose,
+            includeTimeout,
+          })
+        : "",
+    [tab, lang, activeCollection, hasCollection, includeCollection, compact, verbose, includeTimeout],
+  );
+
+  const lineCount = useMemo(() => (code ? code.split("\n").length : 0), [code]);
+  const byteSize = useMemo(() => new TextEncoder().encode(code).length, [code]);
+  const missingUrl = Boolean(tab && !tab.url.trim());
+
   const copy = async () => {
     await navigator.clipboard.writeText(code);
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
+    toast.success(`Copied ${langSpec.label} snippet`);
+    window.setTimeout(() => setCopied(false), 1400);
   };
+
+  const download = () => {
+    if (!tab) return;
+    const slug = (tab.name || "request").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 40) || "request";
+    downloadTextFile(`${slug}.${langSpec.ext}`, code, "text/plain;charset=utf-8");
+  };
+
+  const toggleBtn = (active: boolean) =>
+    cn(
+      "inline-flex h-22 shrink-0 cursor-pointer items-center gap-4 rounded-control border px-7 text-[11px] font-medium transition-colors",
+      active
+        ? "border-action/30 bg-action/10 text-action"
+        : "border-transparent text-secondary hover:bg-subtle hover:text-primary",
+    );
+
   return (
     <Dialog open={tab !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
-        widthClass="max-w-[720px]"
-        className="h-[min(520px,calc(100vh-64px))] flex flex-col min-h-0"
+        widthClass="max-w-[780px]"
+        className="flex h-[min(540px,calc(100vh-48px))] min-h-0 flex-col gap-0 overflow-hidden p-0"
       >
-        <DialogHeader>
-          <DialogTitle>Generate code</DialogTitle>
-          <DialogDescription>
-            Variables stay as <code className="font-mono">{"{{name}}"}</code> placeholders;
-            collection headers and auth aren't included.
+        <DialogHeader className="shrink-0 border-b border-line px-14 py-10 pr-40">
+          <div className="flex items-center gap-8">
+            <DialogTitle className="text-[14px] font-semibold leading-tight">
+              Generate code
+            </DialogTitle>
+            {tab && (
+              <span className="inline-flex min-w-0 items-center gap-5 rounded-control border border-line/70 bg-subtle/50 px-6 py-1.5 text-[11px]">
+                <span className={cn("font-mono font-semibold", METHOD_COLORS[tab.method])}>
+                  {tab.method}
+                </span>
+                <span className="max-w-[340px] truncate font-mono text-secondary">
+                  {tab.url.trim() || "Untitled request"}
+                </span>
+              </span>
+            )}
+          </div>
+          <DialogDescription className="mt-2 text-[11.5px]">
+            Variables stay as <code className="font-mono">{"{{name}}"}</code> placeholders.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex items-center justify-between pt-12">
+
+        {/* Compact language tabs + primary actions */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-6 border-b border-line bg-canvas px-10 py-6">
           <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
-            <TabsList className="h-28">
+            <TabsList className="h-26 p-2">
               {LANGS.map((l) => (
-                <TabsTrigger key={l.value} value={l.value} className="py-3 text-caption">
+                <TabsTrigger
+                  key={l.value}
+                  value={l.value}
+                  className="h-22 px-8 py-0 text-[11.5px] font-medium"
+                >
                   {l.label}
                 </TabsTrigger>
               ))}
             </TabsList>
           </Tabs>
-          <Button variant="outline" size="sm" onClick={() => void copy()}>
-            {copied ? <Check className="text-emerald-500" /> : <Copy />}
-            {copied ? "Copied" : "Copy"}
-          </Button>
+
+          <div className="flex shrink-0 items-center gap-4">
+            <Button
+              variant="outline"
+              size="xs"
+              className="h-26 gap-5 px-8 text-[11.5px]"
+              onClick={download}
+              disabled={!code}
+              title={`Download .${langSpec.ext}`}
+            >
+              <Download className="size-12" />
+              <span className="hidden sm:inline">.{langSpec.ext}</span>
+            </Button>
+            <Button
+              variant="default"
+              size="xs"
+              className="h-26 gap-5 px-10 text-[11.5px]"
+              onClick={() => void copy()}
+              disabled={!code}
+            >
+              {copied ? <Check className="size-12" /> : <Copy className="size-12" />}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </Button>
+          </div>
         </div>
-        <div className="mt-10 min-h-0 flex-1 overflow-hidden rounded-control border border-line">
-          <CodeEditor
+
+        {/* Minimal view & conversion options strip */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-line/70 bg-subtle/30 px-10 py-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {supportsShellOpts && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setCompact((v) => !v)}
+                  className={toggleBtn(compact)}
+                  aria-pressed={compact}
+                >
+                  <Minimize2 className="size-11" />
+                  <span>One-line</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVerbose((v) => !v)}
+                  className={toggleBtn(verbose)}
+                  aria-pressed={verbose}
+                >
+                  <Terminal className="size-11" />
+                  <span>Verbose</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setIncludeTimeout((v) => !v)}
+              className={toggleBtn(includeTimeout)}
+              aria-pressed={includeTimeout}
+            >
+              <span>Timeout</span>
+            </button>
+            {hasCollection && (
+              <button
+                type="button"
+                onClick={() => setIncludeCollection((v) => !v)}
+                className={toggleBtn(includeCollection)}
+                aria-pressed={includeCollection}
+                title="Include inherited collection headers and auth"
+              >
+                <span>Collection defaults</span>
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLineNumbers((v) => !v)}
+              className={toggleBtn(lineNumbers)}
+              aria-pressed={lineNumbers}
+              title="Toggle line numbers"
+            >
+              <Hash className="size-11" />
+              <span>Lines</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWordWrap((v) => !v)}
+              className={toggleBtn(wordWrap)}
+              aria-pressed={wordWrap}
+              title="Toggle word wrap"
+            >
+              <WrapText className="size-11" />
+              <span>Wrap</span>
+            </button>
+          </div>
+        </div>
+
+        {missingUrl && (
+          <div className="flex shrink-0 items-center gap-6 border-b border-amber-500/30 bg-amber-500/10 px-12 py-5 text-[11px] text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="size-12 shrink-0" />
+            <span>Enter a request URL to generate a runnable command.</span>
+          </div>
+        )}
+
+        {/* Full-bleed lightweight CodeMirror 6 viewer */}
+        <div className="min-h-0 flex-1 overflow-hidden bg-canvas">
+          <CodeMirrorView
             value={code}
-            language={LANGS.find((l) => l.value === lang)!.language}
-            readOnly
+            language={langSpec.language}
+            wordWrap={wordWrap}
+            showLineNumbers={lineNumbers}
             ariaLabel="Generated code"
-            lineNumbers={false}
           />
+        </div>
+
+        {/* Minimal status footer */}
+        <div className="flex h-24 shrink-0 items-center justify-between border-t border-line bg-subtle/25 px-12 font-mono text-[10.5px] text-secondary tabular-nums">
+          <span>
+            {langSpec.label} · {lineCount} {lineCount === 1 ? "line" : "lines"} ·{" "}
+            {formatBytes(byteSize)}
+          </span>
+          <span className="font-sans">Powered by CodeMirror 6</span>
         </div>
       </DialogContent>
     </Dialog>

@@ -33,6 +33,15 @@ class AuthConfig(msgspec.Struct, frozen=True, kw_only=True):
     add_to: Literal["header", "query"] = "header"
 
 
+type RouteMode = Literal["inherit", "direct", "tunnel", "target"]
+
+
+class RouteConfig(msgspec.Struct, frozen=True, kw_only=True):
+    mode: Literal["direct", "tunnel", "target"] = "direct"
+    tunnel_id: str | None = None
+    tunnel_target_id: str | None = None
+
+
 class RequestData(msgspec.Struct, frozen=True, kw_only=True):
     headers: list[HeaderItem] = []
     params: list[KeyValue] = []
@@ -42,6 +51,7 @@ class RequestData(msgspec.Struct, frozen=True, kw_only=True):
     timeout_seconds: float = 30.0
     follow_redirects: bool = True
     tls_verify: bool = True
+    route_mode: RouteMode | None = None
     tunnel_target_id: str | None = None
     tunnel_id: str | None = None
     pre_request_script: str | None = None
@@ -78,6 +88,7 @@ class CollectionContent(msgspec.Struct, frozen=True, kw_only=True):
     auth: AuthConfig = AuthConfig()
     headers: list[HeaderItem] = []
     variables: list[KeyValue] = []
+    route: RouteConfig = RouteConfig()
 
 
 class CollectionOwner(msgspec.Struct, frozen=True, kw_only=True):
@@ -138,6 +149,7 @@ class UpdateRequestInput(msgspec.Struct, frozen=True, kw_only=True):
     folder: str | None = None
     data: RequestData
     sort_order: int = 0
+    expected_updated_at: int | None = None
 
 
 class ReorderRequestsInput(msgspec.Struct, frozen=True, kw_only=True):
@@ -227,6 +239,7 @@ class ExecuteRequestInput(msgspec.Struct, frozen=True, kw_only=True):
     timeout_seconds: float = 30.0
     follow_redirects: bool = True
     tls_verify: bool = True
+    route_mode: RouteMode | None = None
     tunnel_target_id: str | None = None
     tunnel_id: str | None = None
     environment_id: str | None = None

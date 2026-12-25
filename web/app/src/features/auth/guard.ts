@@ -167,6 +167,26 @@ function adminDeniedRedirect(status: AuthStatus): GuardRedirect {
   return { to: defaultAuthenticatedPath(status) };
 }
 
+export function safeReturnPath(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  if (trimmed.includes("\\") || /[\r\n\t]/.test(trimmed)) return null;
+  const pathOnly = trimmed.split(/[?#]/, 1)[0] ?? "";
+  if (
+    pathOnly === "/" ||
+    pathOnly === "/sign-in" ||
+    pathOnly.startsWith("/sign-in/") ||
+    pathOnly === "/sign-up" ||
+    pathOnly.startsWith("/setup") ||
+    pathOnly.startsWith("/reset-password") ||
+    pathOnly === "/connection-error"
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 export function guardRedirect(status: AuthStatus, pathname: string): GuardRedirect | null {
   if (!status.initialized) {
     const required = setupStepPath(status.setupStep);
@@ -234,5 +254,6 @@ export function guardRedirect(status: AuthStatus, pathname: string): GuardRedire
     return null;
   }
 
-  return { to: "/sign-in" };
+  const next = safeReturnPath(pathname);
+  return next ? { to: "/sign-in", search: { next } } : { to: "/sign-in" };
 }

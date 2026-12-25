@@ -32,20 +32,24 @@ describe("guardRedirect", () => {
     expect(guardRedirect(unauthStatus, "/reset-password/sent")).toBeNull();
     expect(guardRedirect(unauthStatus, "/connection-error")).toBeNull();
 
-    // Full authenticated URLs must redirect to /sign-in
-    expect(guardRedirect(unauthStatus, "/workspace")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/teams")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/teams/new")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/account")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/admin")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/databases/workbook")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/databases/tables")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/tunnels")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/api-studio")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/api-client")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/load-testing")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/schedules")).toEqual({ to: "/sign-in" });
-    expect(guardRedirect(unauthStatus, "/ide")).toEqual({ to: "/sign-in" });
+    // Full authenticated URLs must redirect to /sign-in with a safe return-to path
+    for (const path of [
+      "/workspace",
+      "/teams",
+      "/teams/new",
+      "/account",
+      "/admin",
+      "/databases/workbook",
+      "/databases/tables",
+      "/tunnels",
+      "/api-studio",
+      "/api-client",
+      "/load-testing",
+      "/schedules",
+      "/ide",
+    ]) {
+      expect(guardRedirect(unauthStatus, path)).toEqual({ to: "/sign-in", search: { next: path } });
+    }
 
     // Setup and other step URLs must redirect to /sign-in
     expect(guardRedirect(unauthStatus, "/setup")).toEqual({ to: "/sign-in" });
@@ -56,8 +60,11 @@ describe("guardRedirect", () => {
     expect(guardRedirect(unauthStatus, "/sign-in/verify")).toEqual({ to: "/sign-in" });
     expect(guardRedirect(unauthStatus, "/sign-in/recovery-code")).toEqual({ to: "/sign-in" });
 
-    // Random URLs must redirect to /sign-in
-    expect(guardRedirect(unauthStatus, "/random-endpoint")).toEqual({ to: "/sign-in" });
+    // Random URLs must redirect to /sign-in with safe return-to path
+    expect(guardRedirect(unauthStatus, "/random-endpoint")).toEqual({
+      to: "/sign-in",
+      search: { next: "/random-endpoint" },
+    });
   });
 
   it("mfa stage user is restricted to MFA verification routes", () => {
@@ -135,5 +142,30 @@ describe("guardRedirect", () => {
     expect(guardRedirect(teamlessStatus, "/tunnels")).toBeNull();
     expect(guardRedirect(teamlessStatus, "/schedules")).toBeNull();
     expect(guardRedirect(teamlessStatus, "/tools")).toBeNull();
+  });
+
+  it("preserves safe return-to path when redirecting unauthenticated users and blocks open redirects", async () => {
+    const { safeReturnPath } = await import("../src/features/auth/guard");
+    expect(safeReturnPath("/api-client")).toBe("/api-client");
+    expect(safeReturnPath("/databases/workbook?tab=1")).toBe("/databases/workbook?tab=1");
+    expect(safeReturnPath("https://evil.example")).toBeNull();
+    expect(safeReturnPath("//evil.example")).toBeNull();
+    expect(safeReturnPath("/\\evil.example")).toBeNull();
+    expect(safeReturnPath("/sign-in")).toBeNull();
+    expect(safeReturnPath("/")).toBeNull();
+
+    const anonStatus: AuthStatus = {
+      initialized: true,
+      setupStep: null,
+      stage: null,
+      passwordReset: "administrator",
+      user: null,
+      team: null,
+    };
+    expect(guardRedirect(anonStatus, "/api-client")).toEqual({
+      to: "/sign-in",
+      search: { next: "/api-client" },
+    });
+    expect(guardRedirect(anonStatus, "/")).toEqual({ to: "/sign-in" });
   });
 });

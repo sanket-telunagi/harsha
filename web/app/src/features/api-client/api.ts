@@ -34,6 +34,14 @@ export interface AuthConfig {
   add_to?: "header" | "query";
 }
 
+export type RouteMode = "inherit" | "direct" | "tunnel" | "target";
+
+export interface RouteConfig {
+  mode: "direct" | "tunnel" | "target";
+  tunnel_id?: string | null;
+  tunnel_target_id?: string | null;
+}
+
 export interface RequestData {
   headers: HeaderItem[];
   params: KeyValue[];
@@ -43,6 +51,7 @@ export interface RequestData {
   timeout_seconds: number;
   follow_redirects: boolean;
   tls_verify: boolean;
+  route_mode?: RouteMode | null;
   tunnel_target_id: string | null;
   tunnel_id: string | null;
   pre_request_script?: string | null;
@@ -78,6 +87,7 @@ export interface CollectionContent {
   auth: AuthConfig;
   headers: HeaderItem[];
   variables: KeyValue[];
+  route?: RouteConfig;
 }
 
 export interface Owner {
@@ -148,6 +158,7 @@ export interface ExecuteInput {
   timeout_seconds: number;
   follow_redirects: boolean;
   tls_verify: boolean;
+  route_mode?: RouteMode | null;
   tunnel_target_id: string | null;
   tunnel_id: string | null;
   environment_id: string | null;
@@ -254,6 +265,7 @@ export const apiClient = {
       folder: string | null;
       data: RequestData;
       sort_order: number;
+      expected_updated_at?: number;
     },
   ) => put<RequestDetail>(`${BASE}/requests/${enc(id)}`, body),
   duplicateRequest: (

@@ -22,6 +22,7 @@ import {
   extractResponseCookies,
   getMatchingCookies,
   mergeCookieJarIntoHeaders,
+  resolveEffectiveRoute,
   type StoredCookie,
   storeResponseCookies,
 } from "../model";
@@ -574,14 +575,15 @@ async function executeRequestOnce(
     const jarCookies = iterationJar ? getMatchingCookies(iterationJar.jar, url, variables) : {};
     headers = mergeCookieJarIntoHeaders(headers, jarCookies);
 
+    const effectiveRoute = resolveEffectiveRoute(data, options.collection.content);
     const sendBridge = createSendRequestBridge(
       options.send,
       options.signal,
       {
         environment_id: options.activeEnvironmentId,
         variables,
-        tunnel_target_id: data.tunnel_target_id,
-        tunnel_id: data.tunnel_id,
+        tunnel_target_id: effectiveRoute.tunnel_target_id,
+        tunnel_id: effectiveRoute.tunnel_id,
         collection_id: options.collection.summary.id,
         follow_redirects: data.follow_redirects,
         tls_verify: data.tls_verify,
@@ -719,8 +721,9 @@ async function executeRequestOnce(
             follow_redirects: data.follow_redirects,
             tls_verify: data.tls_verify,
             timeout_seconds: data.timeout_seconds,
-            tunnel_target_id: data.tunnel_target_id,
-            tunnel_id: data.tunnel_id,
+            route_mode: data.route_mode ?? "inherit",
+            tunnel_target_id: effectiveRoute.tunnel_target_id,
+            tunnel_id: effectiveRoute.tunnel_id,
             environment_id: options.activeEnvironmentId,
             collection_id: options.collection.summary.id,
             request_id: detail.summary.id,
@@ -755,8 +758,9 @@ async function executeRequestOnce(
           follow_redirects: data.follow_redirects,
           tls_verify: data.tls_verify,
           timeout_seconds: data.timeout_seconds,
-          tunnel_target_id: data.tunnel_target_id,
-          tunnel_id: data.tunnel_id,
+          route_mode: data.route_mode ?? "inherit",
+          tunnel_target_id: effectiveRoute.tunnel_target_id,
+          tunnel_id: effectiveRoute.tunnel_id,
           collection_id: options.collection.summary.id,
           request_id: detail.summary.id,
         },

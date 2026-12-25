@@ -8,6 +8,7 @@ import type {
 import type {
   AuthConfig,
   BodyType,
+  CollectionContent,
   CollectionDetail,
   ExecuteInput,
   ExecuteResponse,
@@ -18,6 +19,7 @@ import type {
   RequestData,
   RequestDetail,
   ResponseHeader,
+  RouteConfig,
 } from "./api";
 import { HTTP_METHODS } from "./api";
 
@@ -32,6 +34,10 @@ export interface DraftTab {
   url: string;
   data: RequestData;
   dirty: boolean;
+  /** Server `updated_at` timestamp this draft was based on, for optimistic concurrency. */
+  baseUpdatedAt?: number;
+  /** Set when another tab or user saved a newer version while this tab has unsaved edits. */
+  conflictUpdatedAt?: number;
 }
 
 export interface TimelineEntry {
@@ -98,6 +104,7 @@ export function emptyData(): RequestData {
     timeout_seconds: 30,
     follow_redirects: true,
     tls_verify: true,
+    route_mode: "inherit",
     tunnel_target_id: null,
     tunnel_id: null,
     pre_request_script: null,
@@ -140,6 +147,8 @@ export function draftFromDetail(detail: RequestDetail): DraftTab {
     method: summary.method,
     url: summary.url,
     data: { ...emptyData(), ...data, params: merged },
+    baseUpdatedAt: summary.updated_at,
+    conflictUpdatedAt: undefined,
   });
 }
 
@@ -721,9 +730,43 @@ function sq(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
-function effectiveHeaders(tab: DraftTab): HeaderItem[] {
-  const headers = tab.data.headers.filter((h) => h.enabled && h.name);
-  const auth = tab.data.auth;
+function pq(text: string): string {
+  return `"${text.replace(/`/g, "``").replace(/"/g, '`"').replace(/\$/g, "`$")}"`;
+}
+
+function normalizeSnippetUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("://") || trimmed.startsWith("{{")) return trimmed;
+  return `https://${trimmed}`;
+}
+
+function effectiveHeaders(
+  tab: DraftTab,
+  collection?: CollectionDetail | null,
+  includeCollection = false,
+): HeaderItem[] {
+  const requestHeaders = tab.data.headers.filter((h) => h.enabled && h.name.trim());
+  const ownNames = new Set(requestHeaders.map((h) => h.name.trim().toLowerCase()));
+  const headers: HeaderItem[] = [];
+
+  if (includeCollection && collection) {
+    for (const h of collection.content.headers) {
+      const name = h.name.trim();
+      if (h.enabled && name && !ownNames.has(name.toLowerCase())) {
+        headers.push({ name, value: h.value, enabled: true });
+      }
+    }
+  }
+  for (const h of requestHeaders) {
+    headers.push({ ...h, name: h.name.trim() });
+  }
+
+  let auth = tab.data.auth;
+  if (auth.type === "inherit" && includeCollection && collection) {
+    const inherited = collection.content.auth;
+    auth = inherited && inherited.type !== "inherit" ? inherited : { type: "none" };
+  }
   if (auth.type === "bearer" && auth.token)
     headers.push({ name: "Authorization", value: `Bearer ${auth.token}`, enabled: true });
   if (auth.type === "basic") {
@@ -750,15 +793,25 @@ function effectiveHeaders(tab: DraftTab): HeaderItem[] {
   return headers;
 }
 
-function effectiveUrl(tab: DraftTab): string {
-  const auth = tab.data.auth;
+function effectiveUrl(
+  tab: DraftTab,
+  collection?: CollectionDetail | null,
+  includeCollection = false,
+): string {
+  const base = normalizeSnippetUrl(tab.url);
+  if (!base) return "";
+  let auth = tab.data.auth;
+  if (auth.type === "inherit" && includeCollection && collection) {
+    const inherited = collection.content.auth;
+    auth = inherited && inherited.type !== "inherit" ? inherited : { type: "none" };
+  }
   if (auth.type === "api_key" && auth.add_to === "query" && auth.key) {
-    return urlWithParams(tab.url, [
-      ...parseQuery(tab.url),
+    return urlWithParams(base, [
+      ...parseQuery(base),
       { key: auth.key, value: auth.value ?? "", enabled: true },
     ]);
   }
-  return tab.url;
+  return base;
 }
 
 function textBody(tab: DraftTab): string | null {
@@ -773,11 +826,20 @@ function textBody(tab: DraftTab): string | null {
   return null;
 }
 
-export type SnippetLang = "curl" | "fetch" | "python" | "httpie";
+export type SnippetLang = "curl" | "curl-ps" | "fetch" | "python" | "httpie";
 
-export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
-  const url = effectiveUrl(tab);
-  const headers = effectiveHeaders(tab);
+export interface SnippetOptions {
+  collection?: CollectionDetail | null;
+  includeCollection?: boolean;
+  compact?: boolean;
+  verbose?: boolean;
+  includeTimeout?: boolean;
+}
+
+export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOptions): string {
+  const includeCollection = Boolean(options?.includeCollection && options?.collection);
+  const url = effectiveUrl(tab, options?.collection, includeCollection);
+  const headers = effectiveHeaders(tab, options?.collection, includeCollection);
   const body = textBody(tab);
   const binaryMeta =
     tab.data.body_type === "binary" ? parseBinaryMeta(tab.data.body_content) : null;
@@ -785,27 +847,65 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
     tab.data.body_type === "form-data"
       ? parseFormRows(tab.data.body_content).filter((r) => r.enabled && r.key)
       : [];
+  const compact = Boolean(options?.compact);
+  const verbose = Boolean(options?.verbose);
+  const timeoutSec = Math.max(1, Math.round(tab.data.timeout_seconds || 30));
+  const includeTimeout = Boolean(options?.includeTimeout);
 
   if (lang === "curl") {
-    const parts = [`curl -X ${tab.method} ${sq(url)}`];
-    for (const h of headers) parts.push(`-H ${sq(`${h.name}: ${h.value}`)}`);
-    if (body) parts.push(`--data-raw ${sq(body)}`);
+    const quote = sq;
+    const parts: string[] = [];
+    const leadFlags = [
+      verbose ? "-v" : "",
+      tab.data.follow_redirects ? "--location" : "",
+      !tab.data.tls_verify ? "--insecure" : "",
+      includeTimeout ? `--max-time ${timeoutSec}` : "",
+    ].filter(Boolean);
+    const urlToken = url ? quote(url) : "''";
+    parts.push(
+      `curl -X ${tab.method} ${urlToken}`,
+      ...headers.map((h) => `-H ${quote(`${h.name}: ${h.value}`)}`),
+    );
+    if (body) parts.push(`--data-raw ${quote(body)}`);
     if (binaryMeta) {
       const fileRef = binaryMeta.src || binaryMeta.filename || "file.bin";
-      parts.push(`--data-binary ${sq(`@${fileRef}`)}`);
+      parts.push(`--data-binary ${quote(`@${fileRef}`)}`);
     }
     for (const r of formRows) {
       if (r.type === "file") {
         const fileRef = r.src || r.value || "file";
-        parts.push(`-F ${sq(`${r.key}=@${fileRef}`)}`);
+        parts.push(`-F ${quote(`${r.key}=@${fileRef}`)}`);
       } else {
-        parts.push(`-F ${sq(`${r.key}=${r.value}`)}`);
+        parts.push(`-F ${quote(`${r.key}=${r.value}`)}`);
       }
     }
+    parts.push(...leadFlags);
+    return compact ? parts.join(" ") : parts.join(" \\\n  ");
+  }
+
+  if (lang === "curl-ps") {
+    const parts: string[] = [`curl.exe -X ${tab.method} ${pq(url || "")}`];
+    for (const h of headers) parts.push(`-H ${pq(`${h.name}: ${h.value}`)}`);
+    if (body) parts.push(`--data-raw ${pq(body)}`);
+    if (binaryMeta) {
+      const fileRef = binaryMeta.src || binaryMeta.filename || "file.bin";
+      parts.push(`--data-binary ${pq(`@${fileRef}`)}`);
+    }
+    for (const r of formRows) {
+      if (r.type === "file") {
+        const fileRef = r.src || r.value || "file";
+        parts.push(`-F ${pq(`${r.key}=@${fileRef}`)}`);
+      } else {
+        parts.push(`-F ${pq(`${r.key}=${r.value}`)}`);
+      }
+    }
+    if (verbose) parts.push("-v");
     if (!tab.data.tls_verify) parts.push("--insecure");
     if (tab.data.follow_redirects) parts.push("--location");
-    return parts.join(" \\\n  ");
+    if (includeTimeout) parts.push(`--max-time ${timeoutSec}`);
+    return compact ? parts.join(" ") : parts.join(" `\n  ");
   }
+
   if (lang === "fetch") {
     const lines = [
       `const response = await fetch(${JSON.stringify(url)}, {`,
@@ -820,6 +920,8 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
     if (body) lines.push(`  body: ${JSON.stringify(body)},`);
     if (binaryMeta) lines.push(`  body: fileBlob, // ${binaryMeta.filename || "binary file"}`);
     if (formRows.length) lines.push("  body: form,");
+    if (!tab.data.follow_redirects) lines.push('  redirect: "manual",');
+    if (includeTimeout) lines.push(`  signal: AbortSignal.timeout(${timeoutSec * 1000}),`);
     lines.push("});", "const data = await response.text();");
     if (formRows.length) {
       lines.unshift(
@@ -838,7 +940,7 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
     const lines = [
       "import requests",
       "",
-      `response = requests.request(`,
+      "response = requests.request(",
       `    ${JSON.stringify(tab.method)},`,
       `    ${JSON.stringify(url)},`,
     ];
@@ -866,18 +968,18 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang): string {
     if (!tab.data.tls_verify) lines.push("    verify=False,");
     lines.push(
       `    allow_redirects=${tab.data.follow_redirects ? "True" : "False"},`,
-      `    timeout=${tab.data.timeout_seconds},`,
+      `    timeout=${timeoutSec},`,
       ")",
       "print(response.status_code, response.text)",
     );
     return lines.join("\n");
   }
   const parts = [
-    `http ${tab.data.tls_verify ? "" : "--verify=no "}${tab.data.follow_redirects ? "--follow " : ""}${tab.method} ${sq(url)}`,
+    `http ${verbose ? "--verbose " : ""}${tab.data.tls_verify ? "" : "--verify=no "}${tab.data.follow_redirects ? "--follow " : ""}${includeTimeout ? `--timeout=${timeoutSec} ` : ""}${tab.method} ${sq(url)}`,
   ];
   for (const h of headers) parts.push(sq(`${h.name}:${h.value}`));
   if (body) return `printf %s ${sq(body)} | ${parts.join(" ")}`;
-  return parts.join(" \\\n  ");
+  return compact ? parts.join(" ") : parts.join(" \\\n  ");
 }
 
 // --- display helpers ---
@@ -1645,4 +1747,147 @@ export function prettyFormatMarkup(markup: string): string {
     }
   }
   return lines.join("\n");
+}
+
+export type ToolbarRoutingVisibility = "active" | "always" | "hidden";
+
+export const TOOLBAR_ROUTING_KEY = "api_client_toolbar_routing";
+const TOOLBAR_ROUTING_EVENT = "api-client:toolbar-routing-change";
+
+export function loadToolbarRoutingVisibility(): ToolbarRoutingVisibility {
+  try {
+    const raw = localStorage.getItem(TOOLBAR_ROUTING_KEY);
+    if (raw === "active" || raw === "always" || raw === "hidden") return raw;
+  } catch {
+    // ignore storage failures
+  }
+  return "active";
+}
+
+export function saveToolbarRoutingVisibility(value: ToolbarRoutingVisibility): void {
+  try {
+    localStorage.setItem(TOOLBAR_ROUTING_KEY, value);
+    window.dispatchEvent(new CustomEvent(TOOLBAR_ROUTING_EVENT, { detail: value }));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function subscribeToolbarRoutingVisibility(cb: () => void): () => void {
+  const onCustom = () => cb();
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === TOOLBAR_ROUTING_KEY) cb();
+  };
+  window.addEventListener(TOOLBAR_ROUTING_EVENT, onCustom);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(TOOLBAR_ROUTING_EVENT, onCustom);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function routeConfigToValue(route?: RouteConfig | null): string {
+  if (!route) return "direct";
+  if (route.mode === "target" && route.tunnel_target_id) return `target:${route.tunnel_target_id}`;
+  if (route.mode === "tunnel" && route.tunnel_id) return `tunnel:${route.tunnel_id}`;
+  return "direct";
+}
+
+export function valueToRouteConfig(value: string): RouteConfig {
+  if (value.startsWith("target:")) {
+    return { mode: "target", tunnel_target_id: value.slice(7), tunnel_id: null };
+  }
+  if (value.startsWith("tunnel:")) {
+    return { mode: "tunnel", tunnel_id: value.slice(7), tunnel_target_id: null };
+  }
+  return { mode: "direct", tunnel_id: null, tunnel_target_id: null };
+}
+
+export function valueToRequestRoutePatch(value: string): Partial<RequestData> {
+  if (value === "inherit") {
+    return { route_mode: "inherit", tunnel_id: null, tunnel_target_id: null };
+  }
+  if (value.startsWith("target:")) {
+    return { route_mode: "target", tunnel_target_id: value.slice(7), tunnel_id: null };
+  }
+  if (value.startsWith("tunnel:")) {
+    return { route_mode: "tunnel", tunnel_id: value.slice(7), tunnel_target_id: null };
+  }
+  return { route_mode: "direct", tunnel_id: null, tunnel_target_id: null };
+}
+
+export interface ResolvedRoute {
+  /** Select value representing the request's own setting (`inherit`, `direct`, `tunnel:...`, `target:...`). */
+  selected: string;
+  /** Effective route used when sending (`direct`, `tunnel:...`, `target:...`). */
+  value: string;
+  mode: "direct" | "tunnel" | "target";
+  tunnel_id: string | null;
+  tunnel_target_id: string | null;
+  inherited: boolean;
+}
+
+export function resolveEffectiveRoute(
+  data: Pick<RequestData, "route_mode" | "tunnel_id" | "tunnel_target_id">,
+  collectionContent?: Pick<CollectionContent, "route"> | null,
+): ResolvedRoute {
+  if (data.tunnel_target_id) {
+    return {
+      selected: `target:${data.tunnel_target_id}`,
+      value: `target:${data.tunnel_target_id}`,
+      mode: "target",
+      tunnel_id: null,
+      tunnel_target_id: data.tunnel_target_id,
+      inherited: false,
+    };
+  }
+  if (data.tunnel_id) {
+    return {
+      selected: `tunnel:${data.tunnel_id}`,
+      value: `tunnel:${data.tunnel_id}`,
+      mode: "tunnel",
+      tunnel_id: data.tunnel_id,
+      tunnel_target_id: null,
+      inherited: false,
+    };
+  }
+  if (data.route_mode === "direct") {
+    return {
+      selected: "direct",
+      value: "direct",
+      mode: "direct",
+      tunnel_id: null,
+      tunnel_target_id: null,
+      inherited: false,
+    };
+  }
+  const colRoute = collectionContent?.route;
+  if (colRoute?.mode === "target" && colRoute.tunnel_target_id) {
+    return {
+      selected: "inherit",
+      value: `target:${colRoute.tunnel_target_id}`,
+      mode: "target",
+      tunnel_id: null,
+      tunnel_target_id: colRoute.tunnel_target_id,
+      inherited: true,
+    };
+  }
+  if (colRoute?.mode === "tunnel" && colRoute.tunnel_id) {
+    return {
+      selected: "inherit",
+      value: `tunnel:${colRoute.tunnel_id}`,
+      mode: "tunnel",
+      tunnel_id: colRoute.tunnel_id,
+      tunnel_target_id: null,
+      inherited: true,
+    };
+  }
+  return {
+    selected: "inherit",
+    value: "direct",
+    mode: "direct",
+    tunnel_id: null,
+    tunnel_target_id: null,
+    inherited: Boolean(collectionContent),
+  };
 }

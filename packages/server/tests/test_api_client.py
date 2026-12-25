@@ -1013,3 +1013,87 @@ def test_duplicate_and_move_requests_across_collections_and_duplicate_collection
         assert dup_col["summary"]["name"] == "Cloned Target"
         assert len(dup_col["content"]["folders"]) == 1
         assert len(dup_col["requests"]) == 2
+
+
+def test_collection_route_inheritance_and_override():
+    from server.api_client.schemas import (
+        CollectionContent,
+        ExecuteRequestInput,
+        RouteConfig,
+    )
+    from server.api_client.service import ApiClientService
+
+    svc = ApiClientService.__new__(ApiClientService)
+    col_content = CollectionContent(
+        route=RouteConfig(mode="tunnel", tunnel_id="tun_col"),
+    )
+
+    # Inherit (explicit or legacy None) uses collection tunnel
+    inp_inherit = ExecuteRequestInput(method="GET", url="https://example.com", route_mode="inherit")
+    relay, _, _ = svc._build_relay(inp_inherit, {}, col_content)
+    assert relay.tunnel_id == "tun_col"
+    assert relay.tunnel_target_id is None
+
+    inp_legacy = ExecuteRequestInput(method="GET", url="https://example.com")
+    relay_legacy, _, _ = svc._build_relay(inp_legacy, {}, col_content)
+    assert relay_legacy.tunnel_id == "tun_col"
+    assert relay_legacy.tunnel_target_id is None
+
+    # Explicit direct overrides collection tunnel
+    inp_direct = ExecuteRequestInput(method="GET", url="https://example.com", route_mode="direct")
+    relay_direct, _, _ = svc._build_relay(inp_direct, {}, col_content)
+    assert relay_direct.tunnel_id is None
+    assert relay_direct.tunnel_target_id is None
+
+    # Explicit request tunnel target overrides collection tunnel
+    inp_target = ExecuteRequestInput(
+        method="GET",
+        url="https://example.com",
+        route_mode="target",
+        tunnel_target_id="tgt_req",
+    )
+    relay_target, _, _ = svc._build_relay(inp_target, {}, col_content)
+    assert relay_target.tunnel_target_id == "tgt_req"
+    assert relay_target.tunnel_id is None
+
+
+def test_update_request_optimistic_conflict():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from server.api_client.schemas import RequestData, UpdateRequestInput
+    from server.api_client.service import ApiClientService
+    from server.errors import TesterError
+
+    svc = ApiClientService.__new__(ApiClientService)
+    existing = SimpleNamespace(
+        id="req_1", collection_id="col_1", updated_at=2000, owner_user_id="u1"
+    )
+    actor = SimpleNamespace(
+        user_id="u1",
+        email="a@example.com",
+        full_name="A",
+        role="admin",
+        team_id=None,
+        team_role=None,
+        auth_mode="web",
+    )
+    inp = UpdateRequestInput(
+        name="Updated",
+        method="GET",
+        url="https://example.com",
+        data=RequestData(),
+        expected_updated_at=1000,
+    )
+    with (
+        patch.object(svc, "_conn", return_value=SimpleNamespace(close=lambda: None)),
+        patch("server.api_client.service.get_request", return_value=existing),
+        patch.object(svc, "_collection_access", return_value=(None, "owner", True)),
+    ):
+        try:
+            asyncio.run(svc.update_request(actor, "req_1", inp))
+            assert False, "Expected 409 conflict"
+        except TesterError as exc:
+            assert exc.status_code == 409
+            assert exc.code == "api_client.conflict"

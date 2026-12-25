@@ -1,5 +1,6 @@
 import { createRoute, lazyRouteComponent, Outlet } from "@tanstack/react-router";
 import { rootRoute } from "@/app/root";
+import { safeReturnPath } from "./guard";
 import { loadAuthGuard } from "./route-context";
 import { ConnectionErrorScreen } from "./screens/connection-error";
 import {
@@ -127,10 +128,33 @@ export const apiStudioRoute = createRoute({
   ),
 });
 
+function ApiClientPendingFallback() {
+  return (
+    <div className="flex h-dvh w-full flex-col bg-canvas text-body">
+      <div className="h-42 shrink-0 border-b border-line bg-canvas/80 px-14" />
+      <div className="flex min-h-0 flex-1">
+        <div className="hidden w-[240px] shrink-0 flex-col gap-8 border-r border-line p-10 md:flex">
+          <div className="h-24 w-3/4 animate-pulse rounded bg-subtle" />
+          <div className="h-20 w-full animate-pulse rounded bg-subtle/70" />
+          <div className="h-20 w-5/6 animate-pulse rounded bg-subtle/70" />
+          <div className="h-20 w-4/5 animate-pulse rounded bg-subtle/70" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-10 p-14">
+          <div className="h-36 w-full animate-pulse rounded-md bg-subtle/80" />
+          <div className="h-28 w-2/3 animate-pulse rounded bg-subtle/60" />
+          <div className="flex-1 animate-pulse rounded-md bg-subtle/40" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const apiClientRoute = createRoute({
   getParentRoute: parent,
   path: "/api-client",
   validateSearch: teamSearch,
+  pendingMs: 0,
+  pendingComponent: ApiClientPendingFallback,
   component: lazyRouteComponent(
     () => import("@/features/api-client/api-client-screen"),
     "ApiClientScreen",
@@ -226,21 +250,33 @@ export const settingsRoute = createRoute({
   ),
 });
 
+const returnSearch = (search: Record<string, unknown>): { next?: string } => {
+  const next = safeReturnPath(search.next);
+  return next ? { next } : {};
+};
+
 export const authRoutes = [
   accountRoute,
   settingsRoute,
   adminRoute,
-  createRoute({ getParentRoute: parent, path: "/sign-in", component: SignInScreen }),
+  createRoute({
+    getParentRoute: parent,
+    path: "/sign-in",
+    validateSearch: returnSearch,
+    component: SignInScreen,
+  }),
   createRoute({ getParentRoute: parent, path: "/sign-up", component: SignUpScreen }),
 
   createRoute({
     getParentRoute: parent,
     path: "/sign-in/verify",
+    validateSearch: returnSearch,
     component: VerifyAuthenticatorScreen,
   }),
   createRoute({
     getParentRoute: parent,
     path: "/sign-in/recovery-code",
+    validateSearch: returnSearch,
     component: RecoveryCodeScreen,
   }),
   createRoute({ getParentRoute: parent, path: "/teams", component: ChooseTeamScreen }),

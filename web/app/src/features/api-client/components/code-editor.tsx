@@ -604,6 +604,7 @@ export const CodeEditor = memo(function CodeEditor({
       renderLineHighlight: (readOnly ? "none" : "line") as "none" | "line",
       folding: true,
       stickyScroll: { enabled: false },
+      fixedOverflowWidgets: true,
       largeFileOptimizations: true,
       scrollbar: {
         verticalScrollbarSize: 6,

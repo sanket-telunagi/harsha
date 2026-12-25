@@ -15,6 +15,7 @@ import { post } from "@/api/client";
 import { cn } from "@/lib/utils";
 import type { StageResponse } from "../api";
 import { apiErrorState, formDataRecord } from "../form";
+import { safeReturnPath } from "../guard";
 import { navigateAfterFullSession } from "../navigate-after-auth";
 import { fetchAuthStatus, invalidateAuthStatus } from "../status";
 
@@ -94,7 +95,8 @@ export function SignInScreen() {
           await navigateAfterFullSession(navigate, stage);
           return;
         }
-        await navigate({ to: "/sign-in/verify" });
+        const next = safeReturnPath(new URLSearchParams(window.location.search).get("next"));
+        await navigate({ to: "/sign-in/verify", search: next ? { next } : undefined });
       })
       .catch((error: unknown) => {
         const state = apiErrorState(error);

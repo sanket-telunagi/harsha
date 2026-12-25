@@ -76,6 +76,7 @@ import {
   type KeyValue,
   type RequestSummary,
 } from "./api";
+import { publishApiClientSync, subscribeApiClientSync } from "./api-client-sync";
 import { CollectionRunnerDialog } from "./components/collection-runner-dialog";
 import {
   CodeDialog,
@@ -132,6 +133,7 @@ import {
   mergeCookieJarIntoHeaders,
   newDraft,
   parseQuery,
+  resolveEffectiveRoute,
   type StoredCookie,
   storeResponseCookies,
   type TabRuntime,
@@ -145,7 +147,7 @@ const ENV_KEY = "tester_api_client_env_v1";
 const RESPONSE_LAYOUT_KEY = "tester_api_client_response_layout_v1";
 const MAX_TABS = 24;
 const MAX_PERSISTED_BODY = 256 * 1024;
-const PREFETCH_CONCURRENCY = 8;
+const PREFETCH_CONCURRENCY = 2;
 const EXPORT_QUEUE_TOAST_ID = "api-client-export-queue";
 
 /** Gather enabled non-secret collection + active environment variables for load-script generation. */
@@ -472,9 +474,96 @@ export function ApiClientScreen() {
     }
   }, []);
 
-  useServerChanges(["api-client:collections"], () => void refreshCollections());
+  useServerChanges(["api-client:collections"], () => {
+    void refreshCollections();
+    const activeColId = tabsRef.current.find((t) => t.key === activeKeyRef.current)?.collectionId;
+    if (activeColId) void loadDetail(activeColId, true);
+  });
+  useServerChanges(["api-client:requests"], () => {
+    const activeColId = tabsRef.current.find((t) => t.key === activeKeyRef.current)?.collectionId;
+    if (activeColId) void loadDetail(activeColId, true);
+    void refreshCollections();
+  });
   useServerChanges(["api-client:environments"], () => void refreshEnvironments());
+  useServerChanges(["api-client:history"], () => {
+    void apiClient.listHistory().then(setHistory).catch(() => {});
+  });
   useServerChanges(["tunnels"], () => void refreshTunnels());
+
+  // Instant zero-network cross-tab sync (conflict-safe for duplicate /api-client tabs)
+  useEffect(() => {
+    return subscribeApiClientSync((event) => {
+      if (event.type === "request-saved") {
+        setDetails((prev) => {
+          const col = prev[event.collectionId];
+          if (!col) return prev;
+          const exists = col.requests.some((r) => r.id === event.requestId);
+          const nextRequests = exists
+            ? col.requests.map((r) =>
+                r.id === event.requestId
+                  ? {
+                      ...r,
+                      name: event.name,
+                      method: event.method,
+                      url: event.url,
+                      folder: event.folder,
+                      sort_order: event.sortOrder,
+                      updated_at: event.updatedAt,
+                    }
+                  : r,
+              )
+            : col.requests;
+          return { ...prev, [event.collectionId]: { ...col, requests: nextRequests } };
+        });
+        setTabs((prev) =>
+          prev.map((t) => {
+            if (t.requestId !== event.requestId) return t;
+            if ((t.baseUpdatedAt ?? 0) >= event.updatedAt) return t;
+            if (!t.dirty) {
+              return {
+                ...t,
+                name: event.name,
+                method: event.method,
+                url: event.url,
+                folder: event.folder,
+                sortOrder: event.sortOrder,
+                data: { ...emptyData(), ...event.data },
+                baseUpdatedAt: event.updatedAt,
+                conflictUpdatedAt: undefined,
+              };
+            }
+            return { ...t, conflictUpdatedAt: event.updatedAt };
+          }),
+        );
+      } else if (event.type === "request-deleted") {
+        setDetails((prev) => {
+          const col = prev[event.collectionId];
+          if (!col) return prev;
+          return {
+            ...prev,
+            [event.collectionId]: {
+              ...col,
+              requests: col.requests.filter((r) => r.id !== event.requestId),
+            },
+          };
+        });
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.requestId === event.requestId
+              ? { ...t, requestId: null, collectionId: null, baseUpdatedAt: undefined, dirty: true }
+              : t,
+          ),
+        );
+      } else if (event.type === "collection-updated") {
+        void loadDetail(event.collectionId, true);
+        void refreshCollections();
+      } else if (event.type === "environment-updated") {
+        void refreshEnvironments();
+      } else if (event.type === "history-updated") {
+        void apiClient.listHistory().then(setHistory).catch(() => {});
+      }
+    });
+  }, [loadDetail, refreshCollections, refreshEnvironments]);
 
   const handleOpenTunnelWizard = useCallback(async () => {
     if (!tunnelsData) {
@@ -491,30 +580,40 @@ export function ApiClientScreen() {
 
   useEffect(() => {
     let cancelled = false;
+    let prefetchTimer: number | null = null;
     apiClient
       .listCollections()
       .then(async (list) => {
         if (cancelled) return;
         setCollections(list);
-        if (list[0]) setExpanded(new Set([list[0].id]));
+        const activeColId = tabsRef.current.find((t) => t.key === activeKeyRef.current)?.collectionId;
+        const firstId = activeColId && list.some((c) => c.id === activeColId) ? activeColId : list[0]?.id;
+        if (firstId) setExpanded(new Set([firstId]));
         const liveCollectionIds = new Set(list.map((c) => c.id));
         closeTabsMatchingRef.current(
           (t) =>
             t.requestId !== null &&
             (t.collectionId === null || !liveCollectionIds.has(t.collectionId)),
         );
-        // Prefetch so sidebar search covers every request without blocking first paint.
-        const queue = list.map((c) => c.id);
-        const worker = async () => {
-          while (!cancelled && queue.length) await loadDetail(queue.shift()!);
-        };
-        await Promise.all(Array.from({ length: PREFETCH_CONCURRENCY }, worker));
-        if (!cancelled) {
-          closeTabsMatchingRef.current((t) => {
-            if (t.requestId === null || t.collectionId === null) return false;
-            const col = detailsRef.current[t.collectionId];
-            return col !== undefined && !col.requests.some((r) => r.id === t.requestId);
-          });
+        // Load active/first collection right away so first paint and active tab stay fast.
+        if (firstId) await loadDetail(firstId);
+        // Defer remaining collection prefetches so we don't starve HTTP/1.1 connections on mount.
+        const queue = list.map((c) => c.id).filter((id) => id !== firstId);
+        if (queue.length > 0 && !cancelled) {
+          prefetchTimer = window.setTimeout(() => {
+            const worker = async () => {
+              while (!cancelled && queue.length) await loadDetail(queue.shift()!);
+            };
+            void Promise.all(Array.from({ length: PREFETCH_CONCURRENCY }, worker)).then(() => {
+              if (!cancelled) {
+                closeTabsMatchingRef.current((t) => {
+                  if (t.requestId === null || t.collectionId === null) return false;
+                  const col = detailsRef.current[t.collectionId];
+                  return col !== undefined && !col.requests.some((r) => r.id === t.requestId);
+                });
+              }
+            });
+          }, 150);
         }
       })
       .catch((err: unknown) => {
@@ -523,14 +622,19 @@ export function ApiClientScreen() {
           setLoadError(errorText(err));
         }
       });
-    apiClient
-      .listHistory()
-      .then((h) => !cancelled && setHistory(h))
-      .catch(() => !cancelled && setHistory([]));
-    void refreshEnvironments();
-    void refreshTunnels();
+    const metaTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      apiClient
+        .listHistory()
+        .then((h) => !cancelled && setHistory(h))
+        .catch(() => !cancelled && setHistory([]));
+      void refreshEnvironments();
+      void refreshTunnels();
+    }, 80);
     return () => {
       cancelled = true;
+      if (prefetchTimer !== null) window.clearTimeout(prefetchTimer);
+      window.clearTimeout(metaTimer);
     };
   }, [loadDetail, refreshEnvironments, refreshTunnels]);
 
@@ -951,11 +1055,16 @@ export function ApiClientScreen() {
       const controller = new AbortController();
       aborts.current.set(key, controller);
       const startedAt = Date.now();
-      const routeLabel = tab.data.tunnel_target_id
-        ? `Proxy target (${tab.data.tunnel_target_id})`
-        : tab.data.tunnel_id
-          ? `SSH Tunnel (${tab.data.tunnel_id})`
-          : "Direct (Server egress)";
+      const effectiveRoute = resolveEffectiveRoute(
+        tab.data,
+        detailsRef.current[tab.collectionId ?? ""]?.content,
+      );
+      const routeSuffix = effectiveRoute.inherited ? " (inherited from collection)" : "";
+      const routeLabel = effectiveRoute.tunnel_target_id
+        ? `Proxy target (${effectiveRoute.tunnel_target_id})${routeSuffix}`
+        : effectiveRoute.tunnel_id
+          ? `SSH Tunnel (${effectiveRoute.tunnel_id})${routeSuffix}`
+          : "No proxy (Direct server egress)";
 
       setRuntime((prev) => ({
         ...prev,
@@ -980,8 +1089,9 @@ export function ApiClientScreen() {
         timeout_seconds: tab.data.timeout_seconds,
         follow_redirects: tab.data.follow_redirects,
         tls_verify: tab.data.tls_verify,
-        tunnel_target_id: tab.data.tunnel_target_id,
-        tunnel_id: tab.data.tunnel_id,
+        route_mode: tab.data.route_mode ?? "inherit",
+        tunnel_target_id: effectiveRoute.tunnel_target_id,
+        tunnel_id: effectiveRoute.tunnel_id,
         environment_id: envRef.current,
         collection_id: tab.collectionId,
         request_id: tab.requestId,
@@ -1038,8 +1148,8 @@ export function ApiClientScreen() {
         {
           environment_id: envRef.current,
           variables: overrides,
-          tunnel_target_id: tab.data.tunnel_target_id,
-          tunnel_id: tab.data.tunnel_id,
+          tunnel_target_id: effectiveRoute.tunnel_target_id,
+          tunnel_id: effectiveRoute.tunnel_id,
           collection_id: tab.collectionId,
           follow_redirects: tab.data.follow_redirects,
           tls_verify: tab.data.tls_verify,
@@ -1415,7 +1525,7 @@ export function ApiClientScreen() {
   );
 
   const save = useCallback(
-    async (key: string, silent = false) => {
+    async (key: string, silent = false, forceOverwrite = false) => {
       const tab = tabsRef.current.find((t) => t.key === key);
       if (!tab) return;
       if (!tab.requestId) {
@@ -1430,16 +1540,42 @@ export function ApiClientScreen() {
           folder: tab.folder,
           data: dataForSave(tab),
           sort_order: tab.sortOrder,
+          expected_updated_at: forceOverwrite ? undefined : tab.baseUpdatedAt,
         });
-        replaceTab(key, { dirty: false, name: saved.summary.name });
+        replaceTab(key, {
+          dirty: false,
+          name: saved.summary.name,
+          baseUpdatedAt: saved.summary.updated_at,
+          conflictUpdatedAt: undefined,
+        });
+        publishApiClientSync({
+          type: "request-saved",
+          requestId: saved.summary.id,
+          collectionId: saved.summary.collection_id,
+          name: saved.summary.name,
+          method: saved.summary.method,
+          url: saved.summary.url,
+          folder: saved.summary.folder,
+          sortOrder: saved.summary.sort_order,
+          updatedAt: saved.summary.updated_at,
+          data: saved.data,
+        });
         void afterSave(saved.summary.collection_id);
         if (!silent) {
           toast.success(`Saved "${saved.summary.name}"`);
         }
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
-          replaceTab(key, { requestId: null, collectionId: null });
+          replaceTab(key, { requestId: null, collectionId: null, baseUpdatedAt: undefined });
           if (!silent) setSaveTab({ ...tab, requestId: null, collectionId: null });
+        } else if (err instanceof ApiError && err.status === 409) {
+          replaceTab(key, { conflictUpdatedAt: Date.now() });
+          if (!silent) {
+            toast.warning(
+              "Conflict detected",
+              "This request changed in another tab or session. Reload latest or overwrite.",
+            );
+          }
         } else {
           const msg = errorText(err);
           toast.error("Save failed", msg);
@@ -1455,6 +1591,32 @@ export function ApiClientScreen() {
       }
     },
     [afterSave, replaceTab],
+  );
+
+  const reloadTabFromServer = useCallback(
+    async (key: string) => {
+      const tab = tabsRef.current.find((t) => t.key === key);
+      if (!tab?.requestId) return;
+      try {
+        const latest = await apiClient.getRequest(tab.requestId);
+        const fresh = draftFromDetail(latest);
+        replaceTab(key, {
+          name: fresh.name,
+          method: fresh.method,
+          url: fresh.url,
+          folder: fresh.folder,
+          sortOrder: fresh.sortOrder,
+          data: fresh.data,
+          dirty: false,
+          baseUpdatedAt: fresh.baseUpdatedAt,
+          conflictUpdatedAt: undefined,
+        });
+        toast.success(`Reloaded latest "${latest.summary.name}"`);
+      } catch (err) {
+        toast.error("Could not reload request", errorText(err));
+      }
+    },
+    [replaceTab],
   );
 
   const saveAs = useCallback(
@@ -2430,12 +2592,41 @@ export function ApiClientScreen() {
                   onCloseAll={closeAllTabs}
                   onNew={() => openTab(newDraft())}
                 />
+                {activeTab.conflictUpdatedAt !== undefined && activeTab.requestId && (
+                  <div className="flex shrink-0 items-center justify-between gap-10 border-b border-amber-500/30 bg-amber-500/10 px-12 py-6 text-[11.5px] text-amber-800 dark:text-amber-200">
+                    <span>
+                      This request was updated in another tab or session while you had unsaved
+                      edits.
+                    </span>
+                    <div className="flex shrink-0 items-center gap-6">
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        className="h-22 px-8 text-[11px]"
+                        onClick={() => void reloadTabFromServer(activeTab.key)}
+                      >
+                        Load latest
+                      </Button>
+                      <Button
+                        variant="default"
+                        size="xs"
+                        className="h-22 px-8 text-[11px]"
+                        onClick={() => void save(activeTab.key, false, true)}
+                      >
+                        Overwrite mine
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 <RequestSendBar
                   tab={activeTab}
                   sending={activeRuntime?.sending ?? false}
                   canSave={canSave}
                   missingVariables={missingVariables}
                   tunnelOptions={tunnelOptions}
+                  activeCollection={
+                    activeTab.collectionId ? (details[activeTab.collectionId] ?? null) : null
+                  }
                   endpointSuggestions={endpointSuggestions}
                   onDeleteRecentUrl={deleteRecentByUrl}
                   onClearHistory={actions.clearHistory}
@@ -2835,12 +3026,19 @@ export function ApiClientScreen() {
         />
         <CollectionSettingsDialog
           detail={settingsDetail}
+          tunnelOptions={tunnelOptions}
+          onOpenTunnelWizard={handleOpenTunnelWizard}
           onClose={() => setSettingsDetail(null)}
           onSaved={(detail) => {
             setDetails((prev) => ({ ...prev, [detail.summary.id]: detail }));
             setCollections(
               (prev) => prev?.map((c) => (c.id === detail.summary.id ? detail.summary : c)) ?? prev,
             );
+            publishApiClientSync({
+              type: "collection-updated",
+              collectionId: detail.summary.id,
+              revision: detail.summary.revision,
+            });
           }}
         />
         <EnvironmentsDialog
@@ -2863,7 +3061,13 @@ export function ApiClientScreen() {
             }
           }}
         />
-        <CodeDialog tab={codeTab} onClose={() => setCodeTab(null)} />
+        <CodeDialog
+          tab={codeTab}
+          activeCollection={
+            codeTab?.collectionId ? (details[codeTab.collectionId] ?? null) : null
+          }
+          onClose={() => setCodeTab(null)}
+        />
         <TransferRequestDialog
           state={transferState}
           collections={collections ?? []}
@@ -2984,6 +3188,7 @@ export function ApiClientScreen() {
                 patchTab(activeTab.key, {
                   data: {
                     ...activeTab.data,
+                    route_mode: "tunnel",
                     tunnel_id: tunnel.id,
                     tunnel_target_id: null,
                   },

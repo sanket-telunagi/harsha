@@ -728,6 +728,15 @@ class ApiClientService:
             _, access, _ = self._collection_access(conn, actor, existing.collection_id)
             if access == "read":
                 raise _forbidden()
+            if (
+                inp.expected_updated_at is not None
+                and existing.updated_at != inp.expected_updated_at
+            ):
+                raise TesterError(
+                    "api_client.conflict",
+                    "This request was updated in another tab or by another user. Reload the latest version or overwrite.",
+                    409,
+                )
         finally:
             conn.close()
 
@@ -1708,6 +1717,15 @@ class ApiClientService:
         ):
             headers.append(ProxyHeader(name="Content-Type", value=content_type))
 
+        tunnel_target_id: str | None = inp.tunnel_target_id or None
+        tunnel_id: str | None = inp.tunnel_id or None
+        if not tunnel_target_id and not tunnel_id:
+            if inp.route_mode != "direct" and content is not None:
+                if content.route.mode == "target" and content.route.tunnel_target_id:
+                    tunnel_target_id = content.route.tunnel_target_id
+                elif content.route.mode == "tunnel" and content.route.tunnel_id:
+                    tunnel_id = content.route.tunnel_id
+
         relay = ProxyRequest(
             url=url,
             method=inp.method,
@@ -1718,8 +1736,8 @@ class ApiClientService:
             ),
             follow_redirects=inp.follow_redirects,
             tls_verify=inp.tls_verify,
-            tunnel_target_id=inp.tunnel_target_id or None,
-            tunnel_id=inp.tunnel_id or None,
+            tunnel_target_id=tunnel_target_id,
+            tunnel_id=tunnel_id,
         )
         return relay, headers, body
 
