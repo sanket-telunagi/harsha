@@ -298,22 +298,100 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
       {/* Expanded Sidebar Content */}
       {panelExpanded ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* Header Section (matching API Client) */}
-          <div className="flex flex-col gap-8 border-b border-line px-12 py-10">
-            <div className="flex items-center gap-6 text-caption text-secondary">
-              <span className="truncate">{project?.name ?? "Workspace"}</span>
-              <ChevronRight className="size-11 shrink-0 opacity-50" />
-              <span className="truncate font-medium text-primary">
-                {view === "files"
-                  ? "Files"
-                  : view === "history"
-                    ? "History"
-                    : view === "schedules"
-                      ? "Schedules"
-                      : view === "runners"
-                        ? "Runners"
-                        : "Settings"}
+          {/* Row 1: h-32 Header — aligned pixel-for-pixel with Editor tab bar & Monitor tabs */}
+          <div className="flex h-32 shrink-0 items-center gap-4 border-b border-line bg-canvas px-8">
+            {view === "files" ? (
+              <UiSdkMenu>
+                <UiSdkMenuTrigger className="flex h-24 min-w-0 flex-1 cursor-pointer items-center gap-6 rounded-control px-4 text-left transition-colors hover:bg-subtle/70">
+                  <span className="flex size-16 shrink-0 items-center justify-center rounded-mark bg-action text-[9.5px] font-semibold text-on-action">
+                    {(project?.name ?? "?").slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-caption font-semibold text-primary">
+                    {project?.name ?? "No project"}
+                  </span>
+                  {project?.shared && <Users className="size-11 shrink-0 text-secondary" />}
+                  <ChevronDown className="size-11 shrink-0 text-secondary" />
+                </UiSdkMenuTrigger>
+                <UiSdkMenuContent align="start" className="w-240">
+                  <UiSdkMenuGroup>
+                    <UiSdkMenuLabel>Projects</UiSdkMenuLabel>
+                    <div className="max-h-240 overflow-y-auto">
+                      {projects.map((p) => (
+                        <UiSdkMenuItem
+                          key={p.id}
+                          onSelect={() => onSelectProject(p.id)}
+                          className="gap-8"
+                        >
+                          <span className="flex size-14 shrink-0 items-center justify-center">
+                            {p.id === project?.id && <Check className="size-12" />}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                          {p.shared && <Users className="size-12 shrink-0 text-secondary" />}
+                        </UiSdkMenuItem>
+                      ))}
+                    </div>
+                  </UiSdkMenuGroup>
+                  <UiSdkMenuSeparator />
+                  <UiSdkMenuItem onSelect={onNewProject} className="gap-8">
+                    <Plus className="size-14 shrink-0" /> New project
+                  </UiSdkMenuItem>
+                  {project && (
+                    <UiSdkMenuItem onSelect={onProjectSettings} className="gap-8">
+                      <Settings2 className="size-14 shrink-0" /> Project settings
+                    </UiSdkMenuItem>
+                  )}
+                  {project?.canManage && (
+                    <UiSdkMenuItem destructive onSelect={onDeleteProject} className="gap-8">
+                      <Trash2 className="size-14 shrink-0" /> Delete project
+                    </UiSdkMenuItem>
+                  )}
+                </UiSdkMenuContent>
+              </UiSdkMenu>
+            ) : (
+              <span className="min-w-0 flex-1 truncate px-4 text-caption font-semibold text-primary">
+                {view === "history"
+                  ? "History"
+                  : view === "schedules"
+                    ? "Schedules"
+                    : view === "runners"
+                      ? "Runners"
+                      : "Settings"}
               </span>
+            )}
+
+            <div className="flex shrink-0 items-center gap-1">
+              {view === "files" && (
+                <UiSdkMenu>
+                  <UiSdkMenuTrigger
+                    disabled={!project}
+                    aria-label="New file or project"
+                    title="New file or project"
+                    className="lt-toolbar-btn disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <Plus className="size-13" />
+                  </UiSdkMenuTrigger>
+                  <UiSdkMenuContent align="end" className="w-180 text-caption">
+                    <UiSdkMenuItem onSelect={() => onNewFile("scenario")}>
+                      <FileCode2 className="size-13 text-[#3b82f6]" />
+                      <span>Scenario (.js)</span>
+                    </UiSdkMenuItem>
+                    <UiSdkMenuItem onSelect={() => onNewFile("module")}>
+                      <Braces className="size-13 text-[#8b5cf6]" />
+                      <span>Module (.js)</span>
+                    </UiSdkMenuItem>
+                    <UiSdkMenuItem onSelect={() => onNewFile("data")}>
+                      <Sheet className="size-13 text-[#10b981]" />
+                      <span>Test Data (.csv/.json)</span>
+                    </UiSdkMenuItem>
+                    <UiSdkMenuSeparator />
+                    <UiSdkMenuItem onSelect={onNewProject}>
+                      <FolderPlus className="size-13 text-secondary" />
+                      <span>New Project</span>
+                    </UiSdkMenuItem>
+                  </UiSdkMenuContent>
+                </UiSdkMenu>
+              )}
+
               {props.onToggleSide && (
                 <button
                   type="button"
@@ -328,7 +406,7 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
                       ? "Move Explorer to right"
                       : "Move Explorer to left"
                   }
-                  className="lt-toolbar-btn ml-auto"
+                  className="lt-toolbar-btn"
                 >
                   {props.sidebarSide === "left" ? (
                     <PanelRight className="size-12" />
@@ -338,149 +416,73 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
                 </button>
               )}
             </div>
-
-            {view === "files" && (
-              <>
-                {/* Project Switcher */}
-                <UiSdkMenu>
-                  <UiSdkMenuTrigger className="flex h-30 w-full min-w-0 items-center gap-6 rounded-control border border-line bg-field px-8 text-left transition-colors hover:bg-subtle/50">
-                    <span className="flex size-18 shrink-0 items-center justify-center rounded-mark bg-action text-eyebrow text-on-action">
-                      {(project?.name ?? "?").slice(0, 1).toUpperCase()}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-caption font-medium text-primary">
-                      {project?.name ?? "No project"}
-                    </span>
-                    {project?.shared && <Users className="size-12 shrink-0 text-secondary" />}
-                    <ChevronDown className="size-12 shrink-0 text-secondary" />
-                  </UiSdkMenuTrigger>
-                  <UiSdkMenuContent align="end" className="w-240">
-                    <UiSdkMenuGroup>
-                      <UiSdkMenuLabel>Projects</UiSdkMenuLabel>
-                      <div className="max-h-240 overflow-y-auto">
-                        {projects.map((p) => (
-                          <UiSdkMenuItem
-                            key={p.id}
-                            onSelect={() => onSelectProject(p.id)}
-                            className="gap-8"
-                          >
-                            <span className="flex size-14 shrink-0 items-center justify-center">
-                              {p.id === project?.id && <Check className="size-12" />}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                            {p.shared && <Users className="size-12 shrink-0 text-secondary" />}
-                          </UiSdkMenuItem>
-                        ))}
-                      </div>
-                    </UiSdkMenuGroup>
-                    <UiSdkMenuSeparator />
-                    <UiSdkMenuItem onSelect={onNewProject} className="gap-8">
-                      <Plus className="size-14 shrink-0" /> New project
-                    </UiSdkMenuItem>
-                    {project && (
-                      <UiSdkMenuItem onSelect={onProjectSettings} className="gap-8">
-                        <Settings2 className="size-14 shrink-0" /> Project settings
-                      </UiSdkMenuItem>
-                    )}
-                    {project?.canManage && (
-                      <UiSdkMenuItem destructive onSelect={onDeleteProject} className="gap-8">
-                        <Trash2 className="size-14 shrink-0" /> Delete project
-                      </UiSdkMenuItem>
-                    )}
-                  </UiSdkMenuContent>
-                </UiSdkMenu>
-
-                {/* File Filter */}
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-0 top-1/2 size-13 -translate-y-1/2 text-secondary/70" />
-                  <Input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter files"
-                    className="h-26 border-0 bg-transparent pl-22 shadow-none focus-visible:ring-0"
-                  />
-                </div>
-
-                {/* Action Buttons */}
-                <div className="flex items-center justify-between gap-6">
-                  <div className="flex items-center gap-6">
-                    <UiSdkMenu>
-                      <UiSdkMenuTrigger
-                        disabled={!project}
-                        className="inline-flex h-24 items-center justify-center gap-4 rounded-control border border-line bg-canvas px-8 text-caption font-medium text-primary hover:bg-subtle disabled:pointer-events-none disabled:opacity-50"
-                      >
-                        <Plus className="size-12" /> New
-                      </UiSdkMenuTrigger>
-                      <UiSdkMenuContent align="start" className="w-180 text-caption">
-                        <UiSdkMenuItem onSelect={() => onNewFile("scenario")}>
-                          <FileCode2 className="size-13 text-[#3b82f6]" />
-                          <span>Scenario (.js)</span>
-                        </UiSdkMenuItem>
-                        <UiSdkMenuItem onSelect={() => onNewFile("module")}>
-                          <Braces className="size-13 text-[#8b5cf6]" />
-                          <span>Module (.js)</span>
-                        </UiSdkMenuItem>
-                        <UiSdkMenuItem onSelect={() => onNewFile("data")}>
-                          <Sheet className="size-13 text-[#10b981]" />
-                          <span>Test Data (.csv/.json)</span>
-                        </UiSdkMenuItem>
-                        <UiSdkMenuSeparator />
-                        <UiSdkMenuItem onSelect={onNewProject}>
-                          <FolderPlus className="size-13 text-secondary" />
-                          <span>New Project</span>
-                        </UiSdkMenuItem>
-                      </UiSdkMenuContent>
-                    </UiSdkMenu>
-
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={!project}
-                      className="h-24 gap-4 border-line px-8 text-caption"
-                      onClick={() => onNewFile("scenario")}
-                      title="Create new k6 scenario"
-                    >
-                      <FileCode2 className="size-12 text-[#3b82f6]" /> Scenario
-                    </Button>
-                  </div>
-                  <span className="font-mono text-[10px] text-secondary">{files.length}</span>
-                </div>
-              </>
-            )}
-
-            {view === "history" && (
-              <>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-0 top-1/2 size-13 -translate-y-1/2 text-secondary/70" />
-                  <Input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search runs or runners"
-                    className="h-26 border-0 bg-transparent pl-22 shadow-none focus-visible:ring-0"
-                  />
-                </div>
-                <div className="flex items-center gap-4">
-                  {(["all", "passed", "failed"] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => setHistoryFilter(f)}
-                      className={cn(
-                        "cursor-pointer rounded-control border px-8 py-3 text-[11px] font-medium capitalize transition-colors",
-                        historyFilter === f
-                          ? "border-line bg-canvas text-primary shadow-2xs"
-                          : "border-transparent text-secondary hover:bg-subtle hover:text-primary",
-                      )}
-                    >
-                      {f}
-                    </button>
-                  ))}
-                  <span className="ml-auto font-mono text-[10px] text-secondary">
-                    {filteredRuns.length}
-                  </span>
-                </div>
-              </>
-            )}
           </div>
+
+          {/* Row 2: h-28 Compact Filter — aligned pixel-for-pixel with Breadcrumb & Monitor bar */}
+          {view === "files" && (
+            <div className="flex h-28 shrink-0 items-center gap-6 border-b border-line bg-canvas px-10">
+              <Search className="size-12 shrink-0 text-secondary/70" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter files…"
+                aria-label="Filter files"
+                className="min-w-0 flex-1 bg-transparent text-caption text-primary placeholder:text-secondary/70 focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear filter"
+                  onClick={() => setQuery("")}
+                  className="cursor-pointer text-[11px] leading-none text-secondary hover:text-primary"
+                >
+                  ×
+                </button>
+              )}
+              <span className="shrink-0 font-mono text-[10px] tabular-nums text-secondary/80">
+                {visibleFiles.length}
+              </span>
+            </div>
+          )}
+
+          {/* Non-files view filter/controls container */}
+          {view !== "files" && (
+            <div className="flex flex-col gap-8 border-b border-line px-12 py-10 empty:hidden">
+              {view === "history" && (
+                <>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-0 top-1/2 size-13 -translate-y-1/2 text-secondary/70" />
+                    <Input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Search runs or runners"
+                      className="h-26 border-0 bg-transparent pl-22 shadow-none focus-visible:ring-0"
+                    />
+                  </div>
+                  <div className="flex items-center gap-4">
+                    {(["all", "passed", "failed"] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setHistoryFilter(f)}
+                        className={cn(
+                          "cursor-pointer rounded-control border px-8 py-3 text-[11px] font-medium capitalize transition-colors",
+                          historyFilter === f
+                            ? "border-line bg-canvas text-primary shadow-2xs"
+                            : "border-transparent text-secondary hover:bg-subtle hover:text-primary",
+                        )}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                    <span className="ml-auto font-mono text-[10px] text-secondary">
+                      {filteredRuns.length}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Body */}
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-6 py-6 [scrollbar-width:thin]">
