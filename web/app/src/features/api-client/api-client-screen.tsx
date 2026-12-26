@@ -3066,6 +3066,9 @@ export function ApiClientScreen() {
           activeCollection={
             codeTab?.collectionId ? (details[codeTab.collectionId] ?? null) : null
           }
+          activeEnvironment={activeEnvironment}
+          sessionVars={sessionVars}
+          tunnelOptions={tunnelOptions}
           onClose={() => setCodeTab(null)}
         />
         <TransferRequestDialog

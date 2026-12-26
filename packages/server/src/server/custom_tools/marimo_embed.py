@@ -262,6 +262,9 @@ def warmup_marimo_imports() -> None:
     without delaying Harsha server startup.
     """
     try:
+        from server.paths import ensure_marimo_xdg_env
+
+        ensure_marimo_xdg_env()
         _ensure_sdk_on_sys_path()
         import marimo._server.main  # noqa: F401
         import marimo._server.session_manager  # noqa: F401
@@ -286,6 +289,9 @@ def _build_inprocess_starlette_app(
 
     Supports both ``run`` (App View) and ``edit`` (full Marimo editor UI).
     """
+    from server.paths import ensure_marimo_xdg_env
+
+    ensure_marimo_xdg_env()
     _ensure_sdk_on_sys_path()
 
     from marimo._config.config import PartialMarimoConfig

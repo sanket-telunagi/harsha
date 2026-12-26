@@ -10,6 +10,7 @@ import type {
   BodyType,
   CollectionContent,
   CollectionDetail,
+  EnvironmentDetail,
   ExecuteInput,
   ExecuteResponse,
   HeaderItem,
@@ -22,6 +23,7 @@ import type {
   RouteConfig,
 } from "./api";
 import { HTTP_METHODS } from "./api";
+import { looksSecret } from "./environment-import";
 
 export interface DraftTab {
   key: string;
@@ -741,10 +743,120 @@ function normalizeSnippetUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
+type VarResolver = (text: string) => string;
+
+const identityResolver: VarResolver = (text) => text;
+
+export interface SnippetVarSummary {
+  resolvedCount: number;
+  maskedSecrets: string[];
+}
+
+export interface SnippetOptions {
+  collection?: CollectionDetail | null;
+  includeCollection?: boolean;
+  resolveVariables?: boolean;
+  environment?: EnvironmentDetail | null;
+  sessionVars?: Record<string, string>;
+  includeProxy?: boolean;
+  tunnelOptions?: Array<{ value: string; label: string; group: string }>;
+  compact?: boolean;
+  verbose?: boolean;
+  includeTimeout?: boolean;
+}
+
+const SKIP_VAR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function buildSnippetVarMaps(
+  options?: Pick<SnippetOptions, "collection" | "environment" | "sessionVars">,
+): { safeValues: Map<string, string>; secretKeys: Set<string> } {
+  const safeValues = new Map<string, string>();
+  const secretKeys = new Set<string>();
+
+  for (const v of options?.collection?.content.variables ?? []) {
+    const key = v.key.trim();
+    if (!v.enabled || !key || SKIP_VAR_KEYS.has(key)) continue;
+    if (looksSecret(key)) {
+      secretKeys.add(key);
+      safeValues.delete(key);
+    } else if (!secretKeys.has(key)) {
+      safeValues.set(key, v.value);
+    }
+  }
+
+  for (const v of options?.environment?.variables ?? []) {
+    const key = v.key.trim();
+    if (!v.enabled || !key || SKIP_VAR_KEYS.has(key)) continue;
+    if (v.secret || looksSecret(key)) {
+      secretKeys.add(key);
+      safeValues.delete(key);
+    } else if (!secretKeys.has(key)) {
+      safeValues.set(key, v.value);
+    }
+  }
+
+  for (const [rawKey, value] of Object.entries(options?.sessionVars ?? {})) {
+    const key = rawKey.trim();
+    if (!key || SKIP_VAR_KEYS.has(key)) continue;
+    if (looksSecret(key)) {
+      secretKeys.add(key);
+      safeValues.delete(key);
+    } else if (!secretKeys.has(key)) {
+      safeValues.set(key, value);
+    }
+  }
+
+  return { safeValues, secretKeys };
+}
+
+function createSnippetResolver(
+  options?: Pick<SnippetOptions, "collection" | "environment" | "sessionVars">,
+): { resolve: VarResolver; getSummary: () => SnippetVarSummary } {
+  const { safeValues, secretKeys } = buildSnippetVarMaps(options);
+  const resolvedKeys = new Set<string>();
+  const maskedSecrets = new Set<string>();
+
+  const resolve: VarResolver = (text) => {
+    if (!text || !text.includes("{{")) return text;
+    return text.replace(VAR_RE, (full, name: string) => {
+      if (secretKeys.has(name)) {
+        maskedSecrets.add(name);
+        return full;
+      }
+      if (safeValues.has(name)) {
+        resolvedKeys.add(name);
+        return safeValues.get(name)!;
+      }
+      return full;
+    });
+  };
+
+  return {
+    resolve,
+    getSummary: () => ({
+      resolvedCount: resolvedKeys.size,
+      maskedSecrets: [...maskedSecrets],
+    }),
+  };
+}
+
+/**
+ * Resolves enabled non-secret `{{name}}` placeholders (Collection → Environment → Session).
+ * Secret keys (`environment.secret === true` or `looksSecret(key)`) always stay masked.
+ */
+export function resolveSnippetVariables(
+  text: string,
+  options?: Pick<SnippetOptions, "collection" | "environment" | "sessionVars">,
+): { text: string; summary: SnippetVarSummary } {
+  const { resolve, getSummary } = createSnippetResolver(options);
+  return { text: resolve(text), summary: getSummary() };
+}
+
 function effectiveHeaders(
   tab: DraftTab,
   collection?: CollectionDetail | null,
   includeCollection = false,
+  resolve: VarResolver = identityResolver,
 ): HeaderItem[] {
   const requestHeaders = tab.data.headers.filter((h) => h.enabled && h.name.trim());
   const ownNames = new Set(requestHeaders.map((h) => h.name.trim().toLowerCase()));
@@ -754,12 +866,12 @@ function effectiveHeaders(
     for (const h of collection.content.headers) {
       const name = h.name.trim();
       if (h.enabled && name && !ownNames.has(name.toLowerCase())) {
-        headers.push({ name, value: h.value, enabled: true });
+        headers.push({ name: resolve(name), value: resolve(h.value), enabled: true });
       }
     }
   }
   for (const h of requestHeaders) {
-    headers.push({ ...h, name: h.name.trim() });
+    headers.push({ ...h, name: resolve(h.name.trim()), value: resolve(h.value) });
   }
 
   let auth = tab.data.auth;
@@ -768,9 +880,9 @@ function effectiveHeaders(
     auth = inherited && inherited.type !== "inherit" ? inherited : { type: "none" };
   }
   if (auth.type === "bearer" && auth.token)
-    headers.push({ name: "Authorization", value: `Bearer ${auth.token}`, enabled: true });
+    headers.push({ name: "Authorization", value: `Bearer ${resolve(auth.token)}`, enabled: true });
   if (auth.type === "basic") {
-    const raw = `${auth.username ?? ""}:${auth.password ?? ""}`;
+    const raw = `${resolve(auth.username ?? "")}:${resolve(auth.password ?? "")}`;
     headers.push({
       name: "Authorization",
       value: `Basic ${btoa(unescape(encodeURIComponent(raw)))}`,
@@ -778,7 +890,7 @@ function effectiveHeaders(
     });
   }
   if (auth.type === "api_key" && auth.key && auth.add_to !== "query") {
-    headers.push({ name: auth.key, value: auth.value ?? "", enabled: true });
+    headers.push({ name: resolve(auth.key), value: resolve(auth.value ?? ""), enabled: true });
   }
   const has = (n: string) => headers.some((h) => h.name.toLowerCase() === n);
   if (tab.data.body_type === "json" && !has("content-type"))
@@ -797,8 +909,9 @@ function effectiveUrl(
   tab: DraftTab,
   collection?: CollectionDetail | null,
   includeCollection = false,
+  resolve: VarResolver = identityResolver,
 ): string {
-  const base = normalizeSnippetUrl(tab.url);
+  const base = normalizeSnippetUrl(resolve(tab.url));
   if (!base) return "";
   let auth = tab.data.auth;
   if (auth.type === "inherit" && includeCollection && collection) {
@@ -808,49 +921,99 @@ function effectiveUrl(
   if (auth.type === "api_key" && auth.add_to === "query" && auth.key) {
     return urlWithParams(base, [
       ...parseQuery(base),
-      { key: auth.key, value: auth.value ?? "", enabled: true },
+      { key: resolve(auth.key), value: resolve(auth.value ?? ""), enabled: true },
     ]);
   }
   return base;
 }
 
-function textBody(tab: DraftTab): string | null {
+function textBody(tab: DraftTab, resolve: VarResolver = identityResolver): string | null {
   const { body_type, body_content } = tab.data;
-  if (body_type === "json" || body_type === "raw") return body_content || null;
+  if (body_type === "json" || body_type === "raw") {
+    return body_content ? resolve(body_content) : null;
+  }
   if (body_type === "x-www-form-urlencoded") {
     const rows = parseFormRows(body_content).filter((r) => r.enabled && r.key);
     return rows.length
-      ? rows.map((r) => `${encodeURIComponent(r.key)}=${encodeURIComponent(r.value)}`).join("&")
+      ? rows
+          .map((r) => `${encodeURIComponent(resolve(r.key))}=${encodeURIComponent(resolve(r.value))}`)
+          .join("&")
       : null;
   }
   return null;
 }
 
-export type SnippetLang = "curl" | "curl-ps" | "fetch" | "python" | "httpie";
-
-export interface SnippetOptions {
-  collection?: CollectionDetail | null;
-  includeCollection?: boolean;
-  compact?: boolean;
-  verbose?: boolean;
-  includeTimeout?: boolean;
-}
-
-export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOptions): string {
+function buildSnippetParts(tab: DraftTab, options?: SnippetOptions) {
   const includeCollection = Boolean(options?.includeCollection && options?.collection);
-  const url = effectiveUrl(tab, options?.collection, includeCollection);
-  const headers = effectiveHeaders(tab, options?.collection, includeCollection);
-  const body = textBody(tab);
+  const resolverState = options?.resolveVariables ? createSnippetResolver(options) : null;
+  const resolve = resolverState?.resolve ?? identityResolver;
+  const url = effectiveUrl(tab, options?.collection, includeCollection, resolve);
+  const headers = effectiveHeaders(tab, options?.collection, includeCollection, resolve);
+  const body = textBody(tab, resolve);
   const binaryMeta =
     tab.data.body_type === "binary" ? parseBinaryMeta(tab.data.body_content) : null;
   const formRows =
     tab.data.body_type === "form-data"
-      ? parseFormRows(tab.data.body_content).filter((r) => r.enabled && r.key)
+      ? parseFormRows(tab.data.body_content)
+          .filter((r) => r.enabled && r.key)
+          .map((r) => ({
+            ...r,
+            key: resolve(r.key),
+            value: r.type === "file" ? r.value : resolve(r.value),
+          }))
       : [];
+  const route = resolveEffectiveRoute(tab.data, options?.collection?.content);
+  const routeLabel =
+    route.mode === "direct"
+      ? null
+      : (options?.tunnelOptions?.find((o) => o.value === route.value)?.label ??
+          (route.mode === "tunnel"
+            ? `SSH Tunnel (${route.tunnel_id})`
+            : `Tunnel Target (${route.tunnel_target_id})`));
+  return {
+    url,
+    headers,
+    body,
+    binaryMeta,
+    formRows,
+    route,
+    routeLabel,
+    varSummary: resolverState?.getSummary() ?? { resolvedCount: 0, maskedSecrets: [] },
+  };
+}
+
+/**
+ * Reports how many non-secret variables would be resolved and which secret
+ * variable names are kept masked for the current request snippet.
+ */
+export function analyzeSnippetVars(tab: DraftTab, options?: SnippetOptions): SnippetVarSummary {
+  return buildSnippetParts(tab, { ...options, resolveVariables: true }).varSummary;
+}
+
+export type SnippetLang = "curl" | "curl-ps" | "fetch" | "python" | "httpie";
+
+export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOptions): string {
+  const { url, headers, body, binaryMeta, formRows, route, routeLabel } = buildSnippetParts(
+    tab,
+    options,
+  );
   const compact = Boolean(options?.compact);
   const verbose = Boolean(options?.verbose);
   const timeoutSec = Math.max(1, Math.round(tab.data.timeout_seconds || 30));
   const includeTimeout = Boolean(options?.includeTimeout);
+  const includeProxy = Boolean(options?.includeProxy);
+  const originSuffix = route.inherited ? " (inherited from collection)" : "";
+  const routeKind = route.mode === "target" ? "Tunnel Target" : "SSH Tunnel";
+  const proxyCommentPrefix = lang === "fetch" ? "//" : "#";
+  const proxyComment = includeProxy
+    ? route.mode === "direct"
+      ? `${proxyCommentPrefix} No proxy (Direct egress)`
+      : `${proxyCommentPrefix} Proxy / ${routeKind}: ${routeLabel}${originSuffix}${
+          lang === "fetch" ? " (configure via undici ProxyAgent or HTTPS_PROXY)" : ""
+        }`
+    : "";
+  const withComment = (code: string) => (proxyComment ? `${proxyComment}\n${code}` : code);
+  const useProxy = includeProxy && route.mode !== "direct";
 
   if (lang === "curl") {
     const quote = sq;
@@ -859,6 +1022,7 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOpt
       verbose ? "-v" : "",
       tab.data.follow_redirects ? "--location" : "",
       !tab.data.tls_verify ? "--insecure" : "",
+      useProxy ? `--proxy ${quote("socks5h://127.0.0.1:1080")}` : "",
       includeTimeout ? `--max-time ${timeoutSec}` : "",
     ].filter(Boolean);
     const urlToken = url ? quote(url) : "''";
@@ -880,7 +1044,7 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOpt
       }
     }
     parts.push(...leadFlags);
-    return compact ? parts.join(" ") : parts.join(" \\\n  ");
+    return withComment(compact ? parts.join(" ") : parts.join(" \\\n  "));
   }
 
   if (lang === "curl-ps") {
@@ -902,8 +1066,9 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOpt
     if (verbose) parts.push("-v");
     if (!tab.data.tls_verify) parts.push("--insecure");
     if (tab.data.follow_redirects) parts.push("--location");
+    if (useProxy) parts.push(`--proxy ${pq("socks5h://127.0.0.1:1080")}`);
     if (includeTimeout) parts.push(`--max-time ${timeoutSec}`);
-    return compact ? parts.join(" ") : parts.join(" `\n  ");
+    return withComment(compact ? parts.join(" ") : parts.join(" `\n  "));
   }
 
   if (lang === "fetch") {
@@ -934,7 +1099,7 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOpt
         "",
       );
     }
-    return lines.join("\n");
+    return withComment(lines.join("\n"));
   }
   if (lang === "python") {
     const lines = [
@@ -966,20 +1131,24 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOpt
           .join(", ")}},`,
       );
     if (!tab.data.tls_verify) lines.push("    verify=False,");
+    if (useProxy)
+      lines.push(
+        '    proxies={"http": "socks5h://127.0.0.1:1080", "https": "socks5h://127.0.0.1:1080"},',
+      );
     lines.push(
       `    allow_redirects=${tab.data.follow_redirects ? "True" : "False"},`,
       `    timeout=${timeoutSec},`,
       ")",
       "print(response.status_code, response.text)",
     );
-    return lines.join("\n");
+    return withComment(lines.join("\n"));
   }
   const parts = [
-    `http ${verbose ? "--verbose " : ""}${tab.data.tls_verify ? "" : "--verify=no "}${tab.data.follow_redirects ? "--follow " : ""}${includeTimeout ? `--timeout=${timeoutSec} ` : ""}${tab.method} ${sq(url)}`,
+    `http ${verbose ? "--verbose " : ""}${tab.data.tls_verify ? "" : "--verify=no "}${tab.data.follow_redirects ? "--follow " : ""}${useProxy ? "--proxy=http:http://127.0.0.1:8080 --proxy=https:http://127.0.0.1:8080 " : ""}${includeTimeout ? `--timeout=${timeoutSec} ` : ""}${tab.method} ${sq(url)}`,
   ];
   for (const h of headers) parts.push(sq(`${h.name}:${h.value}`));
-  if (body) return `printf %s ${sq(body)} | ${parts.join(" ")}`;
-  return compact ? parts.join(" ") : parts.join(" \\\n  ");
+  if (body) return withComment(`printf %s ${sq(body)} | ${parts.join(" ")}`);
+  return withComment(compact ? parts.join(" ") : parts.join(" \\\n  "));
 }
 
 // --- display helpers ---

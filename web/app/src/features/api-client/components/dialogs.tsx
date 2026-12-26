@@ -14,6 +14,7 @@ import {
   Lock,
   Minimize2,
   Plus,
+  ShieldCheck,
   Terminal,
   Trash2,
   WrapText,
@@ -77,6 +78,7 @@ import {
 } from "../export-service";
 import { generateLoadScriptBundle, type LoadScriptTab } from "../load-generators";
 import {
+  analyzeSnippetVars,
   type DraftTab,
   formatBytes,
   routeConfigToValue,
@@ -1690,10 +1692,16 @@ const LANGS: { value: SnippetLang; label: string; language: CodeMirrorLanguage; 
 export function CodeDialog({
   tab,
   activeCollection,
+  activeEnvironment,
+  sessionVars,
+  tunnelOptions,
   onClose,
 }: {
   tab: DraftTab | null;
   activeCollection?: CollectionDetail | null;
+  activeEnvironment?: EnvironmentDetail | null;
+  sessionVars?: Record<string, string>;
+  tunnelOptions?: TunnelOption[];
   onClose: () => void;
 }) {
   const [lang, setLang] = useState<SnippetLang>("curl");
@@ -1704,10 +1712,25 @@ export function CodeDialog({
   const [verbose, setVerbose] = useState(false);
   const [includeTimeout, setIncludeTimeout] = useState(false);
   const [includeCollection, setIncludeCollection] = useState(true);
+  const [resolveVariables, setResolveVariables] = useState(false);
+  const [includeProxy, setIncludeProxy] = useState(false);
 
   const langSpec = LANGS.find((l) => l.value === lang) ?? LANGS[0]!;
   const supportsShellOpts = lang === "curl" || lang === "curl-ps" || lang === "httpie";
   const hasCollection = Boolean(activeCollection);
+
+  const varSummary = useMemo(
+    () =>
+      tab && resolveVariables
+        ? analyzeSnippetVars(tab, {
+            collection: activeCollection,
+            includeCollection: hasCollection && includeCollection,
+            environment: activeEnvironment,
+            sessionVars,
+          })
+        : { resolvedCount: 0, maskedSecrets: [] },
+    [tab, resolveVariables, activeCollection, hasCollection, includeCollection, activeEnvironment, sessionVars],
+  );
 
   const code = useMemo(
     () =>
@@ -1715,12 +1738,31 @@ export function CodeDialog({
         ? toSnippet(tab, lang, {
             collection: activeCollection,
             includeCollection: hasCollection && includeCollection,
+            resolveVariables,
+            environment: activeEnvironment,
+            sessionVars,
+            includeProxy,
+            tunnelOptions,
             compact,
             verbose,
             includeTimeout,
           })
         : "",
-    [tab, lang, activeCollection, hasCollection, includeCollection, compact, verbose, includeTimeout],
+    [
+      tab,
+      lang,
+      activeCollection,
+      hasCollection,
+      includeCollection,
+      resolveVariables,
+      activeEnvironment,
+      sessionVars,
+      includeProxy,
+      tunnelOptions,
+      compact,
+      verbose,
+      includeTimeout,
+    ],
   );
 
   const lineCount = useMemo(() => (code ? code.split("\n").length : 0), [code]);
@@ -1770,8 +1812,34 @@ export function CodeDialog({
               </span>
             )}
           </div>
-          <DialogDescription className="mt-2 text-[11.5px]">
-            Variables stay as <code className="font-mono">{"{{name}}"}</code> placeholders.
+          <DialogDescription className="mt-2 flex flex-wrap items-center gap-6 text-[11.5px]">
+            {resolveVariables ? (
+              <>
+                <span className="text-secondary">
+                  Resolved {varSummary.resolvedCount}{" "}
+                  {varSummary.resolvedCount === 1 ? "variable" : "variables"}.
+                </span>
+                {varSummary.maskedSecrets.length > 0 ? (
+                  <span className="inline-flex items-center gap-4 rounded-control border border-amber-500/30 bg-amber-500/10 px-6 py-1 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                    <Lock className="size-10 shrink-0" />
+                    <span>
+                      Kept {varSummary.maskedSecrets.length}{" "}
+                      {varSummary.maskedSecrets.length === 1 ? "secret" : "secrets"} masked:{" "}
+                      <code className="font-mono">{varSummary.maskedSecrets.join(", ")}</code>
+                    </span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-4 rounded-control border border-emerald-500/30 bg-emerald-500/10 px-6 py-1 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck className="size-10 shrink-0" />
+                    <span>Secrets stay masked</span>
+                  </span>
+                )}
+              </>
+            ) : (
+              <span>
+                Variables stay as <code className="font-mono">{"{{name}}"}</code> placeholders.
+              </span>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -1841,6 +1909,26 @@ export function CodeDialog({
                 </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setResolveVariables((v) => !v)}
+              className={toggleBtn(resolveVariables)}
+              aria-pressed={resolveVariables}
+              title="Resolve non-secret variables (Collection → Environment → Session). Secret keys always stay masked."
+            >
+              <ShieldCheck className="size-11" />
+              <span>Resolve vars</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncludeProxy((v) => !v)}
+              className={toggleBtn(includeProxy)}
+              aria-pressed={includeProxy}
+              title="Include proxy or SSH tunnel routing lines"
+            >
+              <Globe className="size-11" />
+              <span>Include proxy</span>
+            </button>
             <button
               type="button"
               onClick={() => setIncludeTimeout((v) => !v)}

@@ -337,6 +337,9 @@ def _apply_element_value(el: Any, raw_val: Any) -> None:
 def run_notebook_headless(
     notebook_path: Path, params: dict[str, Any]
 ) -> dict[str, Any]:
+    from server.paths import ensure_marimo_xdg_env
+
+    ensure_marimo_xdg_env()
     import marimo as mo
     from marimo._plugins.ui._core.ui_element import UIElement
     from marimo._plugins.ui._impl.input import form as MarimoForm

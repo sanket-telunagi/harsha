@@ -9,6 +9,7 @@ import {
   transpileScriptToLoadRunner,
 } from "../src/features/api-client/load-generators";
 import {
+  analyzeSnippetVars,
   applyCookieJarUpdates,
   bulkTextToRows,
   formatJsonWithTemplates,
@@ -21,6 +22,7 @@ import {
   parseQuery,
   prettyFormatMarkup,
   resolveEffectiveRoute,
+  resolveSnippetVariables,
   routeConfigToValue,
   rowsToBulkText,
   type StoredCookie,
@@ -259,6 +261,197 @@ describe("toSnippet", () => {
     expect(ps).toContain('curl.exe -X POST "https://api.example.com/orders"');
     expect(ps).toContain("`\n  ");
     expect(ps).toContain('`\"a`\":1');
+  });
+
+  it("resolves non-secret variables securely without leaking secrets", () => {
+    const col = {
+      summary: {
+        id: "c1",
+        name: "Orders",
+        description: null,
+        owner: { id: "u1", full_name: "Ada" },
+        team_id: null,
+        team_access: "none" as const,
+        access: "owner" as const,
+        can_manage: true,
+        revision: 1,
+        request_count: 1,
+        created_at: 0,
+        updated_at: 0,
+      },
+      content: {
+        folders: [],
+        auth: { type: "none" as const },
+        headers: [{ name: "X-Region", value: "{{region}}", enabled: true }],
+        variables: [
+          { key: "base_url", value: "https://col.test", enabled: true },
+          { key: "region", value: "us-east-1", enabled: true },
+          { key: "stage", value: "col", enabled: true },
+          { key: "custom_secret", value: "col-should-not-leak", enabled: true },
+        ],
+      },
+      requests: [],
+    };
+    const env = {
+      summary: {
+        id: "e1",
+        name: "Prod",
+        owner: { id: "u1", full_name: "Ada" },
+        team_id: null,
+        team_access: "none" as const,
+        access: "owner" as const,
+        can_manage: true,
+        variable_count: 4,
+        created_at: 0,
+        updated_at: 0,
+      },
+      variables: [
+        { key: "base_url", value: "https://env.test", secret: false, enabled: true },
+        { key: "api_key", value: "super-secret-key", secret: false, enabled: true },
+        { key: "custom_secret", value: "top-secret-flag", secret: true, enabled: true },
+        { key: "stage", value: "env", secret: false, enabled: true },
+      ],
+    };
+    const sessionVars = {
+      stage: "session",
+      password: "session-password-value",
+      custom_secret: "session-should-not-leak",
+    };
+    const tab = newDraft({
+      method: "POST",
+      url: "{{base_url}}/{{stage}}/orders",
+      data: {
+        ...newDraft().data,
+        headers: [
+          { name: "X-Api-Key", value: "{{api_key}}", enabled: true },
+          { name: "X-Custom", value: "{{custom_secret}}", enabled: true },
+          { name: "X-Pass", value: "{{password}}", enabled: true },
+        ],
+        body_type: "json",
+        body_content: '{"env":"{{stage}}"}',
+      },
+    });
+
+    const summary = analyzeSnippetVars(tab, {
+      collection: col,
+      includeCollection: true,
+      environment: env,
+      sessionVars,
+    });
+    expect(summary.resolvedCount).toBe(3);
+    expect(summary.maskedSecrets).toEqual(["api_key", "custom_secret", "password"]);
+
+    const curl = toSnippet(tab, "curl", {
+      collection: col,
+      includeCollection: true,
+      resolveVariables: true,
+      environment: env,
+      sessionVars,
+    });
+    expect(curl).toContain("https://env.test/session/orders");
+    expect(curl).toContain("-H 'X-Region: us-east-1'");
+    expect(curl).toContain(`--data-raw '{"env":"session"}'`);
+    expect(curl).toContain("-H 'X-Api-Key: {{api_key}}'");
+    expect(curl).toContain("-H 'X-Custom: {{custom_secret}}'");
+    expect(curl).toContain("-H 'X-Pass: {{password}}'");
+    expect(curl).not.toContain("super-secret-key");
+    expect(curl).not.toContain("top-secret-flag");
+    expect(curl).not.toContain("col-should-not-leak");
+    expect(curl).not.toContain("session-should-not-leak");
+    expect(curl).not.toContain("session-password-value");
+
+    const single = resolveSnippetVariables("{{base_url}}?k={{api_key}}", { environment: env });
+    expect(single.text).toBe("https://env.test?k={{api_key}}");
+    expect(single.summary.maskedSecrets).toEqual(["api_key"]);
+  });
+
+  it("emits proxy and tunnel routing lines across snippet languages when includeProxy is enabled", () => {
+    const col = {
+      summary: {
+        id: "c1",
+        name: "Private",
+        description: null,
+        owner: { id: "u1", full_name: "Ada" },
+        team_id: null,
+        team_access: "none" as const,
+        access: "owner" as const,
+        can_manage: true,
+        revision: 1,
+        request_count: 1,
+        created_at: 0,
+        updated_at: 0,
+      },
+      content: {
+        folders: [],
+        auth: { type: "none" as const },
+        headers: [],
+        variables: [],
+        route: { mode: "tunnel" as const, tunnel_id: "t1", tunnel_target_id: null },
+      },
+      requests: [],
+    };
+    const tunnelOptions = [
+      { value: "tunnel:t1", label: "jump_host (SSH Tunnel)", group: "SSH Tunnels (Dynamic)" },
+    ];
+    const inheritedTab = newDraft({
+      method: "GET",
+      url: "https://internal.test/health",
+      data: { ...newDraft().data, route_mode: "inherit", tunnel_id: null, tunnel_target_id: null },
+    });
+
+    const curl = toSnippet(inheritedTab, "curl", {
+      collection: col,
+      includeProxy: true,
+      tunnelOptions,
+    });
+    expect(curl).toContain("# Proxy / SSH Tunnel: jump_host (SSH Tunnel) (inherited from collection)");
+    expect(curl).toContain("--proxy 'socks5h://127.0.0.1:1080'");
+
+    const ps = toSnippet(inheritedTab, "curl-ps", {
+      collection: col,
+      includeProxy: true,
+      tunnelOptions,
+    });
+    expect(ps).toContain("# Proxy / SSH Tunnel: jump_host (SSH Tunnel) (inherited from collection)");
+    expect(ps).toContain('--proxy "socks5h://127.0.0.1:1080"');
+
+    const fetchCode = toSnippet(inheritedTab, "fetch", {
+      collection: col,
+      includeProxy: true,
+      tunnelOptions,
+    });
+    expect(fetchCode).toContain("// Proxy / SSH Tunnel: jump_host (SSH Tunnel) (inherited from collection)");
+
+    const python = toSnippet(inheritedTab, "python", {
+      collection: col,
+      includeProxy: true,
+      tunnelOptions,
+    });
+    expect(python).toContain("# Proxy / SSH Tunnel: jump_host (SSH Tunnel) (inherited from collection)");
+    expect(python).toContain('proxies={"http": "socks5h://127.0.0.1:1080", "https": "socks5h://127.0.0.1:1080"}');
+
+    const httpie = toSnippet(inheritedTab, "httpie", {
+      collection: col,
+      includeProxy: true,
+      tunnelOptions,
+    });
+    expect(httpie).toContain("# Proxy / SSH Tunnel: jump_host (SSH Tunnel) (inherited from collection)");
+    expect(httpie).toContain("--proxy=http:http://127.0.0.1:8080 --proxy=https:http://127.0.0.1:8080");
+
+    const directTab = newDraft({
+      method: "GET",
+      url: "https://public.test/ping",
+      data: { ...newDraft().data, route_mode: "direct", tunnel_id: null, tunnel_target_id: null },
+    });
+    expect(toSnippet(directTab, "curl", { collection: col, includeProxy: true, tunnelOptions })).toContain(
+      "# No proxy (Direct egress)",
+    );
+    expect(toSnippet(directTab, "fetch", { collection: col, includeProxy: true, tunnelOptions })).toContain(
+      "// No proxy (Direct egress)",
+    );
+    expect(toSnippet(directTab, "curl", { collection: col, includeProxy: false, tunnelOptions })).not.toContain(
+      "proxy",
+    );
   });
 });
 
