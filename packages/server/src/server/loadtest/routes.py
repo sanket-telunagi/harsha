@@ -24,12 +24,15 @@ from server.loadtest.schemas import (
     ProjectsResponse,
     ProvisionRequest,
     ProvisionResponse,
+    RevealSecretRequest,
+    RevealSecretResponse,
     RunDetailResponse,
     RunnerAddressInput,
     RunnerResponse,
     RunnersResponse,
     RunResponse,
     RunsResponse,
+    RunTracesResponse,
     SamplesResponse,
     SaveEnvironmentRequest,
     ScheduleResponse,
@@ -214,6 +217,15 @@ async def runs_samples(
 ) -> SamplesResponse:
     actor, service, _ = _ctx(request)
     return service.samples(actor, run_id, after=after, limit=limit)
+
+
+@get(f"{BASE}/runs/{{run_id:str}}/traces", guards=READ_GUARDS)
+async def runs_traces(
+    request: Request[Any, Any, Any],
+    run_id: FromPath[str],
+) -> RunTracesResponse:
+    actor, service, _ = _ctx(request)
+    return service.run_traces(actor, run_id)
 
 
 @post(f"{BASE}/runs/{{run_id:str}}/cancel", guards=WRITE_GUARDS, status_code=200)
@@ -451,6 +463,24 @@ async def environments_update(
     )
 
 
+@post(
+    f"{PROJECT}/environments/{{environment_id:str}}/secrets/reveal",
+    guards=WRITE_GUARDS,
+    status_code=200,
+)
+async def environments_reveal_secret(
+    request: Request[Any, Any, Any],
+    project_id: FromPath[str],
+    environment_id: FromPath[str],
+    data: RevealSecretRequest,
+) -> RevealSecretResponse:
+    actor, service, request_id = _ctx(request)
+    key, value = await service.projects.reveal_secret(
+        actor, project_id, environment_id, data.key, request_id
+    )
+    return RevealSecretResponse(key=key, value=value)
+
+
 @delete(
     f"{PROJECT}/environments/{{environment_id:str}}",
     guards=WRITE_GUARDS,
@@ -481,6 +511,7 @@ loadtest_handlers = [
     runs_start,
     runs_get,
     runs_samples,
+    runs_traces,
     runs_cancel,
     runs_export_html,
     runs_export_json,
@@ -500,5 +531,6 @@ loadtest_handlers = [
     files_delete,
     environments_create,
     environments_update,
+    environments_reveal_secret,
     environments_delete,
 ]

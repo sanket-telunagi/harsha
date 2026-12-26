@@ -171,6 +171,15 @@ export const loadTestingRoute = createRoute({
   ),
 });
 
+export const loadTestingRunMonitorRoute = createRoute({
+  getParentRoute: parent,
+  path: "/load-testing/runs/$runId",
+  component: lazyRouteComponent(
+    () => import("@/features/loadtesting/components/standalone-monitor-screen"),
+    "StandaloneMonitorScreen",
+  ),
+});
+
 export const schedulesRoute = createRoute({
   getParentRoute: parent,
   path: "/schedules",
@@ -294,6 +303,7 @@ export const authRoutes = [
   apiStudioRoute,
   apiClientRoute,
   loadTestingRoute,
+  loadTestingRunMonitorRoute,
   schedulesRoute,
   toolsRoute,
   toolDetailRoute,

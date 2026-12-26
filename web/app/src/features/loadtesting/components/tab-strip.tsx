@@ -30,7 +30,7 @@ import {
 } from "@/components/ui-sdk/tooltip";
 import { cn } from "@/lib/utils";
 import type { EnvironmentView, FileKind } from "../api";
-import type { Buffer } from "./editor-pane";
+import type { Buffer } from "./editor-group-view";
 
 export interface LoadTestTabStripProps {
   buffers: Buffer[];

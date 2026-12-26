@@ -14,6 +14,8 @@ import {
   Layers,
   Loader2,
   MoreHorizontal,
+  PanelLeft,
+  PanelRight,
   Pencil,
   Play,
   Plus,
@@ -23,6 +25,7 @@ import {
   Settings,
   Settings2,
   Sheet,
+  Square,
   Trash2,
   Type,
   Users,
@@ -65,6 +68,7 @@ import type {
 } from "../api";
 import { formatSeconds } from "../k6-options";
 import { kindIcon } from "./dialogs";
+import { FILE_DRAG_MIME } from "./editor-group-view";
 import type { ReadyInfo } from "./run-panel";
 import { formatWhen, isLive, RunStateBadge } from "./run-status";
 
@@ -112,6 +116,8 @@ function guessKind(folder: string): FileKind {
 export interface LoadTestSidebarProps {
   panelExpanded: boolean;
   onExpand: () => void;
+  sidebarSide?: "left" | "right";
+  onToggleSide?: () => void;
   view: LoadTestSidebarView;
   onViewChange: (view: LoadTestSidebarView) => void;
   projects: ProjectView[];
@@ -124,7 +130,9 @@ export interface LoadTestSidebarProps {
   onNewProject: () => void;
   onProjectSettings: () => void;
   onDeleteProject: () => void;
-  onOpenFile: (file: ProjectFileView) => void;
+  onOpenFile: (file: ProjectFileView, split?: boolean) => void;
+  onMoveFile?: (fileId: string, targetFolder: string) => void;
+  onDropExternalFiles?: (files: FileList) => void;
   onNewFile: (kind: FileKind, folder?: string) => void;
   onRenameFile: (file: ProjectFileView) => void;
   onDuplicateFile: (file: ProjectFileView) => void;
@@ -133,6 +141,11 @@ export interface LoadTestSidebarProps {
   runs: RunView[];
   selectedRunId: string | null;
   onSelectRun: (id: string | null) => void;
+  onStopRun?: (runId: string) => void;
+  traceMode?: "off" | "errors_slow" | "debug";
+  onTraceModeChange?: (mode: "off" | "errors_slow" | "debug") => void;
+  slowThresholdMs?: number;
+  onSlowThresholdChange?: (ms: number) => void;
   schedules: ScheduleView[];
   schedulesLoading: boolean;
   ready: ReadyInfo;
@@ -220,11 +233,31 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
   const enabledSchedules = schedules.filter((s) => s.enabled).length;
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden bg-canvas">
-      {/* 40px Vertical Icon Rail (matching API Client Sidebar) */}
+    <div
+      className={cn(
+        "lt-contain-pane flex h-full min-h-0 overflow-hidden bg-canvas",
+        props.sidebarSide === "left" ? "flex-row" : "flex-row-reverse",
+      )}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          props.onDropExternalFiles?.(e.dataTransfer.files);
+        }
+      }}
+    >
+      {/* 40px Vertical Icon Rail */}
       <nav
         aria-label="Load testing views"
-        className="flex w-40 shrink-0 flex-col items-center gap-4 border-r border-line bg-subtle/30 py-8"
+        className={cn(
+          "flex w-40 shrink-0 flex-col items-center gap-4 bg-subtle/30 py-8",
+          props.sidebarSide === "left" ? "border-r border-line" : "border-l border-line",
+        )}
       >
         {RAIL.map((item) => {
           const Icon = item.icon;
@@ -281,6 +314,29 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
                         ? "Runners"
                         : "Settings"}
               </span>
+              {props.onToggleSide && (
+                <button
+                  type="button"
+                  onClick={props.onToggleSide}
+                  aria-label={
+                    props.sidebarSide === "left"
+                      ? "Move Explorer to right"
+                      : "Move Explorer to left"
+                  }
+                  title={
+                    props.sidebarSide === "left"
+                      ? "Move Explorer to right"
+                      : "Move Explorer to left"
+                  }
+                  className="lt-toolbar-btn ml-auto"
+                >
+                  {props.sidebarSide === "left" ? (
+                    <PanelRight className="size-12" />
+                  ) : (
+                    <PanelLeft className="size-12" />
+                  )}
+                </button>
+              )}
             </div>
 
             {view === "files" && (
@@ -470,6 +526,7 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
                 runs={filteredRuns}
                 selectedRunId={props.selectedRunId}
                 onSelectRun={props.onSelectRun}
+                onStopRun={props.onStopRun}
               />
             ) : view === "schedules" ? (
               <SidebarSchedulesPanel
@@ -490,8 +547,16 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
             ) : (
               <SidebarSettingsPanel
                 project={project}
+                runners={runners}
+                activeRunnerId={props.activeRunnerId}
+                onSelectRunner={props.onSelectRunner}
+                onOpenRunners={props.onOpenRunners}
                 onProjectSettings={onProjectSettings}
                 onDeleteProject={onDeleteProject}
+                traceMode={props.traceMode}
+                onTraceModeChange={props.onTraceModeChange}
+                slowThresholdMs={props.slowThresholdMs}
+                onSlowThresholdChange={props.onSlowThresholdChange}
               />
             )}
           </div>
@@ -518,7 +583,27 @@ function TreeLevel({
       {node.folders.map((folder) => {
         const open = !collapsed.has(folder.path);
         return (
-          <div key={folder.path} role="group" className="flex flex-col">
+          <div
+            key={folder.path}
+            role="group"
+            className="flex flex-col"
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes(FILE_DRAG_MIME)) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "move";
+              }
+            }}
+            onDrop={(e) => {
+              const fileId = e.dataTransfer.getData(FILE_DRAG_MIME);
+              if (fileId && props.onMoveFile) {
+                e.preventDefault();
+                e.stopPropagation();
+                document.body.classList.remove("lt-dragging");
+                props.onMoveFile(fileId, folder.path);
+              }
+            }}
+          >
             <div className="group flex h-26 items-center gap-4 rounded-control pr-4 text-label text-primary hover:bg-subtle/60">
               <button
                 type="button"
@@ -588,8 +673,17 @@ function FileRow({
     <div
       role="treeitem"
       aria-selected={active}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData(FILE_DRAG_MIME, file.id);
+        e.dataTransfer.effectAllowed = "move";
+        document.body.classList.add("lt-dragging");
+      }}
+      onDragEnd={() => {
+        document.body.classList.remove("lt-dragging");
+      }}
       className={cn(
-        "group flex h-26 items-center gap-4 rounded-control border pr-4 text-label transition-colors",
+        "lt-drag-handle group flex h-26 items-center gap-4 rounded-control border pr-4 text-label transition-colors",
         active
           ? "border-line bg-subtle text-primary"
           : "border-transparent text-primary hover:bg-subtle/60",
@@ -597,9 +691,9 @@ function FileRow({
     >
       <button
         type="button"
-        onClick={() => onOpenFile(file)}
+        onClick={(e) => onOpenFile(file, e.ctrlKey || e.metaKey || e.altKey)}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-6 px-6 text-left"
-        title={file.path}
+        title={`${file.path} — drag onto editor edge to split`}
       >
         {kindIcon(file.kind, "size-13 shrink-0")}
         <span className={cn("truncate text-[12px]", active && "font-medium")}>{name}</span>
@@ -655,11 +749,16 @@ function SidebarHistoryList({
   runs,
   selectedRunId,
   onSelectRun,
+  onStopRun,
 }: {
   runs: RunView[];
   selectedRunId: string | null;
   onSelectRun: (id: string | null) => void;
+  onStopRun?: (runId: string) => void;
 }) {
+  const activeRuns = useMemo(() => runs.filter((r) => isLive(r.state)), [runs]);
+  const pastRuns = useMemo(() => runs.filter((r) => !isLive(r.state)), [runs]);
+
   if (runs.length === 0) {
     return (
       <div className="flex flex-col items-center gap-6 px-12 py-24 text-center">
@@ -672,41 +771,98 @@ function SidebarHistoryList({
     );
   }
   return (
-    <ul className="flex flex-col gap-4 p-4">
-      {runs.map((run) => {
-        const duration =
-          run.finishedAt && run.startedAt ? (run.finishedAt - run.startedAt) / 1000 : null;
-        const selected = run.id === selectedRunId;
-        return (
-          <li key={run.id}>
-            <button
-              type="button"
-              onClick={() => onSelectRun(run.id)}
-              className={cn(
-                "flex w-full cursor-pointer flex-col gap-4 rounded-lg border px-10 py-8 text-left transition-colors",
-                selected
-                  ? "border-line-focus/60 bg-subtle text-primary shadow-2xs"
-                  : "border-line bg-field hover:bg-subtle/50",
-              )}
-            >
-              <span className="flex items-center gap-8">
-                <span className="min-w-0 flex-1 truncate text-caption font-medium text-primary">
-                  {run.name}
-                </span>
-                <RunStateBadge run={run} />
-              </span>
-              <span className="flex flex-wrap gap-8 font-mono text-[10.5px] text-secondary">
-                <span>{formatWhen(run.createdAt)}</span>
-                {duration !== null && <span>{formatSeconds(duration)}</span>}
-                {run.latest && <span>{run.latest.rps.toFixed(1)}/s</span>}
-                {run.latest?.p95Ms != null && <span>p95 {run.latest.p95Ms.toFixed(0)}ms</span>}
-                {run.runnerName && <span className="ml-auto truncate">{run.runnerName}</span>}
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex flex-col gap-10 p-4">
+      {activeRuns.length > 0 && (
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between px-4 text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            <span className="inline-flex items-center gap-5">
+              <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />
+              Running Now ({activeRuns.length})
+            </span>
+          </div>
+          <ul className="flex flex-col gap-4">
+            {activeRuns.map((run) => {
+              const selected = run.id === selectedRunId;
+              return (
+                <li
+                  key={run.id}
+                  className={cn(
+                    "flex flex-col gap-4 rounded-lg border px-10 py-8 transition-colors",
+                    selected
+                      ? "border-emerald-500/50 bg-emerald-500/8 shadow-2xs"
+                      : "border-emerald-500/25 bg-field",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectRun(run.id)}
+                    className="flex w-full cursor-pointer items-center gap-6 text-left"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-caption font-semibold text-primary">
+                      {run.name}
+                    </span>
+                    <RunStateBadge run={run} />
+                  </button>
+                  <div className="flex items-center justify-between gap-6 font-mono text-[10.5px] text-secondary">
+                    <span>
+                      {run.vus} VUs · {formatWhen(run.createdAt)}
+                    </span>
+                    {onStopRun && run.canCancel && (
+                      <button
+                        type="button"
+                        onClick={() => onStopRun(run.id)}
+                        className="inline-flex h-20 cursor-pointer items-center gap-3 rounded border border-rose-500/35 bg-rose-500/12 px-6 text-[10px] font-semibold text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+                      >
+                        <Square className="size-9 fill-current" />
+                        Stop
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {pastRuns.length > 0 && (
+        <ul className="flex flex-col gap-4">
+          {pastRuns.map((run) => {
+            const duration =
+              run.finishedAt && run.startedAt ? (run.finishedAt - run.startedAt) / 1000 : null;
+            const selected = run.id === selectedRunId;
+            return (
+              <li key={run.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectRun(run.id)}
+                  className={cn(
+                    "flex w-full cursor-pointer flex-col gap-4 rounded-lg border px-10 py-8 text-left transition-colors",
+                    selected
+                      ? "border-line-focus/60 bg-subtle text-primary shadow-2xs"
+                      : "border-line bg-field hover:bg-subtle/50",
+                  )}
+                >
+                  <span className="flex items-center gap-8">
+                    <span className="min-w-0 flex-1 truncate text-caption font-medium text-primary">
+                      {run.name}
+                    </span>
+                    <RunStateBadge run={run} />
+                  </span>
+                  <span className="flex flex-wrap gap-8 font-mono text-[10.5px] text-secondary">
+                    <span>{formatWhen(run.createdAt)}</span>
+                    {duration !== null && <span>{formatSeconds(duration)}</span>}
+                    {run.latest && <span>{run.latest.rps.toFixed(1)}/s</span>}
+                    {run.latest?.p95Ms != null && <span>p95 {run.latest.p95Ms.toFixed(0)}ms</span>}
+                    {run.runnerName && <span className="ml-auto truncate">{run.runnerName}</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -1027,15 +1183,35 @@ function SidebarRunnersPanel({
 
 function SidebarSettingsPanel({
   project,
+  runners,
+  activeRunnerId,
+  onSelectRunner,
+  onOpenRunners,
   onProjectSettings,
   onDeleteProject,
+  traceMode = "off",
+  onTraceModeChange,
+  slowThresholdMs = 1000,
+  onSlowThresholdChange,
 }: {
   project: ProjectView | null;
+  runners: RunnerView[];
+  activeRunnerId: string;
+  onSelectRunner: (id: string) => void;
+  onOpenRunners: () => void;
   onProjectSettings: () => void;
   onDeleteProject: () => void;
+  traceMode?: "off" | "errors_slow" | "debug";
+  onTraceModeChange?: (mode: "off" | "errors_slow" | "debug") => void;
+  slowThresholdMs?: number;
+  onSlowThresholdChange?: (ms: number) => void;
 }) {
   const { settings, updateSettings, resetSettings } = useFontSettings();
   const monoItems = useMemo(() => MONO_FONTS.map((f) => ({ value: f.id, label: f.name })), []);
+  const runnerItems = useMemo(
+    () => runners.map((r) => ({ value: r.id, label: r.enabled ? r.name : `${r.name} (disabled)` })),
+    [runners],
+  );
 
   const isDefault =
     settings.monoFontId === DEFAULT_FONT_SETTINGS.monoFontId &&
@@ -1045,6 +1221,99 @@ function SidebarSettingsPanel({
   return (
     <div className="flex flex-col gap-16 p-8">
       <div className="flex flex-col gap-10">
+        <span className="flex items-center gap-6 text-eyebrow uppercase tracking-wider text-secondary">
+          <Server className="size-12" />
+          <span>Execution Runner</span>
+        </span>
+        <UiSdkSelect
+          value={activeRunnerId || undefined}
+          items={runnerItems}
+          onValueChange={(val) => {
+            if (val) onSelectRunner(val);
+          }}
+        >
+          <UiSdkSelectTrigger className="h-30 w-full border-line bg-field text-caption">
+            <UiSdkSelectValue placeholder="Select runner" />
+          </UiSdkSelectTrigger>
+          <UiSdkSelectContent align="end" side="bottom" className="w-240">
+            {runners.map((r) => (
+              <UiSdkSelectItem
+                key={r.id}
+                value={r.id}
+                label={r.enabled ? r.name : `${r.name} (disabled)`}
+              >
+                <div className="flex min-w-0 items-center gap-6">
+                  <span
+                    className={cn(
+                      "size-6 shrink-0 rounded-full",
+                      r.enabled ? "bg-emerald-500" : "bg-secondary/40",
+                    )}
+                  />
+                  <span className="truncate">{r.name}</span>
+                </div>
+              </UiSdkSelectItem>
+            ))}
+          </UiSdkSelectContent>
+        </UiSdkSelect>
+        <Button
+          variant="outline"
+          size="xs"
+          className="w-full justify-start border-line"
+          onClick={onOpenRunners}
+        >
+          <Settings2 className="size-12" /> Configure Runners…
+        </Button>
+      </div>
+
+      {onTraceModeChange && (
+        <div className="flex flex-col gap-8 border-t border-line pt-14">
+          <span className="text-eyebrow uppercase tracking-wider text-secondary">
+            Results Tree Capture
+          </span>
+          <div className="grid grid-cols-3 gap-2 rounded-md border border-line bg-subtle/40 p-2">
+            {(
+              [
+                { id: "off", label: "Off" },
+                { id: "errors_slow", label: "Err/Slow" },
+                { id: "debug", label: "Debug" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={traceMode === opt.id}
+                onClick={() => onTraceModeChange(opt.id)}
+                className={cn(
+                  "cursor-pointer rounded px-4 py-4 text-[10.5px] font-medium transition-colors",
+                  traceMode === opt.id
+                    ? "border border-line bg-canvas text-primary shadow-2xs"
+                    : "border border-transparent text-secondary hover:text-primary",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {onSlowThresholdChange && (
+            <label className="flex items-center justify-between gap-6 text-caption text-secondary">
+              <span>Slow threshold (ms)</span>
+              <Input
+                type="number"
+                min={50}
+                max={60000}
+                step={50}
+                value={slowThresholdMs}
+                onChange={(e) =>
+                  onSlowThresholdChange(Math.max(50, Number(e.target.value) || 1000))
+                }
+                className="h-26 w-76 border-line text-right font-mono text-[11px]"
+              />
+            </label>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-10 border-t border-line pt-14">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-6 text-eyebrow uppercase tracking-wider text-secondary">
             <Type className="size-12" />

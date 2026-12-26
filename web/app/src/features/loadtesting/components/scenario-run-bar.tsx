@@ -47,7 +47,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { FileKind, ProjectFileView, RunnerView } from "../api";
 import type { LoadProfile } from "../k6-options";
-import type { Buffer, SaveState } from "./editor-pane";
+import type { Buffer, SaveState } from "./editor-group-view";
 
 export interface ScenarioRunBarProps {
   files: ProjectFileView[];

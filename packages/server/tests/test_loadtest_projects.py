@@ -136,6 +136,40 @@ def test_secrets_are_sealed_and_never_returned() -> None:
         detail = client.get(f"{PROJECTS}/{project['id']}")
         assert SECRET not in detail.text
 
+        # Reveal endpoint decrypts for browser session without leaking into audit logs.
+        revealed = client.post(
+            f"{envs}/{env['id']}/secrets/reveal",
+            json={"key": "API_TOKEN"},
+            headers=seed.WEB_HEADERS,
+        )
+        assert revealed.status_code == 200, revealed.text
+        assert revealed.json() == {"key": "API_TOKEN", "value": SECRET}
+
+        # Unmarking a stored secret with value=None preserves the value instead of wiping it.
+        unmarked = client.put(
+            f"{envs}/{env['id']}",
+            json={
+                "name": "Staging",
+                "variables": [
+                    {"key": "BASE_URL", "value": "https://staging2.example"},
+                    {"key": "API_TOKEN", "value": None, "secret": False},
+                ],
+            },
+            headers=seed.WEB_HEADERS,
+        )
+        assert unmarked.status_code == 200, unmarked.text
+        plain_token = next(
+            v
+            for v in unmarked.json()["environment"]["variables"]
+            if v["key"] == "API_TOKEN"
+        )
+        assert plain_token == {
+            "key": "API_TOKEN",
+            "value": SECRET,
+            "secret": False,
+            "hasValue": True,
+        }
+
         bad = client.post(
             envs,
             json={"name": "Bad", "variables": [{"key": "BAD-NAME", "value": "x"}]},

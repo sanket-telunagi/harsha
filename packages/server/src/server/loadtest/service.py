@@ -23,6 +23,7 @@ from server.database.connection import open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.loadtest import k6
+from server.loadtest import traces as lt_traces
 from server.loadtest.projects import LoadTestProjects, check_path
 from server.loadtest.remote import Remote, RunnerAddress, open_remote, read_host_key
 from server.loadtest.report import generate_html_report
@@ -60,6 +61,7 @@ from server.loadtest.schemas import (
     RunnerAddressInput,
     RunnerConfig,
     RunnerView,
+    RunTracesResponse,
     RunView,
     SamplesResponse,
     SampleView,
@@ -103,6 +105,17 @@ _VERSION = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}(-[A-Za-z0-9.]{1,32})?$")
 _MEMORY = re.compile(r"^\d{1,6}[KMGT]?$")
 _CPU = re.compile(r"^\d{1,5}%$")
 _ELF = b"\x7fELF"
+
+
+def redact_secrets(text: str | None, secrets: tuple[str, ...]) -> str | None:
+    """Scrub exact secret values (len >= 4) from logs/output before storing or returning."""
+    if not text or not secrets:
+        return text
+    out = text
+    for secret in secrets:
+        if secret and secret in out:
+            out = out.replace(secret, "[REDACTED]")
+    return out
 
 
 class _Script(msgspec.Struct, frozen=True):
@@ -383,6 +396,8 @@ class LoadTestService:
         self._monitors: dict[str, asyncio.Task[None]] = {}
         self._starting: set[str] = set()
         self._live_logs: dict[str, str] = {}
+        self._live_traces: dict[str, list[lt_traces.TraceEntry]] = {}
+        self._run_secrets: dict[str, tuple[str, ...]] = {}
 
     @staticmethod
     def _conn() -> apsw.Connection:
@@ -1126,27 +1141,26 @@ class LoadTestService:
         self._require_run(actor, row)
         name, script, overrides = self._check_run(data, row)
         project_env, files, entry = self._project_inputs(actor, data, script)
+        # Instrument only the ephemeral uploaded copy when tracing is enabled.
+        # User scripts stored in SQLite are never mutated.
+        files = lt_traces.instrument_files(
+            files,
+            trace_mode=data.trace_mode,
+            slow_threshold_ms=data.slow_threshold_ms,
+        )
         env = {**project_env, **overrides}
-        if row.id in self._starting:
-            raise TesterError(
-                "loadtest.runner_busy", "A run is already starting here.", 409
-            )
-        self._starting.add(row.id)
         launch = self._launch_local if row.connection == "local" else self._launch
-        try:
-            return await launch(
-                actor,
-                row,
-                name,
-                script,
-                env,
-                data,
-                request_id,
-                files=files,
-                entry=entry,
-            )
-        finally:
-            self._starting.discard(row.id)
+        return await launch(
+            actor,
+            row,
+            name,
+            script,
+            env,
+            data,
+            request_id,
+            files=files,
+            entry=entry,
+        )
 
     async def _launch(
         self,
@@ -1185,14 +1199,15 @@ class LoadTestService:
 
         run_id = str(uuid_utils.uuid7())
         now = _now_ms()
+        if data.project_id and data.environment_id:
+            with contextlib.suppress(TesterError):
+                sec = self.projects.secret_values(
+                    actor, data.project_id, data.environment_id
+                )
+                if sec:
+                    self._run_secrets[run_id] = sec
 
         def insert(conn: apsw.Connection) -> None:
-            if runner_busy(conn, row.id):
-                raise TesterError(
-                    "loadtest.runner_busy",
-                    "A load test is already running on this runner.",
-                    409,
-                )
             insert_run(
                 conn,
                 run_id=run_id,
@@ -1211,6 +1226,7 @@ class LoadTestService:
                 else None,
                 now_ms=now,
                 project_id=data.project_id,
+                trace_mode=data.trace_mode,
             )
             self._audit(
                 conn,
@@ -1257,8 +1273,9 @@ class LoadTestService:
                 if report.has_timeout
                 else None,
                 script=entry,
-                vus=data.vus,
+                vus=1 if data.trace_mode == "debug" else data.vus,
                 duration_seconds=data.duration_seconds,
+                iterations=1 if data.trace_mode == "debug" else None,
             )
             code, out, err = await remote.run(
                 k6.launch_command(directory, arguments),
@@ -1430,15 +1447,75 @@ class LoadTestService:
                 if p.is_file():
                     content = p.read_text(encoding="utf-8", errors="replace")
                     if content:
-                        log_tail = content[-MAX_LOG_BYTES:]
-                        self._live_logs[run_id] = log_tail
+                        clean_log, entries = lt_traces.extract_traces_from_log(
+                            content, self._run_secrets.get(run_id, ())
+                        )
+                        if entries:
+                            self._live_traces[run_id] = entries
+                        log_tail = redact_secrets(
+                            clean_log[-MAX_LOG_BYTES:],
+                            self._run_secrets.get(run_id, ()),
+                        )
+                        if log_tail is not None:
+                            self._live_logs[run_id] = log_tail
             except Exception:
                 pass
+        log_tail = redact_secrets(log_tail, self._run_secrets.get(run_id, ()))
         return RunDetailResponse(
             run=self._run_view(actor, run, runner, latest),
             summary=summary,
             log_tail=log_tail,
             script=script,
+        )
+
+    def run_traces(self, actor: Actor, run_id: str) -> RunTracesResponse:
+        conn = self._conn()
+        try:
+            run, _ = self._visible_run(conn, actor, run_id)
+        finally:
+            conn.close()
+
+        duration_s = float(
+            max(
+                1,
+                ((run.finished_at or _now_ms()) - (run.started_at or run.created_at))
+                / 1000,
+            )
+            if run.started_at
+            else max(1, run.duration_seconds)
+        )
+        live_entries = self._live_traces.get(run_id)
+        parsed_traces: list[lt_traces.TraceEntry] = []
+        if live_entries is not None:
+            parsed_traces = list(live_entries)
+        elif run.traces_json:
+            with contextlib.suppress(Exception):
+                parsed_traces = msgspec.json.decode(
+                    run.traces_json, type=list[lt_traces.TraceEntry]
+                )
+
+        agg_rows: list[lt_traces.AggregateRow] = []
+        if run.aggregate_json and live_entries is None:
+            with contextlib.suppress(Exception):
+                agg_rows = msgspec.json.decode(
+                    run.aggregate_json, type=list[lt_traces.AggregateRow]
+                )
+        if not agg_rows:
+            summary_dict: dict[str, Any] | None = None
+            if run.summary_json:
+                with contextlib.suppress(Exception):
+                    summary_dict = msgspec.json.decode(
+                        run.summary_json, type=dict[str, Any]
+                    )
+            agg_rows = lt_traces.merge_aggregate_rows(
+                lt_traces.build_aggregate_from_summary(summary_dict, duration_s),
+                lt_traces.build_aggregate_from_traces(parsed_traces, duration_s),
+            )
+
+        return RunTracesResponse(
+            trace_mode=run.trace_mode,
+            traces=[msgspec.to_builtins(t) for t in parsed_traces],
+            aggregate=[msgspec.to_builtins(a) for a in agg_rows],
         )
 
     def samples(
@@ -1455,7 +1532,13 @@ class LoadTestService:
         )
 
     async def cancel(self, actor: Actor, run_id: str, request_id: str) -> RunView:
+        import signal
+
+        target_pid: int | None = None
+        is_local = False
+
         def write(conn: apsw.Connection) -> None:
+            nonlocal target_pid, is_local
             run, runner = self._visible_run(conn, actor, run_id)
             if not (
                 run.created_by == actor.user_id
@@ -1468,12 +1551,25 @@ class LoadTestService:
                 raise TesterError(
                     "loadtest.not_running", "This run is not running.", 409
                 )
+            target_pid = run.remote_pid
+            is_local = runner.connection == "local"
             update_run(conn, run.id, cancel_requested=1, state="stopping")
             self._audit(
                 conn, actor, "loadtest.run.cancel", request_id, {"runId": run.id}
             )
 
         await self.writer.execute_write(write)
+
+        # Immediately signal local subprocesses so Stop never hangs in "stopping".
+        if is_local and target_pid:
+            try:
+                if os.name == "nt":
+                    await asyncio.to_thread(_kill_process_nt, target_pid)
+                else:
+                    os.kill(target_pid, signal.SIGINT)
+            except Exception:
+                pass
+
         return self.run(actor, run_id)
 
     # Monitoring
@@ -1657,7 +1753,18 @@ class LoadTestService:
                 limit=5,
             )
             if out:
-                tail = out[-MAX_LOG_BYTES:]
+                raw_tail = out[-MAX_LOG_BYTES:]
+                clean_log, entries = lt_traces.extract_traces_from_log(
+                    raw_tail, self._run_secrets.get(run.id, ())
+                )
+                if entries:
+                    self._live_traces[run.id] = entries
+                tail = (
+                    redact_secrets(
+                        clean_log[-MAX_LOG_BYTES:], self._run_secrets.get(run.id, ())
+                    )
+                    or ""
+                )
                 self._live_logs[run.id] = tail
                 await self._update(run.id, log_tail=tail)
         except Exception:
@@ -1665,6 +1772,8 @@ class LoadTestService:
 
     async def _collect(self, remote: Remote, run: RunRow) -> None:
         self._live_logs.pop(run.id, None)
+        prior_traces = self._live_traces.pop(run.id, [])
+        run_secrets = self._run_secrets.pop(run.id, ())
         assert run.remote_dir is not None
         _, out, _ = await remote.run(
             k6.collect_command(run.remote_dir, MAX_LOG_BYTES, MAX_SUMMARY_BYTES),
@@ -1700,13 +1809,32 @@ class LoadTestService:
                 if exit_code is None
                 else f"k6 exited with code {exit_code}."
             )
+        clean_log, final_traces = lt_traces.extract_traces_from_log(log, run_secrets)
+        merged_traces = final_traces or prior_traces
+        duration_s = float(
+            max(1, (_now_ms() - (run.started_at or run.created_at)) / 1000)
+        )
+        summary_dict: dict[str, Any] | None = None
+        if summary:
+            with contextlib.suppress(Exception):
+                summary_dict = msgspec.json.decode(summary, type=dict[str, Any])
+        agg_rows = lt_traces.merge_aggregate_rows(
+            lt_traces.build_aggregate_from_summary(summary_dict, duration_s),
+            lt_traces.build_aggregate_from_traces(merged_traces, duration_s),
+        )
         await self._update(
             run.id,
             state=state,
             exit_code=exit_code,
             thresholds_failed=int(exit_code == THRESHOLDS_FAILED_EXIT),
             summary_json=summary,
-            log_tail=log[-MAX_LOG_BYTES:] or None,
+            log_tail=redact_secrets(clean_log[-MAX_LOG_BYTES:], run_secrets) or None,
+            traces_json=msgspec.json.encode(merged_traces).decode()
+            if merged_traces
+            else None,
+            aggregate_json=msgspec.json.encode(agg_rows).decode()
+            if agg_rows
+            else None,
             error_message=error,
             finished_at=_now_ms(),
         )
@@ -1805,14 +1933,15 @@ class LoadTestService:
 
         run_id = str(uuid_utils.uuid7())
         now = _now_ms()
+        if data.project_id and data.environment_id:
+            with contextlib.suppress(TesterError):
+                sec = self.projects.secret_values(
+                    actor, data.project_id, data.environment_id
+                )
+                if sec:
+                    self._run_secrets[run_id] = sec
 
         def insert(conn: apsw.Connection) -> None:
-            if runner_busy(conn, row.id):
-                raise TesterError(
-                    "loadtest.runner_busy",
-                    "A load test is already running on this runner.",
-                    409,
-                )
             insert_run(
                 conn,
                 run_id=run_id,
@@ -1831,6 +1960,7 @@ class LoadTestService:
                 else None,
                 now_ms=now,
                 project_id=data.project_id,
+                trace_mode=data.trace_mode,
             )
             self._audit(
                 conn,
@@ -1868,9 +1998,12 @@ class LoadTestService:
             k6.TREND_STATS,
             "--no-color",
             "--vus",
-            str(data.vus),
-            "--duration",
-            f"{data.duration_seconds}s",
+            str(1 if data.trace_mode == "debug" else data.vus),
+            *(
+                ["--iterations", "1"]
+                if data.trace_mode == "debug"
+                else ["--duration", f"{data.duration_seconds}s"]
+            ),
             entry,
         ]
         log_path = run_dir / "k6.log"
@@ -2009,7 +2142,18 @@ class LoadTestService:
                     try:
                         content = log_file.read_text(encoding="utf-8", errors="replace")
                         if content:
-                            tail = content[-MAX_LOG_BYTES:]
+                            clean_log, entries = lt_traces.extract_traces_from_log(
+                                content, self._run_secrets.get(run_id, ())
+                            )
+                            if entries:
+                                self._live_traces[run_id] = entries
+                            tail = (
+                                redact_secrets(
+                                    clean_log[-MAX_LOG_BYTES:],
+                                    self._run_secrets.get(run_id, ()),
+                                )
+                                or ""
+                            )
                             self._live_logs[run_id] = tail
                             await self._update(run_id, log_tail=tail)
                     except Exception:
@@ -2047,6 +2191,8 @@ class LoadTestService:
 
     async def _collect_local(self, run: RunRow, run_dir: Path) -> None:
         self._live_logs.pop(run.id, None)
+        prior_traces = self._live_traces.pop(run.id, [])
+        run_secrets = self._run_secrets.pop(run.id, ())
         summary_file = run_dir / "summary.json"
         log_file = run_dir / "k6.log"
         summary: str | None = None
@@ -2065,10 +2211,20 @@ class LoadTestService:
                 summary = None
 
         log_tail: str | None = None
+        merged_traces: list[lt_traces.TraceEntry] = prior_traces
         if log_file.is_file():
             try:
                 content = log_file.read_text(encoding="utf-8", errors="replace")
-                log_tail = content[-MAX_LOG_BYTES:] if content else None
+                clean_log, final_traces = lt_traces.extract_traces_from_log(
+                    content, run_secrets
+                )
+                if final_traces:
+                    merged_traces = final_traces
+                log_tail = (
+                    redact_secrets(clean_log[-MAX_LOG_BYTES:], run_secrets)
+                    if clean_log
+                    else None
+                )
             except Exception:
                 log_tail = None
 
@@ -2086,6 +2242,17 @@ class LoadTestService:
             state = "completed"
             exit_code = 0
 
+        duration_s = float(
+            max(1, (_now_ms() - (run.started_at or run.created_at)) / 1000)
+        )
+        summary_dict: dict[str, Any] | None = None
+        if summary:
+            with contextlib.suppress(Exception):
+                summary_dict = msgspec.json.decode(summary, type=dict[str, Any])
+        agg_rows = lt_traces.merge_aggregate_rows(
+            lt_traces.build_aggregate_from_summary(summary_dict, duration_s),
+            lt_traces.build_aggregate_from_traces(merged_traces, duration_s),
+        )
         await self._update(
             run.id,
             state=state,
@@ -2093,6 +2260,12 @@ class LoadTestService:
             thresholds_failed=0,
             summary_json=summary,
             log_tail=log_tail,
+            traces_json=msgspec.json.encode(merged_traces).decode()
+            if merged_traces
+            else None,
+            aggregate_json=msgspec.json.encode(agg_rows).decode()
+            if agg_rows
+            else None,
             error_message=error,
             finished_at=_now_ms(),
         )

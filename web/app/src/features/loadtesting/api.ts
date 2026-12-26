@@ -2,6 +2,7 @@
 
 export type Connection = "local" | "direct" | "tunnel";
 export type RunPolicy = "managers" | "team" | "everyone";
+export type TraceMode = "off" | "errors_slow" | "debug";
 export type RunState =
   | "starting"
   | "running"
@@ -167,6 +168,65 @@ export interface StartRunRequest {
   projectId?: string | null;
   environmentId?: string | null;
   entryPath?: string | null;
+  traceMode?: TraceMode;
+  slowThresholdMs?: number;
+}
+
+export interface TraceTimings {
+  blockedMs: number;
+  connectingMs: number;
+  tlsMs: number;
+  sendingMs: number;
+  waitingMs: number;
+  receivingMs: number;
+  durationMs: number;
+}
+
+export interface TraceEntry {
+  seq: number;
+  at: number;
+  vu: number;
+  iteration: number;
+  method: string;
+  url: string;
+  label: string;
+  status: number;
+  error: string | null;
+  slow: boolean;
+  failed: boolean;
+  reqHeaders: Record<string, string>;
+  reqBody: string;
+  reqBodyTruncated: boolean;
+  resHeaders: Record<string, string>;
+  resBody: string;
+  resBodyTruncated: boolean;
+  bytesSent: number;
+  bytesReceived: number;
+  timings: TraceTimings;
+}
+
+export interface AggregateRow {
+  label: string;
+  samples: number;
+  errors: number;
+  errorRate: number;
+  rps: number;
+  minMs: number | null;
+  avgMs: number | null;
+  p50Ms: number | null;
+  p90Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
+  maxMs: number | null;
+  bytesReceived: number;
+  bytesSent: number;
+  source: string;
+}
+
+export interface RunTracesResponse {
+  traceMode: TraceMode;
+  traces: TraceEntry[];
+  aggregate: AggregateRow[];
 }
 
 export interface ScheduleView {
@@ -272,6 +332,10 @@ export async function fetchSamples(
   if (limit) params.set("limit", String(limit));
   const qs = params.toString();
   return get<SamplesResponse>(`/api/loadtest/runs/${id}/samples${qs ? `?${qs}` : ""}`);
+}
+
+export async function fetchRunTraces(id: string): Promise<RunTracesResponse> {
+  return get<RunTracesResponse>(`/api/loadtest/runs/${id}/traces`);
 }
 
 export async function startRun(data: StartRunRequest): Promise<RunView> {
@@ -446,6 +510,11 @@ export const projectsApi = {
         data,
       )
     ).environment,
+  revealSecret: async (projectId: string, environmentId: string, key: string) =>
+    post<{ key: string; value: string }>(
+      `${PROJECTS}/${enc(projectId)}/environments/${enc(environmentId)}/secrets/reveal`,
+      { key },
+    ),
   deleteEnvironment: (projectId: string, environmentId: string) =>
     del<{ ok: boolean }>(`${PROJECTS}/${enc(projectId)}/environments/${enc(environmentId)}`),
 };

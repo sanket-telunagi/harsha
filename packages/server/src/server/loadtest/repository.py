@@ -10,6 +10,7 @@ from server.loadtest.schemas import (
     RunnerConfig,
     RunPolicy,
     RunState,
+    TraceMode,
 )
 
 ACTIVE_STATES = ("starting", "running", "stopping")
@@ -196,6 +197,9 @@ class RunRow(msgspec.Struct, frozen=True, kw_only=True):
     finished_at: int | None
     launch_session_id: str | None
     project_id: str | None = None
+    trace_mode: TraceMode = "off"
+    traces_json: str | None = None
+    aggregate_json: str | None = None
 
 
 _RUN_COLUMNS = """
@@ -203,7 +207,8 @@ _RUN_COLUMNS = """
     x.duration_seconds, x.remote_dir, x.remote_pid, x.remote_start_ticks, x.api_port,
     x.exit_code, x.thresholds_failed, x.summary_json, x.log_tail, x.error_message,
     x.cancel_requested, x.key_version, x.created_by, u.full_name, x.created_at,
-    x.started_at, x.finished_at, x.launch_session_id, x.project_id
+    x.started_at, x.finished_at, x.launch_session_id, x.project_id,
+    x.trace_mode, x.traces_json, x.aggregate_json
 """
 _RUN_FROM = """
     FROM loadtest_runs x
@@ -241,6 +246,9 @@ def _run(raw: Any) -> RunRow:
         finished_at=cast(int | None, raw[24]),
         launch_session_id=cast(str | None, raw[25]),
         project_id=cast(str | None, raw[26]),
+        trace_mode=cast(TraceMode, raw[27] or "off"),
+        traces_json=cast(str | None, raw[28]),
+        aggregate_json=cast(str | None, raw[29]),
     )
 
 
@@ -309,14 +317,15 @@ def insert_run(
     launch_session_id: str | None,
     now_ms: int,
     project_id: str | None = None,
+    trace_mode: TraceMode = "off",
 ) -> None:
     conn.cursor().execute(
         """
         INSERT INTO loadtest_runs (
             id, runner_id, workspace_id, name, state, script_encrypted, vus,
             duration_seconds, key_version, created_by, launch_session_id, created_at,
-            project_id
-        ) VALUES (?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?)
+            project_id, trace_mode
+        ) VALUES (?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             run_id,
@@ -331,6 +340,7 @@ def insert_run(
             launch_session_id,
             now_ms,
             project_id,
+            trace_mode,
         ),
     )
 
@@ -350,6 +360,9 @@ def update_run(conn: apsw.Connection, run_id: str, **fields: Any) -> None:
         "cancel_requested",
         "started_at",
         "finished_at",
+        "trace_mode",
+        "traces_json",
+        "aggregate_json",
     }
     unknown = set(fields) - allowed
     if unknown:

@@ -198,6 +198,7 @@ def k6_arguments(
     script: str = "script.js",
     vus: int | None = None,
     duration_seconds: int | None = None,
+    iterations: int | None = None,
 ) -> list[str]:
     """k6 with optional resource limits and a hard stop that holds even if Tester is gone."""
     prefix: list[str] = []
@@ -224,7 +225,9 @@ def k6_arguments(
     ]
     if vus is not None:
         args += ["--vus", str(vus)]
-    if duration_seconds is not None:
+    if iterations is not None:
+        args += ["--iterations", str(iterations)]
+    elif duration_seconds is not None:
         args += ["--duration", f"{duration_seconds}s"]
     args.append(script)
     return args

@@ -1,15 +1,24 @@
 import {
-  Columns2,
+  Activity,
+  AlertTriangle,
+  Check,
+  ExternalLink,
+  FileJson,
   Gauge,
   HelpCircle,
   Keyboard,
+  LayoutGrid,
   Loader2,
-  PanelRightClose,
-  PanelRightOpen,
-  Rows2,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  RotateCcw,
+  Search,
   Server,
   ShieldCheck,
+  SlidersHorizontal,
   Terminal,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
@@ -17,6 +26,15 @@ import { useServerChanges } from "@/api/live-sync";
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { toast } from "@/components/ui/toast";
+import {
+  UiSdkMenu,
+  UiSdkMenuContent,
+  UiSdkMenuGroup,
+  UiSdkMenuItem,
+  UiSdkMenuLabel,
+  UiSdkMenuSeparator,
+  UiSdkMenuTrigger,
+} from "@/components/ui-sdk/menu";
 import {
   UiSdkTooltip,
   UiSdkTooltipContent,
@@ -41,10 +59,12 @@ import {
   type ProjectFileView,
   type ProjectView,
   projectsApi,
+  type RunDetailResponse,
   type RunnerView,
   type RunView,
   type ScheduleView,
   startRun,
+  type TraceMode,
   toggleSchedule,
 } from "./api";
 import {
@@ -54,36 +74,50 @@ import {
   type ProjectFormValue,
   RenameDialog,
 } from "./components/dialogs";
-import { type Buffer, EditorPane, type EditorTab, type SaveState } from "./components/editor-pane";
+import {
+  type Buffer,
+  EditorGroupTree,
+  type EditorMode,
+  type SaveState,
+} from "./components/editor-group-view";
 import { LoadTestSidebar, type LoadTestSidebarView } from "./components/loadtest-sidebar";
+import { QuickOpenDialog } from "./components/quick-open-dialog";
 import { type ReadyInfo, RunPanel, type RunPanelTab } from "./components/run-panel";
 import { errorMessage, isLive } from "./components/run-status";
 import { RunnersDialog } from "./components/runners-dialog";
-import { ScenarioRunBar } from "./components/scenario-run-bar";
-import { LoadTestTabStrip } from "./components/tab-strip";
+import { detectPlannedFormat, guessFileKind, isBackendSupportedExtension } from "./engine-registry";
 import { formatSeconds, readLoadProfile } from "./k6-options";
+import {
+  applyLayoutPreset,
+  closeTabEverywhere,
+  closeTabInGroup,
+  collectLeaves,
+  type DropZone,
+  dropTabOnGroup,
+  ensureValidFocus,
+  findLeaf,
+  loadWorkbenchLayout,
+  type MonitorDock,
+  openTabInGroup,
+  reorderTabInGroup,
+  type SidebarSide,
+  type SplitDirection,
+  saveWorkbenchLayout,
+  setActiveTabInGroup,
+  splitGroupWithTab,
+  type WorkbenchLayoutState,
+} from "./layout-state";
+import { buildProjectBundle, downloadTextFile, slugifyFilename } from "./lib/project-export";
+import { postMonitorSync, subscribeMonitorSync } from "./lib/telemetry";
 import "./loadtesting.css";
 import { useRunMonitor } from "./use-run-monitor";
 
 const PROJECT_KEY = "loadtest_last_project";
-const LAYOUT_KEY = "loadtest_results_layout_v1";
 const DRAFT_SCRIPT = "loadtest_draft_script";
 const DRAFT_NAME = "loadtest_draft_name";
 
 const runnerKey = (id: string) => `loadtest_runner_${id}`;
 const envKey = (id: string) => `loadtest_env_${id}`;
-
-type ResultsLayout = "vertical" | "horizontal";
-
-function loadResultsLayout(): ResultsLayout {
-  try {
-    const saved = localStorage.getItem(LAYOUT_KEY);
-    if (saved === "vertical" || saved === "horizontal") return saved;
-  } catch {
-    // fall through
-  }
-  return "vertical";
-}
 
 function readDraft(): string | null {
   try {
@@ -193,6 +227,16 @@ function clearLoadTestMemoryCache(): void {
 
 registerSessionResetHandler(clearLoadTestMemoryCache);
 
+/**
+ * Lightweight, Cursor-IDE-style Load Testing Workbench.
+ *
+ * Key upgrades:
+ * - Zero Monaco/ts.worker dependency (CodeMirror 6 editor with dynamic `__ENV.*` & path completion).
+ * - Progressive non-blocking boot (projects render immediately; schedules/runners hydrate async).
+ * - Configurable Explorer side (left/right), Monitor dock (left/right/bottom/hidden), and
+ *   recursive split editor groups with drag-to-split — without remounting open buffers.
+ * - Pop-out standalone monitor tab synced via BroadcastChannel.
+ */
 export function LoadTestingScreen() {
   const [bootId, setBootId] = useState(0);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -212,7 +256,6 @@ export function LoadTestingScreen() {
     () => initialDetail,
   );
   const [buffers, setBuffers] = useState<Buffer[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [runners, setRunners] = useState<RunnerView[]>(() => memoryCache.runners);
   const [runnerId, setRunnerId] = useState("");
@@ -225,11 +268,76 @@ export function LoadTestingScreen() {
   const [schedulesLoading, setSchedulesLoading] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
-  const [editorTab, setEditorTab] = useState<EditorTab>("script");
-  const [resultsTab, setResultsTab] = useState<RunPanelTab>("overview");
-  const [resultsLayout, setResultsLayout] = useState<ResultsLayout>(loadResultsLayout);
+  const [layout, setLayout] = useState<WorkbenchLayoutState>(loadWorkbenchLayout);
+  const [editorMode, setEditorMode] = useState<EditorMode>("script");
+  const [resultsTab, setResultsTab] = useState<RunPanelTab>("aggregate");
+  const [traceMode, setTraceMode] = useState<TraceMode>(() => {
+    try {
+      const saved = localStorage.getItem("loadtest_trace_mode");
+      if (saved === "errors_slow" || saved === "debug" || saved === "off") return saved;
+    } catch {}
+    return "off";
+  });
+  const [slowThresholdMs, setSlowThresholdMs] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("loadtest_slow_ms"));
+      if (Number.isFinite(saved) && saved >= 50) return saved;
+    } catch {}
+    return 1000;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("loadtest_trace_mode", traceMode);
+      localStorage.setItem("loadtest_slow_ms", String(slowThresholdMs));
+    } catch {}
+  }, [traceMode, slowThresholdMs]);
+
+  const restoredForRef = useRef<string | null>(null);
+  useEffect(() => {
+    try {
+      if (!projectId) return;
+      if (selectedRunId) {
+        localStorage.setItem(`loadtest_selected_run_${projectId}`, selectedRunId);
+      }
+    } catch {}
+  }, [projectId, selectedRunId]);
+
+  useEffect(() => {
+    if (!projectId || runs.length === 0) return;
+    if (restoredForRef.current === projectId) return;
+    restoredForRef.current = projectId;
+    if (selectedRunId) return;
+    const live = runs.find((r) => isLive(r.state));
+    if (live) {
+      setSelectedRunId(live.id);
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(`loadtest_selected_run_${projectId}`);
+      if (saved && runs.some((r) => r.id === saved)) {
+        setSelectedRunId(saved);
+      }
+    } catch {}
+  }, [projectId, runs, selectedRunId]);
+
+  const handleSelectRun = useCallback((id: string | null) => {
+    setSelectedRunId(id);
+    if (id === null) {
+      setLaunchError(null);
+      setResultsTab("overview");
+      try {
+        if (projectIdRef.current) {
+          localStorage.removeItem(`loadtest_selected_run_${projectIdRef.current}`);
+        }
+      } catch {}
+    }
+  }, []);
+
+  const liveRunsCount = useMemo(() => runs.filter((r) => isLive(r.state)).length, [runs]);
   const [sidebarView, setSidebarView] = useState<LoadTestSidebarView>("files");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [statusAnnouncement, setStatusAnnouncement] = useState("");
 
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -249,33 +357,32 @@ export function LoadTestingScreen() {
   buffersRef.current = buffers;
   projectIdRef.current = projectId;
 
+  const announce = useCallback((msg: string) => {
+    setStatusAnnouncement("");
+    window.setTimeout(() => setStatusAnnouncement(msg), 20);
+  }, []);
+
+  const updateLayout = useCallback((fn: (prev: WorkbenchLayoutState) => WorkbenchLayoutState) => {
+    setLayout((prev) => {
+      const next = fn(prev);
+      saveWorkbenchLayout(next);
+      return next;
+    });
+  }, []);
+
+  const focusedLeaf = useMemo(
+    () =>
+      findLeaf(layout.editorTree, layout.focusedGroupId) ?? collectLeaves(layout.editorTree)[0]!,
+    [layout.editorTree, layout.focusedGroupId],
+  );
+  const activeId = focusedLeaf.activeTabId;
+
   const setBufferState = useCallback((update: (prev: Buffer[]) => Buffer[]) => {
     setBuffers((prev) => {
       const next = update(prev);
       buffersRef.current = next;
       return next;
     });
-  }, []);
-
-  const toggleSidebarPanel = useCallback(() => {
-    const panel = sidebarRef.current;
-    if (!panel) return;
-    if (panel.isCollapsed()) {
-      panel.expand();
-      setSidebarOpen(true);
-    } else {
-      panel.collapse();
-      setSidebarOpen(false);
-    }
-  }, [sidebarRef]);
-
-  const handleSetResultsLayout = useCallback((layout: ResultsLayout) => {
-    setResultsLayout(layout);
-    try {
-      localStorage.setItem(LAYOUT_KEY, layout);
-    } catch {
-      // ignore
-    }
   }, []);
 
   const reloadRunners = useCallback(() => {
@@ -312,8 +419,8 @@ export function LoadTestingScreen() {
       const list = await projectsApi.list();
       memoryCache.projects = list;
       setProjects(list);
-    } catch (error) {
-      console.error("Failed to refresh load-test projects", error);
+    } catch {
+      // ignore background refresh error
     }
   }, []);
 
@@ -324,6 +431,15 @@ export function LoadTestingScreen() {
     const activeProject = projectIdRef.current;
     if (activeProject) reloadRuns(activeProject);
   });
+
+  // Cross-tab BroadcastChannel sync with pop-out monitor windows.
+  useEffect(() => {
+    return subscribeMonitorSync((msg) => {
+      if (msg.type === "run-updated" || msg.type === "run-stopped") {
+        if (projectIdRef.current) reloadRuns(projectIdRef.current);
+      }
+    });
+  }, [reloadRuns]);
 
   useEffect(() => {
     if (detail && detail.project?.id) {
@@ -337,7 +453,6 @@ export function LoadTestingScreen() {
       setProjectId(null);
       setDetail(null);
       setBuffers([]);
-      setActiveId(null);
       setRuns([]);
       setRunners([]);
       setSchedules([]);
@@ -346,6 +461,7 @@ export function LoadTestingScreen() {
     });
   }, []);
 
+  // Progressive non-blocking boot: show project list & files ASAP; hydrate runners/schedules/auth in background.
   useEffect(() => {
     let cancel = false;
     const startGen = getSessionResetGeneration();
@@ -353,23 +469,39 @@ export function LoadTestingScreen() {
 
     const stored = localStorage.getItem(PROJECT_KEY) || memoryCache.lastProjectId;
 
+    // Background hydration (never blocks first paint).
+    fetchRunners()
+      .then((runnerList) => {
+        if (cancel || getSessionResetGeneration() !== startGen) return;
+        memoryCache.runners = runnerList;
+        setRunners(runnerList);
+      })
+      .catch(() => {});
+
+    fetchAuthStatus()
+      .then((auth) => {
+        if (cancel || getSessionResetGeneration() !== startGen) return;
+        memoryCache.canShare = Boolean(auth.team);
+        setCanShare(Boolean(auth.team));
+      })
+      .catch(() => {});
+
+    fetchSchedules()
+      .then((scheduleList) => {
+        if (cancel || getSessionResetGeneration() !== startGen) return;
+        memoryCache.schedules = scheduleList;
+        setSchedules(scheduleList);
+      })
+      .catch(() => {});
+
+    // Critical path: projects list (+ stored project detail in parallel).
     Promise.all([
       projectsApi.list(),
-      fetchRunners(),
-      fetchAuthStatus(),
-      fetchSchedules().catch(() => [] as ScheduleView[]),
       stored ? projectsApi.get(stored).catch(() => null) : Promise.resolve(null),
       stored ? fetchRuns({ projectId: stored, limit: 50 }).catch(() => []) : Promise.resolve([]),
     ])
-      .then(async ([list, runnerList, auth, scheduleList, initialProjDetail, initialProjRuns]) => {
+      .then(async ([list, initialProjDetail, initialProjRuns]) => {
         if (cancel || getSessionResetGeneration() !== startGen) return;
-        memoryCache.runners = runnerList;
-        memoryCache.schedules = scheduleList;
-        memoryCache.canShare = Boolean(auth.team);
-        setRunners(runnerList);
-        setSchedules(scheduleList);
-        setCanShare(Boolean(auth.team));
-
         let next = list;
         if (next.length === 0) {
           const created = await projectsApi.create({ name: "My load tests" });
@@ -378,7 +510,6 @@ export function LoadTestingScreen() {
           setDetail(created);
         }
         if (cancel) return;
-
         memoryCache.projects = next;
         setProjects(next);
 
@@ -391,11 +522,10 @@ export function LoadTestingScreen() {
           memoryCache.details[chosenId] = initialProjDetail;
           setDetail(initialProjDetail);
         }
-        if (initialProjRuns && chosenId) {
+        if (chosenId && initialProjRuns) {
           memoryCache.runs[chosenId] = initialProjRuns;
           setRuns(initialProjRuns);
         }
-
         setBooted(true);
       })
       .catch((err) => {
@@ -415,9 +545,7 @@ export function LoadTestingScreen() {
 
     if (memoryCache.details[projectId]) {
       setDetail(memoryCache.details[projectId]);
-      if (memoryCache.runs[projectId]) {
-        setRuns(memoryCache.runs[projectId]);
-      }
+      if (memoryCache.runs[projectId]) setRuns(memoryCache.runs[projectId]);
     }
 
     Promise.all([projectsApi.get(projectId), fetchRuns({ projectId, limit: 50 })])
@@ -438,10 +566,24 @@ export function LoadTestingScreen() {
   }, [projectId]);
 
   const openFile = useCallback(
-    async (project: string, file: ProjectFileView) => {
-      setEditorTab("script");
+    async (project: string, file: ProjectFileView, splitRight = false) => {
+      setEditorMode("script");
+
+      updateLayout((prev) => {
+        if (splitRight) {
+          const res = splitGroupWithTab(
+            prev.editorTree,
+            prev.focusedGroupId,
+            "horizontal",
+            file.id,
+          );
+          return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+        }
+        const res = openTabInGroup(prev.editorTree, prev.focusedGroupId, file.id);
+        return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+      });
+
       if (buffersRef.current.some((buffer) => buffer.id === file.id)) {
-        setActiveId(file.id);
         return;
       }
 
@@ -458,13 +600,11 @@ export function LoadTestingScreen() {
             loading: false,
           },
         ]);
-        setActiveId(file.id);
       } else {
         setBufferState((prev) => [
           ...prev,
           { id: file.id, path: file.path, kind: file.kind, content: "", saved: "", loading: true },
         ]);
-        setActiveId(file.id);
       }
 
       try {
@@ -487,19 +627,28 @@ export function LoadTestingScreen() {
       } catch (err) {
         if (cachedContent === undefined) {
           setBufferState((prev) => prev.filter((buffer) => buffer.id !== file.id));
+          updateLayout((prev) => ({
+            ...prev,
+            editorTree: closeTabEverywhere(prev.editorTree, file.id),
+          }));
           toast.error("Couldn't open file", errorMessage(err, "Couldn't open the file."));
         }
       }
     },
-    [setBufferState],
+    [setBufferState, updateLayout],
   );
 
+  // Ensure initial file opens when switching projects.
   useEffect(() => {
     if (!detail) return;
     if (openedFor.current === detail.project.id) return;
     openedFor.current = detail.project.id;
     setBufferState(() => []);
-    setActiveId(null);
+    updateLayout((prev) => ({
+      ...prev,
+      editorTree: { type: "leaf", id: "grp-main", tabIds: [], activeTabId: null },
+      focusedGroupId: "grp-main",
+    }));
     setLimit(null);
     const storedEnv = localStorage.getItem(envKey(detail.project.id));
     const env = detail.environments.find((item) => item.id === storedEnv) ?? detail.environments[0];
@@ -507,8 +656,9 @@ export function LoadTestingScreen() {
     if (readDraft()) return;
     const first = detail.files.find((file) => file.kind === "scenario") ?? detail.files[0];
     if (first) void openFile(detail.project.id, first);
-  }, [detail, openFile, setBufferState]);
+  }, [detail, openFile, setBufferState, updateLayout]);
 
+  // Import draft pushed from API Studio.
   useEffect(() => {
     if (!detail) return;
     const script = readDraft();
@@ -547,14 +697,17 @@ export function LoadTestingScreen() {
             saved: file.content,
           },
         ]);
-        setActiveId(file.id);
-        setEditorTab("script");
+        updateLayout((prev) => {
+          const res = openTabInGroup(prev.editorTree, prev.focusedGroupId, file.id);
+          return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+        });
+        setEditorMode("script");
         toast.success("Imported from API Studio", file.path);
       })
       .catch((err) =>
         toast.error("Import failed", errorMessage(err, "Couldn't import the API Studio scenario.")),
       );
-  }, [detail, setBufferState]);
+  }, [detail, setBufferState, updateLayout]);
 
   useEffect(() => {
     if (!detail || runners.length === 0) return;
@@ -604,15 +757,38 @@ export function LoadTestingScreen() {
     [setBufferState],
   );
 
+  // Ref-based auto-save timer so typing stays 60 FPS with zero full-workbench re-renders.
+  const editorSaveTimersRef = useRef(new Map<string, number>());
+  const handleBufferChange = useCallback(
+    (id: string, content: string) => {
+      const prevBuf = buffersRef.current.find((b) => b.id === id);
+      const becameDirty = Boolean(
+        prevBuf && prevBuf.content === prevBuf.saved && content !== prevBuf.saved,
+      );
+      buffersRef.current = buffersRef.current.map((buf) =>
+        buf.id === id ? { ...buf, content } : buf,
+      );
+      if (becameDirty) {
+        setBufferState((prev) => prev.map((buf) => (buf.id === id ? { ...buf, content } : buf)));
+      }
+      const prevTimer = editorSaveTimersRef.current.get(id);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      const nextTimer = window.setTimeout(() => {
+        editorSaveTimersRef.current.delete(id);
+        void writeFile(id).catch(() => {});
+      }, 1200);
+      editorSaveTimersRef.current.set(id, nextTimer);
+    },
+    [writeFile, setBufferState],
+  );
+
   useEffect(() => {
-    const buffer = buffers.find((item) => item.id === activeId);
-    if (!buffer || buffer.loading || buffer.content === buffer.saved) return;
-    const id = buffer.id;
-    const timer = window.setTimeout(() => {
-      void writeFile(id).catch(() => {});
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [buffers, activeId, writeFile]);
+    const timers = editorSaveTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (saveState !== "saved") return;
@@ -629,6 +805,55 @@ export function LoadTestingScreen() {
     if (!run) return;
     setRuns((prev) => prev.map((item) => (item.id === run.id ? run : item)));
   }, [monitor.detail]);
+
+  // Global keyboard shortcuts (Ctrl+P, Ctrl+B, Ctrl+\, Ctrl+Shift+M).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === "p" && !e.shiftKey) {
+        e.preventDefault();
+        setQuickOpen(true);
+      } else if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+        e.preventDefault();
+        const panel = sidebarRef.current;
+        if (panel) {
+          if (panel.isCollapsed()) {
+            panel.expand();
+            updateLayout((prev) => ({ ...prev, sidebarOpen: true }));
+          } else {
+            panel.collapse();
+            updateLayout((prev) => ({ ...prev, sidebarOpen: false }));
+          }
+        }
+      } else if (e.key === "\\") {
+        e.preventDefault();
+        if (activeId) {
+          updateLayout((prev) => {
+            const res = splitGroupWithTab(
+              prev.editorTree,
+              prev.focusedGroupId,
+              "horizontal",
+              activeId,
+            );
+            return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+          });
+          announce("Editor split right");
+        }
+      } else if (e.shiftKey && e.key.toLowerCase() === "m") {
+        if (selectedRunId) {
+          e.preventDefault();
+          window.open(
+            `/load-testing/runs/${encodeURIComponent(selectedRunId)}`,
+            "_blank",
+            "noopener",
+          );
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeId, selectedRunId, sidebarRef, updateLayout, announce]);
 
   const active = buffers.find((buffer) => buffer.id === activeId) ?? null;
   const scriptProfile = useMemo(() => readLoadProfile(active?.content ?? ""), [active?.content]);
@@ -663,7 +888,7 @@ export function LoadTestingScreen() {
   }
   if (active?.kind === "scenario" && scriptProfile.source === "default") {
     problems.push(
-      "This script sets no vus, duration, stages, or scenarios. k6 runs a single iteration, and the runner stops it at the hard-stop time.",
+      "This script sets no vus, duration, stages, or scenarios. k6 runs 1 iteration until hard stop.",
     );
   }
 
@@ -686,29 +911,39 @@ export function LoadTestingScreen() {
     }
   };
 
-  const launch = async (file?: ProjectFileView) => {
+  const revealMonitor = useCallback(() => {
+    updateLayout((prev) =>
+      prev.monitorDock === "hidden" ? { ...prev, monitorDock: "right" } : prev,
+    );
+  }, [updateLayout]);
+
+  const launch = async (fileId?: string) => {
     const project = projectIdRef.current;
     if (!project) return;
-    const id = file?.id ?? activeId;
+    const id = fileId ?? activeId;
     if (!id) return;
-    const known = file ?? buffersRef.current.find((buffer) => buffer.id === id);
+    const meta = detail?.files.find((f) => f.id === id);
+    const known = meta ?? buffersRef.current.find((buffer) => buffer.id === id);
     if (known && known.kind !== "scenario") {
       setLaunchError("Only a scenario can be launched.");
+      revealMonitor();
       setResultsTab("overview");
       return;
     }
     if (!runnerId) {
       setLaunchError("Choose a runner first.");
+      revealMonitor();
       setResultsTab("overview");
       setRunnersOpen(runners.length === 0);
       return;
     }
     setLaunching(true);
     setLaunchError(null);
+    revealMonitor();
     setResultsTab("overview");
     try {
-      if (!buffersRef.current.some((buffer) => buffer.id === id) && file) {
-        await openFile(project, file);
+      if (!buffersRef.current.some((buffer) => buffer.id === id) && meta) {
+        await openFile(project, meta);
       }
       await flush();
       const fresh = buffersRef.current.find((buffer) => buffer.id === id);
@@ -723,16 +958,20 @@ export function LoadTestingScreen() {
         runnerId,
         name: fresh.path,
         script: fresh.content,
-        vus,
+        vus: traceMode === "debug" ? 1 : vus,
         durationSeconds,
         projectId: project,
         environmentId,
         entryPath: fresh.path,
+        traceMode,
+        slowThresholdMs,
       });
       setSelectedRunId(run.id);
       setActiveLaunch({ runId: run.id, fileId: fresh.id });
+      setResultsTab("aggregate");
       setRuns((prev) => [run, ...prev.filter((item) => item.id !== run.id)]);
-      setResultsTab("overview");
+      postMonitorSync({ type: "select-run", runId: run.id });
+      announce(`Started load test ${run.name}`);
     } catch (err) {
       setLaunchError(errorMessage(err, "Couldn't start the run."));
     } finally {
@@ -740,17 +979,139 @@ export function LoadTestingScreen() {
     }
   };
 
-  const selectProject = (id: string) => {
-    if (id === projectId) return;
-    openedFor.current = null;
-    setDetail(null);
-    setProjectId(id);
-    setSelectedRunId(null);
+  /** Replay exact snapshot script & load profile from a previous run. */
+  const replaySnapshot = async (runDetail: RunDetailResponse) => {
+    if (!runDetail.script) return;
+    const targetRunner = runners.some((r) => r.id === runDetail.run.runnerId && r.canRun)
+      ? runDetail.run.runnerId
+      : runnerId;
+    if (!targetRunner) {
+      setRunnersOpen(true);
+      return;
+    }
+    setLaunching(true);
+    setLaunchError(null);
+    revealMonitor();
+    setResultsTab("overview");
+    try {
+      const run = await startRun({
+        runnerId: targetRunner,
+        name: runDetail.run.name,
+        script: runDetail.script,
+        vus: runDetail.run.vus,
+        durationSeconds: runDetail.run.durationSeconds,
+        projectId: projectIdRef.current,
+        environmentId,
+        entryPath: runDetail.run.name,
+      });
+      setSelectedRunId(run.id);
+      setRuns((prev) => [run, ...prev.filter((item) => item.id !== run.id)]);
+      toast.success("Replaying exact snapshot", run.name);
+    } catch (err) {
+      setLaunchError(errorMessage(err, "Couldn't replay snapshot."));
+    } finally {
+      setLaunching(false);
+    }
   };
 
-  const replaceProject = (project: ProjectView) => {
-    setProjects((prev) => prev.map((item) => (item.id === project.id ? project : item)));
-    setDetail((current) => (current ? { ...current, project } : current));
+  const handleImportExternalFiles = async (fileList: FileList) => {
+    if (!projectId || !detail) return;
+    const files = Array.from(fileList);
+    for (const file of files) {
+      const planned = detectPlannedFormat(file.name);
+      if (planned && !isBackendSupportedExtension(file.name)) {
+        toast.info(
+          `${planned.label} import queued`,
+          `${file.name} conversion to k6 is coming in the next milestone.`,
+        );
+        continue;
+      }
+      if (!isBackendSupportedExtension(file.name)) {
+        toast.error("Unsupported file type", file.name);
+        continue;
+      }
+      try {
+        const content = await file.text();
+        const kind = guessFileKind(file.name);
+        const folder = kind === "data" ? "data" : kind === "module" ? "lib" : "scenarios";
+        const safeName = file.name.replace(/[^A-Za-z0-9_.-]/g, "-");
+        const path = `${folder}/${safeName}`;
+        const created = await projectsApi.createFile(projectId, { path, kind, content });
+        const view: ProjectFileView = {
+          id: created.id,
+          path: created.path,
+          kind: created.kind,
+          size: created.content.length,
+          updatedAt: created.updatedAt,
+        };
+        setDetail((cur) => (cur ? { ...cur, files: [...cur.files, view] } : cur));
+        memoryCache.fileContents[created.id] = created.content;
+        toast.success("Imported file", created.path);
+        void openFile(projectId, view);
+      } catch (err) {
+        toast.error(`Failed to import ${file.name}`, errorMessage(err, "Import error."));
+      }
+    }
+  };
+
+  const handleMoveFile = async (fileId: string, targetFolder: string) => {
+    if (!projectId || !detail) return;
+    const file = detail.files.find((f) => f.id === fileId);
+    if (!file) return;
+    const basename = file.path.split("/").pop() ?? file.path;
+    const nextPath = `${targetFolder}/${basename}`;
+    if (nextPath === file.path) return;
+    try {
+      const updated = await projectsApi.updateFile(projectId, fileId, { path: nextPath });
+      setDetail((cur) =>
+        cur
+          ? {
+              ...cur,
+              files: cur.files.map((item) =>
+                item.id === fileId
+                  ? { ...item, path: updated.path, updatedAt: updated.updatedAt }
+                  : item,
+              ),
+            }
+          : cur,
+      );
+      setBufferState((prev) =>
+        prev.map((buf) => (buf.id === fileId ? { ...buf, path: updated.path } : buf)),
+      );
+      toast.success("Moved file", updated.path);
+    } catch (err) {
+      toast.error("Couldn't move file", errorMessage(err, "Move failed."));
+    }
+  };
+
+  const handleExportProjectBundle = async () => {
+    if (!detail) return;
+    try {
+      await flush();
+      const loaded = await Promise.all(
+        detail.files.map(async (meta) => {
+          const openBuf = buffersRef.current.find((b) => b.id === meta.id);
+          const content =
+            openBuf?.content ??
+            memoryCache.fileContents[meta.id] ??
+            (await projectsApi.file(detail.project.id, meta.id)).content;
+          return { meta, content };
+        }),
+      );
+      const bundle = buildProjectBundle({
+        project: detail.project,
+        files: loaded,
+        environments: detail.environments,
+      });
+      downloadTextFile(
+        `${slugifyFilename(detail.project.name)}.loadtest.json`,
+        bundle,
+        "application/json;charset=utf-8",
+      );
+      toast.success("Project bundle exported", "Secret values were redacted.");
+    } catch (err) {
+      toast.error("Export failed", errorMessage(err, "Couldn't export project bundle."));
+    }
   };
 
   const addFile = async (kind: FileKind, path: string) => {
@@ -772,8 +1133,11 @@ export function LoadTestingScreen() {
       ...prev,
       { id: file.id, path: file.path, kind: file.kind, content: file.content, saved: file.content },
     ]);
-    setActiveId(file.id);
-    setEditorTab("script");
+    updateLayout((prev) => {
+      const res = openTabInGroup(prev.editorTree, prev.focusedGroupId, file.id);
+      return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+    });
+    setEditorMode("script");
   };
 
   const duplicateFile = (file: ProjectFileView) => {
@@ -806,13 +1170,73 @@ export function LoadTestingScreen() {
           saved: created.content,
         },
       ]);
-      setActiveId(created.id);
-      setEditorTab("script");
+      updateLayout((prev) => {
+        const res = openTabInGroup(prev.editorTree, prev.focusedGroupId, created.id);
+        return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+      });
+      setEditorMode("script");
       toast.success("File duplicated", created.path);
     })().catch((err) =>
       toast.error("Duplicate failed", errorMessage(err, "Couldn't duplicate the file.")),
     );
   };
+
+  const handleCloseTab = useCallback(
+    (groupId: string, tabId: string) => {
+      void writeFile(tabId).catch(() => {});
+      updateLayout((prev) => {
+        const nextTree = closeTabInGroup(prev.editorTree, groupId, tabId);
+        return {
+          ...prev,
+          editorTree: nextTree,
+          focusedGroupId: ensureValidFocus(nextTree, prev.focusedGroupId),
+        };
+      });
+    },
+    [writeFile, updateLayout],
+  );
+
+  const handleDropTab = useCallback(
+    (targetGroupId: string, tabId: string, zone: DropZone, sourceGroupId: string | null) => {
+      // If dragging a file from the Explorer that isn't loaded into buffers yet, fetch it now.
+      if (!sourceGroupId && projectIdRef.current && detail) {
+        const fileMeta = detail.files.find((f) => f.id === tabId);
+        if (fileMeta && !buffersRef.current.some((b) => b.id === tabId)) {
+          setBufferState((prev) => [
+            ...prev,
+            {
+              id: fileMeta.id,
+              path: fileMeta.path,
+              kind: fileMeta.kind,
+              content: "",
+              saved: "",
+              loading: true,
+            },
+          ]);
+          void projectsApi
+            .file(projectIdRef.current, fileMeta.id)
+            .then((loaded) => {
+              memoryCache.fileContents[loaded.id] = loaded.content;
+              setBufferState((prev) =>
+                prev.map((buf) =>
+                  buf.id === loaded.id
+                    ? { ...buf, content: loaded.content, saved: loaded.content, loading: false }
+                    : buf,
+                ),
+              );
+            })
+            .catch(() => {});
+        }
+      }
+
+      updateLayout((prev) => {
+        const res = dropTabOnGroup(prev.editorTree, targetGroupId, tabId, zone, sourceGroupId);
+        return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+      });
+      setEditorMode("script");
+    },
+    [detail, setBufferState, updateLayout],
+  );
 
   const handleCreateSchedule = async (
     partial: Omit<CreateScheduleRequest, "runnerId" | "script" | "vus" | "durationSeconds">,
@@ -861,26 +1285,36 @@ export function LoadTestingScreen() {
     }
   };
 
-  const closeBuffer = (id: string) => {
-    void writeFile(id)
-      .catch(() => {})
-      .finally(() => {
-        setBufferState((prev) => {
-          const idx = prev.findIndex((b) => b.id === id);
-          const next = prev.filter((buffer) => buffer.id !== id);
-          setActiveId((current) => {
-            if (current !== id) return current;
-            return next[Math.min(idx, next.length - 1)]?.id ?? null;
-          });
-          return next;
-        });
-      });
+  const toggleSidebar = useCallback(() => {
+    const panel = sidebarRef.current;
+    if (!panel) return;
+    if (panel.isCollapsed()) {
+      panel.expand();
+      updateLayout((prev) => ({ ...prev, sidebarOpen: true }));
+    } else {
+      panel.collapse();
+      updateLayout((prev) => ({ ...prev, sidebarOpen: false }));
+    }
+  }, [sidebarRef, updateLayout]);
+
+  const setSidebarSide = (side: SidebarSide) => {
+    updateLayout((prev) => ({ ...prev, sidebarSide: side, preset: "custom" }));
+    announce(`Explorer moved to ${side}`);
   };
 
-  const activeFileView = useMemo(
-    () => detail?.files.find((f) => f.id === activeId) ?? null,
-    [detail?.files, activeId],
-  );
+  const setMonitorDock = (dock: MonitorDock) => {
+    updateLayout((prev) => ({
+      ...prev,
+      monitorDock: dock,
+      monitorMaximized: false,
+      preset: "custom",
+    }));
+    announce(`Monitor panel ${dock === "hidden" ? "hidden" : `docked ${dock}`}`);
+  };
+
+  const openPopOutMonitor = (runId: string) => {
+    window.open(`/load-testing/runs/${encodeURIComponent(runId)}`, "_blank", "noopener");
+  };
 
   const breadcrumb = detail?.project.name
     ? active
@@ -888,13 +1322,315 @@ export function LoadTestingScreen() {
       : detail.project.name
     : "…";
 
+  const sidebarNode = detail && (
+    <ResizablePanel
+      id="lt-sidebar-panel"
+      panelRef={sidebarRef}
+      collapsible
+      collapsedSize="40px"
+      defaultSize="21%"
+      minSize="14%"
+      maxSize="35%"
+      onResize={() =>
+        updateLayout((prev) => ({
+          ...prev,
+          sidebarOpen: !(sidebarRef.current?.isCollapsed() ?? false),
+        }))
+      }
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+    >
+      <LoadTestSidebar
+        panelExpanded={layout.sidebarOpen}
+        sidebarSide={layout.sidebarSide}
+        onToggleSide={() => setSidebarSide(layout.sidebarSide === "left" ? "right" : "left")}
+        onExpand={() => {
+          sidebarRef.current?.expand();
+          updateLayout((prev) => ({ ...prev, sidebarOpen: true }));
+        }}
+        view={sidebarView}
+        onViewChange={(nextView) => {
+          setSidebarView(nextView);
+          if (nextView === "schedules") reloadSchedules();
+        }}
+        projects={projects}
+        project={detail.project}
+        files={detail.files}
+        activeFileId={activeId}
+        dirtyIds={dirtyIds}
+        runningFileId={launchLive ? (activeLaunch?.fileId ?? null) : null}
+        onSelectProject={(id) => {
+          if (id === projectId) return;
+          openedFor.current = null;
+          setDetail(null);
+          setProjectId(id);
+          setSelectedRunId(null);
+        }}
+        onNewProject={() => setProjectDialog("create")}
+        onProjectSettings={() => setProjectDialog("edit")}
+        onDeleteProject={() =>
+          setConfirm({
+            title: `Delete ${detail.project.name}?`,
+            description: "Scenarios, data and environments go with it. Past runs stay in history.",
+            confirmLabel: "Delete project",
+            run: async () => {
+              await projectsApi.remove(detail.project.id);
+              const rest = projects.filter((item) => item.id !== detail.project.id);
+              setProjects(rest);
+              openedFor.current = null;
+              setDetail(null);
+              setProjectId(rest[0]?.id ?? null);
+              toast.success("Project deleted");
+              if (rest.length === 0) setBootId((value) => value + 1);
+            },
+          })
+        }
+        onOpenFile={(file, split) => void openFile(detail.project.id, file, split)}
+        onMoveFile={(fileId, folder) => void handleMoveFile(fileId, folder)}
+        onDropExternalFiles={(files) => void handleImportExternalFiles(files)}
+        onNewFile={(kind, folder) => setNewFile({ kind, folder })}
+        onRenameFile={setRename}
+        onDuplicateFile={duplicateFile}
+        onDeleteFile={(file) =>
+          setConfirm({
+            title: `Delete ${file.path}?`,
+            description: "The file is removed from the project. Past runs keep their snapshot.",
+            confirmLabel: "Delete file",
+            run: async () => {
+              await projectsApi.deleteFile(detail.project.id, file.id);
+              setDetail((current) =>
+                current
+                  ? { ...current, files: current.files.filter((item) => item.id !== file.id) }
+                  : current,
+              );
+              setBufferState((prev) => prev.filter((buffer) => buffer.id !== file.id));
+              updateLayout((prev) => {
+                const nextTree = closeTabEverywhere(prev.editorTree, file.id);
+                return {
+                  ...prev,
+                  editorTree: nextTree,
+                  focusedGroupId: ensureValidFocus(nextTree, prev.focusedGroupId),
+                };
+              });
+              toast.success("File deleted", file.path);
+            },
+          })
+        }
+        onRunFile={(file) => void launch(file.id)}
+        runs={runs}
+        selectedRunId={selectedRunId}
+        onSelectRun={(id) => {
+          setSelectedRunId(id);
+          revealMonitor();
+          setResultsTab("aggregate");
+        }}
+        onStopRun={(id) => {
+          void cancelRun(id)
+            .then(() => {
+              if (projectIdRef.current) reloadRuns(projectIdRef.current);
+              postMonitorSync({ type: "run-stopped", runId: id });
+            })
+            .catch((err) =>
+              toast.error("Stop failed", errorMessage(err, "Couldn't stop the run.")),
+            );
+        }}
+        traceMode={traceMode}
+        onTraceModeChange={setTraceMode}
+        slowThresholdMs={slowThresholdMs}
+        onSlowThresholdChange={setSlowThresholdMs}
+        schedules={schedules}
+        schedulesLoading={schedulesLoading}
+        ready={ready}
+        onCreateSchedule={handleCreateSchedule}
+        onToggleSchedule={handleToggleSchedule}
+        onDeleteSchedule={handleDeleteSchedule}
+        runners={runners}
+        activeRunnerId={runnerId}
+        onSelectRunner={(id) => {
+          setRunnerId(id);
+          if (projectId) localStorage.setItem(runnerKey(projectId), id);
+        }}
+        onOpenRunners={() => setRunnersOpen(true)}
+      />
+    </ResizablePanel>
+  );
+
+  const monitorNode = detail && (
+    <RunPanel
+      tab={resultsTab}
+      onTabChange={setResultsTab}
+      runs={runs}
+      selectedRunId={selectedRunId}
+      onSelectRun={handleSelectRun}
+      detail={monitor.detail}
+      chartSamples={monitor.chartSamples}
+      samples={monitor.samples}
+      monitorError={monitor.error}
+      ready={ready}
+      traceMode={traceMode}
+      onTraceModeChange={setTraceMode}
+      slowThresholdMs={slowThresholdMs}
+      onSlowThresholdChange={setSlowThresholdMs}
+      launching={launching}
+      launchError={launchError}
+      dock={layout.monitorDock}
+      maximized={layout.monitorMaximized}
+      onDockChange={setMonitorDock}
+      onToggleMaximize={() =>
+        updateLayout((prev) => ({ ...prev, monitorMaximized: !prev.monitorMaximized }))
+      }
+      onPopOut={openPopOutMonitor}
+      onRun={() => void launch()}
+      onReplaySnapshot={(d) => void replaySnapshot(d)}
+      onDiffSnapshot={() => setEditorMode("diff")}
+      onExportBundle={() => void handleExportProjectBundle()}
+      onStop={async (run) => {
+        await cancelRun(run.id);
+        postMonitorSync({ type: "run-stopped", runId: run.id });
+      }}
+      onOpenRunners={() => setRunnersOpen(true)}
+      onOpenSchedules={() => {
+        if (!layout.sidebarOpen) {
+          sidebarRef.current?.expand();
+          updateLayout((prev) => ({ ...prev, sidebarOpen: true }));
+        }
+        setSidebarView("schedules");
+        reloadSchedules();
+      }}
+      onOpenHistory={() => {
+        if (!layout.sidebarOpen) {
+          sidebarRef.current?.expand();
+          updateLayout((prev) => ({ ...prev, sidebarOpen: true }));
+        }
+        setSidebarView("history");
+      }}
+    />
+  );
+
+  const editorTreeNode = detail && (
+    <EditorGroupTree
+      node={layout.editorTree}
+      focusedGroupId={focusedLeaf.id}
+      buffers={buffers}
+      projectFiles={detail.files}
+      activeEnvironment={environment}
+      environmentProps={{
+        environments: detail.environments,
+        activeId: environmentId,
+        onSelect: (id) => {
+          setEnvironmentId(id);
+          if (projectId) localStorage.setItem(envKey(projectId), id ?? "");
+        },
+        onCreate: async (name) => {
+          const created = await projectsApi.createEnvironment(detail.project.id, {
+            name,
+            variables: [],
+          });
+          setDetail((current) =>
+            current ? { ...current, environments: [...current.environments, created] } : current,
+          );
+          setEnvironmentId(created.id);
+          toast.success("Environment created", created.name);
+        },
+        onSave: async (id, name, variables) => {
+          const saved = await projectsApi.updateEnvironment(detail.project.id, id, {
+            name,
+            variables,
+          });
+          setDetail((current) =>
+            current
+              ? {
+                  ...current,
+                  environments: current.environments.map((item) => (item.id === id ? saved : item)),
+                }
+              : current,
+          );
+        },
+        onRevealSecret: async (envId, key) => {
+          const res = await projectsApi.revealSecret(detail.project.id, envId, key);
+          return res.value;
+        },
+        onDelete: (env) =>
+          setConfirm({
+            title: `Delete ${env.name}?`,
+            description: "Variables in this environment are removed. Secrets cannot be recovered.",
+            confirmLabel: "Delete environment",
+            run: async () => {
+              await projectsApi.deleteEnvironment(detail.project.id, env.id);
+              const rest = detail.environments.filter((item) => item.id !== env.id);
+              setDetail((current) => (current ? { ...current, environments: rest } : current));
+              if (environmentId === env.id) setEnvironmentId(rest[0]?.id ?? null);
+              toast.success("Environment deleted", env.name);
+            },
+          }),
+      }}
+      saveState={saveState}
+      canRun={active?.kind === "scenario" && Boolean(runnerId)}
+      running={launching || launchLive}
+      runningFileId={launchLive ? (activeLaunch?.fileId ?? null) : null}
+      activeMode={editorMode}
+      onModeChange={setEditorMode}
+      scriptProfile={scriptProfile}
+      customLimit={limit}
+      onFollowScriptLimit={() => setLimit(null)}
+      onApplyLimit={setLimit}
+      snapshotScript={monitor.detail?.script ?? null}
+      snapshotLabel={
+        monitor.detail ? `${monitor.detail.run.name} (${monitor.detail.run.id.slice(0, 6)})` : null
+      }
+      onRestoreSnapshot={(content) => {
+        if (!activeId) return;
+        setBufferState((prev) =>
+          prev.map((buf) => (buf.id === activeId ? { ...buf, content } : buf)),
+        );
+        toast.success("Snapshot restored to editor");
+      }}
+      onFocusGroup={(groupId) =>
+        updateLayout((prev) =>
+          prev.focusedGroupId === groupId ? prev : { ...prev, focusedGroupId: groupId },
+        )
+      }
+      onSelectTab={(groupId, tabId) =>
+        updateLayout((prev) => ({
+          ...prev,
+          focusedGroupId: groupId,
+          editorTree: setActiveTabInGroup(prev.editorTree, groupId, tabId),
+        }))
+      }
+      onCloseTab={handleCloseTab}
+      onSplitGroup={(groupId, direction: SplitDirection) => {
+        const leaf = findLeaf(layout.editorTree, groupId);
+        const tabId = leaf?.activeTabId ?? activeId;
+        if (!tabId) return;
+        updateLayout((prev) => {
+          const res = splitGroupWithTab(prev.editorTree, groupId, direction, tabId);
+          return { ...prev, editorTree: res.tree, focusedGroupId: res.focusedGroupId };
+        });
+      }}
+      onDropTab={handleDropTab}
+      onReorderTab={(groupId, fromTabId, toTabId) =>
+        updateLayout((prev) => ({
+          ...prev,
+          editorTree: reorderTabInGroup(prev.editorTree, groupId, fromTabId, toTabId),
+        }))
+      }
+      onDropExternalFiles={(files) => void handleImportExternalFiles(files)}
+      onChangeBuffer={handleBufferChange}
+      onSaveBuffer={(id) => void writeFile(id).catch(() => {})}
+      onRunBuffer={(id) => void launch(id)}
+      onNewFile={(kind) => setNewFile({ kind })}
+    />
+  );
+
+  const showMonitor = layout.monitorDock !== "hidden";
+  const monitorOrientation = layout.monitorDock === "bottom" ? "vertical" : "horizontal";
+
   return (
     <AppLayout
       wide
       flush
       topBarCenter={
         <div className="flex min-w-0 items-center gap-8">
-          <div className="flex size-20 shrink-0 items-center justify-center rounded-control bg-primary text-on-action shadow-xs">
+          <div className="flex size-20 shrink-0 items-center justify-center rounded-control bg-sky-600 text-white shadow-xs">
             <Gauge className="size-11" />
           </div>
           <span className="text-caption font-semibold tracking-tight text-primary">
@@ -908,6 +1644,11 @@ export function LoadTestingScreen() {
       }
     >
       <div className="loadtesting flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas text-body">
+        {/* Polite live-region for accessible toolbar & drag announcements */}
+        <p role="status" aria-live="polite" className="sr-only">
+          {statusAnnouncement}
+        </p>
+
         {bootError ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-10">
             <p className="text-label text-primary">{bootError}</p>
@@ -917,453 +1658,395 @@ export function LoadTestingScreen() {
           </div>
         ) : !booted || !detail ? (
           <div className="flex flex-1 items-center justify-center gap-8 text-caption text-secondary">
-            <Loader2 className="size-14 animate-spin" /> Opening the project…
+            <Loader2 className="size-14 animate-spin" /> Opening workbench…
           </div>
         ) : (
           <ResizablePanelGroup
-            id="loadtest-workspace"
+            id="lt-outer-shell"
             orientation="horizontal"
             className="min-h-0 min-w-0 flex-1 overflow-hidden"
           >
-            {/* Left/Main Workbench Area (matching API Client) */}
-            <ResizablePanel id="loadtest-main" defaultSize="78%" minSize="42%">
+            {layout.sidebarSide === "left" && (
+              <>
+                {sidebarNode}
+                <ResizableHandle withHandle />
+              </>
+            )}
+
+            <ResizablePanel id="lt-main-panel" defaultSize="79%" minSize="40%">
               <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-                <LoadTestTabStrip
-                  buffers={buffers}
-                  activeId={activeId}
-                  environments={detail.environments}
-                  activeEnvId={environmentId}
-                  runningFileId={launchLive ? (activeLaunch?.fileId ?? null) : null}
-                  canCreateFile={Boolean(detail.project)}
-                  onSelectEnvironment={(next) => {
-                    setEnvironmentId(next);
-                    if (projectId) localStorage.setItem(envKey(projectId), next ?? "");
-                  }}
-                  onManageEnvironments={() => setEditorTab("environment")}
-                  onSelect={(id) => {
-                    setActiveId(id);
-                    setEditorTab("script");
-                  }}
-                  onClose={closeBuffer}
-                  onNewFile={(kind) => setNewFile({ kind })}
-                />
-
-                <ScenarioRunBar
-                  files={detail.files}
-                  activeBuffer={active}
-                  saveState={saveState}
-                  runners={runners}
-                  runnerId={runnerId}
-                  profile={profile}
-                  customLimit={limit}
-                  launching={launching}
-                  launchLive={launchLive}
-                  launchError={launchError}
-                  problems={problems}
-                  onSelectFile={(file) => void openFile(detail.project.id, file)}
-                  onSelectRunner={(id) => {
-                    setRunnerId(id);
-                    if (projectId) localStorage.setItem(runnerKey(projectId), id);
-                  }}
-                  onOpenRunners={() => setRunnersOpen(true)}
-                  onFollowScriptLimit={() => setLimit(null)}
-                  onApplyLimit={setLimit}
-                  onSave={() => {
-                    if (activeId) void writeFile(activeId).catch(() => {});
-                  }}
-                  onRenameActive={() => {
-                    if (activeFileView) setRename(activeFileView);
-                  }}
-                  onDuplicateActive={() => {
-                    if (activeFileView) duplicateFile(activeFileView);
-                  }}
-                  onNewFile={(kind) => setNewFile({ kind })}
-                  onRun={() => void launch()}
-                  onStop={() => {
-                    if (!activeLaunch) return;
-                    const run = runs.find((item) => item.id === activeLaunch.runId);
-                    if (run) {
-                      void cancelRun(run.id).catch((err) =>
-                        setLaunchError(errorMessage(err, "Couldn't stop the run.")),
-                      );
-                    }
-                  }}
-                  onSchedule={() => {
-                    if (!sidebarOpen) {
-                      sidebarRef.current?.expand();
-                      setSidebarOpen(true);
-                    }
-                    setSidebarView("schedules");
-                    reloadSchedules();
-                  }}
-                  onDismissLaunchError={() => setLaunchError(null)}
-                />
-
-                <ResizablePanelGroup
-                  key={resultsLayout}
-                  id={`loadtest-editor-group-${resultsLayout}`}
-                  orientation={resultsLayout === "vertical" ? "horizontal" : "vertical"}
-                  className="min-h-0 flex-1"
-                >
-                  <ResizablePanel
-                    id="loadtest-editor"
-                    defaultSize="52%"
-                    minSize="25%"
-                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                {launchError && (
+                  <div
+                    role="alert"
+                    className="flex shrink-0 items-center gap-8 border-b border-rose-500/25 bg-rose-500/10 px-12 py-5 text-caption text-rose-700 dark:text-rose-300"
                   >
-                    <EditorPane
-                      buffers={buffers}
-                      activeId={activeId}
-                      activeTab={editorTab}
-                      onTabChange={setEditorTab}
-                      saveState={saveState}
-                      canRun={active?.kind === "scenario" && Boolean(runnerId)}
-                      running={launching || launchLive}
-                      scriptProfile={scriptProfile}
-                      customLimit={limit}
-                      onFollowScriptLimit={() => setLimit(null)}
-                      onApplyLimit={setLimit}
-                      environment={{
-                        environments: detail.environments,
-                        activeId: environmentId,
-                        onSelect: (id) => {
-                          setEnvironmentId(id);
-                          if (projectId) localStorage.setItem(envKey(projectId), id ?? "");
-                        },
-                        onCreate: async (name) => {
-                          const created = await projectsApi.createEnvironment(detail.project.id, {
-                            name,
-                            variables: [],
-                          });
-                          setDetail((current) =>
-                            current
-                              ? { ...current, environments: [...current.environments, created] }
-                              : current,
-                          );
-                          setEnvironmentId(created.id);
-                          toast.success("Environment created", created.name);
-                        },
-                        onSave: async (id, name, variables) => {
-                          const saved = await projectsApi.updateEnvironment(detail.project.id, id, {
-                            name,
-                            variables,
-                          });
-                          setDetail((current) =>
-                            current
-                              ? {
-                                  ...current,
-                                  environments: current.environments.map((item) =>
-                                    item.id === id ? saved : item,
-                                  ),
-                                }
-                              : current,
-                          );
-                          toast.success("Environment saved", saved.name);
-                        },
-                        onDelete: (env) =>
-                          setConfirm({
-                            title: `Delete ${env.name}?`,
-                            description:
-                              "Variables in this environment are removed. Stored secrets cannot be recovered.",
-                            confirmLabel: "Delete environment",
-                            run: async () => {
-                              await projectsApi.deleteEnvironment(detail.project.id, env.id);
-                              const rest = detail.environments.filter((item) => item.id !== env.id);
-                              setDetail((current) =>
-                                current ? { ...current, environments: rest } : current,
-                              );
-                              if (environmentId === env.id) setEnvironmentId(rest[0]?.id ?? null);
-                              toast.success("Environment deleted", env.name);
-                            },
-                          }),
-                      }}
-                      onChange={(id, content) =>
-                        setBufferState((prev) =>
-                          prev.map((buffer) =>
-                            buffer.id === id ? { ...buffer, content } : buffer,
-                          ),
-                        )
-                      }
-                      onSave={() => {
-                        if (activeId) void writeFile(activeId).catch(() => {});
-                      }}
-                      onRun={() => void launch()}
-                      onNewFile={(kind) => setNewFile({ kind })}
-                    />
-                  </ResizablePanel>
+                    <AlertTriangle className="size-13 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{launchError}</span>
+                    <button
+                      type="button"
+                      aria-label="Dismiss error"
+                      onClick={() => setLaunchError(null)}
+                      className="lt-toolbar-btn"
+                    >
+                      <X className="size-12" />
+                    </button>
+                  </div>
+                )}
 
-                  <ResizableHandle withHandle />
-
-                  <ResizablePanel
-                    id="loadtest-results"
-                    defaultSize="48%"
-                    minSize="20%"
-                    maxSize="75%"
-                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                {/* Stable Editor + Monitor Layout (never remounts editor on dock switches) */}
+                {layout.monitorMaximized && showMonitor ? (
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                    {monitorNode}
+                  </div>
+                ) : (
+                  <ResizablePanelGroup
+                    id="lt-workspace-group"
+                    orientation={monitorOrientation}
+                    className="min-h-0 min-w-0 flex-1 overflow-hidden"
                   >
-                    <RunPanel
-                      tab={resultsTab}
-                      onTabChange={setResultsTab}
-                      runs={runs}
-                      selectedRunId={selectedRunId}
-                      onSelectRun={setSelectedRunId}
-                      detail={monitor.detail}
-                      samples={monitor.samples}
-                      monitorError={monitor.error}
-                      ready={ready}
-                      launching={launching}
-                      launchError={launchError}
-                      onRun={() => void launch()}
-                      onStop={async (run) => {
-                        await cancelRun(run.id);
-                      }}
-                      onOpenRunners={() => setRunnersOpen(true)}
-                      onOpenSchedules={() => {
-                        if (!sidebarOpen) {
-                          sidebarRef.current?.expand();
-                          setSidebarOpen(true);
-                        }
-                        setSidebarView("schedules");
-                        reloadSchedules();
-                      }}
-                    />
-                  </ResizablePanel>
-                </ResizablePanelGroup>
+                    {showMonitor && layout.monitorDock === "left" && (
+                      <>
+                        <ResizablePanel
+                          id="lt-monitor-panel"
+                          defaultSize="42%"
+                          minSize="22%"
+                          maxSize="72%"
+                          className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                        >
+                          {monitorNode}
+                        </ResizablePanel>
+                        <ResizableHandle withHandle />
+                      </>
+                    )}
+
+                    <ResizablePanel
+                      id="lt-editors-panel"
+                      defaultSize={showMonitor ? "56%" : "100%"}
+                      minSize="26%"
+                      className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    >
+                      {editorTreeNode}
+                    </ResizablePanel>
+
+                    {showMonitor && layout.monitorDock !== "left" && (
+                      <>
+                        <ResizableHandle withHandle />
+                        <ResizablePanel
+                          id="lt-monitor-panel"
+                          defaultSize={layout.monitorDock === "bottom" ? "44%" : "44%"}
+                          minSize="20%"
+                          maxSize="75%"
+                          className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                        >
+                          {monitorNode}
+                        </ResizablePanel>
+                      </>
+                    )}
+                  </ResizablePanelGroup>
+                )}
               </div>
             </ResizablePanel>
 
-            <ResizableHandle withHandle />
-
-            {/* Right-Hand File Explorer & Tools Sidebar (matching API Client Sidebar) */}
-            <ResizablePanel
-              id="loadtest-sidebar"
-              panelRef={sidebarRef}
-              collapsible
-              collapsedSize="40px"
-              defaultSize="22%"
-              minSize="15%"
-              maxSize="36%"
-              onResize={() => setSidebarOpen(!(sidebarRef.current?.isCollapsed() ?? false))}
-              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
-            >
-              <LoadTestSidebar
-                panelExpanded={sidebarOpen}
-                onExpand={() => {
-                  sidebarRef.current?.expand();
-                  setSidebarOpen(true);
-                }}
-                view={sidebarView}
-                onViewChange={(nextView) => {
-                  setSidebarView(nextView);
-                  if (nextView === "schedules") reloadSchedules();
-                }}
-                projects={projects}
-                project={detail.project}
-                files={detail.files}
-                activeFileId={activeId}
-                dirtyIds={dirtyIds}
-                runningFileId={launchLive ? (activeLaunch?.fileId ?? null) : null}
-                onSelectProject={selectProject}
-                onNewProject={() => setProjectDialog("create")}
-                onProjectSettings={() => setProjectDialog("edit")}
-                onDeleteProject={() =>
-                  setConfirm({
-                    title: `Delete ${detail.project.name}?`,
-                    description:
-                      "Scenarios, data and environments go with it. Past runs stay in history.",
-                    confirmLabel: "Delete project",
-                    run: async () => {
-                      await projectsApi.remove(detail.project.id);
-                      const rest = projects.filter((item) => item.id !== detail.project.id);
-                      setProjects(rest);
-                      openedFor.current = null;
-                      setDetail(null);
-                      setProjectId(rest[0]?.id ?? null);
-                      toast.success("Project deleted");
-                      if (rest.length === 0) setBootId((value) => value + 1);
-                    },
-                  })
-                }
-                onOpenFile={(file) => void openFile(detail.project.id, file)}
-                onNewFile={(kind, folder) => setNewFile({ kind, folder })}
-                onRenameFile={setRename}
-                onDuplicateFile={duplicateFile}
-                onDeleteFile={(file) =>
-                  setConfirm({
-                    title: `Delete ${file.path}?`,
-                    description:
-                      "The file is removed from the project. Runs that already finished keep their copy.",
-                    confirmLabel: "Delete file",
-                    run: async () => {
-                      await projectsApi.deleteFile(detail.project.id, file.id);
-                      setDetail((current) =>
-                        current
-                          ? {
-                              ...current,
-                              files: current.files.filter((item) => item.id !== file.id),
-                            }
-                          : current,
-                      );
-                      setBufferState((prev) => prev.filter((buffer) => buffer.id !== file.id));
-                      if (activeId === file.id) setActiveId(null);
-                      toast.success("File deleted", file.path);
-                    },
-                  })
-                }
-                onRunFile={(file) => void launch(file)}
-                runs={runs}
-                selectedRunId={selectedRunId}
-                onSelectRun={(id) => {
-                  setSelectedRunId(id);
-                  setResultsTab("overview");
-                }}
-                schedules={schedules}
-                schedulesLoading={schedulesLoading}
-                ready={ready}
-                onCreateSchedule={handleCreateSchedule}
-                onToggleSchedule={handleToggleSchedule}
-                onDeleteSchedule={handleDeleteSchedule}
-                runners={runners}
-                activeRunnerId={runnerId}
-                onSelectRunner={(id) => {
-                  setRunnerId(id);
-                  if (projectId) localStorage.setItem(runnerKey(projectId), id);
-                }}
-                onOpenRunners={() => setRunnersOpen(true)}
-              />
-            </ResizablePanel>
+            {layout.sidebarSide === "right" && (
+              <>
+                <ResizableHandle withHandle />
+                {sidebarNode}
+              </>
+            )}
           </ResizablePanelGroup>
         )}
 
-        {/* Bottom Status / Utility Bar (matching API Client) */}
-        <div className="flex h-28 shrink-0 items-center justify-between border-t border-line bg-canvas px-12 text-caption text-secondary select-none">
-          <div className="flex items-center gap-6">
+        {/* Accessible Bottom Status & Layout Bar */}
+        <footer
+          role="toolbar"
+          aria-label="Workbench controls"
+          className="flex h-28 shrink-0 items-center justify-between gap-8 border-t border-line bg-canvas px-10 text-caption text-secondary select-none"
+        >
+          <div className="flex items-center gap-4">
             <UiSdkTooltip>
               <UiSdkTooltipTrigger
-                aria-label={sidebarOpen ? "Collapse right sidebar" : "Expand right sidebar"}
-                onClick={toggleSidebarPanel}
-                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
+                aria-label="Quick open file"
+                onClick={() => setQuickOpen(true)}
+                className="lt-toolbar-btn gap-4 px-6 text-[11px]"
               >
-                {sidebarOpen ? (
-                  <PanelRightClose className="size-13 text-secondary hover:text-primary" />
-                ) : (
-                  <PanelRightOpen className="size-13 text-primary" />
-                )}
+                <Search className="size-12" />
+                <span className="hidden sm:inline">Ctrl+P</span>
               </UiSdkTooltipTrigger>
               <UiSdkTooltipContent side="top" sideOffset={6}>
-                {sidebarOpen ? "Collapse explorer sidebar" : "Expand explorer sidebar"}
+                Quick open file (Ctrl+P)
               </UiSdkTooltipContent>
             </UiSdkTooltip>
 
-            <UiSdkTooltip>
-              <UiSdkTooltipTrigger
-                aria-label="Environment & secrets"
-                onClick={() => setEditorTab("environment")}
-                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
-              >
-                <ShieldCheck className="size-13 text-emerald-600 dark:text-emerald-400" />
-              </UiSdkTooltipTrigger>
-              <UiSdkTooltipContent side="top" sideOffset={6}>
-                Environment variables &amp; secrets
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
+            <button
+              type="button"
+              aria-label="Environment & secrets"
+              onClick={() => setEditorMode("environment")}
+              className="lt-toolbar-btn gap-4 px-6 text-[11px]"
+            >
+              <ShieldCheck className="size-12 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden md:inline">{environment?.name ?? "Env"}</span>
+            </button>
 
-            <UiSdkTooltip>
-              <UiSdkTooltipTrigger
-                aria-label="k6 Live Output"
-                onClick={() => setResultsTab("output")}
-                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
-              >
-                <Terminal className="size-13 text-secondary hover:text-primary" />
-              </UiSdkTooltipTrigger>
-              <UiSdkTooltipContent side="top" sideOffset={6}>
-                k6 Output Terminal
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
+            <button
+              type="button"
+              aria-label="Open Output log"
+              onClick={() => {
+                revealMonitor();
+                setResultsTab("output");
+              }}
+              className="lt-toolbar-btn"
+            >
+              <Terminal className="size-12" />
+            </button>
 
-            <div className="flex h-20 items-center gap-4 px-6 text-caption font-medium text-emerald-600 dark:text-emerald-400">
+            <button
+              type="button"
+              aria-label="Export project bundle"
+              title="Export secret-redacted project bundle"
+              onClick={() => void handleExportProjectBundle()}
+              className="lt-toolbar-btn hidden sm:inline-flex"
+            >
+              <FileJson className="size-12" />
+            </button>
+
+            <span className="ml-4 hidden items-center gap-4 text-[11px] text-emerald-600 dark:text-emerald-400 sm:inline-flex">
               <span className="size-6 rounded-full bg-emerald-500" />
-              <span>Auto-save</span>
-            </div>
-          </div>
+              CodeMirror 6
+            </span>
 
-          <div className="flex items-center gap-6">
-            <UiSdkTooltip>
-              <UiSdkTooltipTrigger
-                aria-label="Manage runners"
-                onClick={() => setRunnersOpen(true)}
-                className="flex h-20 cursor-pointer items-center gap-4 rounded-control px-6 transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
-              >
-                <Server className="size-12" />
-                <span className="text-caption font-medium">Runners ({runners.length})</span>
-              </UiSdkTooltipTrigger>
-              <UiSdkTooltipContent side="top" sideOffset={6}>
-                Configure local &amp; remote SSH k6 runners
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkTooltip>
-              <UiSdkTooltipTrigger
-                aria-label="k6 Documentation"
-                onClick={() =>
-                  window.open(
-                    "https://grafana.com/docs/k6/latest/",
-                    "_blank",
-                    "noopener,noreferrer",
-                  )
-                }
-                className="hidden h-20 cursor-pointer items-center gap-4 rounded-control px-6 transition-all duration-150 ease-out hover:bg-subtle hover:text-primary sm:flex"
-              >
-                <HelpCircle className="size-13" />
-                <span className="text-caption font-medium">k6 Docs</span>
-              </UiSdkTooltipTrigger>
-              <UiSdkTooltipContent side="top" sideOffset={6}>
-                Open Grafana k6 Documentation
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkTooltip>
-              <UiSdkTooltipTrigger
-                aria-label="Keyboard shortcuts"
+            {liveRunsCount > 0 && (
+              <button
+                type="button"
                 onClick={() => {
-                  window.dispatchEvent(
-                    new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
-                  );
+                  if (!layout.sidebarOpen) {
+                    sidebarRef.current?.expand();
+                    updateLayout((prev) => ({ ...prev, sidebarOpen: true }));
+                  }
+                  setSidebarView("history");
                 }}
-                className="flex size-20 cursor-pointer items-center justify-center rounded-control transition-all duration-150 ease-out hover:bg-subtle hover:text-primary"
+                className="ml-6 inline-flex h-20 cursor-pointer items-center gap-5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-8 font-mono text-[10.5px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
               >
-                <Keyboard className="size-13" />
-              </UiSdkTooltipTrigger>
-              <UiSdkTooltipContent side="top" sideOffset={6}>
-                Command Palette (Ctrl+K) · Save (Ctrl+S) · Run (Ctrl+↵)
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
-
-            <UiSdkTooltip>
-              <UiSdkTooltipTrigger
-                aria-label="Toggle split layout"
-                onClick={() =>
-                  handleSetResultsLayout(resultsLayout === "horizontal" ? "vertical" : "horizontal")
-                }
-                className={cn(
-                  "flex size-20 cursor-pointer items-center justify-center rounded-control text-secondary transition-all duration-150 ease-out hover:bg-subtle hover:text-primary active:scale-90",
-                )}
-              >
-                {resultsLayout === "vertical" ? (
-                  <Columns2 className="size-13 text-primary" />
-                ) : (
-                  <Rows2 className="size-13 text-primary" />
-                )}
-              </UiSdkTooltipTrigger>
-              <UiSdkTooltipContent side="top" sideOffset={6}>
-                {resultsLayout === "vertical"
-                  ? "Side-by-side layout (click for two-row layout)"
-                  : "Two-row layout (click for side-by-side layout)"}
-              </UiSdkTooltipContent>
-            </UiSdkTooltip>
+                <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />
+                {liveRunsCount} running
+              </button>
+            )}
           </div>
-        </div>
+
+          <div className="flex items-center gap-4">
+            <UiSdkMenu>
+              <UiSdkMenuTrigger className="lt-toolbar-btn gap-4 px-6 text-[11px] font-medium">
+                <LayoutGrid className="size-12" />
+                <span className="hidden sm:inline">Layout</span>
+              </UiSdkMenuTrigger>
+              <UiSdkMenuContent
+                align="end"
+                side="top"
+                sideOffset={6}
+                className="w-220 text-caption"
+              >
+                <UiSdkMenuGroup>
+                  <UiSdkMenuLabel>Presets</UiSdkMenuLabel>
+                  <UiSdkMenuItem
+                    onSelect={() => updateLayout((p) => applyLayoutPreset(p, "authoring"))}
+                  >
+                    <PanelRight className="size-13" /> Authoring (split right)
+                  </UiSdkMenuItem>
+                  <UiSdkMenuItem
+                    onSelect={() => updateLayout((p) => applyLayoutPreset(p, "monitor"))}
+                  >
+                    <PanelBottom className="size-13" /> Monitor (bottom graphs)
+                  </UiSdkMenuItem>
+                  <UiSdkMenuItem
+                    onSelect={() => updateLayout((p) => applyLayoutPreset(p, "focus"))}
+                  >
+                    <Activity className="size-13" /> Focus (full editor)
+                  </UiSdkMenuItem>
+                </UiSdkMenuGroup>
+                <UiSdkMenuSeparator />
+                <UiSdkMenuGroup>
+                  <UiSdkMenuLabel>Explorer side</UiSdkMenuLabel>
+                  <UiSdkMenuItem onSelect={() => setSidebarSide("left")}>
+                    <PanelLeft className="size-13" /> Move Explorer left
+                  </UiSdkMenuItem>
+                  <UiSdkMenuItem onSelect={() => setSidebarSide("right")}>
+                    <PanelRight className="size-13" /> Move Explorer right
+                  </UiSdkMenuItem>
+                </UiSdkMenuGroup>
+                <UiSdkMenuSeparator />
+                <UiSdkMenuItem
+                  onSelect={() => {
+                    updateLayout((p) => ({
+                      ...p,
+                      sidebarSide: "right",
+                      sidebarOpen: true,
+                      monitorDock: "right",
+                      monitorMaximized: false,
+                      preset: "authoring",
+                    }));
+                    sidebarRef.current?.expand();
+                    announce("Layout reset to default");
+                  }}
+                >
+                  <RotateCcw className="size-13" /> Reset layout
+                </UiSdkMenuItem>
+              </UiSdkMenuContent>
+            </UiSdkMenu>
+
+            <button
+              type="button"
+              aria-label="Toggle explorer sidebar"
+              aria-pressed={layout.sidebarOpen}
+              onClick={toggleSidebar}
+              className="lt-toolbar-btn"
+            >
+              {layout.sidebarSide === "left" ? (
+                <PanelLeft className="size-13" />
+              ) : (
+                <PanelRight className="size-13" />
+              )}
+            </button>
+
+            {selectedRunId && (
+              <button
+                type="button"
+                aria-label="Pop out monitor to new tab"
+                onClick={() => openPopOutMonitor(selectedRunId)}
+                className="lt-toolbar-btn"
+              >
+                <ExternalLink className="size-12" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-label="Open trace capture settings"
+              title="Configure Results Tree capture mode & slow threshold"
+              onClick={() => {
+                if (!layout.sidebarOpen) {
+                  sidebarRef.current?.expand();
+                  updateLayout((prev) => ({ ...prev, sidebarOpen: true }));
+                }
+                setSidebarView("settings");
+              }}
+              className={cn(
+                "lt-toolbar-btn hidden gap-4 px-6 font-mono text-[11px] xl:inline-flex",
+                traceMode !== "off" && "text-sky-600 dark:text-sky-400",
+              )}
+            >
+              <span>
+                Trace: {traceMode === "off" ? "Off" : traceMode === "debug" ? "Debug" : "Err/Slow"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Load profile and runner caps"
+              title={profile.summary}
+              onClick={() => setEditorMode("profile")}
+              className={cn(
+                "lt-toolbar-btn hidden gap-4 px-6 font-mono text-[11px] lg:inline-flex",
+                limit && "text-sky-600 dark:text-sky-400",
+              )}
+            >
+              <SlidersHorizontal className="size-12" />
+              <span>
+                {limit ? `Cap ${limit.vus} VU` : `${profile.vus} VU`} ·{" "}
+                {formatSeconds(profile.durationSeconds)}
+              </span>
+            </button>
+
+            <UiSdkMenu>
+              <UiSdkMenuTrigger
+                aria-label="Select or manage runner"
+                className="lt-toolbar-btn gap-4 px-6 text-[11px] font-medium"
+              >
+                <Server
+                  className={cn(
+                    "size-12",
+                    runner?.enabled ? "text-emerald-600 dark:text-emerald-400" : "text-secondary",
+                  )}
+                />
+                <span className="hidden max-w-150 truncate sm:inline">
+                  {runner ? runner.name : `Runners (${runners.length})`}
+                </span>
+              </UiSdkMenuTrigger>
+              <UiSdkMenuContent
+                align="end"
+                side="top"
+                sideOffset={6}
+                className="w-240 text-caption"
+              >
+                <UiSdkMenuGroup>
+                  <UiSdkMenuLabel>Execution runner</UiSdkMenuLabel>
+                  {runners.length === 0 ? (
+                    <div className="px-10 py-6 text-caption text-secondary">
+                      No runners configured yet.
+                    </div>
+                  ) : (
+                    runners.map((r) => (
+                      <UiSdkMenuItem
+                        key={r.id}
+                        onSelect={() => {
+                          setRunnerId(r.id);
+                          if (projectId) localStorage.setItem(runnerKey(projectId), r.id);
+                        }}
+                      >
+                        <span className="flex size-14 shrink-0 items-center justify-center">
+                          {r.id === runnerId && <Check className="size-12 text-emerald-500" />}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                        <span className="font-mono text-[10px] uppercase text-secondary">
+                          {r.connection}
+                        </span>
+                      </UiSdkMenuItem>
+                    ))
+                  )}
+                </UiSdkMenuGroup>
+                <UiSdkMenuSeparator />
+                <UiSdkMenuItem onSelect={() => setRunnersOpen(true)}>
+                  <Server className="size-13" /> Configure runners…
+                </UiSdkMenuItem>
+              </UiSdkMenuContent>
+            </UiSdkMenu>
+
+            <button
+              type="button"
+              aria-label="k6 documentation"
+              onClick={() =>
+                window.open("https://grafana.com/docs/k6/latest/", "_blank", "noopener,noreferrer")
+              }
+              className="lt-toolbar-btn hidden sm:inline-flex"
+            >
+              <HelpCircle className="size-12" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Keyboard shortcuts"
+              title="Ctrl+P Quick Open · Ctrl+B Sidebar · Ctrl+\ Split · Ctrl+S Save · Ctrl+Enter Run · Ctrl+Shift+M Pop out"
+              onClick={() =>
+                toast.info(
+                  "Keyboard shortcuts",
+                  "Ctrl+P Quick Open · Ctrl+B Sidebar · Ctrl+\\ Split · Ctrl+S Save · Ctrl+↵ Run · Ctrl+Shift+M Pop out",
+                )
+              }
+              className="lt-toolbar-btn"
+            >
+              <Keyboard className="size-12" />
+            </button>
+          </div>
+        </footer>
       </div>
+
+      {detail && (
+        <QuickOpenDialog
+          open={quickOpen}
+          onOpenChange={setQuickOpen}
+          files={detail.files}
+          activeFileId={activeId}
+          onOpenFile={(file, split) => void openFile(detail.project.id, file, split)}
+        />
+      )}
 
       <RunnersDialog
         open={runnersOpen}
@@ -1371,6 +2054,7 @@ export function LoadTestingScreen() {
         runners={runners}
         onChanged={reloadRunners}
       />
+
       <ProjectDialog
         open={projectDialog !== null}
         onOpenChange={(open) => !open && setProjectDialog(null)}
@@ -1395,7 +2079,8 @@ export function LoadTestingScreen() {
               shared: value.shared,
               defaultRunnerId: value.defaultRunnerId ?? null,
             });
-            replaceProject(project);
+            setProjects((prev) => prev.map((item) => (item.id === project.id ? project : item)));
+            setDetail((current) => (current ? { ...current, project } : current));
             toast.success("Project updated", project.name);
             return;
           }
@@ -1410,6 +2095,7 @@ export function LoadTestingScreen() {
           toast.success("Project created", created.project.name);
         }}
       />
+
       <NewFileDialog
         open={newFile !== null}
         onOpenChange={(open) => !open && setNewFile(null)}
@@ -1417,6 +2103,7 @@ export function LoadTestingScreen() {
         initialFolder={newFile?.folder}
         onCreate={addFile}
       />
+
       <RenameDialog
         open={rename !== null}
         onOpenChange={(open) => !open && setRename(null)}
@@ -1442,6 +2129,7 @@ export function LoadTestingScreen() {
           );
         }}
       />
+
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(open) => !open && setConfirm(null)}

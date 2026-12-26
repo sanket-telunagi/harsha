@@ -5,6 +5,7 @@ import msgspec
 Connection = Literal["local", "direct", "tunnel"]
 AuthMethod = Literal["password", "key"]
 RunPolicy = Literal["managers", "team", "everyone"]
+TraceMode = Literal["off", "errors_slow", "debug"]
 RunState = Literal[
     "starting", "running", "stopping", "completed", "failed", "cancelled", "lost"
 ]
@@ -197,6 +198,8 @@ class StartRunRequest(
     # Where `script` lives in the project; the project's other files are uploaded
     # around it so relative imports and open() resolve as they do in the editor.
     entry_path: str | None = None
+    trace_mode: TraceMode = "off"
+    slow_threshold_ms: int = 1000
 
 
 class SampleView(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
@@ -362,6 +365,21 @@ class UpdateFileRequest(_Input):
 class SaveEnvironmentRequest(_Input):
     name: str
     variables: list[EnvVariableInput] = []
+
+
+class RunTracesResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    trace_mode: TraceMode
+    traces: list[dict[str, Any]]
+    aggregate: list[dict[str, Any]]
+
+
+class RevealSecretRequest(_Input):
+    key: str
+
+
+class RevealSecretResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    key: str
+    value: str
 
 
 class ProjectView(msgspec.Struct, rename="camel", frozen=True, kw_only=True):

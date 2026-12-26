@@ -1,3 +1,79 @@
+/* Load Testing Workbench — Subtle, High-Contrast, Modern Web Styling */
+
+.loadtesting {
+  /* Isolate rendering inside the workbench shell */
+  contain: layout style;
+}
+
+/* Independent containment regions (per modern-web-guidance: interactions-in-complex-layouts) */
+.lt-contain-pane {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px auto 600px;
+}
+
+@supports not (content-visibility: auto) {
+  .lt-contain-pane {
+    contain: layout style paint;
+  }
+}
+
+/* CodeMirror 6 wrapper fills flex pane cleanly */
+.loadtest-cm6 .cm-editor {
+  height: 100%;
+  outline: none;
+}
+
+.loadtest-cm6 .cm-editor.cm-focused {
+  outline: none;
+}
+
+/* Subtle custom scrollbars for workbench surfaces */
+.loadtesting ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.loadtesting ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.loadtesting ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-secondary) 28%, transparent);
+  border-radius: 9999px;
+}
+
+.loadtesting ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-secondary) 48%, transparent);
+}
+
+.loadtesting ::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Drag-and-drop root state (keeps grabbing cursor active across descendants) */
+.lt-dragging,
+.lt-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.lt-drag-handle {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Drop zone overlay highlight */
+.lt-drop-indicator {
+  pointer-events: none;
+  background: color-mix(in srgb, #0ea5e9 14%, transparent);
+  border: 1.5px solid color-mix(in srgb, #0ea5e9 65%, transparent);
+  border-radius: 6px;
+}
+
+/* uPlot Chart Styles */
 .loadtest-chart {
   position: relative;
   user-select: none;
@@ -9,17 +85,16 @@
   touch-action: none;
 }
 
-/* Custom styled modern legend header */
 .loadtest-legend-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px 14px;
   padding: 6px 10px;
   font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: 11px;
   border-bottom: 1px solid var(--color-line);
-  background: color-mix(in srgb, var(--color-subtle) 30%, transparent);
+  background: color-mix(in srgb, var(--color-subtle) 35%, transparent);
 }
 
 .loadtest-legend-item {
@@ -27,7 +102,6 @@
   align-items: center;
   gap: 5px;
   color: var(--color-secondary);
-  transition: opacity 0.15s ease;
 }
 
 .loadtest-legend-pill {
@@ -41,80 +115,51 @@
   font-weight: 600;
   color: var(--color-primary);
   font-variant-numeric: tabular-nums;
-  transition: color 0.1s ease;
 }
 
-/* Hide default uPlot legend table to use our own reactive legend */
 .loadtest-chart .u-legend {
   display: none !important;
 }
 
 .loadtest-chart .u-select {
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  background: color-mix(in srgb, #0ea5e9 14%, transparent);
 }
 
 .loadtest-chart .u-cursor-x,
 .loadtest-chart .u-cursor-y {
-  border-color: rgba(148, 163, 184, 0.45) !important;
+  border-color: color-mix(in srgb, var(--color-secondary) 45%, transparent) !important;
 }
 
 .loadtest-chart .u-cursor-pt {
-  box-shadow: 0 0 8px rgba(59, 130, 246, 0.7);
+  box-shadow: 0 0 8px rgba(14, 165, 233, 0.55);
   border-width: 1.5px !important;
 }
 
-/* Custom interactive floating tooltip */
 .loadtest-tooltip {
   position: absolute;
   pointer-events: none;
   z-index: 50;
-  background: var(--color-canvas);
+  background: color-mix(in srgb, var(--color-field) 94%, transparent);
   border: 1px solid var(--color-line);
-  border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   padding: 6px 10px;
   font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: 11px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  backdrop-filter: blur(10px);
-  transition:
-    opacity 0.08s ease-out,
-    transform 0.08s ease-out;
+  backdrop-filter: blur(12px);
 }
 
-/* Terminal Styling */
+/* Terminal surface */
 .loadtest-terminal {
   background: #090d16;
   color: #e2e8f0;
   font-family: var(--font-mono, "Geist Mono Variable", ui-monospace, monospace);
 }
 
-.loadtest-terminal ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.loadtest-terminal ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.4);
-}
-
-.loadtest-terminal ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
-  border-radius: 3px;
-}
-
-.loadtest-terminal ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
-}
-
-.loadtest-terminal ::-webkit-scrollbar-button {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-}
-
+/* Subtle live pulse — opts IN only when reduced motion is not requested */
 @keyframes loadtest-pulse {
   0%,
   100% {
@@ -122,11 +167,58 @@
     transform: scale(1);
   }
   50% {
-    opacity: 0.35;
+    opacity: 0.4;
     transform: scale(0.92);
   }
 }
 
 .loadtest-pulse {
-  animation: loadtest-pulse 1.4s ease-in-out infinite;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loadtest-pulse {
+    animation: loadtest-pulse 1.5s ease-in-out infinite;
+  }
+}
+
+/* Accessible toolbar buttons (minimum 24x24 hit target, clear focus ring) */
+.lt-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  border-radius: 6px;
+  color: var(--color-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.lt-toolbar-btn:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .lt-toolbar-btn:hover {
+    background: var(--color-subtle);
+    color: var(--color-primary);
+  }
+}
+
+.lt-toolbar-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-subtle) 90%, transparent);
+  color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+
+@media (pointer: coarse) {
+  .lt-toolbar-btn {
+    min-inline-size: 32px;
+    min-block-size: 32px;
+  }
 }

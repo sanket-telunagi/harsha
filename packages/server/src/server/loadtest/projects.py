@@ -320,7 +320,9 @@ class LoadTestProjects:
                 raise _invalid(f"{key} is defined twice.", f"variables.{index}.key")
             seen.add(key)
             value = item.value
-            if item.secret and value is None:
+            if value is None:
+                # Preserve the stored encrypted value when keeping a secret OR when
+                # promoting a saved secret back to plain text without re-typing it.
                 value = previous.get(key, "")
             value = value or ""
             if len(value) > MAX_VALUE or any(c in value for c in "\r\n\0"):
@@ -956,6 +958,63 @@ class LoadTestProjects:
             item.key: secrets.get(item.key, "") if item.secret else item.value
             for item in env.variables
         }
+
+    def secret_values(
+        self, actor: Actor, project_id: str, environment_id: str
+    ) -> tuple[str, ...]:
+        """Decrypted secret values for in-memory log redaction (never persisted)."""
+        conn = self._conn()
+        try:
+            row = self._row(conn, actor, project_id)
+            env = self._environment_row(conn, row.id, environment_id)
+        finally:
+            conn.close()
+        secrets = self._open(env)
+        return tuple(
+            sorted(
+                {val for val in secrets.values() if isinstance(val, str) and len(val) >= 4},
+                key=len,
+                reverse=True,
+            )
+        )
+
+    async def reveal_secret(
+        self,
+        actor: Actor,
+        project_id: str,
+        environment_id: str,
+        key: str,
+        request_id: str,
+    ) -> tuple[str, str]:
+        """Decrypt and return a single secret value for an authorized browser session, with audit."""
+        clean_key = key.strip()
+        if not k6.ENV_NAME.match(clean_key):
+            raise _invalid("Invalid variable name.", "key")
+
+        def read_and_audit(conn: apsw.Connection) -> tuple[str, str]:
+            row = self._row(conn, actor, project_id)
+            env = self._environment_row(conn, row.id, environment_id)
+            target = next((item for item in env.variables if item.key == clean_key), None)
+            if target is None:
+                raise _not_found("Variable")
+            if not target.secret:
+                raise _invalid("This variable is not marked as secret.", "key")
+            secrets = self._open(env)
+            value = secrets.get(clean_key, "")
+            self._audit(
+                conn,
+                actor,
+                "loadtest.environment.secret.reveal",
+                request_id,
+                {
+                    "projectId": row.id,
+                    "environmentId": env.id,
+                    "key": clean_key,
+                },
+            )
+            return clean_key, value
+
+        return await self.writer.execute_write(read_and_audit)
 
     @staticmethod
     def _audit(
