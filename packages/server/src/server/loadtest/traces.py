@@ -11,6 +11,7 @@ Design goals:
 
 from __future__ import annotations
 
+import json
 import math
 import posixpath
 import re
@@ -18,6 +19,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import msgspec
+
+from server.loadtest.extract import EXTRACT_PREFIX, ExtractConfig, shim_extract_payload
 
 TRACE_PREFIX = "HARSHA_TRACE:"
 SHIM_FILENAME = "__harsha_http.js"
@@ -93,10 +96,19 @@ class AggregateRow(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
     source: str = "summary"
 
 
-def _build_shim_source(trace_mode: str, slow_threshold_ms: int) -> str:
-    """Tiny ESM shim wrapping `k6/http` to capture bounded structured traces."""
-    mode_js = "debug" if trace_mode == "debug" else "errors_slow"
+def _build_shim_source(
+    trace_mode: str,
+    slow_threshold_ms: int,
+    extract_payload: dict[str, Any] | None = None,
+) -> str:
+    """Tiny ESM shim wrapping `k6/http` for opt-in traces and/or zero-loss extraction."""
+    mode_js = (
+        "debug"
+        if trace_mode == "debug"
+        else ("errors_slow" if trace_mode == "errors_slow" else "off")
+    )
     slow_ms = max(50, min(int(slow_threshold_ms), 600_000))
+    extract_json = json.dumps(extract_payload, separators=(",", ":"))
     return f"""import rawHttp from "k6/http";
 import exec from "k6/execution";
 
@@ -105,8 +117,109 @@ const __SLOW_MS = {slow_ms};
 const __MAX_BODY = {MAX_BODY_BYTES};
 const __MAX_PER_VU = {MAX_TRACES};
 const __PREFIX = "{TRACE_PREFIX}";
+const __EX_PREFIX = "{EXTRACT_PREFIX}";
+const __EXTRACT = {extract_json};
 let __seq = 0;
 let __emitted = 0;
+let __exSeq = 0;
+let __exEmitted = 0;
+const __seenIter = new Set();
+
+function __getPath(obj, rawPath) {{
+  if (!obj || !rawPath) return null;
+  let p = String(rawPath).trim();
+  if (p.startsWith("$.")) p = p.slice(2);
+  else if (p.startsWith("$")) p = p.slice(1);
+  if (!p) return obj;
+  const parts = p.replace(/\\[(\\d+)\\]/g, ".$1").split(".").filter(Boolean);
+  let cur = obj;
+  for (let i = 0; i < parts.length; i++) {{
+    if (cur === null || cur === undefined) return null;
+    cur = cur[parts[i]];
+  }}
+  return cur === undefined ? null : cur;
+}}
+
+function __getHeaderCI(headers, name) {{
+  if (!headers || !name) return null;
+  const target = String(name).toLowerCase();
+  for (const k of Object.keys(headers)) {{
+    if (k.toLowerCase() === target) {{
+      const v = headers[k];
+      return Array.isArray(v) ? v.join(", ") : String(v ?? "");
+    }}
+  }}
+  return null;
+}}
+
+function __matchStatus(status, expr) {{
+  if (!expr) return true;
+  const s = String(expr).trim().toLowerCase();
+  if (/^\\dxx$/.test(s)) return Math.floor(status / 100) === Number(s[0]);
+  if (s.startsWith(">=")) return status >= Number(s.slice(2));
+  if (s.startsWith("<=")) return status <= Number(s.slice(2));
+  if (s.startsWith(">")) return status > Number(s.slice(1));
+  if (s.startsWith("<")) return status < Number(s.slice(1));
+  return s.split(",").some((p) => Number(p.trim()) === status);
+}}
+
+function __emitExtract(method, label, status, failed, res, vu, iteration) {{
+  if (!__EXTRACT || !Array.isArray(__EXTRACT.rules) || __EXTRACT.rules.length === 0) return;
+  if (__exEmitted >= __EXTRACT.maxRows) return;
+  const sm = __EXTRACT.sampleMode || "all";
+  if (sm === "errors_only" && !failed) return;
+  if (sm === "percent" && Math.random() * 100 > Number(__EXTRACT.samplePercent || 100)) return;
+  if (sm === "per_iteration") {{
+    const key = vu + ":" + iteration;
+    if (__seenIter.has(key)) return;
+    __seenIter.add(key);
+    if (__seenIter.size > 4096) __seenIter.clear();
+  }}
+
+  const rules = __EXTRACT.rules;
+  const values = new Array(rules.length);
+  let matchedAny = false;
+  let parsedJson = undefined;
+
+  for (let i = 0; i < rules.length; i++) {{
+    const r = rules[i];
+    if (r.matchMethod && r.matchMethod !== method) {{ values[i] = null; continue; }}
+    if (r.matchLabel && label.indexOf(r.matchLabel) < 0) {{ values[i] = null; continue; }}
+    if (!__matchStatus(status, r.matchStatus)) {{ values[i] = null; continue; }}
+    matchedAny = true;
+    let v = null;
+    if (r.source === "status") {{
+      v = status;
+    }} else if (r.source === "timing") {{
+      const t = res && res.timings ? res.timings : {{}};
+      v = t[r.path] !== undefined ? Number(t[r.path]) : Number(t.duration || 0);
+    }} else if (r.source === "header") {{
+      v = __getHeaderCI(res && res.headers, r.path);
+    }} else if (r.source === "cookie") {{
+      const ck = res && res.cookies ? res.cookies[r.path] : null;
+      v = Array.isArray(ck) && ck[0] ? String(ck[0].value ?? "") : null;
+    }} else if (r.source === "regex") {{
+      const b = res && typeof res.body === "string" ? res.body : "";
+      v = b.length > __EXTRACT.maxFieldBytes ? b.slice(0, __EXTRACT.maxFieldBytes) : b;
+    }} else {{
+      if (parsedJson === undefined) {{
+        try {{ parsedJson = res && res.body ? JSON.parse(res.body) : null; }} catch {{ parsedJson = null; }}
+      }}
+      v = __getPath(parsedJson, r.path);
+    }}
+    if (typeof v === "string" && v.length > __EXTRACT.maxFieldBytes) {{
+      v = v.slice(0, __EXTRACT.maxFieldBytes);
+    }}
+    values[i] = v;
+  }}
+
+  if (!matchedAny) return;
+  __exEmitted += 1;
+  __exSeq += 1;
+  try {{
+    console.log(__EX_PREFIX + JSON.stringify([__exSeq, vu, iteration, Date.now(), label, status, method, values]));
+  }} catch {{}}
+}}
 
 function __trunc(val) {{
   if (val === null || val === undefined) return ["", false];
@@ -142,11 +255,22 @@ function __label(method, url, params) {{
 }}
 
 function __emit(method, url, body, params, res) {{
-  if (__emitted >= __MAX_PER_VU) return;
-  const dur = res && res.timings && typeof res.timings.duration === "number" ? res.timings.duration : 0;
+  const m = String(method || "GET").toUpperCase();
   const status = res && typeof res.status === "number" ? res.status : 0;
   const err = res && res.error ? String(res.error) : null;
   const failed = status === 0 || status >= 400 || Boolean(err);
+  const label = __label(m, url, params);
+  let vu = 0;
+  let iteration = 0;
+  try {{
+    vu = exec.vu.idInTest || 0;
+    iteration = exec.vu.iterationInScenario || 0;
+  }} catch {{}}
+
+  __emitExtract(m, label, status, failed, res, vu, iteration);
+
+  if (__MODE === "off" || __emitted >= __MAX_PER_VU) return;
+  const dur = res && res.timings && typeof res.timings.duration === "number" ? res.timings.duration : 0;
   const slow = dur >= __SLOW_MS;
   if (__MODE === "errors_slow" && !failed && !slow) return;
 
@@ -157,22 +281,15 @@ function __emit(method, url, body, params, res) {{
     ? __trunc(res.body)
     : ["[body discarded or empty]", false];
 
-  let vu = 0;
-  let iteration = 0;
-  try {{
-    vu = exec.vu.idInTest || 0;
-    iteration = exec.vu.iterationInScenario || 0;
-  }} catch {{}}
-
   const timings = res && res.timings ? res.timings : {{}};
   const entry = {{
     seq: __seq,
     at: Date.now(),
     vu,
     iteration,
-    method: String(method || "GET").toUpperCase(),
+    method: m,
     url: String((res && res.url) || url || ""),
-    label: __label(String(method || "GET").toUpperCase(), url, params),
+    label,
     status,
     error: err,
     slow,
@@ -286,9 +403,12 @@ def instrument_files(
     *,
     trace_mode: str,
     slow_threshold_ms: int = 1000,
+    extract_config: ExtractConfig | None = None,
 ) -> dict[str, str]:
-    """Return an ephemeral instrumented copy of project files when tracing is enabled."""
-    if trace_mode not in ("errors_slow", "debug"):
+    """Return an ephemeral instrumented copy of project files when tracing or extraction is enabled."""
+    extract_payload = shim_extract_payload(extract_config)
+    tracing = trace_mode in ("errors_slow", "debug")
+    if not tracing and extract_payload is None:
         return files
     out: dict[str, str] = {}
     for path, content in files.items():
@@ -305,7 +425,9 @@ def instrument_files(
             out[path] = rewritten
         else:
             out[path] = content
-    out[SHIM_FILENAME] = _build_shim_source(trace_mode, slow_threshold_ms)
+    out[SHIM_FILENAME] = _build_shim_source(
+        trace_mode, slow_threshold_ms, extract_payload
+    )
     return out
 
 
@@ -370,6 +492,8 @@ def extract_traces_from_log(
     clean_lines: list[str] = []
     entries: list[TraceEntry] = []
     for line in log_text.splitlines():
+        if EXTRACT_PREFIX in line:
+            continue
         idx = line.find(TRACE_PREFIX)
         if idx == -1:
             clean_lines.append(line)

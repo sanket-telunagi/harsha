@@ -518,3 +518,156 @@ export const projectsApi = {
   deleteEnvironment: (projectId: string, environmentId: string) =>
     del<{ ok: boolean }>(`${PROJECTS}/${enc(projectId)}/environments/${enc(environmentId)}`),
 };
+
+// Extraction & Customizable Output
+
+export type ExtractSource = "json" | "header" | "cookie" | "status" | "timing" | "regex";
+export type ValidateOp =
+  | "none"
+  | "required"
+  | "equals"
+  | "contains"
+  | "regex"
+  | "min"
+  | "max"
+  | "in_set"
+  | "type";
+export type TransformOp = "none" | "trim" | "lower" | "upper" | "number" | "boolean" | "mask";
+export type OutputFormat = "table" | "json" | "ndjson" | "csv" | "custom_template";
+export type SampleMode = "all" | "errors_only" | "per_iteration" | "percent";
+
+export interface ExtractRule {
+  name: string;
+  source: ExtractSource;
+  path: string;
+  matchLabel: string;
+  matchMethod: string;
+  matchStatus: string;
+  validateOp: ValidateOp;
+  validateValue: string;
+  transform: TransformOp;
+  required: boolean;
+}
+
+export interface ExtractCaps {
+  maxRules: number;
+  maxRowsPerRun: number;
+  maxFieldBytes: number;
+  maxRegexLen: number;
+  maxChunkBytes: number;
+  maxPreviewRows: number;
+  flushBatchSize: number;
+  sampleMode: SampleMode;
+  samplePercent: number;
+}
+
+export interface OutputConfig {
+  tableName: string;
+  createIfMissing: boolean;
+  autoAddColumns: boolean;
+  upsertBy: string;
+  dedupe: boolean;
+  includeMetadata: boolean;
+  metadataColumns: string[];
+  staticFields: Record<string, string>;
+  onlyValid: boolean;
+  format: OutputFormat;
+  customTemplate: string;
+  csvDelimiter: string;
+  includeHeader: boolean;
+}
+
+export interface ExtractConfig {
+  enabled: boolean;
+  rules: ExtractRule[];
+  output: OutputConfig;
+  caps: ExtractCaps;
+}
+
+export interface ExtractStats {
+  extracted: number;
+  valid: number;
+  invalid: number;
+  inserted: number;
+  updated: number;
+  dropped: number;
+  bytesRead: number;
+  tableId: string | null;
+  tableName: string | null;
+  error: string | null;
+  lastFlushedAt: number | null;
+}
+
+export interface RunExtractedResponse {
+  stats: ExtractStats;
+  rows: Record<string, unknown>[];
+  config: ExtractConfig | null;
+  formatted: string | null;
+  mimeType: string | null;
+  extension: string | null;
+}
+
+export const DEFAULT_EXTRACT_CONFIG: ExtractConfig = {
+  enabled: false,
+  rules: [],
+  output: {
+    tableName: "",
+    createIfMissing: true,
+    autoAddColumns: true,
+    upsertBy: "",
+    dedupe: true,
+    includeMetadata: true,
+    metadataColumns: ["vu", "iteration", "label", "status", "valid"],
+    staticFields: {},
+    onlyValid: false,
+    format: "table",
+    customTemplate: "",
+    csvDelimiter: ",",
+    includeHeader: true,
+  },
+  caps: {
+    maxRules: 32,
+    maxRowsPerRun: 10000,
+    maxFieldBytes: 2048,
+    maxRegexLen: 160,
+    maxChunkBytes: 262144,
+    maxPreviewRows: 200,
+    flushBatchSize: 100,
+    sampleMode: "all",
+    samplePercent: 100,
+  },
+};
+
+export async function getExtractConfig(projectId: string): Promise<ExtractConfig> {
+  const res = await get<{ config: ExtractConfig }>(`${PROJECTS}/${enc(projectId)}/extract-config`);
+  return res.config;
+}
+
+export async function saveExtractConfig(
+  projectId: string,
+  config: ExtractConfig,
+): Promise<ExtractConfig> {
+  const res = await put<{ config: ExtractConfig }>(
+    `${PROJECTS}/${enc(projectId)}/extract-config`,
+    config,
+  );
+  return res.config;
+}
+
+export async function validateExtractConfig(
+  config: ExtractConfig,
+): Promise<{ valid: boolean; errors: string[]; config: ExtractConfig }> {
+  return post("/api/loadtest/extract/validate", config);
+}
+
+export async function fetchRunExtracted(
+  runId: string,
+  format?: OutputFormat,
+): Promise<RunExtractedResponse> {
+  const qs = format ? `?format=${enc(format)}` : "";
+  return get<RunExtractedResponse>(`/api/loadtest/runs/${enc(runId)}/extracted${qs}`);
+}
+
+export function getExtractedExportUrl(runId: string, format: OutputFormat): string {
+  return `/api/loadtest/runs/${enc(runId)}/extracted/export?format=${enc(format)}`;
+}

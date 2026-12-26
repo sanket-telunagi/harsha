@@ -1060,3 +1060,178 @@ async def delete_loadtest_project_file(
         ctx.actor, args.project_id, args.file_id, ctx.request_id
     )
     return {"ok": True}
+
+
+# Load test traces, aggregate report, run control, environments & schedules
+
+
+async def get_loadtest_run_traces(ctx: ToolContext, args: RunArguments) -> Payload:
+    return msgspec.to_builtins(
+        ctx.require_loadtest().run_traces(ctx.actor, args.run_id)
+    )
+
+
+class RunExtractedArguments(msgspec.Struct, kw_only=True):
+    run_id: str
+    format: str | None = None
+
+
+class SaveExtractConfigArguments(msgspec.Struct, kw_only=True):
+    project_id: str
+    config: dict[str, Any]
+
+
+async def get_loadtest_run_extracted(
+    ctx: ToolContext, args: RunExtractedArguments
+) -> Payload:
+    fmt = args.format if args.format in ("table", "json", "ndjson", "csv", "custom_template") else None
+    return msgspec.to_builtins(
+        ctx.require_loadtest().run_extracted(ctx.actor, args.run_id, fmt=fmt)  # type: ignore[arg-type]
+    )
+
+
+async def get_loadtest_extract_config(
+    ctx: ToolContext, args: ProjectArguments
+) -> Payload:
+    return msgspec.to_builtins(
+        {
+            "config": ctx.require_loadtest().get_project_extract_config(
+                ctx.actor, args.project_id
+            )
+        }
+    )
+
+
+async def save_loadtest_extract_config(
+    ctx: ToolContext, args: SaveExtractConfigArguments
+) -> Payload:
+    from server.loadtest.extract import ExtractConfig
+
+    cfg = msgspec.convert(args.config, type=ExtractConfig)
+    saved = await ctx.require_loadtest().save_project_extract_config(
+        ctx.actor, args.project_id, cfg, ctx.request_id
+    )
+    return msgspec.to_builtins({"config": saved})
+
+
+async def get_loadtest_aggregate_report(
+    ctx: ToolContext, args: RunArguments
+) -> Payload:
+    res = ctx.require_loadtest().run_traces(ctx.actor, args.run_id)
+    return {
+        "runId": args.run_id,
+        "traceMode": res.trace_mode,
+        "aggregate": res.aggregate,
+    }
+
+
+class StartLoadtestRunArguments(Arguments, kw_only=True):
+    runner_id: str
+    name: str
+    script: str
+    vus: Annotated[int, msgspec.Meta(ge=1, le=100_000)] = 1
+    duration_seconds: Annotated[int, msgspec.Meta(ge=1, le=604_800)] = 30
+    project_id: str | None = None
+    environment_id: str | None = None
+    entry_path: str | None = None
+    trace_mode: str = "off"
+    slow_threshold_ms: Annotated[int, msgspec.Meta(ge=50, le=600_000)] = 1000
+
+
+async def start_loadtest_run(
+    ctx: ToolContext, args: StartLoadtestRunArguments
+) -> Payload:
+    from typing import Literal, cast
+
+    from server.loadtest.schemas import StartRunRequest, TraceMode
+
+    mode: TraceMode = (
+        cast(Literal["off", "errors_slow", "debug"], args.trace_mode)
+        if args.trace_mode in ("off", "errors_slow", "debug")
+        else "off"
+    )
+    run = await ctx.require_loadtest().start_run(
+        ctx.actor,
+        StartRunRequest(
+            runner_id=args.runner_id,
+            name=args.name,
+            script=args.script,
+            vus=args.vus,
+            duration_seconds=args.duration_seconds,
+            project_id=args.project_id,
+            environment_id=args.environment_id,
+            entry_path=args.entry_path,
+            trace_mode=mode,
+            slow_threshold_ms=args.slow_threshold_ms,
+        ),
+        ctx.request_id,
+    )
+    return {"run": msgspec.to_builtins(run)}
+
+
+async def cancel_loadtest_run(ctx: ToolContext, args: RunArguments) -> Payload:
+    run = await ctx.require_loadtest().cancel(ctx.actor, args.run_id, ctx.request_id)
+    return {"run": msgspec.to_builtins(run)}
+
+
+async def list_loadtest_environments(
+    ctx: ToolContext, args: ProjectArguments
+) -> Payload:
+    detail = ctx.require_loadtest().projects.project(ctx.actor, args.project_id)
+    return {"environments": msgspec.to_builtins(detail.environments)}
+
+
+class SaveLoadtestEnvironmentArguments(Arguments, kw_only=True):
+    project_id: ProjectId
+    name: str
+    environment_id: str | None = None
+    variables: list[dict[str, Any]] = []
+
+
+async def save_loadtest_environment(
+    ctx: ToolContext, args: SaveLoadtestEnvironmentArguments
+) -> Payload:
+    from server.loadtest.schemas import EnvVariableInput, SaveEnvironmentRequest
+
+    var_inputs = [
+        EnvVariableInput(
+            key=str(item.get("key", "")),
+            value=(
+                None
+                if item.get("value") is None
+                else str(item.get("value"))
+            ),
+            secret=bool(item.get("secret", False)),
+        )
+        for item in args.variables
+    ]
+    req = SaveEnvironmentRequest(name=args.name, variables=var_inputs)
+    projects = ctx.require_loadtest().projects
+    if args.environment_id:
+        env = await projects.update_environment(
+            ctx.actor, args.project_id, args.environment_id, req, ctx.request_id
+        )
+    else:
+        env = await projects.create_environment(
+            ctx.actor, args.project_id, req, ctx.request_id
+        )
+    return {"environment": msgspec.to_builtins(env)}
+
+
+class DeleteLoadtestEnvironmentArguments(Arguments, kw_only=True):
+    project_id: ProjectId
+    environment_id: str
+
+
+async def delete_loadtest_environment(
+    ctx: ToolContext, args: DeleteLoadtestEnvironmentArguments
+) -> Payload:
+    await ctx.require_loadtest().projects.delete_environment(
+        ctx.actor, args.project_id, args.environment_id, ctx.request_id
+    )
+    return {"ok": True}
+
+
+async def list_loadtest_schedules(ctx: ToolContext, _: None) -> Payload:
+    schedules = ctx.require_loadtest().schedules(ctx.actor)
+    return {"schedules": msgspec.to_builtins(schedules)}

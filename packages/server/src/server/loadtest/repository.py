@@ -200,6 +200,10 @@ class RunRow(msgspec.Struct, frozen=True, kw_only=True):
     trace_mode: TraceMode = "off"
     traces_json: str | None = None
     aggregate_json: str | None = None
+    extract_config_json: str | None = None
+    extract_offset: int = 0
+    extract_stats_json: str | None = None
+    extracted_preview_json: str | None = None
 
 
 _RUN_COLUMNS = """
@@ -208,7 +212,8 @@ _RUN_COLUMNS = """
     x.exit_code, x.thresholds_failed, x.summary_json, x.log_tail, x.error_message,
     x.cancel_requested, x.key_version, x.created_by, u.full_name, x.created_at,
     x.started_at, x.finished_at, x.launch_session_id, x.project_id,
-    x.trace_mode, x.traces_json, x.aggregate_json
+    x.trace_mode, x.traces_json, x.aggregate_json,
+    x.extract_config_json, x.extract_offset, x.extract_stats_json, x.extracted_preview_json
 """
 _RUN_FROM = """
     FROM loadtest_runs x
@@ -249,6 +254,10 @@ def _run(raw: Any) -> RunRow:
         trace_mode=cast(TraceMode, raw[27] or "off"),
         traces_json=cast(str | None, raw[28]),
         aggregate_json=cast(str | None, raw[29]),
+        extract_config_json=cast(str | None, raw[30]),
+        extract_offset=int(raw[31] or 0),
+        extract_stats_json=cast(str | None, raw[32]),
+        extracted_preview_json=cast(str | None, raw[33]),
     )
 
 
@@ -318,14 +327,15 @@ def insert_run(
     now_ms: int,
     project_id: str | None = None,
     trace_mode: TraceMode = "off",
+    extract_config_json: str | None = None,
 ) -> None:
     conn.cursor().execute(
         """
         INSERT INTO loadtest_runs (
             id, runner_id, workspace_id, name, state, script_encrypted, vus,
             duration_seconds, key_version, created_by, launch_session_id, created_at,
-            project_id, trace_mode
-        ) VALUES (?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            project_id, trace_mode, extract_config_json
+        ) VALUES (?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             run_id,
@@ -341,6 +351,7 @@ def insert_run(
             now_ms,
             project_id,
             trace_mode,
+            extract_config_json,
         ),
     )
 
@@ -363,6 +374,10 @@ def update_run(conn: apsw.Connection, run_id: str, **fields: Any) -> None:
         "trace_mode",
         "traces_json",
         "aggregate_json",
+        "extract_config_json",
+        "extract_offset",
+        "extract_stats_json",
+        "extracted_preview_json",
     }
     unknown = set(fields) - allowed
     if unknown:

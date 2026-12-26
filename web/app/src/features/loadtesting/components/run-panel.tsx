@@ -71,6 +71,7 @@ import {
 import { formatSeconds, type LoadProfile } from "../k6-options";
 import type { MonitorDock } from "../layout-state";
 import { AggregateReportView } from "./aggregate-report-view";
+import { ExtractedView } from "./extracted-view";
 import { ResultsTreeView } from "./results-tree-view";
 import { RunCompareView } from "./run-compare-view";
 import { errorMessage, formatElapsed, formatWhen, isLive, RunStateBadge } from "./run-status";
@@ -81,6 +82,7 @@ export type RunPanelTab =
   | "overview"
   | "aggregate"
   | "traces"
+  | "extracted"
   | "output"
   | "compare"
   | "thresholds"
@@ -260,6 +262,9 @@ export function RunPanel(props: RunPanelProps) {
                 </span>
               )}
             </TabsTab>
+            <TabsTab value="extracted" className={PANEL_TAB_CLASS}>
+              <span>Extracted</span>
+            </TabsTab>
             <TabsTab value="output" className={PANEL_TAB_CLASS}>
               <span>Output</span>
             </TabsTab>
@@ -394,7 +399,7 @@ export function RunPanel(props: RunPanelProps) {
 
         {/* Sub-header Status, Replay & Export Bar */}
         {selectedRunId && (
-          <div className="flex h-30 shrink-0 items-center gap-8 overflow-x-auto border-b border-line bg-canvas px-10 text-caption no-scrollbar">
+          <div className="flex h-28 shrink-0 items-center gap-8 overflow-x-auto border-b border-line bg-canvas px-10 text-caption no-scrollbar">
             {run ? (
               <>
                 <RunStateBadge run={run} className="!px-6 !py-0.5 font-mono text-[10.5px]" />
@@ -586,6 +591,19 @@ export function RunPanel(props: RunPanelProps) {
               traces={traceData?.traces ?? []}
               loading={traceLoading}
             />
+          </TabsPanel>
+
+          <TabsPanel
+            value="extracted"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            {selectedRunId ? (
+              <ExtractedView runId={selectedRunId} live={live} />
+            ) : (
+              <div className="flex h-full items-center justify-center text-caption text-secondary">
+                Select a run to inspect extracted rows.
+              </div>
+            )}
           </TabsPanel>
 
           <TabsPanel
@@ -1147,7 +1165,7 @@ function RunScriptSnapshot({
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas">
-      <div className="flex h-30 shrink-0 items-center justify-between gap-8 border-b border-line bg-subtle/25 px-12 text-caption">
+      <div className="flex h-28 shrink-0 items-center justify-between gap-8 border-b border-line bg-subtle/25 px-12 text-caption">
         <span className="truncate font-mono text-secondary">Snapshot · {runName}</span>
         <div className="flex shrink-0 items-center gap-4">
           <Button variant="outline" size="xs" className="h-22 border-line" onClick={onDiff}>

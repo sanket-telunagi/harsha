@@ -4,6 +4,7 @@ import {
   Code2,
   Columns2,
   Copy,
+  Database,
   Download,
   FileCode2,
   FolderPlus,
@@ -46,6 +47,7 @@ import { formatSeconds, type LoadProfile } from "../k6-options";
 import type { DropZone, EditorGroupNode, EditorLeafNode, SplitDirection } from "../layout-state";
 import { exportSingleFile } from "../lib/project-export";
 import { EnvironmentPanel, type EnvironmentPanelProps } from "./environment-panel";
+import { ExtractPanel, type ExtractPanelProps } from "./extract-panel";
 import { ScriptDiffView } from "./script-diff-view";
 
 export interface Buffer {
@@ -58,7 +60,7 @@ export interface Buffer {
 }
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
-export type EditorMode = "script" | "profile" | "environment" | "diff";
+export type EditorMode = "script" | "profile" | "environment" | "extract" | "diff";
 
 export interface EditorGroupTreeProps {
   node: EditorGroupNode;
@@ -67,6 +69,7 @@ export interface EditorGroupTreeProps {
   projectFiles: ProjectFileView[];
   activeEnvironment: EnvironmentView | null;
   environmentProps: EnvironmentPanelProps;
+  extractProps?: ExtractPanelProps;
   saveState: SaveState;
   canRun: boolean;
   running: boolean;
@@ -133,7 +136,7 @@ export function EditorGroupTree(props: EditorGroupTreeProps) {
     >
       {node.children.map((child, idx) => (
         <div key={child.id} className="contents">
-          {idx > 0 && <ResizableHandle withHandle />}
+          {idx > 0 && <ResizableHandle className="bg-line" />}
           <ResizablePanel
             id={`lt-panel-${child.id}`}
             defaultSize={`${Math.floor(100 / node.children.length)}%`}
@@ -156,6 +159,7 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
     projectFiles,
     activeEnvironment,
     environmentProps,
+    extractProps,
     saveState,
     canRun,
     running,
@@ -417,6 +421,18 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
                 <KeyRound className="size-12" />
                 <span className="hidden 2xl:inline">Env</span>
               </button>
+              {extractProps && (
+                <button
+                  type="button"
+                  aria-pressed={effectiveMode === "extract"}
+                  onClick={() => onModeChange(effectiveMode === "extract" ? "script" : "extract")}
+                  title="Extraction rules, Table sink, output format & caps"
+                  className="lt-toolbar-btn h-24 gap-4 px-6 text-[11px] font-medium"
+                >
+                  <Database className="size-12" />
+                  <span className="hidden 2xl:inline">Extract</span>
+                </button>
+              )}
               {snapshotScript && (
                 <button
                   type="button"
@@ -477,6 +493,8 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {effectiveMode === "environment" ? (
           <EnvironmentPanel {...environmentProps} />
+        ) : effectiveMode === "extract" && extractProps ? (
+          <ExtractPanel {...extractProps} />
         ) : effectiveMode === "profile" ? (
           <LoadProfileView
             active={active}

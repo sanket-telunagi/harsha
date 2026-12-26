@@ -278,6 +278,68 @@ def signal_command(pid: int, ticks: int, signal: str) -> str:
     )
 
 
+def read_log_chunk_command(directory: str, offset: int, max_bytes: int) -> str:
+    """Zero-data-loss incremental byte-offset reader compressed with gzip -1."""
+    d = _path(directory)
+    safe_off = max(0, int(offset))
+    safe_len = max(1024, min(int(max_bytes), 4 * 1024 * 1024))
+    return sh(f"""
+f={d}/k6.log
+if [ ! -f "$f" ]; then echo "size=0"; echo "gz="; exit 0; fi
+sz=$(wc -c < "$f" 2>/dev/null || echo 0)
+sz=$(echo "$sz" | tr -d '[:space:]')
+echo "size=$sz"
+if [ "$sz" -le {safe_off} ]; then echo "gz="; exit 0; fi
+if command -v gzip >/dev/null 2>&1 && command -v base64 >/dev/null 2>&1; then
+  echo "enc=gz64"
+  tail -c +{safe_off + 1} "$f" | head -c {safe_len} | gzip -1 | base64 | tr -d '\\n'
+  echo
+elif command -v base64 >/dev/null 2>&1; then
+  echo "enc=b64"
+  tail -c +{safe_off + 1} "$f" | head -c {safe_len} | base64 | tr -d '\\n'
+  echo
+else
+  echo "enc=raw"
+  tail -c +{safe_off + 1} "$f" | head -c {safe_len}
+fi
+""")
+
+
+def parse_log_chunk(output: str) -> tuple[int, bytes]:
+    """Decode `(remote_file_size, chunk_bytes)` returned by `read_log_chunk_command`."""
+    import base64
+    import gzip
+
+    size = 0
+    enc = "raw"
+    lines = output.splitlines()
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        if line.startswith("size="):
+            try:
+                size = int(line[5:].strip())
+            except ValueError:
+                size = 0
+            idx += 1
+        elif line.startswith("enc="):
+            enc = line[4:].strip()
+            idx += 1
+            break
+        elif line.startswith("gz="):
+            return size, b""
+        else:
+            break
+    payload = "\n".join(lines[idx:]).strip()
+    if not payload:
+        return size, b""
+    if enc == "gz64":
+        return size, gzip.decompress(base64.b64decode(payload))
+    if enc == "b64":
+        return size, base64.b64decode(payload)
+    return size, payload.encode("utf-8", errors="replace")
+
+
 def collect_command(directory: str, log_bytes: int, summary_bytes: int) -> str:
     return sh(
         f"cd {_path(directory)} 2>/dev/null || exit 0\n"

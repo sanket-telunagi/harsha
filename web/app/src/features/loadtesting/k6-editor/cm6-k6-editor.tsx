@@ -1,4 +1,5 @@
 import {
+  acceptCompletion,
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
@@ -11,9 +12,16 @@ import {
   indentWithTab,
   toggleComment,
 } from "@codemirror/commands";
-import { javascript } from "@codemirror/lang-javascript";
-import { bracketMatching, foldGutter, foldKeymap, indentOnInput } from "@codemirror/language";
-import { lintGutter, lintKeymap } from "@codemirror/lint";
+import { javascript, localCompletionSource } from "@codemirror/lang-javascript";
+import {
+  bracketMatching,
+  foldEffect,
+  foldGutter,
+  foldKeymap,
+  indentOnInput,
+  unfoldEffect,
+} from "@codemirror/language";
+import { lintKeymap } from "@codemirror/lint";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
@@ -33,7 +41,12 @@ import { cn } from "@/lib/utils";
 import type { EnvironmentView, ProjectFileView } from "../api";
 import type { EditorSyntax } from "../engine-registry";
 import { buildCm6Theme } from "./cm6-theme";
-import { createK6CompletionSource } from "./k6-completions";
+import {
+  createK6CompletionSource,
+  createK6HoverDocs,
+  K6_COMPLETION_OPTIONS,
+  k6CompletionOptionClass,
+} from "./k6-completions";
 import { createK6Linter } from "./k6-linter";
 
 export interface Cm6K6EditorHandle {
@@ -60,6 +73,249 @@ export interface Cm6K6EditorProps {
   onSave?: () => void;
   onRun?: () => void;
   className?: string;
+}
+
+/**
+ * Smooth, zero-flash fold/unfold animation using a single synchronized GPU sheet
+ * transform across BOTH code lines and gutter elements (line numbers + fold chevrons),
+ * scheduled via CM6's pre-paint `requestMeasure` hook so there is never a 1-frame jump.
+ *
+ * - Unfold: revealed lines & their gutter rows slide out from behind the header line
+ *   with exact clip-path keyframes while everything below glides down in lockstep.
+ * - Fold: everything below glides smoothly up into place while the fold pill settles in.
+ * - Respects `prefers-reduced-motion` and cancels cleanly on rapid toggles.
+ */
+function createFoldAnimationExtension(): Extension {
+  const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const UNFOLD_MS = 230;
+  const FOLD_MS = 185;
+  const CHEVRON_MS = 200;
+
+  let activeAnims: Animation[] = [];
+  const cancelActive = () => {
+    for (const anim of activeAnims) {
+      try {
+        anim.cancel();
+      } catch {
+        // Ignore already-finished animations
+      }
+    }
+    activeAnims = [];
+  };
+  const track = (anim: Animation) => {
+    activeAnims.push(anim);
+    anim.onfinish = () => {
+      activeAnims = activeAnims.filter((a) => a !== anim);
+    };
+  };
+
+  const animateChevron = (view: EditorView, headerTop: number, unfolding: boolean) => {
+    const buttons = view.dom.querySelectorAll<HTMLElement>(".cm-foldGutter .lt-fold-btn");
+    for (const btn of buttons) {
+      const rect = btn.getBoundingClientRect();
+      if (Math.abs(rect.top - headerTop) < 10) {
+        const svg = btn.querySelector("svg");
+        if (svg) {
+          track(
+            svg.animate(
+              [
+                { transform: unfolding ? "rotate(0deg)" : "rotate(90deg)" },
+                { transform: unfolding ? "rotate(90deg)" : "rotate(0deg)" },
+              ],
+              { duration: CHEVRON_MS, easing: EASE },
+            ),
+          );
+        }
+        break;
+      }
+    }
+  };
+
+  /** Build exact clip-path keyframes so a revealed row never paints above `headerBottom`. */
+  const buildRevealedKeyframes = (y0: number, height: number, totalH: number): Keyframe[] => {
+    const clampedTotal = Math.max(1, totalH);
+    const tEnter = Math.max(0, Math.min(1, (clampedTotal - (y0 + height)) / clampedTotal));
+    const tFull = Math.max(tEnter, Math.min(1, (clampedTotal - y0) / clampedTotal));
+
+    const frames: Keyframe[] = [
+      {
+        offset: 0,
+        transform: `translateY(${-clampedTotal}px)`,
+        clipPath: `inset(${height}px 0 0 0)`,
+        opacity: 0.7,
+      },
+    ];
+    if (tEnter > 0.01 && tEnter < 0.99) {
+      frames.push({
+        offset: tEnter,
+        transform: `translateY(${-clampedTotal * (1 - tEnter)}px)`,
+        clipPath: `inset(${height}px 0 0 0)`,
+        opacity: 0.8,
+      });
+    }
+    if (tFull > tEnter + 0.01 && tFull < 0.99) {
+      frames.push({
+        offset: tFull,
+        transform: `translateY(${-clampedTotal * (1 - tFull)}px)`,
+        clipPath: "inset(0px 0 0 0)",
+        opacity: 1,
+      });
+    }
+    frames.push({
+      offset: 1,
+      transform: "translateY(0px)",
+      clipPath: "inset(0px 0 0 0)",
+      opacity: 1,
+    });
+    return frames;
+  };
+
+  return EditorView.updateListener.of((update) => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+
+    const unfolds: Array<{ from: number; to: number }> = [];
+    const folds: Array<{ from: number; to: number; lineDelta: number }> = [];
+    for (const tr of update.transactions) {
+      for (const effect of tr.effects) {
+        if (effect.is(unfoldEffect)) {
+          unfolds.push(effect.value);
+        } else if (effect.is(foldEffect)) {
+          const prevDoc = update.startState.doc;
+          const safeFrom = Math.min(effect.value.from, prevDoc.length);
+          const safeTo = Math.min(effect.value.to, prevDoc.length);
+          const lineDelta = Math.max(
+            1,
+            prevDoc.lineAt(safeTo).number - prevDoc.lineAt(safeFrom).number,
+          );
+          folds.push({ ...effect.value, lineDelta });
+        }
+      }
+    }
+    if (unfolds.length === 0 && folds.length === 0) return;
+
+    const view = update.view;
+    cancelActive();
+
+    // Run inside `requestMeasure` so animation starts BEFORE the browser paints the new state.
+    view.requestMeasure({
+      key: "lt-fold-anim",
+      read() {
+        if (!view.dom.isConnected) return null;
+        const doc = view.state.doc;
+        const scrollerHeight = Math.max(240, view.scrollDOM.clientHeight);
+        const contentLines = Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-line"));
+        const gutterRows = Array.from(
+          view.dom.querySelectorAll<HTMLElement>(
+            ".cm-lineNumbers .cm-gutterElement, .cm-foldGutter .cm-gutterElement",
+          ),
+        );
+
+        const targetRange = unfolds[0];
+        if (targetRange && targetRange.from <= doc.length) {
+          const headerLine = doc.lineAt(targetRange.from);
+          const headerCoords = view.coordsAtPos(headerLine.from);
+          if (!headerCoords) return null;
+
+          const safeTo = Math.min(targetRange.to, doc.length);
+          const endLine = doc.lineAt(safeTo);
+          const endCoords = view.coordsAtPos(endLine.from);
+          const lineH = view.defaultLineHeight || 20;
+          const headerBottom = headerCoords.bottom;
+          const rawBottom = endCoords ? endCoords.bottom : headerBottom + lineH;
+          const totalH = Math.min(Math.max(0, rawBottom - headerBottom), scrollerHeight);
+          if (totalH < 4) return null;
+
+          return {
+            kind: "unfold" as const,
+            headerTop: headerCoords.top,
+            headerBottom,
+            belowTop: headerBottom + totalH,
+            totalH,
+            lines: contentLines.map((el) => ({ el, rect: el.getBoundingClientRect() })),
+            gutters: gutterRows.map((el) => ({ el, rect: el.getBoundingClientRect() })),
+          };
+        }
+
+        const foldRange = folds[0];
+        if (foldRange && foldRange.from <= doc.length) {
+          const headerLine = doc.lineAt(foldRange.from);
+          const headerCoords = view.coordsAtPos(headerLine.from);
+          if (!headerCoords) return null;
+
+          const lineH = view.defaultLineHeight || 20;
+          const totalH = Math.min(foldRange.lineDelta * lineH, scrollerHeight);
+          const placeholders = Array.from(
+            view.contentDOM.querySelectorAll<HTMLElement>(".cm-foldPlaceholder"),
+          ).filter((el) => Math.abs(el.getBoundingClientRect().top - headerCoords.top) < 10);
+
+          return {
+            kind: "fold" as const,
+            headerTop: headerCoords.top,
+            headerBottom: headerCoords.bottom,
+            totalH,
+            placeholders,
+            lines: contentLines.map((el) => ({ el, rect: el.getBoundingClientRect() })),
+            gutters: gutterRows.map((el) => ({ el, rect: el.getBoundingClientRect() })),
+          };
+        }
+
+        return null;
+      },
+      write(plan) {
+        if (!plan || !view.dom.isConnected) return;
+
+        if (plan.kind === "unfold") {
+          animateChevron(view, plan.headerTop, true);
+          const { headerBottom, belowTop, totalH } = plan;
+
+          for (const { el, rect } of [...plan.lines, ...plan.gutters]) {
+            if (rect.top >= headerBottom - 2 && rect.top < belowTop - 2) {
+              const y0 = Math.max(0, rect.top - headerBottom);
+              track(
+                el.animate(buildRevealedKeyframes(y0, rect.height, totalH), {
+                  duration: UNFOLD_MS,
+                  easing: EASE,
+                }),
+              );
+            } else if (rect.top >= belowTop - 2) {
+              track(
+                el.animate(
+                  [{ transform: `translateY(${-totalH}px)` }, { transform: "translateY(0px)" }],
+                  { duration: UNFOLD_MS, easing: EASE },
+                ),
+              );
+            }
+          }
+          return;
+        }
+
+        // Smooth fold: glide rows below up into place + gently pop in the fold pill.
+        animateChevron(view, plan.headerTop, false);
+        const { headerBottom, totalH } = plan;
+        for (const { el, rect } of [...plan.lines, ...plan.gutters]) {
+          if (rect.top >= headerBottom - 2) {
+            track(
+              el.animate(
+                [{ transform: `translateY(${totalH}px)` }, { transform: "translateY(0px)" }],
+                { duration: FOLD_MS, easing: EASE },
+              ),
+            );
+          }
+        }
+        for (const pill of plan.placeholders) {
+          track(
+            pill.animate(
+              [
+                { opacity: 0, transform: "scale(0.84)" },
+                { opacity: 1, transform: "scale(1)" },
+              ],
+              { duration: FOLD_MS, easing: EASE },
+            ),
+          );
+        }
+      },
+    });
+  });
 }
 
 async function loadGrammar(syntax: EditorSyntax): Promise<Extension> {
@@ -142,7 +398,26 @@ export const Cm6K6Editor = memo(
       highlightActiveLineGutter(),
       highlightSpecialChars(),
       history(),
-      foldGutter({ openText: "▾", closedText: "▸" }),
+      foldGutter({
+        markerDOM(open) {
+          const btn = document.createElement("span");
+          btn.className = "lt-fold-btn";
+          btn.dataset.open = open ? "true" : "false";
+          btn.setAttribute("aria-label", open ? "Fold block" : "Unfold block");
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          svg.setAttribute("viewBox", "0 0 16 16");
+          svg.setAttribute("fill", "none");
+          svg.setAttribute("stroke", "currentColor");
+          svg.setAttribute("stroke-width", "1.75");
+          svg.setAttribute("stroke-linecap", "round");
+          svg.setAttribute("stroke-linejoin", "round");
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", "M6 4l4 4-4 4");
+          svg.appendChild(path);
+          btn.appendChild(svg);
+          return btn;
+        },
+      }),
       drawSelection(),
       EditorState.allowMultipleSelections.of(true),
       indentOnInput(),
@@ -153,13 +428,17 @@ export const Cm6K6Editor = memo(
       autocompletion({
         override:
           initialSyntax === "javascript" || initialSyntax === "typescript"
-            ? [createK6CompletionSource(() => ctxRef.current)]
+            ? [createK6CompletionSource(() => ctxRef.current), localCompletionSource]
             : undefined,
         activateOnTyping: true,
-        icons: true,
+        icons: false,
+        maxRenderedOptions: 60,
+        optionClass: k6CompletionOptionClass,
+        addToOptions: K6_COMPLETION_OPTIONS,
       }),
-      lintGutter(),
       tooltips({ parent: document.body }),
+      createFoldAnimationExtension(),
+      initialSyntax === "javascript" || initialSyntax === "typescript" ? createK6HoverDocs() : [],
       lintComp.current.of(
         initialSyntax === "javascript" || initialSyntax === "typescript"
           ? createK6Linter(() => ctxRef.current)
@@ -193,6 +472,10 @@ export const Cm6K6Editor = memo(
             callbacksRef.current.onRun?.();
             return true;
           },
+        },
+        {
+          key: "Tab",
+          run: acceptCompletion,
         },
         ...closeBracketsKeymap,
         ...defaultKeymap,

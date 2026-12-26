@@ -9,11 +9,13 @@ from litestar.response import Response
 from server.auth.actor import Actor
 from server.auth.guards import require_actor, web_client_guard
 from server.errors import TesterError
+from server.loadtest.extract import ExtractConfig, OutputFormat, validate_extract_config
 from server.loadtest.schemas import (
     CreateProjectRequest,
     CreateRunnerRequest,
     CreateScheduleRequest,
     EnvironmentResponse,
+    ExtractConfigResponse,
     FileResponse,
     HostKeyResponse,
     NewFileInput,
@@ -27,6 +29,7 @@ from server.loadtest.schemas import (
     RevealSecretRequest,
     RevealSecretResponse,
     RunDetailResponse,
+    RunExtractedResponse,
     RunnerAddressInput,
     RunnerResponse,
     RunnersResponse,
@@ -41,6 +44,7 @@ from server.loadtest.schemas import (
     UpdateFileRequest,
     UpdateProjectRequest,
     UpdateRunnerRequest,
+    ValidateExtractResponse,
 )
 from server.loadtest.service import LoadTestService
 
@@ -498,6 +502,70 @@ async def environments_delete(
     return OkResponse()
 
 
+@get(f"{BASE}/runs/{{run_id:str}}/extracted", guards=READ_GUARDS)
+async def runs_extracted(
+    request: Request[Any, Any, Any],
+    run_id: FromPath[str],
+    fmt: Annotated[OutputFormat | None, Parameter(query="format")] = None,
+) -> RunExtractedResponse:
+    actor, service, _ = _ctx(request)
+    return service.run_extracted(actor, run_id, fmt=fmt)
+
+
+@get(f"{BASE}/runs/{{run_id:str}}/extracted/export", guards=READ_GUARDS)
+async def runs_extracted_export(
+    request: Request[Any, Any, Any],
+    run_id: FromPath[str],
+    fmt: Annotated[OutputFormat, Parameter(query="format")] = "csv",
+) -> Response[bytes]:
+    actor, service, _ = _ctx(request)
+    res = service.run_extracted(actor, run_id, fmt=fmt)
+    content = (res.formatted or "").encode("utf-8")
+    ext = res.extension or "txt"
+    mime = res.mime_type or "text/plain"
+    return Response(
+        content=content,
+        media_type=mime,
+        headers={
+            "Content-Disposition": f'attachment; filename="extracted-{run_id[:8]}.{ext}"'
+        },
+    )
+
+
+@get(f"{PROJECT}/extract-config", guards=READ_GUARDS)
+async def extract_config_get(
+    request: Request[Any, Any, Any],
+    project_id: FromPath[str],
+) -> ExtractConfigResponse:
+    actor, service, _ = _ctx(request)
+    return ExtractConfigResponse(
+        config=service.get_project_extract_config(actor, project_id)
+    )
+
+
+@put(f"{PROJECT}/extract-config", guards=WRITE_GUARDS)
+async def extract_config_put(
+    request: Request[Any, Any, Any],
+    project_id: FromPath[str],
+    data: ExtractConfig,
+) -> ExtractConfigResponse:
+    actor, service, request_id = _ctx(request)
+    saved = await service.save_project_extract_config(
+        actor, project_id, data, request_id
+    )
+    return ExtractConfigResponse(config=saved)
+
+
+@post(f"{BASE}/extract/validate", guards=WRITE_GUARDS, status_code=200)
+async def extract_config_validate(
+    request: Request[Any, Any, Any],
+    data: ExtractConfig,
+) -> ValidateExtractResponse:
+    _ctx(request)
+    errors = validate_extract_config(data)
+    return ValidateExtractResponse(valid=not errors, errors=errors, config=data)
+
+
 loadtest_handlers = [
     runners_list,
     runners_check_host,
@@ -512,10 +580,15 @@ loadtest_handlers = [
     runs_get,
     runs_samples,
     runs_traces,
+    runs_extracted,
+    runs_extracted_export,
     runs_cancel,
     runs_export_html,
     runs_export_json,
     runs_export_csv,
+    extract_config_get,
+    extract_config_put,
+    extract_config_validate,
     schedules_list,
     schedules_create,
     schedules_delete,

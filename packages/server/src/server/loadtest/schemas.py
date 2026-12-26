@@ -2,6 +2,8 @@ from typing import Any, Literal
 
 import msgspec
 
+from server.loadtest.extract import ExtractConfig, ExtractStats
+
 Connection = Literal["local", "direct", "tunnel"]
 AuthMethod = Literal["password", "key"]
 RunPolicy = Literal["managers", "team", "everyone"]
@@ -200,6 +202,7 @@ class StartRunRequest(
     entry_path: str | None = None
     trace_mode: TraceMode = "off"
     slow_threshold_ms: int = 1000
+    extract_config: ExtractConfig | None = None
 
 
 class SampleView(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
@@ -371,6 +374,25 @@ class RunTracesResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=Tru
     trace_mode: TraceMode
     traces: list[dict[str, Any]]
     aggregate: list[dict[str, Any]]
+
+
+class ExtractConfigResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    config: ExtractConfig
+
+
+class ValidateExtractResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    valid: bool
+    errors: list[str]
+    config: ExtractConfig
+
+
+class RunExtractedResponse(msgspec.Struct, rename="camel", frozen=True, kw_only=True):
+    stats: ExtractStats
+    rows: list[dict[str, Any]]
+    config: ExtractConfig | None = None
+    formatted: str | None = None
+    mime_type: str | None = None
+    extension: str | None = None
 
 
 class RevealSecretRequest(_Input):

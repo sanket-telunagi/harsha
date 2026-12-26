@@ -51,11 +51,14 @@ import {
   type CreateScheduleRequest,
   cancelRun,
   createSchedule,
+  DEFAULT_EXTRACT_CONFIG,
   deleteSchedule,
+  type ExtractConfig,
   type FileKind,
   fetchRunners,
   fetchRuns,
   fetchSchedules,
+  getExtractConfig,
   type ProjectFileView,
   type ProjectView,
   projectsApi,
@@ -63,6 +66,7 @@ import {
   type RunnerView,
   type RunView,
   type ScheduleView,
+  saveExtractConfig,
   startRun,
   type TraceMode,
   toggleSchedule,
@@ -271,6 +275,7 @@ export function LoadTestingScreen() {
   const [layout, setLayout] = useState<WorkbenchLayoutState>(loadWorkbenchLayout);
   const [editorMode, setEditorMode] = useState<EditorMode>("script");
   const [resultsTab, setResultsTab] = useState<RunPanelTab>("aggregate");
+  const [extractConfig, setExtractConfig] = useState<ExtractConfig>(DEFAULT_EXTRACT_CONFIG);
   const [traceMode, setTraceMode] = useState<TraceMode>(() => {
     try {
       const saved = localStorage.getItem("loadtest_trace_mode");
@@ -285,6 +290,22 @@ export function LoadTestingScreen() {
     } catch {}
     return 1000;
   });
+
+  useEffect(() => {
+    if (!projectId) {
+      setExtractConfig(DEFAULT_EXTRACT_CONFIG);
+      return;
+    }
+    let cancelled = false;
+    void getExtractConfig(projectId)
+      .then((cfg) => {
+        if (!cancelled) setExtractConfig(cfg);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   useEffect(() => {
     try {
@@ -349,12 +370,15 @@ export function LoadTestingScreen() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
 
   const buffersRef = useRef<Buffer[]>([]);
+  // Dedicated per-file draft map immune to React render clobbering (keeps typing 60 FPS).
+  const latestContentRef = useRef(new Map<string, string>());
+  const editorSaveTimersRef = useRef(new Map<string, number>());
+  const inFlightSavesRef = useRef(0);
   const projectIdRef = useRef<string | null>(null);
   const writeChain = useRef(new Map<string, Promise<void>>());
   const openedFor = useRef<string | null>(null);
   const draftedFor = useRef<string | null>(null);
   const sidebarRef = usePanelRef();
-  buffersRef.current = buffers;
   projectIdRef.current = projectId;
 
   const announce = useCallback((msg: string) => {
@@ -643,6 +667,7 @@ export function LoadTestingScreen() {
     if (!detail) return;
     if (openedFor.current === detail.project.id) return;
     openedFor.current = detail.project.id;
+    latestContentRef.current.clear();
     setBufferState(() => []);
     updateLayout((prev) => ({
       ...prev,
@@ -723,22 +748,41 @@ export function LoadTestingScreen() {
 
   const writeFile = useCallback(
     async (id: string) => {
+      const pendingTimer = editorSaveTimersRef.current.get(id);
+      if (pendingTimer !== undefined) {
+        window.clearTimeout(pendingTimer);
+        editorSaveTimersRef.current.delete(id);
+      }
       const run = async () => {
         const buffer = buffersRef.current.find((item) => item.id === id);
         const project = projectIdRef.current;
-        if (!buffer || !project || buffer.loading || buffer.content === buffer.saved) return;
-        const snapshot = buffer.content;
+        if (!buffer || !project || buffer.loading) return;
+        const snapshot = latestContentRef.current.get(id) ?? buffer.content;
+        if (snapshot === buffer.saved) {
+          if (buffer.content !== buffer.saved) {
+            setBufferState((prev) =>
+              prev.map((item) => (item.id === id ? { ...item, content: snapshot } : item)),
+            );
+          }
+          return;
+        }
+        inFlightSavesRef.current += 1;
         setSaveState("saving");
         try {
           await projectsApi.updateFile(project, id, { content: snapshot });
           memoryCache.fileContents[id] = snapshot;
+          const newest = latestContentRef.current.get(id) ?? snapshot;
           setBufferState((prev) =>
             prev.map((item) =>
-              item.id === id && item.content === snapshot ? { ...item, saved: snapshot } : item,
+              item.id === id ? { ...item, content: newest, saved: snapshot } : item,
             ),
           );
-          setSaveState("saved");
+          inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
+          if (inFlightSavesRef.current === 0) {
+            setSaveState("saved");
+          }
         } catch (err) {
+          inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
           setSaveState("error");
           throw err;
         }
@@ -758,37 +802,71 @@ export function LoadTestingScreen() {
   );
 
   // Ref-based auto-save timer so typing stays 60 FPS with zero full-workbench re-renders.
-  const editorSaveTimersRef = useRef(new Map<string, number>());
   const handleBufferChange = useCallback(
     (id: string, content: string) => {
+      latestContentRef.current.set(id, content);
       const prevBuf = buffersRef.current.find((b) => b.id === id);
       const becameDirty = Boolean(
         prevBuf && prevBuf.content === prevBuf.saved && content !== prevBuf.saved,
       );
+      const becameClean = Boolean(
+        prevBuf && prevBuf.content !== prevBuf.saved && content === prevBuf.saved,
+      );
       buffersRef.current = buffersRef.current.map((buf) =>
         buf.id === id ? { ...buf, content } : buf,
       );
-      if (becameDirty) {
+      if (becameDirty || becameClean) {
         setBufferState((prev) => prev.map((buf) => (buf.id === id ? { ...buf, content } : buf)));
       }
       const prevTimer = editorSaveTimersRef.current.get(id);
       if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      if (prevBuf && content === prevBuf.saved) {
+        editorSaveTimersRef.current.delete(id);
+        return;
+      }
       const nextTimer = window.setTimeout(() => {
         editorSaveTimersRef.current.delete(id);
         void writeFile(id).catch(() => {});
-      }, 1200);
+      }, 800);
       editorSaveTimersRef.current.set(id, nextTimer);
     },
     [writeFile, setBufferState],
   );
 
+  // Flush any pending auto-saves on tab hide, unload, or unmount instead of dropping them.
   useEffect(() => {
     const timers = editorSaveTimersRef.current;
-    return () => {
-      for (const timer of timers.values()) window.clearTimeout(timer);
-      timers.clear();
+    const flushAllPending = () => {
+      const ids = Array.from(timers.keys());
+      for (const id of ids) {
+        const timer = timers.get(id);
+        if (timer !== undefined) window.clearTimeout(timer);
+        timers.delete(id);
+        void writeFile(id).catch(() => {});
+      }
     };
-  }, []);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushAllPending();
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const hasDirty = buffersRef.current.some((b) => {
+        const latest = latestContentRef.current.get(b.id) ?? b.content;
+        return !b.loading && latest !== b.saved;
+      });
+      if (hasDirty) {
+        flushAllPending();
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      flushAllPending();
+    };
+  }, [writeFile]);
 
   useEffect(() => {
     if (saveState !== "saved") return;
@@ -903,9 +981,10 @@ export function LoadTestingScreen() {
 
   const flush = async () => {
     for (let pass = 0; pass < 4; pass += 1) {
-      const dirty = buffersRef.current.filter(
-        (buffer) => !buffer.loading && buffer.content !== buffer.saved,
-      );
+      const dirty = buffersRef.current.filter((buffer) => {
+        const latest = latestContentRef.current.get(buffer.id) ?? buffer.content;
+        return !buffer.loading && latest !== buffer.saved;
+      });
       if (dirty.length === 0) return;
       for (const buffer of dirty) await writeFile(buffer.id);
     }
@@ -1119,7 +1198,7 @@ export function LoadTestingScreen() {
     const file = await projectsApi.createFile(projectId, {
       path,
       kind,
-      content: template(kind, path),
+      content: "",
     });
     const view: ProjectFileView = {
       id: file.id,
@@ -1360,6 +1439,7 @@ export function LoadTestingScreen() {
         runningFileId={launchLive ? (activeLaunch?.fileId ?? null) : null}
         onSelectProject={(id) => {
           if (id === projectId) return;
+          void flush().catch(() => {});
           openedFor.current = null;
           setDetail(null);
           setProjectId(id);
@@ -1563,6 +1643,16 @@ export function LoadTestingScreen() {
             },
           }),
       }}
+      extractProps={{
+        projectId,
+        config: extractConfig,
+        onSave: async (next) => {
+          if (!projectId) return;
+          const saved = await saveExtractConfig(projectId, next);
+          setExtractConfig(saved);
+          toast.success("Extraction config saved");
+        },
+      }}
       saveState={saveState}
       canRun={active?.kind === "scenario" && Boolean(runnerId)}
       running={launching || launchLive}
@@ -1579,9 +1669,7 @@ export function LoadTestingScreen() {
       }
       onRestoreSnapshot={(content) => {
         if (!activeId) return;
-        setBufferState((prev) =>
-          prev.map((buf) => (buf.id === activeId ? { ...buf, content } : buf)),
-        );
+        handleBufferChange(activeId, content);
         toast.success("Snapshot restored to editor");
       }}
       onFocusGroup={(groupId) =>
@@ -1669,7 +1757,7 @@ export function LoadTestingScreen() {
             {layout.sidebarSide === "left" && (
               <>
                 {sidebarNode}
-                <ResizableHandle withHandle />
+                <ResizableHandle className="bg-line" />
               </>
             )}
 
@@ -1715,7 +1803,7 @@ export function LoadTestingScreen() {
                         >
                           {monitorNode}
                         </ResizablePanel>
-                        <ResizableHandle withHandle />
+                        <ResizableHandle className="bg-line" />
                       </>
                     )}
 
@@ -1730,7 +1818,7 @@ export function LoadTestingScreen() {
 
                     {showMonitor && layout.monitorDock !== "left" && (
                       <>
-                        <ResizableHandle withHandle />
+                        <ResizableHandle className="bg-line" />
                         <ResizablePanel
                           id="lt-monitor-panel"
                           defaultSize={layout.monitorDock === "bottom" ? "44%" : "44%"}
@@ -1749,7 +1837,7 @@ export function LoadTestingScreen() {
 
             {layout.sidebarSide === "right" && (
               <>
-                <ResizableHandle withHandle />
+                <ResizableHandle className="bg-line" />
                 {sidebarNode}
               </>
             )}

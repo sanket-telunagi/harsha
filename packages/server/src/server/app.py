@@ -747,6 +747,7 @@ async def on_startup(app: Litestar) -> None:
         writer,
         TunnelVault(data_key, "load test runner encryption"),
         lambda: _tunnel_manager(app),
+        tables=lambda: getattr(app.state, "tables", None),
     )
     app.state.loadtest = loadtest
     if isinstance(getattr(app.state, "tunnel_lock", None), SupervisorLock):

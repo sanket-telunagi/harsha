@@ -24,7 +24,7 @@ class TunnelsNamespace:
 
 
 class LoadtestNamespace:
-    """Read load-test runners, runs, metrics, and projects with caller RBAC."""
+    """Full load-testing client: runners, runs, metrics, traces, aggregate report, projects, files, environments & schedules."""
 
     def list_runners(self) -> builtins.list[dict[str, Any]]:
         res = call_tool("list_loadtest_runners")
@@ -37,12 +37,197 @@ class LoadtestNamespace:
     def get_run(self, run_id: str) -> dict[str, Any]:
         return dict(call_tool("get_loadtest_run", run_id=run_id) or {})
 
-    def get_metrics(self, run_id: str) -> dict[str, Any]:
-        return dict(call_tool("get_loadtest_metrics", run_id=run_id) or {})
+    def get_metrics(
+        self,
+        run_id: str,
+        *,
+        after: int | None = None,
+        limit: int = 1000,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {"run_id": run_id, "limit": limit}
+        if after is not None:
+            args["after"] = after
+        return dict(call_tool("get_loadtest_metrics", **args) or {})
+
+    def get_traces(self, run_id: str) -> dict[str, Any]:
+        return dict(call_tool("get_loadtest_run_traces", run_id=run_id) or {})
+
+    def get_extracted(
+        self, run_id: str, *, format: str | None = None
+    ) -> dict[str, Any]:
+        return dict(
+            call_tool("get_loadtest_run_extracted", run_id=run_id, format=format) or {}
+        )
+
+    def get_extract_config(self, project_id: str) -> dict[str, Any]:
+        res = call_tool("get_loadtest_extract_config", project_id=project_id)
+        return dict((res or {}).get("config", {}))
+
+    def save_extract_config(
+        self, project_id: str, config: dict[str, Any]
+    ) -> dict[str, Any]:
+        res = call_tool(
+            "save_loadtest_extract_config", project_id=project_id, config=config
+        )
+        return dict((res or {}).get("config", {}))
+
+    def get_aggregate_report(self, run_id: str) -> builtins.list[dict[str, Any]]:
+        res = call_tool("get_loadtest_aggregate_report", run_id=run_id)
+        return list((res or {}).get("aggregate", []))
+
+    def start_run(
+        self,
+        *,
+        runner_id: str,
+        name: str,
+        script: str,
+        vus: int = 1,
+        duration_seconds: int = 30,
+        project_id: str | None = None,
+        environment_id: str | None = None,
+        entry_path: str | None = None,
+        trace_mode: str = "off",
+        slow_threshold_ms: int = 1000,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {
+            "runner_id": runner_id,
+            "name": name,
+            "script": script,
+            "vus": vus,
+            "duration_seconds": duration_seconds,
+            "trace_mode": trace_mode,
+            "slow_threshold_ms": slow_threshold_ms,
+        }
+        if project_id is not None:
+            args["project_id"] = project_id
+        if environment_id is not None:
+            args["environment_id"] = environment_id
+        if entry_path is not None:
+            args["entry_path"] = entry_path
+        res = call_tool("start_loadtest_run", **args)
+        return dict((res or {}).get("run", res or {}))
+
+    def cancel_run(self, run_id: str) -> dict[str, Any]:
+        res = call_tool("cancel_loadtest_run", run_id=run_id)
+        return dict((res or {}).get("run", res or {}))
 
     def list_projects(self) -> builtins.list[dict[str, Any]]:
         res = call_tool("list_loadtest_projects")
         return list((res or {}).get("projects", []))
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        return dict(call_tool("get_loadtest_project", project_id=project_id) or {})
+
+    def create_project(
+        self,
+        name: str,
+        *,
+        description: str = "",
+        shared: bool = False,
+    ) -> dict[str, Any]:
+        return dict(
+            call_tool(
+                "create_loadtest_project",
+                name=name,
+                description=description,
+                shared=shared,
+            )
+            or {}
+        )
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        description: str = "",
+        shared: bool = False,
+    ) -> dict[str, Any]:
+        return dict(
+            call_tool(
+                "update_loadtest_project",
+                project_id=project_id,
+                name=name,
+                description=description,
+                shared=shared,
+            )
+            or {}
+        )
+
+    def delete_project(self, project_id: str) -> dict[str, Any]:
+        return dict(call_tool("delete_loadtest_project", project_id=project_id) or {})
+
+    def get_file(self, project_id: str, file_id: str) -> dict[str, Any]:
+        res = call_tool(
+            "get_loadtest_project_file", project_id=project_id, file_id=file_id
+        )
+        return dict((res or {}).get("file", res or {}))
+
+    def save_file(
+        self,
+        project_id: str,
+        *,
+        path: str,
+        content: str,
+        kind: str = "scenario",
+        file_id: str | None = None,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {
+            "project_id": project_id,
+            "path": path,
+            "kind": kind,
+            "content": content,
+        }
+        if file_id is not None:
+            args["file_id"] = file_id
+        res = call_tool("save_loadtest_project_file", **args)
+        return dict((res or {}).get("file", res or {}))
+
+    def delete_file(self, project_id: str, file_id: str) -> dict[str, Any]:
+        return dict(
+            call_tool(
+                "delete_loadtest_project_file", project_id=project_id, file_id=file_id
+            )
+            or {}
+        )
+
+    def list_environments(self, project_id: str) -> builtins.list[dict[str, Any]]:
+        res = call_tool("list_loadtest_environments", project_id=project_id)
+        return list((res or {}).get("environments", []))
+
+    def save_environment(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        variables: builtins.list[dict[str, Any]],
+        environment_id: str | None = None,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {
+            "project_id": project_id,
+            "name": name,
+            "variables": variables,
+        }
+        if environment_id is not None:
+            args["environment_id"] = environment_id
+        res = call_tool("save_loadtest_environment", **args)
+        return dict((res or {}).get("environment", res or {}))
+
+    def delete_environment(
+        self, project_id: str, environment_id: str
+    ) -> dict[str, Any]:
+        return dict(
+            call_tool(
+                "delete_loadtest_environment",
+                project_id=project_id,
+                environment_id=environment_id,
+            )
+            or {}
+        )
+
+    def list_schedules(self) -> builtins.list[dict[str, Any]]:
+        res = call_tool("list_loadtest_schedules")
+        return list((res or {}).get("schedules", []))
 
 
 class MailNamespace:

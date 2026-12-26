@@ -190,7 +190,7 @@ export function NewFileDialog({
   useEffect(() => {
     if (!open) return;
     setKind(initialKind);
-    setPath(placeholder(initialKind));
+    setPath("");
     setError(null);
   }, [open]);
 

@@ -22,6 +22,7 @@ from server.auth.throttle import record_audit
 from server.database.connection import open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
+from server.loadtest import extract as lt_extract
 from server.loadtest import k6
 from server.loadtest import traces as lt_traces
 from server.loadtest.projects import LoadTestProjects, check_path
@@ -58,6 +59,7 @@ from server.loadtest.schemas import (
     ProvisionMode,
     ProvisionResponse,
     RunDetailResponse,
+    RunExtractedResponse,
     RunnerAddressInput,
     RunnerConfig,
     RunnerView,
@@ -388,16 +390,19 @@ class LoadTestService:
         writer: DatabaseWriter,
         vault: TunnelVault,
         tunnels: Callable[[], TunnelManager | None],
+        tables: Callable[[], Any | None] | None = None,
     ) -> None:
         self.writer = writer
         self.vault = vault
         self.projects = LoadTestProjects(writer, vault)
         self._tunnels = tunnels
+        self._tables = tables
         self._monitors: dict[str, asyncio.Task[None]] = {}
         self._starting: set[str] = set()
         self._live_logs: dict[str, str] = {}
         self._live_traces: dict[str, list[lt_traces.TraceEntry]] = {}
         self._run_secrets: dict[str, tuple[str, ...]] = {}
+        self._run_actors: dict[str, Actor] = {}
 
     @staticmethod
     def _conn() -> apsw.Connection:
@@ -1141,12 +1146,33 @@ class LoadTestService:
         self._require_run(actor, row)
         name, script, overrides = self._check_run(data, row)
         project_env, files, entry = self._project_inputs(actor, data, script)
-        # Instrument only the ephemeral uploaded copy when tracing is enabled.
+        extract_cfg = data.extract_config
+        if extract_cfg is None and data.project_id:
+            conn = self._conn()
+            try:
+                extract_cfg = self._load_project_extract_config(conn, data.project_id)
+            finally:
+                conn.close()
+        if extract_cfg is not None and extract_cfg.enabled and extract_cfg.rules:
+            errs = lt_extract.validate_extract_config(extract_cfg)
+            if errs:
+                raise TesterError(
+                    "loadtest.invalid_extract_config",
+                    "Invalid extraction config: " + "; ".join(errs),
+                    400,
+                )
+            extract_cfg = lt_extract.sanitize_extract_config(extract_cfg)
+            self._check_extract_table_access(actor, extract_cfg)
+            data = msgspec.structs.replace(data, extract_config=extract_cfg)
+        else:
+            extract_cfg = None
+        # Instrument only the ephemeral uploaded copy when tracing or extraction is enabled.
         # User scripts stored in SQLite are never mutated.
         files = lt_traces.instrument_files(
             files,
             trace_mode=data.trace_mode,
             slow_threshold_ms=data.slow_threshold_ms,
+            extract_config=extract_cfg,
         )
         env = {**project_env, **overrides}
         launch = self._launch_local if row.connection == "local" else self._launch
@@ -1199,6 +1225,12 @@ class LoadTestService:
 
         run_id = str(uuid_utils.uuid7())
         now = _now_ms()
+        self._run_actors[run_id] = actor
+        extract_json = (
+            msgspec.json.encode(data.extract_config).decode()
+            if data.extract_config and data.extract_config.enabled
+            else None
+        )
         if data.project_id and data.environment_id:
             with contextlib.suppress(TesterError):
                 sec = self.projects.secret_values(
@@ -1227,6 +1259,7 @@ class LoadTestService:
                 now_ms=now,
                 project_id=data.project_id,
                 trace_mode=data.trace_mode,
+                extract_config_json=extract_json,
             )
             self._audit(
                 conn,
@@ -1518,6 +1551,370 @@ class LoadTestService:
             aggregate=[msgspec.to_builtins(a) for a in agg_rows],
         )
 
+    # Extraction config, zero-data-loss draining & customizable output
+
+    def _load_project_extract_config(
+        self, conn: apsw.Connection, project_id: str
+    ) -> lt_extract.ExtractConfig:
+        raw = (
+            conn.cursor()
+            .execute(
+                "SELECT extract_config_json FROM loadtest_projects WHERE id = ?",
+                (project_id,),
+            )
+            .fetchone()
+        )
+        if not raw or not raw[0]:
+            return lt_extract.ExtractConfig()
+        try:
+            return msgspec.json.decode(str(raw[0]), type=lt_extract.ExtractConfig)
+        except Exception:
+            return lt_extract.ExtractConfig()
+
+    def _check_extract_table_access(
+        self, actor: Actor, config: lt_extract.ExtractConfig
+    ) -> None:
+        table_name = config.output.table_name.strip()
+        if not table_name:
+            return
+        if actor.credential == "access_token" and "tables.write" not in actor.scopes:
+            raise TesterError(
+                "auth.forbidden",
+                "The tables.write scope is required to write extracted rows to a Table.",
+                403,
+            )
+        tables = self._tables() if self._tables else None
+        if tables is None:
+            return
+        try:
+            tbl = tables.get_table(actor, table_name, include_rows=False)
+        except TesterError as exc:
+            if exc.status_code == 404 and config.output.create_if_missing:
+                return
+            raise
+        if not tbl.can_write:
+            raise TesterError(
+                "auth.forbidden",
+                f"You do not have write permission on Table '{table_name}'.",
+                403,
+            )
+
+    def get_project_extract_config(
+        self, actor: Actor, project_id: str
+    ) -> lt_extract.ExtractConfig:
+        self.projects.get(actor, project_id)
+        conn = self._conn()
+        try:
+            return self._load_project_extract_config(conn, project_id)
+        finally:
+            conn.close()
+
+    async def save_project_extract_config(
+        self,
+        actor: Actor,
+        project_id: str,
+        config: lt_extract.ExtractConfig,
+        request_id: str,
+    ) -> lt_extract.ExtractConfig:
+        detail = self.projects.get(actor, project_id)
+        if not detail.project.can_manage:
+            raise TesterError(
+                "auth.forbidden", "You cannot modify this project.", 403
+            )
+        errs = lt_extract.validate_extract_config(config)
+        if errs:
+            raise TesterError(
+                "loadtest.invalid_extract_config",
+                "Invalid extraction config: " + "; ".join(errs),
+                400,
+            )
+        clean = lt_extract.sanitize_extract_config(config)
+        self._check_extract_table_access(actor, clean)
+        encoded = msgspec.json.encode(clean).decode()
+        now = _now_ms()
+
+        def write(conn: apsw.Connection) -> None:
+            conn.cursor().execute(
+                "UPDATE loadtest_projects SET extract_config_json = ?, updated_at = ? WHERE id = ?",
+                (encoded, now, project_id),
+            )
+            self._audit(
+                conn,
+                actor,
+                "loadtest.extract_config.save",
+                request_id,
+                {"projectId": project_id, "enabled": clean.enabled, "ruleCount": len(clean.rules)},
+            )
+
+        await self.writer.execute_write(write)
+        return clean
+
+    def run_extracted(
+        self,
+        actor: Actor,
+        run_id: str,
+        fmt: lt_extract.OutputFormat | None = None,
+    ) -> RunExtractedResponse:
+        conn = self._conn()
+        try:
+            run, _ = self._visible_run(conn, actor, run_id)
+        finally:
+            conn.close()
+        cfg: lt_extract.ExtractConfig | None = None
+        if run.extract_config_json:
+            with contextlib.suppress(Exception):
+                cfg = msgspec.json.decode(
+                    run.extract_config_json, type=lt_extract.ExtractConfig
+                )
+        stats = lt_extract.ExtractStats()
+        if run.extract_stats_json:
+            with contextlib.suppress(Exception):
+                stats = msgspec.json.decode(
+                    run.extract_stats_json, type=lt_extract.ExtractStats
+                )
+        rows: list[dict[str, Any]] = []
+        if run.extracted_preview_json:
+            with contextlib.suppress(Exception):
+                decoded = msgspec.json.decode(
+                    run.extracted_preview_json, type=list[dict[str, Any]]
+                )
+                rows = decoded
+        formatted: str | None = None
+        mime_type: str | None = None
+        extension: str | None = None
+        if fmt is not None:
+            out_cfg = cfg.output if cfg else lt_extract.OutputConfig()
+            formatted, mime_type, extension = lt_extract.format_extracted_rows(
+                rows, out_cfg, fmt
+            )
+        return RunExtractedResponse(
+            stats=stats,
+            rows=rows,
+            config=cfg,
+            formatted=formatted,
+            mime_type=mime_type,
+            extension=extension,
+        )
+
+    async def _drain_extract_bytes(
+        self, run_id: str, raw_bytes: bytes, *, final: bool = False
+    ) -> int:
+        """Parse complete `~EX:` lines from raw bytes, validate, redact & flush to Table sink.
+
+        Returns the new byte offset persisted for the run.
+        """
+        conn = self._conn()
+        try:
+            run = get_run(conn, run_id)
+        finally:
+            conn.close()
+        if run is None or not run.extract_config_json:
+            return 0
+        try:
+            cfg = msgspec.json.decode(
+                run.extract_config_json, type=lt_extract.ExtractConfig
+            )
+        except Exception:
+            return run.extract_offset
+        if not cfg.enabled or not cfg.rules:
+            return run.extract_offset
+
+        prior_offset = run.extract_offset
+        _, tuples, new_offset = lt_extract.parse_extract_chunk(
+            raw_bytes, prior_offset=prior_offset, final=final
+        )
+        if new_offset == prior_offset and not tuples:
+            return prior_offset
+
+        prior_stats = lt_extract.ExtractStats()
+        if run.extract_stats_json:
+            with contextlib.suppress(Exception):
+                prior_stats = msgspec.json.decode(
+                    run.extract_stats_json, type=lt_extract.ExtractStats
+                )
+        prior_preview: list[dict[str, Any]] = []
+        if run.extracted_preview_json:
+            with contextlib.suppress(Exception):
+                prior_preview = msgspec.json.decode(
+                    run.extracted_preview_json, type=list[dict[str, Any]]
+                )
+
+        secrets = self._run_secrets.get(run_id, ())
+        records, valid_c, invalid_c, dropped_c = lt_extract.process_extract_tuples(
+            tuples,
+            run_id=run_id,
+            config=cfg,
+            secrets=secrets,
+            already_extracted=prior_stats.extracted,
+        )
+
+        inserted = prior_stats.inserted
+        updated = prior_stats.updated
+        table_id = prior_stats.table_id
+        table_name = prior_stats.table_name or (cfg.output.table_name or None)
+        last_error = prior_stats.error
+        last_flushed_at = prior_stats.last_flushed_at
+
+        sink_records = (
+            [r for r in records if r.get("valid", True)]
+            if cfg.output.only_valid
+            else records
+        )
+        tables = self._tables() if self._tables else None
+        actor = self._run_actors.get(run_id)
+        if sink_records and cfg.output.table_name and tables is not None and actor is not None:
+            from server.tables.schemas import CaptureRecordsRequest
+
+            upsert_col = (
+                cfg.output.upsert_by
+                or ("_extract_key" if cfg.output.dedupe else None)
+            )
+            batch_size = max(1, cfg.caps.flush_batch_size)
+            try:
+                for i in range(0, len(sink_records), batch_size):
+                    chunk = sink_records[i : i + batch_size]
+                    res = await tables.capture_records(
+                        actor,
+                        CaptureRecordsRequest(
+                            table=cfg.output.table_name,
+                            records=chunk,
+                            upsert_by=upsert_col,
+                            create_if_missing=cfg.output.create_if_missing,
+                            auto_add_columns=cfg.output.auto_add_columns,
+                            source={
+                                "kind": "loadtest",
+                                "runId": run_id,
+                                "projectId": run.project_id,
+                                "name": run.name,
+                            },
+                            notes=f"Extracted from load test run {run.name}",
+                        ),
+                    )
+                    inserted += res.inserted
+                    updated += res.updated
+                    table_id = res.table_id
+                    table_name = res.table_name
+                last_flushed_at = _now_ms()
+                last_error = None
+            except Exception as exc:
+                last_error = str(exc)[:300]
+                logger.warning("Extract sink flush failed for run %s: %s", run_id, exc)
+
+        max_preview = cfg.caps.max_preview_rows
+        merged_preview = (prior_preview + records)[-max_preview:] if records else prior_preview
+        next_stats = lt_extract.ExtractStats(
+            extracted=prior_stats.extracted + len(records),
+            valid=prior_stats.valid + valid_c,
+            invalid=prior_stats.invalid + invalid_c,
+            inserted=inserted,
+            updated=updated,
+            dropped=prior_stats.dropped + dropped_c,
+            bytes_read=prior_stats.bytes_read + max(0, new_offset - prior_offset),
+            table_id=table_id,
+            table_name=table_name,
+            error=last_error,
+            last_flushed_at=last_flushed_at,
+        )
+        await self._update(
+            run_id,
+            extract_offset=new_offset,
+            extract_stats_json=msgspec.json.encode(next_stats).decode(),
+            extracted_preview_json=msgspec.json.encode(merged_preview).decode(),
+        )
+        return new_offset
+
+    async def _drain_local_extract(
+        self, run_id: str, log_file: Path, *, final: bool = False
+    ) -> None:
+        conn = self._conn()
+        try:
+            run = get_run(conn, run_id)
+        finally:
+            conn.close()
+        if run is None or not run.extract_config_json:
+            return
+        try:
+            cfg = msgspec.json.decode(
+                run.extract_config_json, type=lt_extract.ExtractConfig
+            )
+        except Exception:
+            return
+        if not cfg.enabled or not cfg.rules:
+            return
+
+        def _read_slice(off: int, cap: int) -> tuple[int, bytes]:
+            if not log_file.is_file():
+                return 0, b""
+            size = log_file.stat().st_size
+            if size <= off:
+                return size, b""
+            with log_file.open("rb") as handle:
+                handle.seek(off)
+                return size, handle.read(cap)
+
+        offset = run.extract_offset
+        chunk_cap = max(16_384, cfg.caps.max_chunk_bytes)
+        max_loops = 200 if final else 4
+        for _ in range(max_loops):
+            try:
+                file_size, chunk = await asyncio.to_thread(
+                    _read_slice, offset, chunk_cap
+                )
+            except OSError:
+                break
+            if not chunk:
+                break
+            is_eof = final and (offset + len(chunk) >= file_size)
+            new_offset = await self._drain_extract_bytes(run_id, chunk, final=is_eof)
+            if new_offset <= offset:
+                break
+            offset = new_offset
+            if is_eof:
+                break
+
+    async def _drain_remote_extract(
+        self, remote: Remote, run: RunRow, *, final: bool = False
+    ) -> None:
+        if not run.remote_dir or not run.extract_config_json:
+            return
+        conn = self._conn()
+        try:
+            fresh = get_run(conn, run.id)
+        finally:
+            conn.close()
+        if fresh is None or not fresh.extract_config_json:
+            return
+        try:
+            cfg = msgspec.json.decode(
+                fresh.extract_config_json, type=lt_extract.ExtractConfig
+            )
+        except Exception:
+            return
+        if not cfg.enabled or not cfg.rules:
+            return
+
+        offset = fresh.extract_offset
+        chunk_cap = max(16_384, cfg.caps.max_chunk_bytes)
+        max_loops = 200 if final else 4
+        for _ in range(max_loops):
+            try:
+                _, out, _ = await remote.run(
+                    k6.read_log_chunk_command(run.remote_dir, offset, chunk_cap),
+                    limit=20,
+                )
+                total_size, chunk = k6.parse_log_chunk(out)
+            except Exception:
+                break
+            if not chunk:
+                break
+            is_eof = final and (offset + len(chunk) >= total_size)
+            new_offset = await self._drain_extract_bytes(run.id, chunk, final=is_eof)
+            if new_offset <= offset:
+                break
+            offset = new_offset
+            if is_eof or total_size <= offset:
+                break
+
     def samples(
         self, actor: Actor, run_id: str, *, after: int | None = None, limit: int = 1000
     ) -> SamplesResponse:
@@ -1748,6 +2145,7 @@ class LoadTestService:
         if not run.remote_dir:
             return
         try:
+            await self._drain_remote_extract(remote, run, final=False)
             _, out, _ = await remote.run(
                 f"tail -c {MAX_LOG_BYTES} {k6._path(run.remote_dir)}/k6.log 2>/dev/null; true",
                 limit=5,
@@ -1771,10 +2169,13 @@ class LoadTestService:
             pass
 
     async def _collect(self, remote: Remote, run: RunRow) -> None:
+        assert run.remote_dir is not None
+        # Final EOF drain BEFORE cleaning up remote dir so zero extracted rows are ever lost.
+        await self._drain_remote_extract(remote, run, final=True)
         self._live_logs.pop(run.id, None)
         prior_traces = self._live_traces.pop(run.id, [])
         run_secrets = self._run_secrets.pop(run.id, ())
-        assert run.remote_dir is not None
+        self._run_actors.pop(run.id, None)
         _, out, _ = await remote.run(
             k6.collect_command(run.remote_dir, MAX_LOG_BYTES, MAX_SUMMARY_BYTES),
             limit=60,
@@ -1933,6 +2334,12 @@ class LoadTestService:
 
         run_id = str(uuid_utils.uuid7())
         now = _now_ms()
+        self._run_actors[run_id] = actor
+        extract_json = (
+            msgspec.json.encode(data.extract_config).decode()
+            if data.extract_config and data.extract_config.enabled
+            else None
+        )
         if data.project_id and data.environment_id:
             with contextlib.suppress(TesterError):
                 sec = self.projects.secret_values(
@@ -1961,6 +2368,7 @@ class LoadTestService:
                 now_ms=now,
                 project_id=data.project_id,
                 trace_mode=data.trace_mode,
+                extract_config_json=extract_json,
             )
             self._audit(
                 conn,
@@ -2140,6 +2548,7 @@ class LoadTestService:
                 log_file = run_dir / "k6.log"
                 if log_file.is_file():
                     try:
+                        await self._drain_local_extract(run_id, log_file, final=False)
                         content = log_file.read_text(encoding="utf-8", errors="replace")
                         if content:
                             clean_log, entries = lt_traces.extract_traces_from_log(
@@ -2190,11 +2599,14 @@ class LoadTestService:
         )
 
     async def _collect_local(self, run: RunRow, run_dir: Path) -> None:
+        summary_file = run_dir / "summary.json"
+        log_file = run_dir / "k6.log"
+        # Final EOF drain BEFORE tearing down secrets/actor references.
+        await self._drain_local_extract(run.id, log_file, final=True)
         self._live_logs.pop(run.id, None)
         prior_traces = self._live_traces.pop(run.id, [])
         run_secrets = self._run_secrets.pop(run.id, ())
-        summary_file = run_dir / "summary.json"
-        log_file = run_dir / "k6.log"
+        self._run_actors.pop(run.id, None)
         summary: str | None = None
         if summary_file.is_file():
             try:
