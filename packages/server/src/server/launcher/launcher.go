@@ -16,6 +16,23 @@ import (
 	"unsafe"
 )
 
+type installManifest struct {
+	DataDir string `json:"data_dir"`
+	KeyFile string `json:"key_file"`
+}
+
+func readInstallManifest(dir string) *installManifest {
+	raw, err := os.ReadFile(filepath.Join(dir, "install-manifest.json"))
+	if err != nil {
+		return nil
+	}
+	var m installManifest
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return &m
+}
+
 type releaseState struct {
 	Active          string `json:"active"`
 	Previous        string `json:"previous"`
@@ -251,46 +268,82 @@ func main() {
 		}
 	}
 
-	// Data directory auto-detection
+	// Data directory auto-detection (env -> install-manifest.json -> local ./data)
+	manifest := readInstallManifest(dir)
+	if _, ok := envMap["HARSHA_DATA_DIR"]; ok {
+		if _, tok := envMap["TESTER_DATA_DIR"]; !tok {
+			envMap["TESTER_DATA_DIR"] = envMap["HARSHA_DATA_DIR"]
+		}
+	}
 	if _, ok := envMap["TESTER_DATA_DIR"]; !ok {
-		for _, d := range searchDirs {
-			localData := filepath.Join(d, "data")
-			if info, err := os.Stat(localData); err == nil && info.IsDir() {
-				os.Setenv("TESTER_DATA_DIR", localData)
-				break
-			}
-		}
-	}
-
-	// Data encryption key auto-detection
-	if _, ok := envMap["TESTER_DATA_KEY_FILE"]; !ok {
-		dataDir := os.Getenv("TESTER_DATA_DIR")
-		if dataDir == "" {
-			dataDir = filepath.Join(dir, "data")
-		}
-		candidateKey := filepath.Join(dataDir, "data-key")
-		if _, err := os.Stat(candidateKey); err == nil {
-			os.Setenv("TESTER_DATA_KEY_FILE", candidateKey)
-		}
-	}
-
-	// Configuration file auto-detection
-	if _, ok := envMap["TESTER_CONFIG_FILE"]; !ok {
-		for _, d := range searchDirs {
-			configCandidates := []string{
-				filepath.Join(d, "config", "tester.toml"),
-				filepath.Join(d, "tester.toml"),
-			}
-			found := false
-			for _, cc := range configCandidates {
-				if _, err := os.Stat(cc); err == nil {
-					os.Setenv("TESTER_CONFIG_FILE", cc)
-					found = true
+		if manifest != nil && manifest.DataDir != "" {
+			os.Setenv("TESTER_DATA_DIR", manifest.DataDir)
+			envMap["TESTER_DATA_DIR"] = manifest.DataDir
+		} else {
+			for _, d := range searchDirs {
+				localData := filepath.Join(d, "data")
+				if info, err := os.Stat(localData); err == nil && info.IsDir() {
+					os.Setenv("TESTER_DATA_DIR", localData)
+					envMap["TESTER_DATA_DIR"] = localData
 					break
 				}
 			}
-			if found {
-				break
+		}
+	}
+
+	// Data encryption key auto-detection (env -> install-manifest.json -> <dataDir>/data-key)
+	if _, ok := envMap["HARSHA_DATA_KEY_FILE"]; ok {
+		if _, tok := envMap["TESTER_DATA_KEY_FILE"]; !tok {
+			os.Setenv("TESTER_DATA_KEY_FILE", envMap["HARSHA_DATA_KEY_FILE"])
+			envMap["TESTER_DATA_KEY_FILE"] = envMap["HARSHA_DATA_KEY_FILE"]
+		}
+	}
+	if _, ok := envMap["TESTER_DATA_KEY_FILE"]; !ok {
+		if manifest != nil && manifest.KeyFile != "" {
+			if _, err := os.Stat(manifest.KeyFile); err == nil {
+				os.Setenv("TESTER_DATA_KEY_FILE", manifest.KeyFile)
+			}
+		}
+		if os.Getenv("TESTER_DATA_KEY_FILE") == "" {
+			dataDir := envMap["TESTER_DATA_DIR"]
+			if dataDir == "" {
+				dataDir = filepath.Join(dir, "data")
+			}
+			candidateKey := filepath.Join(dataDir, "data-key")
+			if _, err := os.Stat(candidateKey); err == nil {
+				os.Setenv("TESTER_DATA_KEY_FILE", candidateKey)
+			}
+		}
+	}
+
+	// Configuration file auto-detection (<dataDir>/tester.toml -> install config)
+	_, hasHarshaCfg := envMap["HARSHA_CONFIG_FILE"]
+	_, hasTesterCfg := envMap["TESTER_CONFIG_FILE"]
+	if !hasHarshaCfg && !hasTesterCfg {
+		found := false
+		if dataDir := envMap["TESTER_DATA_DIR"]; dataDir != "" {
+			dataCfg := filepath.Join(dataDir, "tester.toml")
+			if _, err := os.Stat(dataCfg); err == nil {
+				os.Setenv("TESTER_CONFIG_FILE", dataCfg)
+				found = true
+			}
+		}
+		if !found {
+			for _, d := range searchDirs {
+				configCandidates := []string{
+					filepath.Join(d, "config", "tester.toml"),
+					filepath.Join(d, "tester.toml"),
+				}
+				for _, cc := range configCandidates {
+					if _, err := os.Stat(cc); err == nil {
+						os.Setenv("TESTER_CONFIG_FILE", cc)
+						found = true
+						break
+					}
+				}
+				if found {
+					break
+				}
 			}
 		}
 	}

@@ -35,18 +35,37 @@ def _normalize_authority(host: str, scheme: str) -> str:
     return f"{host_part}:{port}"
 
 
+def _normalize_origin(origin: str | None) -> str:
+    if not origin:
+        return ""
+    cleaned = origin.strip()
+    if not cleaned or cleaned.lower() == "null":
+        return ""
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+    authority = _normalize_authority(parsed.netloc, scheme)
+    if not authority:
+        return ""
+    return f"{scheme}://{authority}"
+
+
 def is_origin_allowed(
     origin: str | None,
     settings: Settings,
     *,
     host: str | None = None,
 ) -> bool:
-    if not origin or origin.strip().lower() == "null":
+    norm_origin = _normalize_origin(origin)
+    if not norm_origin:
         return False
-    if origin == settings.origin or origin in settings.allowed_origins:
+    if norm_origin == _normalize_origin(settings.origin):
+        return True
+    if any(norm_origin == _normalize_origin(o) for o in settings.allowed_origins):
         return True
 
-    parsed = urlsplit(origin)
+    parsed = urlsplit(norm_origin)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
 
@@ -87,7 +106,14 @@ def web_client_guard(
         origin = connection.headers.get("origin")
         host = connection.headers.get("host")
         if not is_origin_allowed(origin, settings, host=host):
-            raise TesterError("auth.forbidden", "Request origin is not allowed.", 403)
+            if not origin:
+                msg = "Missing request Origin header."
+            else:
+                msg = (
+                    f"Request origin '{origin}' is not allowed. "
+                    f"Add it to allowed_origins in tester.toml or open {settings.origin}."
+                )
+            raise TesterError("auth.forbidden", msg, 403)
 
 
 def dev_mode_guard(
@@ -113,9 +139,19 @@ def loopback_guard(
         )
 
     client_host = connection.client[0] if connection.client else ""
-    if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+    if client_host not in (
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "localhost",
+        "testclient",
+    ):
         raise TesterError(
-            "setup.loopback_only", "Setup is allowed only from loopback.", 403
+            "setup.loopback_only",
+            "Setup is allowed only from loopback (127.0.0.1 / localhost). "
+            "On a remote server, open /setup on the server itself or use an SSH tunnel "
+            "(ssh -L <port>:127.0.0.1:<port> user@server).",
+            403,
         )
 
     host = connection.headers.get("host", "")
@@ -123,7 +159,9 @@ def loopback_guard(
     if hostname not in ("127.0.0.1", "::1", "localhost", "testserver.local"):
         raise TesterError(
             "setup.loopback_only",
-            "Setup requires a loopback Host header.",
+            f"Setup requires a loopback Host header (got '{host}'). "
+            "Open http://127.0.0.1:<port>/setup or http://localhost:<port>/setup "
+            "on the server (or via an SSH tunnel).",
             403,
         )
 

@@ -15,13 +15,14 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TextIO
+from typing import Any, Literal, TextIO
 
 from server.backup.attach import attach_database, snapshot_database
 from server.backup.crypto import unwrap_data_key
@@ -78,6 +79,7 @@ class InstallOptions:
     attach_db: Path | None = None
     attach_key_file: Path | None = None
     keep_attach_key: bool = False
+    copy_mode: bool = False
     skip_start: bool = False
     skip_setup: bool = False
     ready_timeout: float = 30.0
@@ -191,10 +193,19 @@ def _probe_host_for(bind_host: str) -> str:
 
 def _allowed_origins_for(bind_host: str, port: int, primary_origin: str) -> list[str]:
     origins = [primary_origin]
-    if bind_host in ("0.0.0.0", "::", "", "127.0.0.1", "localhost"):
-        for extra in (f"http://localhost:{port}", f"http://127.0.0.1:{port}"):
+    if bind_host in ("0.0.0.0", "::", "", "127.0.0.1", "localhost", "::1"):
+        for extra in (
+            f"http://localhost:{port}",
+            f"http://127.0.0.1:{port}",
+            f"http://[::1]:{port}",
+        ):
             if extra not in origins:
                 origins.append(extra)
+    else:
+        url_host = _url_host_for(bind_host)
+        extra = f"http://{url_host}:{port}"
+        if extra not in origins:
+            origins.append(extra)
     return origins
 
 
@@ -338,64 +349,296 @@ def _tail_file(path: Path, lines: int = 30) -> str:
         return ""
 
 
-def _copy_entry(src: Path, dst: Path) -> None:
+def _enable_windows_vt() -> None:
+    if os.name != "nt":
+        return
+    with contextlib.suppress(Exception):
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+
+
+class _ProgressUI:
+    """Compact uv-style progress bar, spinner, and status renderer (zero external deps)."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self.stream = stream
+        self.is_tty = bool(getattr(stream, "isatty", lambda: False)())
+        self.use_color = self.is_tty and not os.environ.get("NO_COLOR")
+        enc = (getattr(stream, "encoding", "") or "").lower()
+        self.use_unicode = "utf" in enc
+        if self.use_color:
+            _enable_windows_vt()
+        self._frames = (
+            ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+            if self.use_unicode
+            else ("|", "/", "-", "\\")
+        )
+        self._ok = "✓" if self.use_unicode else "OK"
+        self._warn = "!"
+        self._err = "✗" if self.use_unicode else "X"
+        self._full = "█" if self.use_unicode else "="
+        self._empty = "░" if self.use_unicode else "-"
+        self._last_draw = 0.0
+        self._frame_idx = 0
+
+    def _c(self, code: str, text: str) -> str:
+        if not self.use_color:
+            return text
+        return f"\x1b[{code}m{text}\x1b[0m"
+
+    def _clear_line(self) -> None:
+        if self.is_tty:
+            self.stream.write("\r\x1b[2K")
+
+    def progress(
+        self,
+        label: str,
+        done: int,
+        total: int,
+        *,
+        elapsed: float,
+        extra: str = "",
+        force: bool = False,
+    ) -> None:
+        if not self.is_tty or total <= 0:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_draw) < 0.06:
+            return
+        self._last_draw = now
+        frame = self._frames[self._frame_idx % len(self._frames)]
+        self._frame_idx += 1
+        frac = min(1.0, done / total)
+        width = 20
+        filled = int(frac * width)
+        bar = self._full * filled + self._empty * (width - filled)
+        pct = int(frac * 100)
+        suffix = f"  {self._c('2', extra)}" if extra else ""
+        line = (
+            f"\r\x1b[2K  {self._c('36', frame)} {label} "
+            f"[{bar}] {pct:3d}% ({done:,}/{total:,}) "
+            f"{self._c('2', f'{elapsed:.1f}s')}{suffix}"
+        )
+        self.stream.write(line)
+        self.stream.flush()
+
+    def clear_progress(self) -> None:
+        if self.is_tty:
+            self._clear_line()
+            self.stream.flush()
+
+    def spinner_run(self, label: str, fn: Callable[[], Any]) -> Any:
+        if not self.is_tty:
+            return fn()
+        result: dict[str, Any] = {}
+        err: dict[str, BaseException] = {}
+        done = threading.Event()
+        t0 = time.perf_counter()
+
+        def _worker() -> None:
+            try:
+                result["value"] = fn()
+            except BaseException as exc:
+                err["exc"] = exc
+            finally:
+                done.set()
+
+        th = threading.Thread(target=_worker, daemon=True)
+        th.start()
+        idx = 0
+        while not done.wait(0.08):
+            frame = self._frames[idx % len(self._frames)]
+            idx += 1
+            elapsed = time.perf_counter() - t0
+            self.stream.write(
+                f"\r\x1b[2K  {self._c('36', frame)} {label} {self._c('2', f'{elapsed:.1f}s')}"
+            )
+            self.stream.flush()
+        th.join()
+        self.clear_progress()
+        if "exc" in err:
+            raise err["exc"]
+        return result.get("value")
+
+    def done(self, msg: str, *, elapsed: float | None = None, detail: str = "") -> None:
+        self.clear_progress()
+        parts = [f"  {self._c('32', self._ok)} {msg}"]
+        if detail:
+            parts.append(self._c("2", detail))
+        if elapsed is not None:
+            parts.append(self._c("2", f"({elapsed:.2f}s)"))
+        print("  ".join(parts), file=self.stream, flush=True)
+
+    def warn(self, msg: str) -> None:
+        self.clear_progress()
+        print(f"  {self._c('33', self._warn)} {msg}", file=self.stream, flush=True)
+
+    def fail(self, msg: str) -> None:
+        self.clear_progress()
+        print(f"  {self._c('31', self._err)} {msg}", file=self.stream, flush=True)
+
+
+def _same_filesystem(a: Path, b: Path) -> bool:
+    try:
+        pa = a
+        while not pa.exists() and pa.parent != pa:
+            pa = pa.parent
+        pb = b
+        while not pb.exists() and pb.parent != pb:
+            pb = pb.parent
+        return os.stat(pa).st_dev == os.stat(pb).st_dev
+    except OSError:
+        return False
+
+
+def _link_or_copy(src: Path, dst: Path, *, prefer_link: bool) -> bool:
+    """Hardlink when possible (zero-copy, instant), otherwise copy bytes. Returns True if linked."""
+    if prefer_link:
+        try:
+            if dst.exists():
+                dst.unlink()
+            os.link(src, dst)
+            return True
+        except OSError:
+            pass
+    shutil.copy2(src, dst)
+    return False
+
+
+def _rename_with_retry(
+    src: Path,
+    dst: Path,
+    *,
+    retries: int = 10,
+    ui: _ProgressUI | None = None,
+) -> None:
+    """Same-volume rename with retry for transient Windows Defender / Indexer locks.
+
+    Never falls back to shutil.move()'s silent single-threaded copytree+rmtree on 15k files.
+    """
+    last_exc: OSError | None = None
+    for attempt in range(retries):
+        try:
+            os.rename(str(src), str(dst))
+            return
+        except OSError as exc:
+            last_exc = exc
+            if attempt == 0 and ui is not None:
+                ui.warn(f"Waiting for file lock releasing '{src.name}' ({exc.strerror or exc})...")
+            time.sleep(0.25 * (attempt + 1))
+    raise RuntimeError(
+        f"Could not move '{src}' -> '{dst}' after {retries} attempts (file locked?): {last_exc}"
+    ) from last_exc
+
+
+def _copy_entry(
+    src: Path,
+    dst: Path,
+    *,
+    prefer_link: bool = True,
+    ui: _ProgressUI | None = None,
+    label: str = "Staging",
+) -> tuple[int, str]:
+    """Stage a single file or directory tree. Returns `(file_count, method)`."""
     if not src.is_dir():
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        return
+        # On Windows, copy tiny single files directly; on POSIX hardlink when allowed.
+        linked = _link_or_copy(src, dst, prefer_link=(prefer_link and os.name != "nt"))
+        return 1, ("hardlink" if linked else "copy")
 
-    # On Windows, multi-threaded robocopy is dramatically faster than single-threaded
-    # shutil.copytree for the ~15,000 small files in app/runtime/Lib/site-packages.
+    # On Windows, measured benchmarks show multi-threaded robocopy /MT:32 (~8s for 15.4k files)
+    # beats Python os.link (~42s) under NTFS + Defender, so prefer robocopy there.
     if os.name == "nt":
         robocopy = shutil.which("robocopy")
         if robocopy:
             dst.mkdir(parents=True, exist_ok=True)
-            res = subprocess.run(
-                [
-                    robocopy,
-                    str(src),
-                    str(dst),
-                    "/E",
-                    "/MT:16",
-                    "/R:1",
-                    "/W:1",
-                    "/NFL",
-                    "/NDL",
-                    "/NJH",
-                    "/NJS",
-                    "/NP",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            # Robocopy exit codes 0-7 indicate success (bits 0-2: copied/extras/mismatches).
+
+            def _run_robocopy() -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        robocopy,
+                        str(src),
+                        str(dst),
+                        "/E",
+                        "/MT:32",
+                        "/R:1",
+                        "/W:1",
+                        "/NFL",
+                        "/NDL",
+                        "/NJH",
+                        "/NJS",
+                        "/NP",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+            if ui is not None:
+                res = ui.spinner_run(f"{label} (robocopy /MT:32)", _run_robocopy)
+            else:
+                res = _run_robocopy()
             if res.returncode < 8:
-                return
+                return 0, "robocopy /MT:32"
             raise RuntimeError(
                 f"robocopy failed (exit {res.returncode}) copying '{src}' -> '{dst}': "
                 f"{(res.stderr or res.stdout).strip()}"
             )
 
-    # Portable parallel fallback (POSIX or environments without robocopy).
+    can_hardlink = prefer_link and _same_filesystem(src, dst)
+
+    # POSIX same-filesystem hardlink (uv-style, sub-second) OR portable parallel copy with live progress bar.
     pairs: list[tuple[Path, Path]] = []
-    dirs: set[Path] = {dst}
+    dirs: list[Path] = [dst]
     for root, dirnames, filenames in os.walk(src):
         rel = Path(root).relative_to(src)
         target_root = dst / rel
-        dirs.add(target_root)
         for d in dirnames:
-            dirs.add(target_root / d)
+            dirs.append(target_root / d)
         for fname in filenames:
             pairs.append((Path(root) / fname, target_root / fname))
-    for d in sorted(dirs):
+    for d in dirs:
         d.mkdir(parents=True, exist_ok=True)
-    if pairs:
-        workers = min(16, max(4, (os.cpu_count() or 4) * 2))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = [pool.submit(shutil.copy2, s, d) for s, d in pairs]
-            for fut in futs:
-                fut.result()
+
+    total = len(pairs)
+    if total == 0:
+        return 0, ("hardlink" if can_hardlink else "copy")
+
+    method = "hardlink" if can_hardlink else "copy"
+    workers = min(16, max(4, (os.cpu_count() or 4) * 2))
+    done_count = 0
+    linked_count = 0
+    lock = threading.Lock()
+    t0 = time.perf_counter()
+
+    def _work(item: tuple[Path, Path]) -> bool:
+        return _link_or_copy(item[0], item[1], prefer_link=can_hardlink)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(_work, item) for item in pairs]
+        for fut in concurrent.futures.as_completed(futs):
+            was_linked = fut.result()
+            with lock:
+                done_count += 1
+                if was_linked:
+                    linked_count += 1
+                if ui is not None:
+                    ui.progress(
+                        label,
+                        done_count,
+                        total,
+                        elapsed=time.perf_counter() - t0,
+                        extra=method,
+                        force=(done_count == total),
+                    )
+    if ui is not None:
+        ui.clear_progress()
+    if can_hardlink and linked_count < total:
+        method = f"hardlink+{total - linked_count} copy"
+    return total, method
 
 
 def _stage_and_swap(
@@ -403,10 +646,12 @@ def _stage_and_swap(
     install_dir: Path,
     *,
     dry_run: bool,
+    copy_mode: bool = False,
     log: _Logger,
+    ui: _ProgressUI | None = None,
     report: InstallReport,
 ) -> tuple[Path | None, list[str]]:
-    """Copy bundle into `.staging-<ts>`, validate, and swap into `install_dir`.
+    """Stage bundle into `.staging-<ts>` (hardlink-first like uv), validate, and swap into `install_dir`.
 
     Avoids PowerShell `Copy-Item app app` nesting bugs and returns (prev_dir, swapped_names)
     so the caller can roll back cleanly if startup/readiness fails.
@@ -419,8 +664,10 @@ def _stage_and_swap(
         log.info(f"  Using in-place portable bundle: {install_dir}")
         return None, []
 
+    prefer_link = not copy_mode and _same_filesystem(source_dir, install_dir)
     if dry_run:
-        log.info(f"  [DRY RUN] Stage & swap {present} from {source_dir} -> {install_dir}")
+        strategy = "hardlink (same drive)" if prefer_link else "copy (robocopy /MT:32)"
+        log.info(f"  [DRY RUN] Stage & swap {present} from {source_dir} -> {install_dir} [{strategy}]")
         return None, present
 
     stamp = f"{int(time.time())}-{os.getpid()}"
@@ -436,8 +683,19 @@ def _stage_and_swap(
             t0 = time.perf_counter()
             if log.verbose:
                 log.detail(f"  staging {name} ({_format_bytes(_path_size(src))})...")
-            _copy_entry(src, dst)
-            log.info(f"  Staged {name} in {time.perf_counter() - t0:.2f}s")
+            count, method = _copy_entry(
+                src,
+                dst,
+                prefer_link=not copy_mode,
+                ui=ui,
+                label=f"Staging {name}",
+            )
+            elapsed = time.perf_counter() - t0
+            detail = f"{count:,} files, {method}" if count else method
+            if ui is not None:
+                ui.done(f"Staged {name}", detail=detail, elapsed=elapsed)
+            else:
+                log.info(f"  Staged {name} ({detail}) in {elapsed:.2f}s")
 
         # Validate staged payload before touching the live install.
         if (staging / "app").is_dir() and not (staging / "app" / "dist" / "index.html").is_file():
@@ -455,15 +713,21 @@ def _stage_and_swap(
         swapped: list[str] = []
         moved_prev = False
         try:
+            t_swap = time.perf_counter()
             for name in present:
                 live = install_dir / name
                 staged = staging / name
                 if live.exists():
                     prev_dir.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(live), str(prev_dir / name))
+                    _rename_with_retry(live, prev_dir / name, ui=ui)
                     moved_prev = True
-                shutil.move(str(staged), str(live))
+                _rename_with_retry(staged, live, ui=ui)
                 swapped.append(name)
+            if ui is not None:
+                ui.done(
+                    f"Swapped {len(swapped)} bundle entries into {install_dir}",
+                    elapsed=time.perf_counter() - t_swap,
+                )
         except Exception:
             _rollback_swap(install_dir, prev_dir if moved_prev else None, swapped, log=log)
             raise
@@ -631,11 +895,14 @@ def _write_windows_helpers(
 ) -> Path:
     runner_script = install_dir / "run-server.ps1"
     admin_script = install_dir / "setup-admin.ps1"
+    setup_local_url = f"http://127.0.0.1:{port}/setup"
     runner_text = f"""$env:TESTER_DATA_DIR = "{data_dir}"
 $env:TESTER_DATA_KEY_FILE = "{key_path}"
 $env:PYTHONUNBUFFERED = "1"
 Set-Location "{install_dir}"
-if (Test-Path "{install_dir}\\tester.exe") {{
+if (Test-Path "{install_dir}\\harsha.exe") {{
+    & "{install_dir}\\harsha.exe" serve --dir "{data_dir}" --host {host} --port {port} *>> "{data_dir}\\logs\\server.log"
+}} elseif (Test-Path "{install_dir}\\tester.exe") {{
     & "{install_dir}\\tester.exe" serve --dir "{data_dir}" --host {host} --port {port} *>> "{data_dir}\\logs\\server.log"
 }} else {{
     $env:TESTER_STATIC_DIR = "{install_dir}\\app\\dist"
@@ -644,12 +911,15 @@ if (Test-Path "{install_dir}\\tester.exe") {{
 """
     admin_text = f"""$env:TESTER_DATA_DIR = "{data_dir}"
 $env:TESTER_DATA_KEY_FILE = "{key_path}"
-if (Test-Path "{install_dir}\\tester.exe") {{
+if (Test-Path "{install_dir}\\harsha.exe") {{
+    & "{install_dir}\\harsha.exe" setup --dir "{data_dir}"
+}} elseif (Test-Path "{install_dir}\\tester.exe") {{
     & "{install_dir}\\tester.exe" setup --dir "{data_dir}"
 }} else {{
     & "{install_dir}\\app\\runtime\\python.exe" -m server.cli setup --dir "{data_dir}"
 }}
-Write-Host "`nOpen your browser to: {origin}/setup" -ForegroundColor Green
+Write-Host "`nOpen locally on this server: {setup_local_url} (or http://localhost:{port}/setup)" -ForegroundColor Green
+Write-Host "Remote server? Forward the port via SSH: ssh -L {port}:127.0.0.1:{port} <user>@<server>" -ForegroundColor Yellow
 """
     if dry_run:
         log.info(f"  [DRY RUN] Would write {runner_script} and {admin_script}")
@@ -1021,6 +1291,8 @@ def run_install(
     check_ready = ready_checker or _default_ready_checker
     tty = sys.stdin.isatty() if is_tty is None else is_tty
     log = _Logger(verbose=opts.verbose, stream=out)
+    ui = _ProgressUI(out)
+    t_install_start = time.perf_counter()
     report = InstallReport()
 
     source_dir = (opts.source_dir.resolve() if opts.source_dir else _detect_source_dir())
@@ -1145,12 +1417,14 @@ def run_install(
             source_dir,
             install_dir,
             dry_run=opts.dry_run,
+            copy_mode=opts.copy_mode,
             log=log,
+            ui=ui,
             report=report,
         )
     except Exception as exc:
         report.errors.append(f"File staging/swap failed: {exc}")
-        log.info(f"  ERROR: {exc}")
+        ui.fail(f"Staging failed: {exc}")
         return 1, report
 
     # Directories, key, optional DB attach, ACLs, config
@@ -1225,6 +1499,21 @@ def run_install(
     report.config_file = config_path
     if config_path.is_file():
         log.info(f"  Existing configuration retained: {config_path}")
+        try:
+            existing_cfg = config_path.read_text(encoding="utf-8", errors="replace")
+            if (
+                f"port = {port}" not in existing_cfg
+                or f'host = "{bind_host}"' not in existing_cfg
+                or f'origin = "{origin}"' not in existing_cfg
+            ):
+                warn_msg = (
+                    f"Existing {config_path} differs from requested host={bind_host}, "
+                    f"port={port}, origin={origin}. Review or update allowed_origins if needed."
+                )
+                report.warnings.append(warn_msg)
+                log.info(f"  [!] {warn_msg}")
+        except OSError:
+            pass
     else:
         tmpl_file = install_dir / "config" / "tester.toml.template"
         tmpl_text = (
@@ -1293,17 +1582,21 @@ def run_install(
     if mode == "service" and not opts.skip_start:
         log.info("[6/7] Verifying server readiness (/api/ready)...")
         ready_url = f"http://{_probe_host_for(bind_host)}:{port}/api/ready"
+        t_ready = time.perf_counter()
         if opts.dry_run:
             log.info(f"  [DRY RUN] Would poll {ready_url} (timeout={opts.ready_timeout:.0f}s)")
             report.healthy = True
-        elif check_ready(ready_url, opts.ready_timeout, log):
+        elif ui.spinner_run(
+            f"Waiting for {ready_url}",
+            lambda: check_ready(ready_url, opts.ready_timeout, log),
+        ):
             report.healthy = True
-            log.info(f"  Server is healthy: {ready_url}")
+            ui.done(f"Server is healthy: {ready_url}", elapsed=time.perf_counter() - t_ready)
         else:
             tail = _tail_file(data_dir / "logs" / "server.log", lines=30)
             msg = f"Server did not become ready at {ready_url} within {opts.ready_timeout:.0f}s."
             report.errors.append(msg)
-            log.info(f"  ERROR: {msg}")
+            ui.fail(msg)
             if tail:
                 log.info("  Last lines of server.log:\n" + tail)
             if swapped and prev_dir is not None:
@@ -1335,20 +1628,25 @@ def run_install(
             _remove_path(prev_dir)
 
     log.info("")
+    total_elapsed = time.perf_counter() - t_install_start
     cli_exe = install_dir / ("harsha.exe" if os.name == "nt" else "harsha")
     if not cli_exe.exists():
         cli_exe = install_dir / ("tester.exe" if os.name == "nt" else "tester")
     if opts.dry_run:
-        log.info("Dry run complete. No changes were made.")
+        log.info(f"Dry run complete in {total_elapsed:.2f}s. No changes were made.")
     elif mode == "portable":
-        log.info("Portable installation ready!")
-        log.info(f'  Start server: {cli_exe} serve --dir "{data_dir}"')
-        log.info(f'  Setup admin:  {cli_exe} setup --dir "{data_dir}"')
+        ui.done(f"Portable installation ready in {total_elapsed:.2f}s")
+        log.info(f"  Start server: {cli_exe} serve")
+        log.info(f"  Setup admin:  {cli_exe} setup")
+        log.info(f"  Setup URL:    http://127.0.0.1:{port}/setup (loopback-only; SSH tunnel if remote)")
+        log.info(f"  Doctor:       {cli_exe} doctor")
         log.info(f"  Uninstall:    {cli_exe} uninstall -v")
     else:
-        log.info(f"SUCCESS! Harsha v{version} is installed and running.")
+        ui.done(f"Installed Harsha v{version} in {total_elapsed:.2f}s")
         log.info(f"  URL:         {origin}")
-        log.info(f'  Setup admin: {cli_exe} setup --dir "{data_dir}"')
+        log.info(f"  Setup admin: {cli_exe} setup")
+        log.info(f"  Setup URL:   http://127.0.0.1:{port}/setup (loopback-only; SSH tunnel if remote)")
+        log.info(f"  Doctor:      {cli_exe} doctor")
         log.info(f"  Uninstall:   {cli_exe} uninstall -v")
     if report.warnings:
         log.info("Warnings:")
@@ -1385,6 +1683,7 @@ def add_install_subparser(
     p.add_argument("--attach-db", type=Path, default=None, help="Attach an existing tester.sqlite3 into the target data directory")
     p.add_argument("--attach-key-file", type=Path, default=None, help="Raw 32-byte data-key or passphrase-wrapped .testerkey for --attach-db")
     p.add_argument("--keep-attach-key", action="store_true", help="Reuse the attached DB's key instead of re-keying into the target key")
+    p.add_argument("--copy", dest="copy_mode", action="store_true", help="Force full file copy instead of fast same-drive hardlinks")
     p.add_argument("--skip-start", action="store_true", help="Register service without starting it")
     p.add_argument("--skip-setup", action="store_true", help="Skip optional admin setup token prompt")
     p.add_argument("--ready-timeout", type=float, default=30.0, help="Seconds to wait for /api/ready")
@@ -1410,6 +1709,7 @@ def install_cmd(args: argparse.Namespace) -> int:
         attach_db=args.attach_db,
         attach_key_file=args.attach_key_file,
         keep_attach_key=bool(args.keep_attach_key),
+        copy_mode=bool(args.copy_mode),
         skip_start=bool(args.skip_start),
         skip_setup=bool(args.skip_setup),
         ready_timeout=float(args.ready_timeout),

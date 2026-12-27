@@ -331,6 +331,90 @@ def test_is_origin_allowed_accepts_same_origin_host_and_rejects_cross_origin() -
     assert not is_origin_allowed("http://localhost:8787", settings, host="127.0.0.1:8787")
 
 
+def test_is_origin_allowed_normalizes_trailing_slash_case_and_default_port() -> None:
+    from server.auth.guards import is_origin_allowed
+    from server.config import Settings
+
+    settings = Settings(
+        origin="http://10.0.0.5:8787/",
+        allowed_origins=["HTTPS://HARSHA.CORP.INTERNAL:443/"],
+        dev_mode=False,
+    )
+    assert is_origin_allowed("http://10.0.0.5:8787", settings)
+    assert is_origin_allowed("HTTP://10.0.0.5:8787", settings)
+    assert is_origin_allowed("https://harsha.corp.internal", settings)
+    assert not is_origin_allowed("http://evil.corp.internal", settings)
+
+
+def test_serve_preserves_tester_toml_origin_when_host_port_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.auth.guards import is_origin_allowed
+    from server.cli import _configure_serve_runtime_env
+
+    data_dir = tmp_path / "toml_origin"
+    data_dir.mkdir()
+    (data_dir / "tester.toml").write_text(
+        'host = "0.0.0.0"\n'
+        "port = 8787\n"
+        'origin = "https://harsha.corp.internal"\n'
+        'allowed_origins = ["https://harsha.corp.internal"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TESTER_DATA_DIR", str(data_dir))
+    for key in (
+        "HARSHA_HOST",
+        "TESTER_HOST",
+        "HARSHA_PORT",
+        "TESTER_PORT",
+        "HARSHA_ORIGIN",
+        "TESTER_ORIGIN",
+        "HARSHA_ALLOWED_ORIGINS",
+        "TESTER_ALLOWED_ORIGINS",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    initial = load_settings()
+    _configure_serve_runtime_env(
+        "0.0.0.0",
+        8787,
+        cli_host="0.0.0.0",
+        cli_port=8787,
+        settings=initial,
+    )
+    loaded = load_settings()
+    assert loaded.origin == "https://harsha.corp.internal"
+    assert is_origin_allowed("https://harsha.corp.internal", loaded)
+    assert is_origin_allowed("http://127.0.0.1:8787", loaded)
+    assert is_origin_allowed("http://localhost:8787", loaded)
+    assert is_origin_allowed("http://[::1]:8787", loaded)
+
+
+def test_loopback_guard_accepts_ipv4_mapped_loopback_and_explains_ssh_tunnel() -> None:
+    from types import SimpleNamespace
+
+    from server.auth.guards import loopback_guard
+
+    def _conn(client_host: str, host_header: str):
+        return SimpleNamespace(
+            client=(client_host, 54321),
+            headers={"host": host_header},
+        )
+
+    loopback_guard(_conn("::ffff:127.0.0.1", "127.0.0.1:8787"), None)  # type: ignore[arg-type]
+    loopback_guard(_conn("127.0.0.1", "localhost:8787"), None)  # type: ignore[arg-type]
+
+    with pytest.raises(DomainError) as exc_remote:
+        loopback_guard(_conn("10.0.0.99", "10.0.0.5:8787"), None)  # type: ignore[arg-type]
+    assert exc_remote.value.code == "setup.loopback_only"
+    assert "ssh -L" in exc_remote.value.message
+
+    with pytest.raises(DomainError) as exc_host:
+        loopback_guard(_conn("127.0.0.1", "10.0.0.5:8787"), None)  # type: ignore[arg-type]
+    assert exc_host.value.code == "setup.loopback_only"
+    assert "10.0.0.5:8787" in exc_host.value.message
+
+
 def test_internal_api_url_and_plugin_same_origin_on_custom_host_port() -> None:
     from starlette.datastructures import Headers
 

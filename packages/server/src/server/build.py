@@ -81,12 +81,14 @@ def _default_origin_for(host: str, port: int) -> str:
 def _format_allowed_origins(host: str, port: int, origin: str) -> list[str]:
     origins: list[str] = [origin]
     cleaned = host.strip()
-    if cleaned in ("", "0.0.0.0", "::"):
-        origins.extend([f"http://localhost:{port}", f"http://127.0.0.1:{port}"])
-    elif cleaned in ("127.0.0.1", "localhost", "::1"):
-        origins.extend([f"http://localhost:{port}", f"http://127.0.0.1:{port}"])
-        if cleaned == "::1":
-            origins.append(f"http://[::1]:{port}")
+    if cleaned in ("", "0.0.0.0", "::", "127.0.0.1", "localhost", "::1"):
+        origins.extend(
+            [
+                f"http://localhost:{port}",
+                f"http://127.0.0.1:{port}",
+                f"http://[::1]:{port}",
+            ]
+        )
     else:
         origins.append(f"http://{_format_host_for_url(cleaned)}:{port}")
     return list(dict.fromkeys(origins))
@@ -906,9 +908,10 @@ $configPath = "$DataDir\\tester.toml"
 $urlHost = if ($BindHost -in @("0.0.0.0", "::", "")) {{ "localhost" }} elseif ($BindHost -match ":" -and -not $BindHost.StartsWith("[")) {{ "[$BindHost]" }} else {{ $BindHost }}
 $primaryOrigin = "http://${{urlHost}}:$Port"
 $originList = @("`"$primaryOrigin`"")
-if ($BindHost -in @("0.0.0.0", "::", "", "127.0.0.1", "localhost")) {{
+if ($BindHost -in @("0.0.0.0", "::", "", "127.0.0.1", "localhost", "::1")) {{
     if ($primaryOrigin -ne "http://localhost:$Port") {{ $originList += "`"http://localhost:$Port`"" }}
     if ($primaryOrigin -ne "http://127.0.0.1:$Port") {{ $originList += "`"http://127.0.0.1:$Port`"" }}
+    if ($primaryOrigin -ne "http://[::1]:$Port") {{ $originList += "`"http://[::1]:$Port`"" }}
 }}
 $allowedOriginsToml = "[" + ($originList -join ", ") + "]"
 if (-not (Test-Path $configPath)) {{
@@ -935,7 +938,9 @@ $runnerScript = "$InstallDir\\run-server.ps1"
 `$env:TESTER_DATA_KEY_FILE = "$keyPath"
 `$env:PYTHONUNBUFFERED = "1"
 Set-Location "$InstallDir"
-if (Test-Path "$InstallDir\\tester.exe") {{
+if (Test-Path "$InstallDir\\harsha.exe") {{
+    & "$InstallDir\\harsha.exe" serve --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+}} elseif (Test-Path "$InstallDir\\tester.exe") {{
     & "$InstallDir\\tester.exe" serve --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
 }} else {{
     `$env:TESTER_STATIC_DIR = "$InstallDir\\app\\dist"
@@ -947,12 +952,15 @@ $adminScript = "$InstallDir\\setup-admin.ps1"
 @"
 `$env:TESTER_DATA_DIR = "$DataDir"
 `$env:TESTER_DATA_KEY_FILE = "$keyPath"
-if (Test-Path "$InstallDir\\tester.exe") {{
+if (Test-Path "$InstallDir\\harsha.exe") {{
+    & "$InstallDir\\harsha.exe" setup --dir "$DataDir"
+}} elseif (Test-Path "$InstallDir\\tester.exe") {{
     & "$InstallDir\\tester.exe" setup --dir "$DataDir"
 }} else {{
     & "$pythonExe" -m server.cli setup --dir "$DataDir"
 }}
-Write-Host "``nOpen your browser to: $primaryOrigin/setup" -ForegroundColor Green
+Write-Host "``nOpen locally on this server: http://127.0.0.1:$Port/setup (or http://localhost:$Port/setup)" -ForegroundColor Green
+Write-Host "Remote server? Forward the port via SSH: ssh -L $Port`:127.0.0.1:$Port <user>@<server>" -ForegroundColor Yellow
 "@ | Set-Content -Path $adminScript -Encoding UTF8
 
 # Write install-manifest.json so `tester uninstall` knows exact resources created
@@ -1054,15 +1062,24 @@ param(
     [string]$BindHost = "{ctx.host}",
     [int]$Port       = {ctx.port}
 )
+$root = Split-Path -Parent $PSScriptRoot
+$manifestPath = Join-Path $root "install-manifest.json"
+if (Test-Path $manifestPath) {{
+    try {{
+        $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+        if (-not $PSBoundParameters.ContainsKey("DataDir") -and $manifest.data_dir) {{ $DataDir = $manifest.data_dir }}
+        if (-not $PSBoundParameters.ContainsKey("BindHost") -and $manifest.host) {{ $BindHost = $manifest.host }}
+        if (-not $PSBoundParameters.ContainsKey("Port") -and $manifest.port) {{ $Port = [int]$manifest.port }}
+    }} catch {{}}
+}}
 $env:TESTER_DATA_DIR = $DataDir
 $env:TESTER_DATA_KEY_FILE = "$DataDir\\data-key"
 $env:PYTHONUNBUFFERED = "1"
 $logFile = "$DataDir\\logs\\server.log"
 
-$root = Split-Path -Parent $PSScriptRoot
-$testerExe = Join-Path $root "tester.exe"
-if (Test-Path $testerExe) {{
-    & $testerExe --dir $DataDir --host $BindHost --port $Port *>> $logFile
+$cliExe = @("harsha.exe", "tester.exe") | ForEach-Object {{ Join-Path $root $_ }} | Where-Object {{ Test-Path $_ }} | Select-Object -First 1
+if ($cliExe) {{
+    & $cliExe --dir $DataDir --host $BindHost --port $Port *>> $logFile
 }} else {{
     $env:TESTER_STATIC_DIR = (Join-Path $root "app\\dist")
     $pythonExe = Join-Path $root "app\\runtime\\python.exe"
@@ -1108,35 +1125,52 @@ param(
 $scriptDir = $PSScriptRoot
 $localRoot = Split-Path -Parent $scriptDir
 
-# If default InstallDir doesn't exist, check localRoot (if running from distribution folder)
-if (-not (Test-Path "$InstallDir\\tester.exe") -and -not (Test-Path "$InstallDir\\app\\runtime\\python.exe") -and -not (Test-Path "$InstallDir\\.venv\\Scripts\\python.exe")) {{
-    if (Test-Path "$localRoot\\tester.exe" -or (Test-Path "$localRoot\\app\\runtime\\python.exe")) {{
+# If running from an installed/extracted folder, prefer it when explicit -InstallDir wasn't passed
+if (-not $PSBoundParameters.ContainsKey("InstallDir")) {{
+    if ((Test-Path "$localRoot\\harsha.exe") -or (Test-Path "$localRoot\\tester.exe") -or (Test-Path "$localRoot\\app\\runtime\\python.exe")) {{
         $InstallDir = $localRoot
     }}
 }}
 
-$env:TESTER_DATA_DIR = $DataDir
-$env:TESTER_DATA_KEY_FILE = "$DataDir\\data-key"
+# Auto-detect custom data_dir/key_file/port from install-manifest.json when not overridden
+$manifestPath = Join-Path $InstallDir "install-manifest.json"
+if (-not (Test-Path $manifestPath)) {{
+    $manifestPath = Join-Path $localRoot "install-manifest.json"
+}}
+$keyFile = "$DataDir\\data-key"
+if (Test-Path $manifestPath) {{
+    try {{
+        $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+        if (-not $PSBoundParameters.ContainsKey("DataDir") -and $manifest.data_dir) {{ $DataDir = $manifest.data_dir }}
+        if (-not $PSBoundParameters.ContainsKey("BindHost") -and $manifest.host) {{ $BindHost = $manifest.host }}
+        if (-not $PSBoundParameters.ContainsKey("Port") -and $manifest.port) {{ $Port = [int]$manifest.port }}
+        if ($manifest.key_file) {{ $keyFile = $manifest.key_file }}
+        else {{ $keyFile = "$DataDir\\data-key" }}
+    }} catch {{}}
+}}
 
-$testerExe = "$InstallDir\\tester.exe"
+$env:TESTER_DATA_DIR = $DataDir
+$env:TESTER_DATA_KEY_FILE = $keyFile
+
+$cliExe = @("harsha.exe", "tester.exe") | ForEach-Object {{ Join-Path $InstallDir $_ }} | Where-Object {{ Test-Path $_ }} | Select-Object -First 1
 $pythonExe = "$InstallDir\\app\\runtime\\python.exe"
 if (-not (Test-Path $pythonExe)) {{
     $pythonExe = "$InstallDir\\.venv\\Scripts\\python.exe"
 }}
 
-if (Test-Path $testerExe) {{
-    & $testerExe setup --dir $DataDir
+if ($cliExe) {{
+    & $cliExe setup --dir $DataDir
 }} elseif (Test-Path $pythonExe) {{
     & $pythonExe -m server.cli setup --dir $DataDir
 }} else {{
-    Write-Error "Could not find tester.exe or python.exe in '$InstallDir'."
-    Write-Host "If you installed Tester to a custom folder, please pass -InstallDir and -DataDir, for example:" -ForegroundColor Yellow
+    Write-Error "Could not find harsha.exe, tester.exe, or python.exe in '$InstallDir'."
+    Write-Host "If you installed Harsha to a custom folder, please pass -InstallDir and -DataDir, for example:" -ForegroundColor Yellow
     Write-Host "  .\\setup-admin.ps1 -InstallDir `"<YourInstallDir>`" -DataDir `"<YourDataDir>`"" -ForegroundColor Cyan
     exit 1
 }}
 
-$urlHost = if ($BindHost -in @("0.0.0.0", "::", "")) {{ "localhost" }} elseif ($BindHost -match ":" -and -not $BindHost.StartsWith("[")) {{ "[$BindHost]" }} else {{ $BindHost }}
-Write-Host "`nOpen your browser to: http://${{urlHost}}:$Port/setup" -ForegroundColor Green
+Write-Host "`nOpen locally on this server: http://127.0.0.1:$Port/setup (or http://localhost:$Port/setup)" -ForegroundColor Green
+Write-Host "Remote server? Forward the port via SSH: ssh -L $Port`:127.0.0.1:$Port <user>@<server>" -ForegroundColor Yellow
 """
     (scripts_dir / "setup-admin.ps1").write_text(admin_ps1, encoding="utf-8")
 

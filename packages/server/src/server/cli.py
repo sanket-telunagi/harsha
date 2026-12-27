@@ -23,8 +23,7 @@ def _local_origins_for_bind(bind_host: str, bind_port: int) -> list[str]:
     if bind_host in ("", "0.0.0.0", "::", "127.0.0.1", "localhost", "::1"):
         origins.append(f"http://127.0.0.1:{bind_port}")
         origins.append(f"http://localhost:{bind_port}")
-        if bind_host == "::1":
-            origins.append(f"http://[::1]:{bind_port}")
+        origins.append(f"http://[::1]:{bind_port}")
     else:
         host_fmt = (
             f"[{bind_host}]"
@@ -53,10 +52,10 @@ def _configure_serve_runtime_env(
 
     bound_origins = _local_origins_for_bind(bind_host, bind_port)
     explicit_origin = os.environ.get("HARSHA_ORIGIN") or os.environ.get("TESTER_ORIGIN")
+    port_changed = cli_port is not None and cli_port != settings.port
+    host_changed = cli_host is not None and cli_host != settings.host
     if not explicit_origin and (
-        settings.origin == "http://127.0.0.1:5173"
-        or cli_port is not None
-        or cli_host is not None
+        settings.origin == "http://127.0.0.1:5173" or port_changed or host_changed
     ):
         primary_origin = bound_origins[0]
         os.environ["HARSHA_ORIGIN"] = primary_origin
@@ -189,10 +188,13 @@ def serve(
 def doctor(*, init: bool = False) -> int:
     import apsw
 
+    from server.config import load_settings
     from server.database.connection import open_connection
     from server.database.migrate import inspect_migrations, run_migrations
     from server.paths import (
         _portable_app_dir,
+        find_install_manifest_path,
+        get_config_path,
         get_data_dir,
         get_db_path,
         get_external_lib_dir,
@@ -200,16 +202,50 @@ def doctor(*, init: bool = False) -> int:
         get_log_dir,
         get_plugin_data_dir,
         get_plugins_dir,
+        read_install_manifest,
     )
     from server.security.keys import get_or_create_data_key, inspect_data_key
 
+    manifest = read_install_manifest()
+    manifest_path = find_install_manifest_path()
     data_dir = get_data_dir()
     db_path = get_db_path()
+    config_path = get_config_path()
     log_dir = get_log_dir()
+
+    # Auto-resolve key file from install-manifest.json or <data_dir>/data-key when env isn't set.
+    prev_key_env = os.environ.get("TESTER_DATA_KEY_FILE")
+    has_key_env = bool(os.environ.get("HARSHA_DATA_KEY_FILE") or prev_key_env)
+    resolved_key_file: Path | None = None
+    if not has_key_env:
+        if manifest and isinstance(manifest.get("key_file"), str) and manifest["key_file"].strip():
+            candidate = Path(manifest["key_file"])
+            if candidate.is_file():
+                resolved_key_file = candidate
+        if resolved_key_file is None:
+            candidate = data_dir / "data-key"
+            if candidate.is_file():
+                resolved_key_file = candidate
+        if resolved_key_file is not None:
+            os.environ["TESTER_DATA_KEY_FILE"] = str(resolved_key_file)
 
     print(f"Data directory: {data_dir} (exists: {data_dir.exists()})")
     print(f"Database path:  {db_path} (exists: {db_path.exists()})")
+    print(f"Config file:    {config_path} (exists: {config_path.exists()})")
     print(f"Logs directory: {log_dir} (exists: {log_dir.exists()})")
+    if manifest is not None:
+        manifest_label = str(manifest_path) if manifest_path is not None else "manifest detected"
+        print(f"Install mode:   {manifest.get('mode', 'unknown')} (manifest: {manifest_label})")
+        if manifest.get("install_dir"):
+            print(f"Install dir:    {manifest['install_dir']}")
+    if config_path.is_file():
+        try:
+            cfg = load_settings(config_path)
+            print(f"Listen config:  {cfg.host}:{cfg.port} (origin: {cfg.origin})")
+            if cfg.allowed_origins:
+                print(f"Allowed origin: {', '.join(cfg.allowed_origins)}")
+        except Exception as exc:
+            print(f"Listen config:  Error reading {config_path}: {exc}")
     print(
         f"Internal libs:  {get_internal_lib_dir()} (exists: {get_internal_lib_dir().exists()})"
     )
@@ -221,7 +257,11 @@ def doctor(*, init: bool = False) -> int:
         f"Plugin data:    {get_plugin_data_dir()} (exists: {get_plugin_data_dir().exists()})"
     )
 
-    if _portable_app_dir() is not None and not os.environ.get("TESTER_DATA_KEY_FILE"):
+    if (
+        _portable_app_dir() is not None
+        and not os.environ.get("TESTER_DATA_KEY_FILE")
+        and not os.environ.get("HARSHA_DATA_KEY_FILE")
+    ):
         print(
             "Warning:        Portable runtime detected without TESTER_DATA_KEY_FILE; "
             "key is shared via the global OS keyring."
@@ -229,15 +269,19 @@ def doctor(*, init: bool = False) -> int:
 
     healthy = True
     try:
-        if init:
-            key = get_or_create_data_key()
-            print(f"Data key:       Loaded/created successfully ({len(key)} bytes)")
-        else:
-            _, detail = inspect_data_key()
-            print(f"Data key:       {detail}")
-    except Exception as e:
-        print(f"Data key:       Error: {e}")
-        healthy = False
+        try:
+            if init:
+                key = get_or_create_data_key()
+                print(f"Data key:       Loaded/created successfully ({len(key)} bytes)")
+            else:
+                _, detail = inspect_data_key()
+                print(f"Data key:       {detail}")
+        except Exception as e:
+            print(f"Data key:       Error: {e}")
+            healthy = False
+    finally:
+        if prev_key_env is None and resolved_key_file is not None:
+            os.environ.pop("TESTER_DATA_KEY_FILE", None)
 
     if init:
         conn = None
@@ -287,22 +331,30 @@ def doctor(*, init: bool = False) -> int:
     return 0 if healthy else 1
 
 
-def setup_cmd(reset: bool = False) -> None:
+def setup_cmd(reset: bool = False) -> int:
+    from server.config import load_settings
     from server.database.connection import open_connection
     from server.database.migrate import run_migrations
-    from server.paths import get_db_path
+    from server.paths import get_data_dir, get_db_path, read_install_manifest
     from server.security.tokens import generate_setup_token, hash_token
 
-    conn = open_connection(get_db_path())
+    data_dir = get_data_dir()
+    db_path = get_db_path()
+    manifest = read_install_manifest()
+
+    conn = open_connection(db_path)
     run_migrations(conn)
     cursor = conn.cursor()
 
     cursor.execute("SELECT initialized_at FROM installation WHERE id = 1")
     row = cursor.fetchone()
     if row and row[0] is not None and not reset:
-        print("Error: Setup is already complete. tester setup is refused.")
+        print(
+            f"Error: Setup is already complete in {db_path}. "
+            "harsha setup is refused."
+        )
         conn.close()
-        return
+        return 1
 
     now = int(time.time() * 1000)
     raw_token = generate_setup_token()
@@ -328,16 +380,35 @@ def setup_cmd(reset: bool = False) -> None:
         cursor.execute(
             "UPDATE setup_tokens SET revoked_at = ? WHERE revoked_at IS NULL", (now,)
         )
+        revoked_count = conn.changes()
         cursor.execute(
             "INSERT INTO setup_tokens (id, token_hash, created_at, expires_at, consumed_at, revoked_at) VALUES (?, ?, ?, ?, NULL, NULL)",
             (token_id, token_h, now, exp),
         )
 
+    port = DEFAULT_PORT
+    try:
+        port = load_settings().port or DEFAULT_PORT
+    except Exception:
+        if manifest and isinstance(manifest.get("port"), int):
+            port = manifest["port"]
+
     print("\n=======================================================")
-    print("Tester setup token generated (valid for 1 hour):")
+    print("Harsha setup token generated (valid for 1 hour):")
     print(f"  {raw_token}")
+    print("-------------------------------------------------------")
+    print(f"  Data directory: {data_dir}")
+    print(f"  Database path:  {db_path}")
+    if revoked_count:
+        print(f"  Revoked older:  {revoked_count} unused token(s)")
+    print(f"  Open locally:   http://127.0.0.1:{port}/setup")
+    print(f"                  (or http://localhost:{port}/setup)")
+    print(
+        f"  Remote server?  Use SSH tunnel: ssh -L {port}:127.0.0.1:{port} user@server"
+    )
     print("=======================================================\n")
     conn.close()
+    return 0
 
 
 def reset_password_cmd(email: str) -> None:
@@ -775,7 +846,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif args.command == "doctor":
         raise SystemExit(doctor(init=getattr(args, "init", False)))
     elif args.command == "setup":
-        setup_cmd(reset=getattr(args, "reset", False))
+        raise SystemExit(setup_cmd(reset=getattr(args, "reset", False)))
     elif args.command == "reset-password":
         reset_password_cmd(args.email)
 

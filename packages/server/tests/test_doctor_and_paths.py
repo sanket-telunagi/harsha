@@ -97,3 +97,125 @@ def test_get_data_dir_detects_portable_and_defaults_to_tester(
     # 3. Existing legacy Harsha dir is preserved when Tester doesn't exist yet
     harsha_dir.mkdir(parents=True)
     assert paths.get_data_dir() == harsha_dir
+
+
+def test_get_data_dir_and_doctor_read_install_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    monkeypatch.delenv("HARSHA_DATA_DIR", raising=False)
+    monkeypatch.delenv("TESTER_DATA_DIR", raising=False)
+    monkeypatch.delenv("TESTER_DATA_KEY_FILE", raising=False)
+    monkeypatch.delenv("HARSHA_DB_PATH", raising=False)
+    monkeypatch.delenv("TESTER_DB_PATH", raising=False)
+
+    install_root = tmp_path / "CustomInstall"
+    install_root.mkdir(parents=True)
+    release_app = install_root / "releases" / "v2" / "app"
+    custom_data = tmp_path / "CustomData"
+    custom_data.mkdir(parents=True)
+    custom_key = custom_data / "data-key"
+    custom_key.write_bytes(b"k" * 32)
+    (install_root / "install-manifest.json").write_text(
+        json.dumps(
+            {
+                "mode": "service",
+                "data_dir": str(custom_data),
+                "key_file": str(custom_key),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(paths, "_portable_app_dir", lambda: release_app)
+    monkeypatch.setattr(paths.sys, "frozen", False, raising=False)
+
+    assert paths.get_data_dir() == custom_data
+    assert cli.doctor() == 0
+    out = capsys.readouterr().out
+    assert str(custom_data) in out
+    assert f"Loaded from {custom_key}" in out
+    assert "global OS keyring" not in out
+
+
+def test_setup_cmd_uses_install_manifest_and_token_redeems_in_same_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import asyncio
+    import json
+    import re
+
+    from server.auth.service import AuthService
+    from server.config import Settings
+    from server.database.writer import DatabaseWriter
+
+    for key in (
+        "HARSHA_DATA_DIR",
+        "TESTER_DATA_DIR",
+        "HARSHA_DATA_KEY_FILE",
+        "TESTER_DATA_KEY_FILE",
+        "HARSHA_DB_PATH",
+        "TESTER_DB_PATH",
+        "HARSHA_CONFIG_FILE",
+        "TESTER_CONFIG_FILE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    install_root = tmp_path / "InstalledApp"
+    install_root.mkdir(parents=True)
+    release_app = install_root / "app"
+    custom_data = tmp_path / "CustomData"
+    custom_data.mkdir(parents=True)
+    custom_key = custom_data / "data-key"
+    custom_key.write_bytes(b"k" * 32)
+    (custom_data / "tester.toml").write_text(
+        'host = "0.0.0.0"\n'
+        "port = 9191\n"
+        'origin = "http://localhost:9191"\n'
+        'allowed_origins = ["http://localhost:9191", "http://127.0.0.1:9191"]\n',
+        encoding="utf-8",
+    )
+    (install_root / "install-manifest.json").write_text(
+        json.dumps(
+            {
+                "mode": "service",
+                "install_dir": str(install_root),
+                "data_dir": str(custom_data),
+                "key_file": str(custom_key),
+                "port": 9191,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(paths, "_portable_app_dir", lambda: release_app)
+    monkeypatch.setattr(paths.sys, "frozen", False, raising=False)
+
+    assert cli.doctor() == 0
+    doc_out = capsys.readouterr().out
+    assert str(custom_data / "tester.toml") in doc_out
+    assert "http://localhost:9191" in doc_out
+    assert str(install_root / "install-manifest.json") in doc_out
+
+    assert cli.setup_cmd() == 0
+    setup_out = capsys.readouterr().out
+    assert str(custom_data / "tester.sqlite3") in setup_out
+    assert "http://127.0.0.1:9191/setup" in setup_out
+    match = re.search(r"(tst_setup_[A-Za-z0-9_\-]+)", setup_out)
+    assert match is not None
+    raw_token = match.group(1)
+
+    async def _redeem() -> str:
+        writer = DatabaseWriter(custom_data / "tester.sqlite3")
+        await writer.start()
+        try:
+            svc = AuthService(writer, Settings(port=9191))
+            step, _session_token = await svc.redeem_setup_token(
+                raw_token, "127.0.0.1", "req-test"
+            )
+            return step
+        finally:
+            await writer.stop()
+
+    assert asyncio.run(_redeem()) == "administrator"

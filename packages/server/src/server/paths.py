@@ -12,6 +12,46 @@ def get_bundle_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent.parent
 
 
+def _install_root_candidates() -> list[Path]:
+    """Return candidate installation roots (`<install>`) for portable and patched layouts."""
+    candidates: list[Path] = []
+    portable_app = _portable_app_dir()
+    if portable_app is not None:
+        release_root = portable_app.parent
+        candidates.append(release_root)
+        # Patched release layout: <install>/releases/<id>/app -> <install> is release_root.parents[1].
+        if len(release_root.parents) >= 2 and release_root.parent.name == "releases":
+            candidates.append(release_root.parents[1])
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent)
+    return candidates
+
+
+def find_install_manifest_path() -> Path | None:
+    """Return the path to `install-manifest.json` from the active portable/installed root if present."""
+    for root in _install_root_candidates():
+        manifest_path = root / "install-manifest.json"
+        if manifest_path.is_file():
+            return manifest_path
+    return None
+
+
+def read_install_manifest() -> dict[str, Any] | None:
+    """Load `install-manifest.json` from the active portable/installed root if present."""
+    import json
+
+    for root in _install_root_candidates():
+        manifest_path = root / "install-manifest.json"
+        if manifest_path.is_file():
+            try:
+                raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    return raw
+            except (OSError, ValueError):
+                continue
+    return None
+
+
 def get_data_dir() -> Path:
     override = os.environ.get("HARSHA_DATA_DIR") or os.environ.get("TESTER_DATA_DIR")
     if override:
@@ -20,9 +60,11 @@ def get_data_dir() -> Path:
         portable_data = Path(sys.executable).resolve().parent / "data"
         if portable_data.is_dir():
             return portable_data
-    portable_app = _portable_app_dir()
-    if portable_app is not None:
-        portable_data = portable_app.parent / "data"
+    manifest = read_install_manifest()
+    if manifest is not None and isinstance(manifest.get("data_dir"), str) and manifest["data_dir"].strip():
+        return Path(manifest["data_dir"])
+    for root in _install_root_candidates():
+        portable_data = root / "data"
         if portable_data.is_dir():
             return portable_data
     tester_dir = Path(platformdirs.user_data_dir("Tester", appauthor=False))

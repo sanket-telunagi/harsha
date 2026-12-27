@@ -395,3 +395,44 @@ def test_stop_existing_ignores_windows_kernel_pseudo_exe(tmp_path: Path, monkeyp
     )
     assert not fake_registry.terminated
     assert not fake_system.terminated
+
+
+def test_allowed_origins_and_config_mismatch_warning(tmp_path: Path) -> None:
+    from server.install import _allowed_origins_for
+
+    origins = _allowed_origins_for("0.0.0.0", 8787, "http://localhost:8787")
+    assert "http://localhost:8787" in origins
+    assert "http://127.0.0.1:8787" in origins
+    assert "http://[::1]:8787" in origins
+
+    lan_origins = _allowed_origins_for("10.0.0.5", 9000, "https://harsha.corp.internal")
+    assert "https://harsha.corp.internal" in lan_origins
+    assert "http://10.0.0.5:9000" in lan_origins
+
+    bundle = _make_bundle(tmp_path / "bundle")
+    install_dir = tmp_path / "inst"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True)
+    (data_dir / "tester.toml").write_text(
+        'host = "127.0.0.1"\nport = 8000\norigin = "http://127.0.0.1:8000"\n',
+        encoding="utf-8",
+    )
+    buf = io.StringIO()
+    code, report = run_install(
+        InstallOptions(
+            source_dir=bundle,
+            install_dir=install_dir,
+            data_dir=data_dir,
+            mode="portable",
+            host="0.0.0.0",
+            port=8787,
+            yes=True,
+        ),
+        runner=_ok_runner([]),
+        is_admin_fn=lambda: False,
+        port_checker=lambda _h, _p: True,
+        stream=buf,
+        is_tty=False,
+    )
+    assert code == 0, buf.getvalue()
+    assert any("differs from requested" in w for w in report.warnings)
