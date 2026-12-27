@@ -339,7 +339,7 @@ def reset_password_cmd(email: str) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="tester")
+    parser = argparse.ArgumentParser(prog="harsha")
     parser.add_argument(
         "--dir",
         type=str,
@@ -603,12 +603,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     schema_parser.add_argument("--out", type=Path, default=None, help="Write to a file")
 
     from server.backup.cli import add_db_subparser, db_cmd
+    from server.install import add_install_subparser, install_cmd
     from server.plugins.cli import add_plugins_subparser, plugins_cmd
+    from server.uninstall import add_uninstall_subparser, uninstall_cmd
     from server.update.cli import add_update_subparser, update_cmd
 
     add_db_subparser(commands)
+    add_install_subparser(commands)
     add_plugins_subparser(commands)
     add_update_subparser(commands)
+    add_uninstall_subparser(commands)
 
     args = parser.parse_args(argv)
     data_dir = getattr(args, "dir", None)
@@ -638,6 +642,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         raise SystemExit(plugins_cmd(args))
     if args.command == "update":
         raise SystemExit(update_cmd(args))
+    if args.command == "install":
+        raise SystemExit(install_cmd(args))
+    if args.command == "uninstall":
+        raise SystemExit(uninstall_cmd(args))
 
     if args.command == "build":
         from server.build import run_build

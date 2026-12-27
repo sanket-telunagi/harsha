@@ -681,6 +681,9 @@ async def me_endpoint(request: Request[Any, Any, Any]) -> MeResponse:
             ),
             None,
         )
+        from server.capabilities import effective_capabilities, load_capability_policies
+
+        policies = load_capability_policies(conn)
         return MeResponse(
             user=UserInfo(
                 id=actor.user_id,
@@ -691,6 +694,7 @@ async def me_endpoint(request: Request[Any, Any, Any]) -> MeResponse:
             team=current_team,
             credential=actor.credential,
             scopes=sorted(actor.scopes),
+            capabilities=effective_capabilities(actor, policies),
         )
     finally:
         conn.close()

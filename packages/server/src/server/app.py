@@ -33,6 +33,7 @@ from server.auth.repository import (
 from server.auth.routes import auth_handlers
 from server.auth.service import AuthService
 from server.backup.routes import backup_handlers
+from server.capabilities import ModuleCapabilityMiddleware, capability_handlers
 from server.config import internal_api_url, load_settings
 from server.connections.routes import connection_handlers
 from server.connections.service import ConnectionService
@@ -889,6 +890,7 @@ def create_app() -> Litestar:
         mcp_endpoint,
         *auth_handlers,
         *backup_handlers,
+        *capability_handlers,
         *workbook_handlers,
         *connection_handlers,
         *tunnel_handlers,
@@ -925,6 +927,7 @@ def create_app() -> Litestar:
             SandboxWorkerCspMiddleware(),
             StaticCacheControlMiddleware(),
             RequestIdAndAuthMiddleware(),
+            ModuleCapabilityMiddleware(),
         ],
         exception_handlers={
             TesterError: tester_exception_handler,

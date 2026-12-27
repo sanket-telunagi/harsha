@@ -56,6 +56,7 @@ export interface LeftDockProps {
   userName?: string | null;
   userEmail?: string | null;
   isPlatformAdmin?: boolean;
+  capabilities?: string[];
   pendingRequestsCount?: number;
   tunnelReviewsCount?: number;
 }
@@ -72,9 +73,20 @@ export function LeftDock({
   userName,
   userEmail,
   isPlatformAdmin = false,
+  capabilities,
   pendingRequestsCount = 0,
   tunnelReviewsCount = 0,
 }: LeftDockProps) {
+  const hasCap = (key: string) => !capabilities || capabilities.includes(key);
+  const showDatabases = hasCap("workbook") || hasCap("tables") || hasCap("notebooks");
+  const showApiAndLoad =
+    hasCap("api_client") ||
+    hasCap("loadtest") ||
+    hasCap("scheduler") ||
+    hasCap("tools") ||
+    hasCap("ide") ||
+    hasCap("email_templates");
+  const showNetwork = hasCap("tunnels");
   const navigate = useNavigate();
   const location = useLocation();
   const currentPath = location.pathname;
@@ -260,194 +272,226 @@ export function LeftDock({
             <SidebarSeparator />
 
             {/* Databases Section */}
-            <SidebarGroup>
-              <SidebarGroupLabel className="px-0">Databases</SidebarGroupLabel>
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/databases/workbook"}
-                    icon={<BookOpen className="size-16" />}
-                    onClick={() => go("/databases/workbook", workspaceSearch)}
-                  >
-                    Workbook
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/databases/tables"}
-                    icon={<TableProperties className="size-16" />}
-                    onClick={() => go("/databases/tables", workspaceSearch)}
-                  >
-                    Tables
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/notebooks" || currentPath.startsWith("/notebooks/")}
-                    icon={<FileCode2 className="size-16" />}
-                    onClick={() => go("/notebooks", workspaceSearch)}
-                  >
-                    Notebooks
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarGroup>
-
-            <SidebarSeparator />
+            {showDatabases && (
+              <>
+                <SidebarGroup>
+                  <SidebarGroupLabel className="px-0">Databases</SidebarGroupLabel>
+                  <SidebarMenu>
+                    {hasCap("workbook") && (
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          isActive={currentPath === "/databases/workbook"}
+                          icon={<BookOpen className="size-16" />}
+                          onClick={() => go("/databases/workbook", workspaceSearch)}
+                        >
+                          Workbook
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
+                    {hasCap("tables") && (
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          isActive={currentPath === "/databases/tables"}
+                          icon={<TableProperties className="size-16" />}
+                          onClick={() => go("/databases/tables", workspaceSearch)}
+                        >
+                          Tables
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
+                    {hasCap("notebooks") && (
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          isActive={
+                            currentPath === "/notebooks" || currentPath.startsWith("/notebooks/")
+                          }
+                          icon={<FileCode2 className="size-16" />}
+                          onClick={() => go("/notebooks", workspaceSearch)}
+                        >
+                          Notebooks
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
+                  </SidebarMenu>
+                </SidebarGroup>
+                <SidebarSeparator />
+              </>
+            )}
 
             {/* API & Load Testing Section */}
-            <SidebarGroup>
-              <SidebarGroupLabel className="px-0">API & Load</SidebarGroupLabel>
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <Tooltip className="w-full">
-                    <TooltipTrigger
-                      render={
-                        <SidebarMenuButton
-                          isActive={
-                            currentPath === "/api-client" || currentPath.startsWith("/api-client/")
-                          }
-                          icon={<Send className="size-16" />}
-                          onClick={() => go("/api-client", workspaceSearch)}
-                          title=""
-                        >
-                          API Client
-                        </SidebarMenuButton>
-                      }
-                    />
-                    <TooltipContent side="right">
-                      <p>API Client</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <Tooltip className="w-full">
-                    <TooltipTrigger
-                      render={
-                        <SidebarMenuButton
-                          isActive={currentPath === "/load-testing"}
-                          icon={<Gauge className="size-16" />}
-                          onClick={() => go("/load-testing", workspaceSearch)}
-                          title=""
-                        >
-                          Load Testing
-                        </SidebarMenuButton>
-                      }
-                    />
-                    <TooltipContent side="right">
-                      <p>Load Testing</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <Tooltip className="w-full">
-                    <TooltipTrigger
-                      render={
-                        <SidebarMenuButton
-                          isActive={
-                            currentPath === "/schedules" || currentPath.startsWith("/schedules/")
-                          }
-                          icon={<Clock className="size-16" />}
-                          onClick={() => go("/schedules", workspaceSearch)}
-                          title=""
-                        >
-                          Schedules
-                        </SidebarMenuButton>
-                      }
-                    />
-                    <TooltipContent side="right">
-                      <p>Schedules</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <Tooltip className="w-full">
-                    <TooltipTrigger
-                      render={
-                        <SidebarMenuButton
-                          isActive={currentPath === "/tools" || currentPath.startsWith("/tools/")}
-                          icon={<Wrench className="size-16" />}
-                          onClick={() => go("/tools", workspaceSearch)}
-                          title=""
-                        >
-                          Tools Gallery
-                        </SidebarMenuButton>
-                      }
-                    />
-                    <TooltipContent side="right">
-                      <p>Tools Gallery</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <Tooltip className="w-full">
-                    <TooltipTrigger
-                      render={
-                        <SidebarMenuButton
-                          isActive={currentPath === "/ide" || currentPath.startsWith("/ide/")}
-                          icon={<Code2 className="size-16" />}
-                          onClick={() => go("/ide", workspaceSearch)}
-                          title=""
-                        >
-                          Code IDE
-                        </SidebarMenuButton>
-                      }
-                    />
-                    <TooltipContent side="right">
-                      <p>Code IDE</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <Tooltip className="w-full">
-                    <TooltipTrigger
-                      render={
-                        <SidebarMenuButton
-                          isActive={
-                            currentPath === "/email-builder" ||
-                            currentPath.startsWith("/email-builder/")
-                          }
-                          icon={<Mail className="size-16" />}
-                          onClick={() => go("/email-builder", workspaceSearch)}
-                          title=""
-                        >
-                          Email Builder
-                        </SidebarMenuButton>
-                      }
-                    />
-                    <TooltipContent side="right">
-                      <p>Email Builder</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarGroup>
-
-            <SidebarSeparator />
+            {showApiAndLoad && (
+              <>
+                <SidebarGroup>
+                  <SidebarGroupLabel className="px-0">API & Load</SidebarGroupLabel>
+                  <SidebarMenu>
+                    {hasCap("api_client") && (
+                      <SidebarMenuItem>
+                        <Tooltip className="w-full">
+                          <TooltipTrigger
+                            render={
+                              <SidebarMenuButton
+                                isActive={
+                                  currentPath === "/api-client" ||
+                                  currentPath.startsWith("/api-client/")
+                                }
+                                icon={<Send className="size-16" />}
+                                onClick={() => go("/api-client", workspaceSearch)}
+                                title=""
+                              >
+                                API Client
+                              </SidebarMenuButton>
+                            }
+                          />
+                          <TooltipContent side="right">
+                            <p>API Client</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </SidebarMenuItem>
+                    )}
+                    {hasCap("loadtest") && (
+                      <SidebarMenuItem>
+                        <Tooltip className="w-full">
+                          <TooltipTrigger
+                            render={
+                              <SidebarMenuButton
+                                isActive={currentPath === "/load-testing"}
+                                icon={<Gauge className="size-16" />}
+                                onClick={() => go("/load-testing", workspaceSearch)}
+                                title=""
+                              >
+                                Load Testing
+                              </SidebarMenuButton>
+                            }
+                          />
+                          <TooltipContent side="right">
+                            <p>Load Testing</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </SidebarMenuItem>
+                    )}
+                    {hasCap("scheduler") && (
+                      <SidebarMenuItem>
+                        <Tooltip className="w-full">
+                          <TooltipTrigger
+                            render={
+                              <SidebarMenuButton
+                                isActive={
+                                  currentPath === "/schedules" ||
+                                  currentPath.startsWith("/schedules/")
+                                }
+                                icon={<Clock className="size-16" />}
+                                onClick={() => go("/schedules", workspaceSearch)}
+                                title=""
+                              >
+                                Schedules
+                              </SidebarMenuButton>
+                            }
+                          />
+                          <TooltipContent side="right">
+                            <p>Schedules</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </SidebarMenuItem>
+                    )}
+                    {hasCap("tools") && (
+                      <SidebarMenuItem>
+                        <Tooltip className="w-full">
+                          <TooltipTrigger
+                            render={
+                              <SidebarMenuButton
+                                isActive={
+                                  currentPath === "/tools" || currentPath.startsWith("/tools/")
+                                }
+                                icon={<Wrench className="size-16" />}
+                                onClick={() => go("/tools", workspaceSearch)}
+                                title=""
+                              >
+                                Tools Gallery
+                              </SidebarMenuButton>
+                            }
+                          />
+                          <TooltipContent side="right">
+                            <p>Tools Gallery</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </SidebarMenuItem>
+                    )}
+                    {hasCap("ide") && (
+                      <SidebarMenuItem>
+                        <Tooltip className="w-full">
+                          <TooltipTrigger
+                            render={
+                              <SidebarMenuButton
+                                isActive={currentPath === "/ide" || currentPath.startsWith("/ide/")}
+                                icon={<Code2 className="size-16" />}
+                                onClick={() => go("/ide", workspaceSearch)}
+                                title=""
+                              >
+                                Code IDE
+                              </SidebarMenuButton>
+                            }
+                          />
+                          <TooltipContent side="right">
+                            <p>Code IDE</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </SidebarMenuItem>
+                    )}
+                    {hasCap("email_templates") && (
+                      <SidebarMenuItem>
+                        <Tooltip className="w-full">
+                          <TooltipTrigger
+                            render={
+                              <SidebarMenuButton
+                                isActive={
+                                  currentPath === "/email-builder" ||
+                                  currentPath.startsWith("/email-builder/")
+                                }
+                                icon={<Mail className="size-16" />}
+                                onClick={() => go("/email-builder", workspaceSearch)}
+                                title=""
+                              >
+                                Email Builder
+                              </SidebarMenuButton>
+                            }
+                          />
+                          <TooltipContent side="right">
+                            <p>Email Builder</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </SidebarMenuItem>
+                    )}
+                  </SidebarMenu>
+                </SidebarGroup>
+                <SidebarSeparator />
+              </>
+            )}
 
             {/* Network Section */}
-            <SidebarGroup>
-              <SidebarGroupLabel className="px-0">Network</SidebarGroupLabel>
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/tunnels"}
-                    icon={<Route className="size-16" />}
-                    badge={tunnelReviewsCount > 0 ? tunnelReviewsCount : undefined}
-                    onClick={() =>
-                      go(
-                        "/tunnels",
-                        tunnelReviewsCount > 0
-                          ? { ...(workspaceSearch ?? {}), tab: "requests" }
-                          : workspaceSearch,
-                      )
-                    }
-                  >
-                    Tunnels
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarGroup>
+            {showNetwork && (
+              <SidebarGroup>
+                <SidebarGroupLabel className="px-0">Network</SidebarGroupLabel>
+                <SidebarMenu>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      isActive={currentPath === "/tunnels"}
+                      icon={<Route className="size-16" />}
+                      badge={tunnelReviewsCount > 0 ? tunnelReviewsCount : undefined}
+                      onClick={() =>
+                        go(
+                          "/tunnels",
+                          tunnelReviewsCount > 0
+                            ? { ...(workspaceSearch ?? {}), tab: "requests" }
+                            : workspaceSearch,
+                        )
+                      }
+                    >
+                      Tunnels
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </SidebarMenu>
+              </SidebarGroup>
+            )}
 
             {/* Platform Admin Section */}
             {isPlatformAdmin && (

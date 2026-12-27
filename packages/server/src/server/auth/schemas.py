@@ -191,6 +191,7 @@ class MeResponse(msgspec.Struct, rename="camel"):
     team: TeamInfo | None
     credential: Literal["session", "access_token"]
     scopes: list[str]
+    capabilities: list[str] = msgspec.field(default_factory=list)
 
 
 class CreateAccessTokenRequest(

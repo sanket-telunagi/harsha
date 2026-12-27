@@ -66,6 +66,7 @@ export function AppLayout({
     fullName: string;
     platformRole: "admin" | "member";
     team: TeamInfo | null;
+    capabilities?: string[];
   } | null>(null);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [tunnelReviewsCount, setTunnelReviewsCount] = useState(0);
@@ -205,6 +206,7 @@ export function AppLayout({
     void get<{
       user: { email: string; fullName: string; platformRole: "admin" | "member" };
       team: TeamInfo | null;
+      capabilities?: string[];
     }>("/api/auth/me")
       .then((me) => {
         setUserData({
@@ -212,6 +214,7 @@ export function AppLayout({
           fullName: me.user.fullName,
           platformRole: me.user.platformRole,
           team: me.team,
+          capabilities: me.capabilities,
         });
 
         // Load pending join requests count if owner or admin
@@ -298,6 +301,7 @@ export function AppLayout({
           userName={userData?.fullName}
           userEmail={userData?.email}
           isPlatformAdmin={userData?.platformRole === "admin"}
+          capabilities={userData?.capabilities}
           pendingRequestsCount={pendingRequestsCount}
           tunnelReviewsCount={tunnelReviewsCount}
         />

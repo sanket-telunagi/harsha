@@ -502,8 +502,30 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
                         and item.suffix.lower() not in (".pyc", ".pyo", ".pdb")
                     ):
                         shutil.copy2(item, dest)
-                except Exception as exc:
-                    print(f"[!] Warning: skipped copying {item.name}: {exc}")
+                except OSError as exc:
+                    raise RuntimeError(
+                        f"Failed to bundle Python package '{item.name}' into portable runtime: {exc}"
+                    ) from exc
+
+        required_pkgs = (
+            "server",
+            "litestar",
+            "granian",
+            "apsw",
+            "cryptography",
+            "argon2",
+            "msgspec",
+        )
+        missing = [
+            pkg
+            for pkg in required_pkgs
+            if not (site_packages / pkg).exists()
+            and not any(site_packages.glob(f"{pkg}.*"))
+        ]
+        if missing:
+            raise RuntimeError(
+                "Portable runtime is missing required package(s): " + ", ".join(missing)
+            )
         return True
 
     # 2. Fallback: Copy current venv directly
@@ -519,16 +541,33 @@ def copy_portable_runtime(repo_root: Path, runtime_target_dir: Path) -> bool:
     return False
 
 
-def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
-    """Produces a native Windows PE binary executable (tester.exe) and batch launcher (tester.cmd)
+def _write_launcher_aliases(target_dir: Path) -> None:
+    """Create harsha.exe / harsha.cmd primary aliases alongside tester.exe / tester.cmd."""
+    tester_exe = target_dir / "tester.exe"
+    harsha_exe = target_dir / "harsha.exe"
+    if tester_exe.is_file():
+        if harsha_exe.exists():
+            harsha_exe.unlink()
+        try:
+            os.link(tester_exe, harsha_exe)
+        except OSError:
+            shutil.copy2(tester_exe, harsha_exe)
+    tester_cmd = target_dir / "tester.cmd"
+    harsha_cmd = target_dir / "harsha.cmd"
+    if tester_cmd.is_file():
+        shutil.copy2(tester_cmd, harsha_cmd)
 
-    into target_dir so operators can run '.\\tester.exe serve' or '.\\tester' directly.
+
+def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
+    """Produces native Windows PE executables (tester.exe + harsha.exe alias) and batch launchers
+
+    into target_dir so operators can run '.\\harsha.exe serve' or '.\\tester.exe serve' directly.
     """
     target_dir.mkdir(parents=True, exist_ok=True)
     target_exe = target_dir / "tester.exe"
     target_cmd = target_dir / "tester.cmd"
 
-    # 1. Generate tester.cmd batch launcher wrapper
+    # 1. Generate tester.cmd / harsha.cmd batch launcher wrappers
     cmd_content = (
         "@echo off\r\n"
         "setlocal\r\n"
@@ -548,6 +587,7 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
         '"%PY_EXE%" -m server.cli %*\r\n'
     )
     target_cmd.write_text(cmd_content, encoding="utf-8")
+    shutil.copy2(target_cmd, target_dir / "harsha.cmd")
 
     # 2. Reuse up-to-date pre-compiled binary in repo cache if newer than launcher.go
     launcher_src = (
@@ -570,6 +610,7 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
             f"[*] Reusing up-to-date Windows PE launcher: {precompiled_bin.name} ({format_size(precompiled_bin.stat().st_size)})"
         )
         shutil.copy2(precompiled_bin, target_exe)
+        _write_launcher_aliases(target_dir)
         return target_exe
 
     go_bin = shutil.which("go") or shutil.which("go.exe")
@@ -615,8 +656,9 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
                 except Exception as exc:
                     print(f"[!] Warning: could not update cached launcher {precompiled_bin.name}: {exc}")
                 print(
-                    f"[OK] Native PE binary compiled: {target_exe.name} ({format_size(target_exe.stat().st_size)})"
+                    f"[OK] Native PE binary compiled: {target_exe.name} + harsha.exe alias ({format_size(target_exe.stat().st_size)})"
                 )
+                _write_launcher_aliases(target_dir)
                 return target_exe
             else:
                 print(f"[!] Go build note: {res.stderr.strip()}")
@@ -629,6 +671,7 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
             f"[*] Copying pre-compiled native Windows PE executable: {precompiled_bin.name}"
         )
         shutil.copy2(precompiled_bin, target_exe)
+        _write_launcher_aliases(target_dir)
         return target_exe
 
     return target_cmd
@@ -745,7 +788,7 @@ def generate_windows_direct(ctx: BuildContext, target_dir: Path) -> None:
         )
     )
 
-    install_ps1 = f"""# Tester Automated Windows Task Scheduler Installer
+    install_ps1 = f"""# Tester Automated Windows Installer (delegates to tester.exe install when available)
 # Target: windows-direct (Zero-Proxy Standalone) | Format: {ctx.format}
 [CmdletBinding()]
 param(
@@ -754,12 +797,36 @@ param(
     [Alias("Host")]
     [string]$BindHost   = "{ctx.host}",
     [int]$Port          = {ctx.port},
-    [string]$TaskName   = "TesterServer"
+    [string]$TaskName   = "TesterServer",
+    [switch]$Portable,
+    [switch]$VerboseOutput,
+    [switch]$DryRun,
+    [switch]$Yes
 )
 
 $ErrorActionPreference = "Stop"
 
-# Ensure Administrator privileges
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$sourceRoot = Split-Path -Parent $scriptDir
+$sourceExe = @("harsha.exe", "tester.exe") | ForEach-Object {{ Join-Path $sourceRoot $_ }} | Where-Object {{ Test-Path $_ }} | Select-Object -First 1
+
+# Preferred path: delegate to interactive, atomic `harsha.exe install` (or `tester.exe install`)
+if ($sourceExe) {{
+    $installArgs = @("install", "--source-dir", $sourceRoot)
+    if ($PSBoundParameters.ContainsKey("InstallDir")) {{ $installArgs += @("--install-dir", $InstallDir) }}
+    if ($PSBoundParameters.ContainsKey("DataDir"))    {{ $installArgs += @("--dir", $DataDir) }}
+    if ($PSBoundParameters.ContainsKey("BindHost"))   {{ $installArgs += @("--host", $BindHost) }}
+    if ($PSBoundParameters.ContainsKey("Port"))       {{ $installArgs += @("--port", "$Port") }}
+    if ($PSBoundParameters.ContainsKey("TaskName"))   {{ $installArgs += @("--task-name", $TaskName) }}
+    if ($Portable)      {{ $installArgs += @("--mode", "portable") }}
+    if ($VerboseOutput) {{ $installArgs += "-v" }}
+    if ($DryRun)        {{ $installArgs += "--dry-run" }}
+    if ($Yes)           {{ $installArgs += "--yes" }}
+    & $sourceExe @installArgs
+    exit $LASTEXITCODE
+}}
+
+# Fallback path when tester.exe is not present (requires Administrator for service install)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {{
     Write-Error "This script must be executed in an elevated PowerShell session (Run as Administrator)."
@@ -770,28 +837,39 @@ Write-Host "==========================================================" -Foregro
 Write-Host "  Installing Tester Server (windows-direct / {ctx.format})" -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Green
 
-# 1. Create directories
-Write-Host "[1/6] Creating deployment directories..." -ForegroundColor Cyan
+# 1. Stop existing task before overwriting files
+Write-Host "[1/7] Stopping any existing scheduled task '$TaskName'..." -ForegroundColor Cyan
+Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+
+# 2. Create directories
+Write-Host "[2/7] Creating deployment directories..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 New-Item -ItemType Directory -Path "$DataDir\\workbooks" -Force | Out-Null
 New-Item -ItemType Directory -Path "$DataDir\\logs" -Force | Out-Null
 
-# 2. Copy application files
-Write-Host "[2/6] Copying application assets to $InstallDir..." -ForegroundColor Cyan
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$sourceRoot = Split-Path -Parent $scriptDir
-Copy-Item "$sourceRoot\\app" "$InstallDir\\app" -Recurse -Force
-Copy-Item "$sourceRoot\\config" "$InstallDir\\config" -Recurse -Force
-if (Test-Path "$sourceRoot\\tester.exe") {{ Copy-Item "$sourceRoot\\tester.exe" "$InstallDir\\tester.exe" -Force }}
-if (Test-Path "$sourceRoot\\tester.cmd") {{ Copy-Item "$sourceRoot\\tester.cmd" "$InstallDir\\tester.cmd" -Force }}
+# 3. Copy application files safely (remove existing target dir first to avoid PS app\\app nesting)
+Write-Host "[3/7] Copying application assets to $InstallDir..." -ForegroundColor Cyan
+foreach ($entry in @("app", "config", "scripts")) {{
+    $src = Join-Path $sourceRoot $entry
+    $dst = Join-Path $InstallDir $entry
+    if (Test-Path $src) {{
+        if (Test-Path $dst) {{ Remove-Item $dst -Recurse -Force }}
+        Copy-Item $src $dst -Recurse -Force
+    }}
+}}
+foreach ($file in @("harsha.exe", "harsha.cmd", "tester.exe", "tester.cmd", "release-info.json", "trusted-keys.json", "manifest.json")) {{
+    $src = Join-Path $sourceRoot $file
+    if (Test-Path $src) {{ Copy-Item $src (Join-Path $InstallDir $file) -Force }}
+}}
 
-# 3. Setup Python runtime
-Write-Host "[3/6] Configuring Python runtime..." -ForegroundColor Cyan
+# 4. Setup Python runtime
+Write-Host "[4/7] Configuring Python runtime..." -ForegroundColor Cyan
 {python_exec_block}
 
-# 4. Generate encryption data-key
-Write-Host "[4/6] Checking encryption data-key..." -ForegroundColor Cyan
+# 5. Generate encryption data-key and harden ACLs (SYSTEM + Administrators SIDs)
+Write-Host "[5/7] Checking encryption data-key and ACLs..." -ForegroundColor Cyan
 $keyPath = "$DataDir\\data-key"
 if (-not (Test-Path $keyPath)) {{
     $bytes = New-Object byte[] 32
@@ -801,9 +879,11 @@ if (-not (Test-Path $keyPath)) {{
 }} else {{
     Write-Host "  -> Existing data-key found at $keyPath" -ForegroundColor Gray
 }}
+& icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+& icacls $keyPath /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" | Out-Null
 
-# 5. Copy configuration template if not present, applying chosen Host and Port
-Write-Host "[5/6] Checking tester.toml configuration..." -ForegroundColor Cyan
+# 6. Copy configuration template if not present, applying chosen Host and Port
+Write-Host "[6/7] Checking tester.toml configuration and firewall..." -ForegroundColor Cyan
 $configPath = "$DataDir\\tester.toml"
 $urlHost = if ($BindHost -in @("0.0.0.0", "::", "")) {{ "localhost" }} elseif ($BindHost -match ":" -and -not $BindHost.StartsWith("[")) {{ "[$BindHost]" }} else {{ $BindHost }}
 $primaryOrigin = "http://${{urlHost}}:$Port"
@@ -825,13 +905,12 @@ if (-not (Test-Path $configPath)) {{
     Write-Host "  -> Existing configuration found at $configPath" -ForegroundColor Gray
 }}
 
-# 6. Configure Windows Defender Firewall rule
-Write-Host "[6/6] Configuring Windows Defender Firewall for TCP Port $Port..." -ForegroundColor Cyan
+# Remove stale Tester firewall rules on old ports before creating the current rule
+Get-NetFirewallRule -DisplayName "Tester Standalone Web Server (Port *)" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue | Out-Null
 $ruleName = "Tester Standalone Web Server (Port $Port)"
-Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Out-Null
 New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow | Out-Null
 
-# 7. Create runner script (do NOT hardcode TESTER_STATIC_DIR so launcher.go resolves it from release-state.json)
+# Write runner script (do NOT hardcode TESTER_STATIC_DIR so launcher.go resolves it from release-state.json)
 $runnerScript = "$InstallDir\\run-server.ps1"
 @"
 `$env:TESTER_DATA_DIR = "$DataDir"
@@ -839,14 +918,13 @@ $runnerScript = "$InstallDir\\run-server.ps1"
 `$env:PYTHONUNBUFFERED = "1"
 Set-Location "$InstallDir"
 if (Test-Path "$InstallDir\\tester.exe") {{
-    & "$InstallDir\\tester.exe" --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+    & "$InstallDir\\tester.exe" serve --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
 }} else {{
     `$env:TESTER_STATIC_DIR = "$InstallDir\\app\\dist"
-    & "$pythonExe" -m server.cli --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+    & "$pythonExe" -m server.cli serve --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
 }}
 "@ | Set-Content -Path $runnerScript -Encoding UTF8
 
-# Also create helper setup-admin.ps1 in InstallDir
 $adminScript = "$InstallDir\\setup-admin.ps1"
 @"
 `$env:TESTER_DATA_DIR = "$DataDir"
@@ -859,59 +937,93 @@ if (Test-Path "$InstallDir\\tester.exe") {{
 Write-Host "``nOpen your browser to: $primaryOrigin/setup" -ForegroundColor Green
 "@ | Set-Content -Path $adminScript -Encoding UTF8
 
-# 8. Register Windows Task Scheduler Task
-Write-Host "[*] Registering persistent Windows Task Scheduler task '$TaskName'..." -ForegroundColor Cyan
+# Write install-manifest.json so `tester uninstall` knows exact resources created
+@{{
+    manifest_version = 1
+    mode             = "service"
+    install_dir      = $InstallDir
+    data_dir         = $DataDir
+    key_file         = $keyPath
+    host             = $BindHost
+    port             = $Port
+    origin           = $primaryOrigin
+    task_name        = $TaskName
+    service_name     = $TaskName
+    firewall_rule    = $ruleName
+    installed_at     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+}} | ConvertTo-Json | Set-Content -Path "$InstallDir\\install-manifest.json" -Encoding UTF8
+
+# 7. Register and start Windows Task Scheduler task, then verify /api/ready
+Write-Host "[7/7] Registering Windows Task Scheduler task '$TaskName' and verifying readiness..." -ForegroundColor Cyan
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-
-$action = New-ScheduledTaskAction `
-    -Execute "powershell.exe" `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runnerScript`""
-
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runnerScript`""
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable `
-    -RestartCount 3 `
-    -RestartInterval (New-TimeSpan -Minutes 1) `
-    -ExecutionTimeLimit (New-TimeSpan -Days 0)
-
-Register-ScheduledTask -TaskName $TaskName `
-    -Action $action `
-    -Trigger $trigger `
-    -Principal $principal `
-    -Settings $settings `
-    -Description "Tester Standalone Web & MCP Application Server" `
-    -Force | Out-Null
-
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Days 0)
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Tester Standalone Web & MCP Application Server" -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName
-Start-Sleep -Seconds 2
 
-Write-Host "`nSUCCESS! Tester Server is running 24/7 on ${{BindHost}}:${{Port}}." -ForegroundColor Green
-if ($BindHost -in @("0.0.0.0", "::", "")) {{
-    Write-Host "URL: http://localhost:$Port or http://$($env:COMPUTERNAME):$Port" -ForegroundColor Green
-}} else {{
-    Write-Host "URL: $primaryOrigin" -ForegroundColor Green
+$probeHost = if ($BindHost -in @("0.0.0.0", "")) {{ "127.0.0.1" }} elseif ($BindHost -eq "::") {{ "[::1]" }} else {{ $urlHost }}
+$readyUrl = "http://${{probeHost}}:$Port/api/ready"
+$healthy = $false
+for ($i = 0; $i -lt 60; $i++) {{
+    try {{
+        $resp = Invoke-WebRequest -Uri $readyUrl -UseBasicParsing -TimeoutSec 2
+        if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300) {{ $healthy = $true; break }}
+    }} catch {{}}
+    Start-Sleep -Milliseconds 500
 }}
+if (-not $healthy) {{
+    Write-Error "Server did not become ready at $readyUrl within 30s."
+    if (Test-Path "$DataDir\\logs\\server.log") {{
+        Write-Host "--- Last 30 lines of server.log ---" -ForegroundColor Yellow
+        Get-Content "$DataDir\\logs\\server.log" -Tail 30
+    }}
+    exit 1
+}}
+
+Write-Host "`nSUCCESS! Tester Server is healthy on $primaryOrigin." -ForegroundColor Green
 Write-Host "Next step: Run setup-admin to generate your First Administrator setup link:" -ForegroundColor Yellow
 Write-Host "  & `"$adminScript`"" -ForegroundColor Cyan
-Write-Host "  (or: .\\scripts\\setup-admin.ps1 -InstallDir `"$InstallDir`" -DataDir `"$DataDir`")" -ForegroundColor Gray
 """
     (scripts_dir / "install-task.ps1").write_text(install_ps1, encoding="utf-8")
 
     # uninstall-task.ps1
-    uninstall_ps1 = f"""# Tester Uninstaller for Windows Task Scheduler
+    uninstall_ps1 = f"""# Tester Uninstaller for Windows (delegates to tester.exe uninstall when available)
+[CmdletBinding()]
 param(
-    [string]$TaskName = "TesterServer",
-    [int]$Port = {ctx.port}
+    [string]$InstallDir = "C:\\TesterApp",
+    [string]$DataDir    = "",
+    [string]$TaskName   = "TesterServer",
+    [int]$Port          = {ctx.port},
+    [switch]$VerboseOutput,
+    [switch]$DryRun
 )
+$localRoot = Split-Path -Parent $PSScriptRoot
+$candidates = @(
+    (Join-Path $InstallDir "harsha.exe"),
+    (Join-Path $InstallDir "tester.exe"),
+    (Join-Path $localRoot "harsha.exe"),
+    (Join-Path $localRoot "tester.exe")
+)
+$testerExe = $candidates | Where-Object {{ Test-Path $_ }} | Select-Object -First 1
+if ($testerExe) {{
+    $uArgs = @("uninstall")
+    if ($PSBoundParameters.ContainsKey("InstallDir")) {{ $uArgs += @("--install-dir", $InstallDir) }}
+    if ($DataDir)       {{ $uArgs += @("--dir", $DataDir) }}
+    if ($PSBoundParameters.ContainsKey("TaskName"))   {{ $uArgs += @("--service-name", $TaskName) }}
+    if ($PSBoundParameters.ContainsKey("Port"))       {{ $uArgs += @("--port", "$Port") }}
+    if ($VerboseOutput) {{ $uArgs += "-v" }}
+    if ($DryRun)        {{ $uArgs += "--dry-run" }}
+    & $testerExe @uArgs
+    exit $LASTEXITCODE
+}}
+
 Write-Host "Stopping and removing scheduled task '$TaskName'..." -ForegroundColor Yellow
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-
-$ruleName = "Tester Standalone Web Server (Port $Port)"
-Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
+Remove-NetFirewallRule -DisplayName "Tester Standalone Web Server (Port $Port)" -ErrorAction SilentlyContinue
+Get-NetFirewallRule -DisplayName "Tester Standalone Web Server (Port *)" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 Write-Host "Tester scheduled task and firewall rule removed." -ForegroundColor Green
 """
     (scripts_dir / "uninstall-task.ps1").write_text(uninstall_ps1, encoding="utf-8")
@@ -1267,6 +1379,7 @@ set -euo pipefail
 echo "Installing Tester on Linux Systemd..."
 sudo useradd -r -s /bin/false -d /var/lib/tester tester || true
 sudo mkdir -p /opt/tester /var/lib/tester/data
+sudo chmod 0700 /var/lib/tester/data
 sudo chown -R tester:tester /var/lib/tester
 
 python3 -m venv /opt/tester/.venv
@@ -1279,6 +1392,23 @@ sudo systemctl enable --now tester.service
 echo "Tester service started."
 """
     (scripts_dir / "install.sh").write_text(install_sh, encoding="utf-8")
+
+    uninstall_sh = """#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -x /opt/tester/.venv/bin/python ]]; then
+  exec sudo /opt/tester/.venv/bin/python -m server.cli uninstall --install-dir /opt/tester --dir /var/lib/tester/data "$@"
+fi
+
+echo "Stopping and removing tester.service..."
+sudo systemctl stop tester.service || true
+sudo systemctl disable tester.service || true
+sudo rm -f /etc/systemd/system/tester.service
+sudo systemctl daemon-reload
+sudo systemctl reset-failed || true
+echo "Tester systemd service removed."
+"""
+    (scripts_dir / "uninstall.sh").write_text(uninstall_sh, encoding="utf-8")
 
     # config/tester.toml.template
     proxy_origin = (
