@@ -1,4 +1,15 @@
-import { ArrowRight, Check, Copy, Link2, Loader2, Lock, Mail, ShieldCheck, Users } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  ChevronsUpDown,
+  Copy,
+  Link2,
+  Loader2,
+  Lock,
+  Mail,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { useState } from "react";
 import { FormMessage } from "ui";
 import { post } from "@/api/client";
@@ -12,10 +23,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { cn } from "@/lib/utils";
 import type { CreateTeamResponse, TeamInfo } from "../api";
 import { apiErrorState } from "../form";
 import { invalidateAuthStatus } from "../status";
@@ -212,7 +230,7 @@ export function CreateTeamDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent widthClass="max-w-[520px]">
+      <DialogContent widthClass="max-w-[520px]" className="overflow-visible">
         {step === "details" ? (
           <form onSubmit={(e) => void handleCreate(e)} className="flex flex-col min-h-0">
             <DialogHeader>
@@ -223,7 +241,7 @@ export function CreateTeamDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex flex-col gap-16 py-16 overflow-y-auto">
+            <div className="flex flex-col gap-16 py-16 overflow-visible">
               {error && <FormMessage>{error}</FormMessage>}
 
               <div className="flex flex-col gap-6">
@@ -254,33 +272,44 @@ export function CreateTeamDialog({
 
               <div className="flex flex-col gap-8">
                 <span className="text-label-strong text-primary">Who can join</span>
-                <ToggleGroup
-                  type="single"
-                  size="sm"
-                  value={joinPolicy}
-                  onValueChange={(v) => {
-                    if (v === "open" || v === "request" || v === "invite_only") setJoinPolicy(v);
-                  }}
-                  className="grid grid-cols-3 rounded-control border border-line bg-subtle/60 p-3 gap-2 w-full"
-                >
-                  {POLICY_OPTIONS.map((opt) => {
-                    const Icon = opt.icon;
-                    const active = joinPolicy === opt.value;
-                    return (
-                      <ToggleGroupItem
-                        key={opt.value}
-                        value={opt.value}
-                        className={cn(
-                          "gap-6 px-8 border border-transparent",
-                          active && "border-line bg-canvas text-primary shadow-2xs",
-                        )}
+                <DropdownMenu className="block w-full">
+                  <DropdownMenuTrigger
+                    render={
+                      <Button variant="outline" className="w-full justify-between">
+                        <span className="flex items-center gap-8">
+                          {selectedPolicyMeta && (
+                            <selectedPolicyMeta.icon className="size-15 text-secondary" />
+                          )}
+                          <span>{selectedPolicyMeta?.label ?? "Select policy"}</span>
+                        </span>
+                        <ChevronsUpDown className="size-14 text-secondary" />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent className="min-w-56 w-full">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Select Join Policy</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup
+                        value={joinPolicy}
+                        onValueChange={(v) => {
+                          if (v === "open" || v === "request" || v === "invite_only") {
+                            setJoinPolicy(v);
+                          }
+                        }}
                       >
-                        <Icon className="size-13" />
-                        <span>{opt.label}</span>
-                      </ToggleGroupItem>
-                    );
-                  })}
-                </ToggleGroup>
+                        {POLICY_OPTIONS.map((opt) => {
+                          const Icon = opt.icon;
+                          return (
+                            <DropdownMenuRadioItem key={opt.value} value={opt.value}>
+                              <Icon />
+                              {opt.label}
+                            </DropdownMenuRadioItem>
+                          );
+                        })}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 {selectedPolicyMeta && (
                   <p className="text-caption text-secondary">{selectedPolicyMeta.hint}</p>
                 )}

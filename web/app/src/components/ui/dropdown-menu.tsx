@@ -23,6 +23,7 @@ export interface DropdownMenuProps {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  className?: string;
   children?: React.ReactNode;
 }
 
@@ -30,6 +31,7 @@ export function DropdownMenu({
   open: controlledOpen,
   defaultOpen = false,
   onOpenChange,
+  className,
   children,
 }: DropdownMenuProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
@@ -77,7 +79,7 @@ export function DropdownMenu({
 
   return (
     <DropdownMenuContext.Provider value={{ open, setOpen, triggerRef, contentRef }}>
-      <div className="relative inline-block text-left">{children}</div>
+      <div className={cn("relative inline-block text-left", className)}>{children}</div>
     </DropdownMenuContext.Provider>
   );
 }
@@ -250,18 +252,20 @@ export const DropdownMenuRadioItem = React.forwardRef<HTMLDivElement, DropdownMe
           }
         }}
         className={cn(
-          "relative flex cursor-pointer select-none items-center rounded-control px-8 py-6 text-label outline-none transition-colors",
+          "relative flex cursor-pointer select-none items-center justify-between gap-8 rounded-control px-8 py-6 text-label outline-none transition-colors",
           "hover:bg-subtle hover:text-primary focus:bg-subtle focus:text-primary",
-          isChecked && "bg-subtle/80 font-semibold text-primary",
+          isChecked && "bg-subtle/80 font-medium text-primary",
           disabled && "pointer-events-none opacity-50",
           className,
         )}
         {...props}
       >
-        <span className="flex size-14 items-center justify-center mr-6 shrink-0">
-          {isChecked && <Check className="size-12 text-primary stroke-[2.5]" />}
+        <span className="flex min-w-0 flex-1 items-center gap-8 [&_svg]:size-15 [&_svg]:shrink-0">
+          {children}
         </span>
-        <span className="flex-1 truncate">{children}</span>
+        <span className="flex size-16 shrink-0 items-center justify-center">
+          {isChecked && <Check className="size-14 text-primary" />}
+        </span>
       </div>
     );
   },
