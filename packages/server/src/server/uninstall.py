@@ -659,6 +659,15 @@ def _find_tester_processes(
         return []
 
     skip_pids = _self_and_ancestors()
+    kernel_names = {
+        "system",
+        "system idle process",
+        "registry",
+        "memcompression",
+        "secure system",
+        "smss.exe",
+        "csrss.exe",
+    }
     install_norm = (
         os.path.normcase(str(install_dir.resolve())).rstrip("\\/") + os.sep
         if install_dir is not None and not _is_source_repo(install_dir)
@@ -668,12 +677,16 @@ def _find_tester_processes(
     matches: list[tuple[int, str, str]] = []
 
     for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
-        if proc.pid in skip_pids:
+        if proc.pid in skip_pids or proc.pid <= 4:
             continue
         try:
             name = proc.info.get("name") or "process"
+            if name.lower() in kernel_names:
+                continue
             exe = proc.info.get("exe") or ""
-            exe_norm = os.path.normcase(os.path.abspath(exe)) if exe else ""
+            # Only trust absolute paths — Windows kernel pseudo-processes (e.g. PID 148 "Registry")
+            # return bare names that os.path.abspath() would falsely resolve under cwd/install_dir.
+            exe_norm = os.path.normcase(os.path.normpath(exe)) if os.path.isabs(exe) else ""
             cmdline = [str(a) for a in (proc.info.get("cmdline") or []) if a]
             cmd_str = " ".join(cmdline)
             cmd_norm = os.path.normcase(cmd_str)
@@ -682,7 +695,7 @@ def _find_tester_processes(
                 bool(
                     install_norm
                     and (
-                        exe_norm.startswith(install_norm)
+                        (exe_norm and exe_norm.startswith(install_norm))
                         or install_norm.rstrip(os.sep) in cmd_norm
                     )
                 )
@@ -732,6 +745,7 @@ def _stop_running_processes(
         report.warnings.append("psutil is not installed; skipped process inspection.")
         return
 
+    signaled = []
     for pid, name, cmd_str in matches:
         stop_cmd = (
             f"Stop-Process -Id {pid} -Force" if os.name == "nt" else f"kill -TERM {pid}"
@@ -741,18 +755,28 @@ def _stop_running_processes(
             log.info(f"  [DRY RUN] $ {stop_cmd}  # {name}: {cmd_str}")
             continue
         log.info(f"  Stopping PID {pid} ({name})")
-        log.detail(f"  $ {stop_cmd}  # {cmd_str}")
-        with contextlib.suppress(psutil.Error):
-            psutil.Process(pid).terminate()
+        log.detail(f"  $ {stop_cmd}  # {name}: {cmd_str}")
+        try:
+            proc = psutil.Process(pid)
+            proc.terminate()
+            signaled.append(proc)
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.Error as exc:
+            report.warnings.append(f"Could not terminate PID {pid} ({name}): {exc}")
 
     if opts.dry_run:
         return
 
-    procs = []
-    for pid, _, _ in matches:
-        with contextlib.suppress(psutil.Error):
-            procs.append(psutil.Process(pid))
-    _, alive = psutil.wait_procs(procs, timeout=5)
+    alive = []
+    for proc in signaled:
+        try:
+            proc.wait(timeout=5)
+        except psutil.TimeoutExpired:
+            alive.append(proc)
+        except psutil.Error as exc:
+            if not isinstance(exc, psutil.NoSuchProcess):
+                report.warnings.append(f"Could not wait for PID {proc.pid}: {exc}")
     for proc in alive:
         kill_cmd = (
             f"Stop-Process -Id {proc.pid} -Force"
@@ -763,8 +787,9 @@ def _stop_running_processes(
         log.detail(f"  Process {proc.pid} still running; escalating: $ {kill_cmd}")
         with contextlib.suppress(psutil.Error):
             proc.kill()
-    if alive:
-        psutil.wait_procs(alive, timeout=3)
+    for proc in alive:
+        with contextlib.suppress(psutil.Error):
+            proc.wait(timeout=3)
 
     for pid, name, _ in matches:
         if not psutil.pid_exists(pid):

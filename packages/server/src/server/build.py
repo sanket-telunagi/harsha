@@ -111,9 +111,11 @@ def _find_locking_processes(target_dir: Path) -> list[tuple[int, str, str]]:
     resolved_target = os.path.normcase(str(target_dir.resolve()))
     prefix = resolved_target.rstrip("\\/") + os.sep
     for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
+        if proc.pid <= 4:
+            continue
         try:
             exe = proc.info.get("exe") or ""
-            exe_norm = os.path.normcase(os.path.abspath(exe)) if exe else ""
+            exe_norm = os.path.normcase(os.path.normpath(exe)) if os.path.isabs(exe) else ""
             if exe_norm and (exe_norm == resolved_target or exe_norm.startswith(prefix)):
                 matches.append((proc.pid, proc.info.get("name") or "process", exe))
                 continue

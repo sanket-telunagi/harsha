@@ -351,3 +351,47 @@ def test_install_interactive_choice_2_attach_db(tmp_path: Path) -> None:
     assert code == 0, buf.getvalue()
     assert report.attached_db == (data_dir / "tester.sqlite3").resolve()
     assert (data_dir / "data-key").read_bytes() == b"a" * 32
+
+
+def test_stop_existing_ignores_windows_kernel_pseudo_exe(tmp_path: Path, monkeypatch) -> None:
+    import psutil
+
+    from server.install import InstallReport, _stop_existing_for_upgrade
+    from server.uninstall import _find_tester_processes, _Logger
+
+    install_dir = tmp_path / "inst"
+    install_dir.mkdir()
+    monkeypatch.chdir(install_dir)
+
+    class _FakeProc:
+        def __init__(self, pid: int, name: str, exe: str) -> None:
+            self.pid = pid
+            self.info = {"pid": pid, "name": name, "exe": exe, "cmdline": []}
+            self.terminated = False
+
+        def name(self) -> str:
+            return self.info["name"]
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def wait(self, timeout: float = 5) -> int:
+            return 0
+
+    fake_registry = _FakeProc(148, "Registry", "Registry")
+    fake_system = _FakeProc(4, "System", "")
+    monkeypatch.setattr(psutil, "process_iter", lambda _attrs: [fake_registry, fake_system])
+
+    assert _find_tester_processes(install_dir=install_dir, data_dir=tmp_path / "data") == []
+    _stop_existing_for_upgrade(
+        task_name="TesterServer",
+        install_dir=install_dir,
+        data_dir=tmp_path / "data",
+        mode="portable",
+        dry_run=False,
+        log=_Logger(verbose=False, stream=io.StringIO()),
+        report=InstallReport(),
+        runner=_ok_runner([]),
+    )
+    assert not fake_registry.terminated
+    assert not fake_system.terminated

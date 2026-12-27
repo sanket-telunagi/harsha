@@ -500,36 +500,65 @@ def _stop_existing_for_upgrade(
     with contextlib.suppress(Exception):
         for p in psutil.Process(os.getpid()).parents():
             skip.add(p.pid)
+    kernel_names = {
+        "system",
+        "system idle process",
+        "registry",
+        "memcompression",
+        "secure system",
+        "smss.exe",
+        "csrss.exe",
+    }
     install_norm = os.path.normcase(str(install_dir.resolve())).rstrip("\\/") + os.sep
     data_norm = os.path.normcase(str(data_dir.resolve())).rstrip("\\/")
     targets = []
     for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
-        if proc.pid in skip:
+        if proc.pid in skip or proc.pid <= 4:
             continue
         try:
+            name = proc.info.get("name") or ""
+            if name.lower() in kernel_names:
+                continue
             exe = proc.info.get("exe") or ""
-            exe_norm = os.path.normcase(os.path.abspath(exe)) if exe else ""
+            # Only trust real absolute paths — Windows kernel pseudo-processes (e.g. PID 148 "Registry")
+            # return bare names that os.path.abspath() would falsely resolve under cwd/install_dir.
+            exe_norm = os.path.normcase(os.path.normpath(exe)) if os.path.isabs(exe) else ""
             cmd_str = " ".join(str(a) for a in (proc.info.get("cmdline") or []) if a)
             cmd_norm = os.path.normcase(cmd_str)
             if (
-                exe_norm.startswith(install_norm)
-                or install_norm.rstrip(os.sep) in cmd_norm
+                (exe_norm and exe_norm.startswith(install_norm))
+                or (install_norm.rstrip(os.sep) in cmd_norm)
                 or (data_norm in cmd_norm and ("server.cli" in cmd_norm or "granian" in cmd_norm))
             ):
                 targets.append(proc)
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
             continue
+    signaled = []
     for proc in targets:
         log.info(f"  Stopping running process PID {proc.pid} ({proc.name()})")
-        with contextlib.suppress(psutil.Error):
+        try:
             proc.terminate()
-    if targets:
-        _, alive = psutil.wait_procs(targets, timeout=5)
+            signaled.append(proc)
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.Error as exc:
+            report.warnings.append(f"Could not terminate PID {proc.pid}: {exc}")
+    if signaled:
+        alive = []
+        for proc in signaled:
+            try:
+                proc.wait(timeout=5)
+            except psutil.TimeoutExpired:
+                alive.append(proc)
+            except psutil.Error as exc:
+                if not isinstance(exc, psutil.NoSuchProcess):
+                    report.warnings.append(f"Could not wait for PID {proc.pid}: {exc}")
         for proc in alive:
             with contextlib.suppress(psutil.Error):
                 proc.kill()
-        if alive:
-            psutil.wait_procs(alive, timeout=3)
+        for proc in alive:
+            with contextlib.suppress(psutil.Error):
+                proc.wait(timeout=3)
 
 
 def _write_windows_helpers(
