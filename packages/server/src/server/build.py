@@ -272,9 +272,9 @@ def build_frontend(repo_root: Path, skip_if_exists: bool = False) -> Path:
     npm_bin = shutil.which("npm")
 
     if bun_bin:
-        print("[*] Compiling frontend SPA using Bun & Vite...")
+        print("[*] Compiling frontend SPA using Bun runtime & Vite (bun --bun)...")
         subprocess.run(
-            [bun_bin, "run", "vite", "build", "--configLoader", "runner"],
+            [bun_bin, "run", "build"],
             cwd=web_app_dir,
             check=True,
         )

@@ -72,12 +72,37 @@ function scopedStylexPlugin(): Plugin | Plugin[] {
   });
 }
 
+function scopedTailwindPlugin(): Plugin | Plugin[] {
+  const raw = tailwindcss();
+  const list = Array.isArray(raw) ? raw : [raw];
+  const tailwindFilter = {
+    id: { include: /\.css(?:\?.*)?$/ },
+    code: /@import\s+['"]tailwindcss|@tailwind|@apply|@source|@theme|@custom-variant|@utility|@variant|@config|@plugin/,
+  };
+  return list.map((plugin) => {
+    if (!plugin || typeof plugin.transform !== "function") return plugin;
+    if (
+      plugin.name !== "@tailwindcss/vite:generate:build" &&
+      plugin.name !== "@tailwindcss/vite:generate:serve"
+    ) {
+      return plugin;
+    }
+    return {
+      ...plugin,
+      transform: {
+        filter: tailwindFilter,
+        handler: plugin.transform,
+      },
+    };
+  });
+}
+
 export default defineConfig({
   plugins: [
     scopedStylexPlugin(),
     fixStylexWindowsPaths(),
     react(),
-    tailwindcss(),
+    scopedTailwindPlugin(),
     sandboxWorkerCsp(),
   ],
   define: {

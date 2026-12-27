@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import os
 import sys
 import zipfile
 from dataclasses import dataclass
@@ -135,19 +137,29 @@ def build_release_manifest(
         templates_dir = app_dir / "plugin-templates"
         launcher_exe = release_dir / "tester.exe"
 
-    backend_inv = {
-        f"server/{k}": v for k, v in scan_tree_blake3(server_pkg).items()
-    }
-    frontend_inv = scan_tree_blake3(frontend_dir)
-    tools_inv = scan_tree_blake3(tools_dir) if tools_dir.is_dir() else {}
-    templates_inv = (
-        scan_tree_blake3(templates_dir) if templates_dir.is_dir() else {}
-    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        f_backend = pool.submit(scan_tree_blake3, server_pkg)
+        f_frontend = pool.submit(scan_tree_blake3, frontend_dir)
+        f_tools = pool.submit(scan_tree_blake3, tools_dir) if tools_dir.is_dir() else None
+        f_templates = (
+            pool.submit(scan_tree_blake3, templates_dir)
+            if templates_dir.is_dir()
+            else None
+        )
+        migrations_dir = server_pkg / "database" / "migrations"
+        f_migrations = pool.submit(scan_migrations, migrations_dir)
+        f_launcher = (
+            pool.submit(blake3_file, launcher_exe)
+            if launcher_exe.is_file()
+            else None
+        )
 
-    migrations_dir = server_pkg / "database" / "migrations"
-    migrations = scan_migrations(migrations_dir)
-
-    launcher_hash = blake3_file(launcher_exe) if launcher_exe.is_file() else ""
+        backend_inv = {f"server/{k}": v for k, v in f_backend.result().items()}
+        frontend_inv = f_frontend.result()
+        tools_inv = f_tools.result() if f_tools is not None else {}
+        templates_inv = f_templates.result() if f_templates is not None else {}
+        migrations = f_migrations.result()
+        launcher_hash = f_launcher.result() if f_launcher is not None else ""
 
     return ReleaseManifest(
         format_version=MANIFEST_FORMAT_VERSION,
@@ -326,28 +338,39 @@ def create_patch(
             "LAYER",
             f"{layer_name}: changed={len(changed)}, removed={len(removed)}, skipped={skipped}",
         )
-        for rel, op, meta in changed:
-            norm = normalize_relative_path(rel)
-            arcname = f"{layer_name}/{norm}"
-            file_path = src_root / norm
-            data = file_path.read_bytes()
-            payload_entries.append((arcname, data))
-            files_manifest[layer_name].append(
-                {
-                    "path": norm,
-                    "op": op,
-                    "blake3": meta["blake3"],
-                    "size": len(data),
-                }
-            )
-            if op == "add":
-                added_count += 1
-            else:
-                replaced_count += 1
-            log.detail(
-                op.upper(),
-                f"{layer_name}/{norm} ({format_bytes(len(data))}, {meta['blake3'][:10]}...)",
-            )
+        if changed:
+            norm_items = [
+                (normalize_relative_path(rel), op, meta) for rel, op, meta in changed
+            ]
+            read_workers = min(16, max(4, (os.cpu_count() or 4) * 2))
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=read_workers
+            ) as pool:
+                file_bytes = list(
+                    pool.map(
+                        lambda item, root=src_root: (root / item[0]).read_bytes(),
+                        norm_items,
+                    )
+                )
+            for (norm, op, meta), data in zip(norm_items, file_bytes, strict=True):
+                arcname = f"{layer_name}/{norm}"
+                payload_entries.append((arcname, data))
+                files_manifest[layer_name].append(
+                    {
+                        "path": norm,
+                        "op": op,
+                        "blake3": meta["blake3"],
+                        "size": len(data),
+                    }
+                )
+                if op == "add":
+                    added_count += 1
+                else:
+                    replaced_count += 1
+                log.detail(
+                    op.upper(),
+                    f"{layer_name}/{norm} ({format_bytes(len(data))}, {meta['blake3'][:10]}...)",
+                )
         for rel in removed:
             full_removed = validate_removed_path(dest_prefix + normalize_relative_path(rel))
             removed_paths.append(full_removed)
@@ -432,8 +455,6 @@ def create_patch(
                 _write_deterministic_entry(zf, "manifest.sig", sig_bytes)
             for arcname, data in sorted(payload_entries, key=lambda item: item[0]):
                 _write_deterministic_entry(zf, arcname, data)
-        import os
-
         os.replace(tmp_path, out_path)
     except BaseException:
         if tmp_path.exists():
