@@ -42,7 +42,7 @@ function scopedStylexPlugin(): Plugin | Plugin[] {
     id: {
       include: /\.(?:[cm]?[jt]sx?|svelte)(?:\?.*)?$/,
       exclude:
-        /node_modules[\\/](@tabler|lucide-react|@heroicons|monaco-editor|@duckdb|@sqlite\.org|@scalar|@blocknote|@puckeditor|@react-pdf|@fontsource)/,
+        /node_modules[\\/](@tabler|lucide-react|@heroicons|monaco-editor|@duckdb|@sqlite\.org|@scalar|@blocknote|@puckeditor|@react-pdf|@fontsource|@codemirror|@lezer|@tanstack|uplot|yaml)/,
     },
     code: /@stylexjs\/stylex|['"]stylex['"]/,
   };

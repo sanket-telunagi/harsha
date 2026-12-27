@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --configLoader runner",
-    "dev:clean": "bun -e \"import{rmSync}from'node:fs';try{rmSync('node_modules/.vite',{recursive:true,force:true})}catch{}\" && vite --configLoader runner",
-    "build": "tsc -p . && vite build --configLoader runner",
-    "preview": "vite preview",
+    "dev": "bun --bun vite --configLoader runner",
+    "dev:clean": "bun -e \"import{rmSync}from'node:fs';try{rmSync('node_modules/.vite',{recursive:true,force:true})}catch{}\" && bun --bun vite --configLoader runner",
+    "build": "bun --bun vite build --configLoader runner",
+    "build:checked": "tsc -p . && bun --bun vite build --configLoader runner",
+    "preview": "bun --bun vite preview",
     "typecheck": "tsc -p .",
     "test": "bun test"
   },
