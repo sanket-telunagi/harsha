@@ -1400,15 +1400,41 @@ def rollback_release(
     try:
         with UpdateLogger(verbose=verbose, log_file=log_path) as logger:
             state = load_release_state(resolved_install)
-            if not state.previous:
-                logger.error("No previous release recorded in release-state.json.")
+            old_active = state.active
+            # Support rolling back from the first patch to the original flat <install>/app layout.
+            flat_fallback = (
+                not state.previous
+                and bool(old_active)
+                and (resolved_install / "app").is_dir()
+            )
+            if not state.previous and not flat_fallback:
+                releases_dir = resolved_install / "releases"
+                existing = (
+                    sorted(p.name for p in releases_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
+                    if releases_dir.is_dir()
+                    else []
+                )
+                logger.error(
+                    f"No previous release recorded in release-state.json "
+                    f"(active={old_active or 'flat'}, releases={existing or 'none'})."
+                )
                 return EXIT_INCOMPATIBLE
-            target_dir = resolve_release_dir(resolved_install, state.previous)
+            target_prev = state.previous if not flat_fallback else ""
+            target_dir = (
+                resolved_install
+                if flat_fallback
+                else resolve_release_dir(resolved_install, target_prev)
+            )
             if not (target_dir / "app").is_dir():
                 logger.error(
                     f"Previous release directory missing: {target_dir / 'app'}"
                 )
                 return EXIT_INCOMPATIBLE
+
+            # Validate --restore-db BEFORE stopping the live service!
+            if restore_db_path is not None and not restore_db_path.is_file():
+                logger.error(f"DB snapshot not found: {restore_db_path}")
+                return EXIT_BAD_INPUT
 
             resolved_ready_url = _resolve_ready_url(resolved_data, ready_url)
             controller = ServiceController(
@@ -1419,40 +1445,56 @@ def rollback_release(
                 service_name=resolved_service_name,
             )
 
+            prev_snapshot = ReleaseState(
+                active=state.active,
+                previous=state.previous,
+                last_known_good=state.last_known_good,
+                pending=state.pending,
+                boot_attempts=state.boot_attempts,
+                max_boot_attempts=state.max_boot_attempts,
+                highest_seen_seq=state.highest_seen_seq,
+                last_update_result=state.last_update_result,
+            )
             controller.stop(logger)
 
-            if restore_db_path is not None:
-                if not restore_db_path.is_file():
-                    logger.error(f"DB snapshot not found: {restore_db_path}")
-                    return EXIT_BAD_INPUT
-                db_path = resolved_data / "tester.sqlite3"
-                _retry_fs(lambda: shutil.copy2(restore_db_path, db_path))
-                for suffix in ("-wal", "-shm"):
-                    sidecar = Path(str(db_path) + suffix)
-                    if sidecar.exists():
-                        with contextlib.suppress(OSError):
-                            sidecar.unlink()
-                logger.detail("RESTORE", f"restored DB from {restore_db_path}")
+            try:
+                if restore_db_path is not None:
+                    db_path = resolved_data / "tester.sqlite3"
+                    _retry_fs(lambda: shutil.copy2(restore_db_path, db_path))
+                    for suffix in ("-wal", "-shm"):
+                        sidecar = Path(str(db_path) + suffix)
+                        if sidecar.exists():
+                            with contextlib.suppress(OSError):
+                                sidecar.unlink()
+                    logger.detail("RESTORE", f"restored DB from {restore_db_path}")
 
-            old_active = state.active
-            target_prev = state.previous
-            state.active = target_prev
-            state.previous = old_active
-            state.pending = None
-            state.boot_attempts = 0
-            state.last_known_good = target_prev
-            state.last_update_result = "manual_rollback"
-            save_release_state(resolved_install, state)
-            logger.detail("SWAP", f"release-state.json: {old_active} -> {target_prev}")
+                state.active = target_prev
+                state.previous = old_active
+                state.pending = None
+                state.boot_attempts = 0
+                state.last_known_good = target_prev
+                state.last_update_result = "manual_rollback"
+                save_release_state(resolved_install, state)
+                logger.detail(
+                    "SWAP",
+                    f"release-state.json: {old_active or 'flat'} -> {target_prev or 'flat'}",
+                )
 
-            controller.start(logger)
+                controller.start(logger)
+            except Exception as exc:
+                logger.error(f"Rollback failed mid-switch ({exc}); restoring prior state.")
+                with contextlib.suppress(Exception):
+                    save_release_state(resolved_install, prev_snapshot)
+                with contextlib.suppress(Exception):
+                    controller.start(logger)
+                return EXIT_CRITICAL
 
             if mode != "none":
                 prev_manifest_path = target_dir / "manifest.json"
                 expected_ver = target_prev
                 expected_seq = 0
                 if prev_manifest_path.is_file():
-                    pm = json.loads(prev_manifest_path.read_text(encoding="utf-8"))
+                    pm = json.loads(prev_manifest_path.read_text(encoding="utf-8-sig"))
                     expected_ver = str(pm.get("version") or target_prev)
                     expected_seq = int(pm.get("build_seq") or 0)
                 if not _poll_ready(
@@ -1463,7 +1505,7 @@ def rollback_release(
                     logger=logger,
                 ):
                     logger.error(
-                        f"Rollback target {target_prev} failed readiness check."
+                        f"Rollback target {target_prev or 'flat'} failed readiness check."
                     )
                     return EXIT_CRITICAL
 

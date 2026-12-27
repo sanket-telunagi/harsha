@@ -973,3 +973,57 @@ def test_apply_patch_rolls_back_state_and_launcher_on_start_exception(
     assert (install_dir / "tester.exe").read_bytes() == b"OLD_LAUNCHER"
     assert len(start_calls) == 2
 
+
+def test_rollback_supports_flat_app_fallback_and_validates_restore_db_before_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.update import EXIT_BAD_INPUT
+    from server.update.applier import rollback_release
+    from server.update.service_control import ServiceController
+
+    install_dir = tmp_path / "inst"
+    data_dir = tmp_path / "data"
+    install_dir.mkdir()
+    data_dir.mkdir()
+    (install_dir / "app").mkdir()
+    (install_dir / "releases" / "0.1.0+aaa1111" / "app").mkdir(parents=True)
+    save_release_state(
+        install_dir,
+        ReleaseState(
+            active="0.1.0+aaa1111",
+            previous="",
+            last_known_good="0.1.0+aaa1111",
+            highest_seen_seq=10,
+        ),
+    )
+
+    stopped = False
+
+    def _fake_stop(self, _logger) -> None:
+        nonlocal stopped
+        stopped = True
+
+    monkeypatch.setattr(ServiceController, "stop", _fake_stop)
+
+    # 1. Missing --restore-db must fail BEFORE stopping the service
+    rc_bad = rollback_release(
+        install_dir,
+        data_dir=data_dir,
+        restore_db_path=tmp_path / "missing.sqlite3",
+        service_mode="windows-task",
+    )
+    assert rc_bad == EXIT_BAD_INPUT
+    assert stopped is False
+
+    # 2. Empty `previous` with flat <install>/app rolls back cleanly to flat app/
+    rc_ok = rollback_release(
+        install_dir,
+        data_dir=data_dir,
+        service_mode="none",
+    )
+    assert rc_ok == EXIT_OK
+    st = load_release_state(install_dir)
+    assert st.active == ""
+    assert st.previous == "0.1.0+aaa1111"
+    assert st.last_update_result == "manual_rollback"
+
