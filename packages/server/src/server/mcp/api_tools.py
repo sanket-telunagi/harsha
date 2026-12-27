@@ -1071,12 +1071,12 @@ async def get_loadtest_run_traces(ctx: ToolContext, args: RunArguments) -> Paylo
     )
 
 
-class RunExtractedArguments(msgspec.Struct, kw_only=True):
+class RunExtractedArguments(msgspec.Struct, forbid_unknown_fields=True, kw_only=True):
     run_id: str
     format: str | None = None
 
 
-class SaveExtractConfigArguments(msgspec.Struct, kw_only=True):
+class SaveExtractConfigArguments(msgspec.Struct, forbid_unknown_fields=True, kw_only=True):
     project_id: str
     config: dict[str, Any]
 

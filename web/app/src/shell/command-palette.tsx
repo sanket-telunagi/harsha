@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Code2, Mail, Settings as SettingsIcon } from "lucide-react";
+import { Code2, Download, Mail, Settings as SettingsIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { invalidateAuthStatus } from "@/features/auth";
 import { post } from "../api/client";
@@ -338,6 +338,29 @@ export function CommandPalette({ open, onClose, isPlatformAdmin = false }: Comma
       run: () => {
         onClose();
         void navigate({ to: "/tunnels" });
+      },
+    },
+    {
+      id: "downloads",
+      title: "Network - Remote Downloads",
+      category: "Suggestions",
+      icon: <Download className="size-16" />,
+      keywords: [
+        "download",
+        "downloads",
+        "sftp",
+        "ssh",
+        "scp",
+        "transfer",
+        "remote",
+        "files",
+        "folder",
+        "resume",
+        "zstd",
+      ],
+      run: () => {
+        onClose();
+        void navigate({ to: "/downloads" });
       },
     },
     ...(isPlatformAdmin

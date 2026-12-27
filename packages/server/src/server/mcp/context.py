@@ -56,6 +56,10 @@ class ToolContext:
     sequences: SequenceService | None = None
     datasets: DatasetService | None = None
     notebooks: NotebookService | None = None
+    k8s_flags: Any = None
+    ssh_exec: Any = None
+    kafka: Any = None
+    downloads: Any = None
     on_cancel: CancelHook | None = None
     cancelled: bool = False
     task: asyncio.Task[Any] | None = field(default=None, repr=False)
@@ -90,6 +94,10 @@ class ToolContext:
             sequences=_service(state, "sequences", SequenceService),
             datasets=_service(state, "datasets", DatasetService),
             notebooks=_service(state, "notebooks", NotebookService),
+            k8s_flags=getattr(state, "k8s_flags", None),
+            ssh_exec=getattr(state, "ssh_exec", None),
+            kafka=getattr(state, "kafka", None),
+            downloads=getattr(state, "downloads", None),
             custom_tools=getattr(state, "custom_tools", None),
             mail_settings=getattr(getattr(state, "settings", None), "mail", None),
         )
@@ -100,6 +108,30 @@ class ToolContext:
                 "custom_tools.unavailable", "Custom tools are not ready.", 503
             )
         return self.custom_tools
+
+    def require_k8s_flags(self) -> Any:
+        if self.k8s_flags is None:
+            raise TesterError(
+                "k8s_flags.unavailable", "Kubernetes service is not ready.", 503
+            )
+        return self.k8s_flags
+
+    def require_ssh_exec(self) -> Any:
+        if self.ssh_exec is None:
+            raise TesterError("ssh.unavailable", "SSH exec service is not ready.", 503)
+        return self.ssh_exec
+
+    def require_kafka(self) -> Any:
+        if self.kafka is None:
+            raise TesterError("kafka.unavailable", "Kafka service is not ready.", 503)
+        return self.kafka
+
+    def require_downloads(self) -> Any:
+        if self.downloads is None:
+            raise TesterError(
+                "downloads.unavailable", "Downloads service is not ready.", 503
+            )
+        return self.downloads
 
     def require_tool_id(self) -> str:
         if self.tool_id is None:

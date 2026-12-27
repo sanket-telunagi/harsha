@@ -99,7 +99,8 @@ def test_admin_mcp_endpoints() -> None:
         res = client.get("/api/admin/mcp/tools", headers=admin_headers)
         assert res.status_code == 200
         data = res.json()
-        assert data["protocolVersion"] == "2025-03-26"
+        assert data["protocolVersion"] == "2025-11-25"
+        assert "2025-03-26" in data["supportedVersions"]
         tool_names = [t["name"] for t in data["tools"]]
         assert "whoami" in tool_names
         assert "list_teams" in tool_names

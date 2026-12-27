@@ -53,9 +53,26 @@ function McpConnectionCard() {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const endpoint = `${origin}/mcp`;
 
+  const cursorConfig = JSON.stringify(
+    {
+      mcpServers: {
+        harsha: {
+          type: "http",
+          url: endpoint,
+          headers: {
+            Authorization: "Bearer YOUR_TOKEN",
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
   const example = `curl -sS -X POST '${endpoint}' \\
   -H 'Authorization: Bearer YOUR_TOKEN' \\
   -H 'Content-Type: application/json' \\
+  -H 'Accept: application/json, text/event-stream' \\
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"${MCP_PROTOCOL}","capabilities":{},"clientInfo":{"name":"my-client","version":"1.0.0"}}}'`;
 
   return (
@@ -66,8 +83,8 @@ function McpConnectionCard() {
           <CardTitle className="text-base">MCP server</CardTitle>
         </div>
         <CardDescription>
-          External agents (Cursor, Claude Desktop, custom clients) connect with a personal access
-          token. The in-app assistant uses your session and does not need a token.
+          External agents (Cursor, Claude Desktop, custom clients) connect over Streamable HTTP with
+          a personal access token. The in-app assistant uses your session and does not need a token.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-12">
@@ -92,8 +109,9 @@ function McpConnectionCard() {
           </div>
           <div className="space-y-2">
             <dt className="text-xs font-medium uppercase tracking-wide text-secondary">Protocol</dt>
-            <dd>
+            <dd className="flex flex-wrap gap-4">
               <Badge variant="secondary">MCP {MCP_PROTOCOL}</Badge>
+              <Badge variant="outline">Streamable HTTP</Badge>
             </dd>
           </div>
         </dl>
@@ -101,9 +119,27 @@ function McpConnectionCard() {
           <AlertTitle className="text-caption">Authentication</AlertTitle>
           <AlertDescription className="text-caption">
             Send <code className="font-mono text-xs">Authorization: Bearer &lt;token&gt;</code> on
-            every request.
+            every request. Remote clients are supported when authenticated with a scoped access
+            token (set <code className="font-mono text-xs">mcp_allow_remote = false</code> in{" "}
+            <code className="font-mono text-xs">tester.toml</code> to restrict to loopback).
           </AlertDescription>
         </Alert>
+        <div>
+          <p className="mb-4 text-xs font-medium text-secondary">
+            Cursor <code className="font-mono">mcp.json</code> configuration
+          </p>
+          <pre className="max-h-[220px] overflow-auto rounded-md border border-line bg-subtle/50 p-10 font-mono text-[11px] leading-relaxed">
+            {cursorConfig}
+          </pre>
+          <Button
+            size="xs"
+            variant="outline"
+            className="mt-6"
+            onClick={() => copyText(cursorConfig, "Cursor mcp.json")}
+          >
+            <Copy className="size-12" /> Copy mcp.json
+          </Button>
+        </div>
         <div>
           <p className="mb-4 text-xs font-medium text-secondary">Initialize example</p>
           <pre className="max-h-[200px] overflow-auto rounded-md border border-line bg-subtle/50 p-10 font-mono text-[11px] leading-relaxed">

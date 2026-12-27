@@ -3,6 +3,7 @@ import {
   BookOpen,
   Clock,
   Code2,
+  Download,
   FileCode2,
   Gauge,
   Inbox,
@@ -468,10 +469,10 @@ export function LeftDock({
             )}
 
             {/* Network Section */}
-            {showNetwork && (
-              <SidebarGroup>
-                <SidebarGroupLabel className="px-0">Network</SidebarGroupLabel>
-                <SidebarMenu>
+            <SidebarGroup>
+              <SidebarGroupLabel className="px-0">Network</SidebarGroupLabel>
+              <SidebarMenu>
+                {showNetwork && (
                   <SidebarMenuItem>
                     <SidebarMenuButton
                       isActive={currentPath === "/tunnels"}
@@ -489,9 +490,18 @@ export function LeftDock({
                       Tunnels
                     </SidebarMenuButton>
                   </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroup>
-            )}
+                )}
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={currentPath === "/downloads"}
+                    icon={<Download className="size-16" />}
+                    onClick={() => go("/downloads", workspaceSearch)}
+                  >
+                    Downloads
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroup>
 
             {/* Platform Admin Section */}
             {isPlatformAdmin && (

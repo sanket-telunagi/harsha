@@ -3,12 +3,14 @@ import {
   AlertCircle,
   ArrowRight,
   Check,
+  ChevronsUpDown,
   Clock,
   GalleryVerticalEnd,
   KeyRound,
   Loader2,
   Plus,
   Search,
+  User,
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -26,6 +28,15 @@ import {
 import { get, post } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
@@ -63,9 +74,11 @@ interface TeamHubProps {
 function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
   const navigate = useNavigate();
   const [teams, setTeams] = useState<TeamInfo[]>([]);
+  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
   const [availableTeams, setAvailableTeams] = useState<AvailableTeamRow[]>([]);
   const [myRequests, setMyRequests] = useState<JoinRequestInfo[]>([]);
   const [allowCreateTeam, setAllowCreateTeam] = useState(true);
+  const [allowPersonalWorkbook, setAllowPersonalWorkbook] = useState(false);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
 
   const [loading, setLoading] = useState(true);
@@ -98,6 +111,11 @@ function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
     if (teamsRes.status === "fulfilled") {
       loadedTeams = teamsRes.value.teams;
       setTeams(loadedTeams);
+      if (loadedTeams.length > 0 && loadedTeams[0]) {
+        setSelectedTeamId((curr) =>
+          curr && loadedTeams.some((t) => t.id === curr) ? curr : loadedTeams[0]!.id,
+        );
+      }
     }
     if (availRes.status === "fulfilled") {
       setAvailableTeams(availRes.value.teams);
@@ -107,6 +125,7 @@ function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
     }
     if (statusRes.status === "fulfilled") {
       setAllowCreateTeam(Boolean(statusRes.value.allowCreateTeam));
+      setAllowPersonalWorkbook(Boolean(statusRes.value.allowPersonalWorkbook));
       const u = statusRes.value.user;
       setIsPlatformAdmin(Boolean(u && "platformRole" in u && u.platformRole === "admin"));
     }
@@ -258,7 +277,7 @@ function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
           </p>
         </div>
 
-        {/* Action bar: Create team + Join with invite */}
+        {/* Action bar: Create team + Join with invite + Continue without team */}
         <div className="flex flex-wrap items-center justify-center gap-8">
           {canCreate ? (
             <Button size="md" onClick={() => setCreateOpen(true)}>
@@ -278,6 +297,21 @@ function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
             <KeyRound className="size-14" />
             <span>Join with invite</span>
           </Button>
+          {(isPlatformAdmin || allowPersonalWorkbook) && (
+            <Button
+              variant="ghost"
+              size="md"
+              onClick={() => {
+                invalidateAuthStatus();
+                void navigate({
+                  to: isPlatformAdmin ? "/admin" : "/databases/workbook",
+                });
+              }}
+            >
+              <User className="size-14" />
+              <span>Continue without team</span>
+            </Button>
+          )}
         </div>
 
         {/* Inline invite code / link drawer */}
@@ -316,7 +350,7 @@ function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
         )}
 
         {/* Main hub card */}
-        <div className="overflow-hidden rounded-xl border border-line bg-canvas shadow-xs">
+        <div className="overflow-visible rounded-xl border border-line bg-canvas shadow-xs">
           {/* Segmented tabs */}
           <div className="flex items-center gap-4 border-b border-line bg-subtle/50 px-12 py-8">
             {tabs.map((tab) => {
@@ -346,44 +380,77 @@ function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
                 <span>Loading teams…</span>
               </div>
             ) : resolvedTab === "my-teams" ? (
-              <div className="flex flex-col gap-8">
-                {teams.map((team) => {
-                  const busy = selectingId === team.id;
+              <div className="flex flex-col gap-12">
+                {(() => {
+                  const activeTeam =
+                    teams.find((t) => t.id === selectedTeamId) ?? teams[0];
+                  const busy = Boolean(activeTeam && selectingId === activeTeam.id);
                   return (
-                    <button
-                      key={team.id}
-                      type="button"
-                      disabled={selectingId !== null}
-                      onClick={() => handleSelectTeam(team.id)}
-                      className="group flex w-full items-center justify-between gap-12 rounded-control border border-line bg-canvas px-14 py-12 text-left transition-colors hover:border-line-focus hover:bg-subtle/60 cursor-pointer disabled:opacity-60"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-8">
-                          <span className="truncate text-label-strong text-primary">
-                            {team.name}
-                          </span>
-                          {team.role && (
-                            <Badge variant="secondary" className="capitalize">
-                              {team.role}
-                            </Badge>
-                          )}
-                        </div>
-                        {team.description && (
-                          <p className="mt-2 truncate text-caption text-secondary">
-                            {team.description}
-                          </p>
+                    <>
+                      <div className="flex flex-col gap-6">
+                        <span className="text-label-strong text-primary">Selected team</span>
+                        <DropdownMenu className="block w-full">
+                          <DropdownMenuTrigger
+                            render={
+                              <Button variant="outline" className="w-full justify-between">
+                                <span className="flex min-w-0 items-center gap-8">
+                                  <Users className="size-15 shrink-0 text-secondary" />
+                                  <span className="truncate">
+                                    {activeTeam?.name ?? "Choose a team"}
+                                  </span>
+                                  {activeTeam?.role && (
+                                    <Badge variant="secondary" className="capitalize">
+                                      {activeTeam.role}
+                                    </Badge>
+                                  )}
+                                </span>
+                                <ChevronsUpDown className="size-14 shrink-0 text-secondary" />
+                              </Button>
+                            }
+                          />
+                          <DropdownMenuContent className="min-w-56 w-full">
+                            <DropdownMenuGroup>
+                              <DropdownMenuLabel>Your Teams</DropdownMenuLabel>
+                              <DropdownMenuRadioGroup
+                                value={activeTeam?.id ?? ""}
+                                onValueChange={(id) => setSelectedTeamId(id)}
+                              >
+                                {teams.map((team) => (
+                                  <DropdownMenuRadioItem key={team.id} value={team.id}>
+                                    <Users />
+                                    <span className="truncate">{team.name}</span>
+                                    {team.role && (
+                                      <Badge variant="secondary" className="ml-auto capitalize">
+                                        {team.role}
+                                      </Badge>
+                                    )}
+                                  </DropdownMenuRadioItem>
+                                ))}
+                              </DropdownMenuRadioGroup>
+                            </DropdownMenuGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        {activeTeam?.description && (
+                          <p className="text-caption text-secondary">{activeTeam.description}</p>
                         )}
                       </div>
-                      <span className="flex size-24 shrink-0 items-center justify-center text-secondary transition-transform group-hover:translate-x-2 group-hover:text-primary">
+
+                      <Button
+                        size="md"
+                        className="w-full"
+                        disabled={!activeTeam || selectingId !== null}
+                        onClick={() => activeTeam && handleSelectTeam(activeTeam.id)}
+                      >
                         {busy ? (
                           <Loader2 className="size-14 animate-spin" />
                         ) : (
-                          <ArrowRight className="size-15" />
+                          <ArrowRight className="size-14" />
                         )}
-                      </span>
-                    </button>
+                        <span>{busy ? "Opening…" : "Continue to workspace"}</span>
+                      </Button>
+                    </>
                   );
-                })}
+                })()}
               </div>
             ) : resolvedTab === "browse" ? (
               <div className="flex flex-col gap-12">

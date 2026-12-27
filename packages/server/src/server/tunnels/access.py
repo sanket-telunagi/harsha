@@ -19,7 +19,9 @@ from server.tunnels.repository import (
     user_grant,
 )
 
-Consumer = Literal["probe", "database", "http", "mcp", "loadtest"]
+Consumer = Literal[
+    "probe", "database", "http", "mcp", "loadtest", "ssh", "tcp", "download"
+]
 
 
 class Principal(msgspec.Struct, frozen=True, kw_only=True):

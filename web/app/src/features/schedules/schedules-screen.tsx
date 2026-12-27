@@ -87,9 +87,9 @@ const subsystemIcon = (subsystem: Subsystem) => {
   }
 };
 
-function formatRelative(seconds: number | null): string {
-  if (seconds === null || seconds === undefined) return "Never";
-  return formatRelativeTime(seconds * 1000);
+function formatRelative(timestampMs: number | null): string {
+  if (timestampMs === null || timestampMs === undefined) return "Never";
+  return formatRelativeTime(timestampMs);
 }
 
 export function SchedulesScreen() {
@@ -417,7 +417,7 @@ export function SchedulesScreen() {
                           <div className="space-y-2">
                             <Badge variant="secondary">One-Shot</Badge>
                             <div className="text-[11px] text-secondary font-mono">
-                              {new Date(job.oneShotAt * 1000).toLocaleString()}
+                              {new Date(job.oneShotAt).toLocaleString()}
                             </div>
                           </div>
                         ) : (
@@ -452,7 +452,7 @@ export function SchedulesScreen() {
                               {formatRelative(job.nextRunAt)}
                             </div>
                             <div className="text-[11px] text-secondary font-normal">
-                              {new Date(job.nextRunAt * 1000).toLocaleTimeString([], {
+                              {new Date(job.nextRunAt).toLocaleTimeString([], {
                                 hour: "2-digit",
                                 minute: "2-digit",
                               })}

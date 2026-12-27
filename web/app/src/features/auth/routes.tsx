@@ -118,6 +118,16 @@ export const tunnelsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/tunnels/tunnels-screen"), "TunnelsScreen"),
 });
 
+export const downloadsRoute = createRoute({
+  getParentRoute: parent,
+  path: "/downloads",
+  validateSearch: teamSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/downloads/downloads-screen"),
+    "DownloadsScreen",
+  ),
+});
+
 export const apiStudioRoute = createRoute({
   getParentRoute: parent,
   path: "/api-studio",
@@ -300,6 +310,7 @@ export const authRoutes = [
   tablesRoute,
   notebooksRoute,
   tunnelsRoute,
+  downloadsRoute,
   apiStudioRoute,
   apiClientRoute,
   loadTestingRoute,

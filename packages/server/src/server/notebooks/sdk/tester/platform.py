@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import time
 from typing import Any
 
 from ._client import call_tool, request
@@ -21,6 +22,21 @@ class TunnelsNamespace:
     def list_access_requests(self) -> builtins.list[dict[str, Any]]:
         res = call_tool("list_access_requests")
         return list((res or {}).get("requests", []))
+
+    def list_tunnels(self) -> builtins.list[dict[str, Any]]:
+        """List SSH tunnel server origins visible to the caller."""
+        data = request("GET", "/api/tunnels")
+        return list((data or {}).get("tunnels", []))
+
+    def get_tunnel(self, tunnel_id: str) -> dict[str, Any]:
+        data = request("GET", f"/api/tunnels/{tunnel_id}")
+        return dict((data or {}).get("tunnel", data or {}))
+
+    def status(self, tunnel_id: str) -> dict[str, Any]:
+        return dict(request("GET", f"/api/tunnels/{tunnel_id}/status") or {})
+
+    def bastion_config(self, tunnel_id: str) -> dict[str, Any]:
+        return dict(request("GET", f"/api/tunnels/{tunnel_id}/bastion-config") or {})
 
 
 class LoadtestNamespace:
@@ -110,6 +126,26 @@ class LoadtestNamespace:
     def cancel_run(self, run_id: str) -> dict[str, Any]:
         res = call_tool("cancel_loadtest_run", run_id=run_id)
         return dict((res or {}).get("run", res or {}))
+
+    def wait_for_run(
+        self,
+        run_id: str,
+        *,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
+    ) -> dict[str, Any]:
+        """Poll a load-test run until it reaches a terminal state."""
+        terminal = {"completed", "failed", "cancelled", "lost"}
+        deadline = time.monotonic() + timeout
+        last: dict[str, Any] = {}
+        while True:
+            last = self.get_run(run_id)
+            run_obj = last.get("run", last)
+            if str(run_obj.get("state", "")) in terminal:
+                return last
+            if time.monotonic() >= deadline:
+                return last
+            time.sleep(max(0.5, poll_interval))
 
     def list_projects(self) -> builtins.list[dict[str, Any]]:
         res = call_tool("list_loadtest_projects")

@@ -115,6 +115,12 @@ def test_tools_follow_token_scopes() -> None:
             "get_loadtest_project",
             "list_loadtest_projects",
             "get_loadtest_project_file",
+            "get_loadtest_run_traces",
+            "get_loadtest_run_extracted",
+            "get_loadtest_extract_config",
+            "get_loadtest_aggregate_report",
+            "list_loadtest_environments",
+            "list_loadtest_schedules",
         }
 
         denied = seed.Mcp(client, seed.token(owner, READ)).fails(

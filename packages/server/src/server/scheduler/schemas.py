@@ -27,11 +27,20 @@ class _Output(msgspec.Struct, rename="camel", kw_only=True):
 
 class ApiClientConfig(_Input):
     request_id: str | None = None
+    collection_id: str | None = None
+    environment_id: str | None = None
     workspace_id: str | None = None
     method: str = "GET"
     url: str = ""
     headers: dict[str, str] = msgspec.field(default_factory=dict)
+    params: dict[str, str] = msgspec.field(default_factory=dict)
     body: str | None = None
+    timeout_seconds: float | None = None
+    follow_redirects: bool | None = None
+    tls_verify: bool | None = None
+    route_mode: Literal["inherit", "direct", "tunnel", "target"] | None = None
+    tunnel_target_id: str | None = None
+    tunnel_id: str | None = None
     expected_status: int | None = None
 
 
@@ -129,6 +138,7 @@ class ScheduledJobView(_Output):
     updated_at: int
     config: dict[str, Any] = msgspec.field(default_factory=dict)
     can_manage: bool = True
+    webhook_enabled: bool = False
 
 
 class JobRunView(_Output):
@@ -201,3 +211,9 @@ class TriggerJobResponse(_Output):
     run_id: str
     status: RunStatus
     scheduled_at: int
+
+
+class WebhookTokenResponse(_Output):
+    webhook_token: str
+    webhook_enabled: bool
+    webhook_path: str

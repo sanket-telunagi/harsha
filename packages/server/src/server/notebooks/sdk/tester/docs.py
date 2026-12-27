@@ -29,6 +29,7 @@ Zero-secret, RBAC-enforced Python SDK bundled inside every Harsha Marimo noteboo
 | `tester.notebooks` | List, share, and headlessly run other Marimo notebooks |
 | `tester.packages` | Securely check & install shared Python packages (zero duplication) |
 | `tester.tunnels` | List & probe SSH tunnel targets |
+| `tester.downloads` | High-speed resumable remote file & folder downloads (SFTP multi-range + `tar+zstd`) |
 | `tester.loadtest` | Inspect load-test runners, runs, and metrics |
 | `tester.mail` | Send team emails via Harsha's mail server |
 | `tester.tools` | Invoke any platform MCP tool directly (`tester.tools.list()`) |
@@ -121,6 +122,40 @@ df = db.sql("SELECT * FROM events LIMIT 100")
 # Private & team SQLite workbooks
 wb_res = tester.workbooks.query("scratchpad", "SELECT 1 AS ok")
 team_res = tester.workbooks.query_team("SELECT COUNT(*) AS n FROM sqlite_master")
+```
+""",
+    "infra": """# `tester.ssh`, `tester.downloads`, `tester.kafka`, & `tester.k8s` (All SSH-Tunnel Routable)
+
+Pass `tunnel_id="tunnel:<id>"` (SSH server origin — dynamic forwarding) or
+`tunnel_target_id="target:<id>"` (pinned tunnel target) to route through the
+exact same SSH tunnels used by Database Connections:
+
+```python
+import tester
+
+# Discover SSH server origins & pinned targets
+targets = tester.connections.list_route_targets()
+tunnels = tester.tunnels.list_tunnels()
+
+# 1. Audited SSH command execution & bounded file read
+out = tester.ssh.exec(host="10.0.1.5", username="ubuntu", command="uptime", tunnel_id="tunnel:abc")
+tail = tester.ssh.read_file(host="10.0.1.5", username="ubuntu", path="/var/log/app.log", tail=True, tunnel_id="tunnel:abc")
+
+# 2. High-speed resumable file & folder downloads (multi-range SFTP + tar|zstd, zero SQLite overhead)
+listing = tester.downloads.browse(host="10.0.1.5", username="ubuntu", path="/data", tunnel_id="tunnel:abc")
+job = tester.downloads.start(host="10.0.1.5", username="ubuntu", remote_path="/data/dump.parquet", tunnel_id="tunnel:abc", max_connections=4)
+jobs = tester.downloads.list()
+tester.downloads.pause(job["id"])
+tester.downloads.resume(job["id"])
+
+# 3. Kafka (zero-dependency async wire protocol, direct or SSH-tunneled)
+topics = tester.kafka.list_topics("kafka.internal:9092", tunnel_id="tunnel:abc")
+msgs = tester.kafka.consume("kafka.internal:9092", "orders", limit=20, tunnel_id="tunnel:abc")
+tester.kafka.produce("kafka.internal:9092", "orders", '{"id": 1}', key="ord-1", tunnel_id="tunnel:abc")
+
+# 4. Kubernetes ConfigMaps & rollout monitoring (direct or SSH-tunneled)
+info = tester.k8s.connect(url="https://k8s.internal:6443", token="...", tunnel_id="tunnel:abc")
+cms = tester.k8s.list_configmaps(url="https://k8s.internal:6443", token="...", namespace="default", tunnel_id="tunnel:abc")
 ```
 """,
 }

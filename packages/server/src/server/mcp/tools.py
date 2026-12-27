@@ -1,33 +1,49 @@
-import functools
-import json
-import logging
-import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
-import apsw
-import msgspec
-
-from server.auth.throttle import record_audit
-from server.errors import TesterError
 from server.mcp import (
     api_client_tools,
     api_tools,
     custom_tool_tools,
     handlers,
+    infra_tools,
     notebook_tools,
     resource_tools,
 )
 from server.mcp.context import ToolContext
+from server.mcp.registry import (
+    Handler,
+    Tool,
+    ToolResult,
+    can_discover,
+    execute_tool,
+    list_visible_tools,
+)
+from server.mcp.registry import audit_tool_call as _audit
+from server.mcp.registry import format_error as _error
+from server.mcp.registry import format_result as _result
+from server.mcp.registry import list_custom_tool_descriptors as custom_tool_descriptors
+from server.mcp.registry import parse_arguments as _parse_arguments
+from server.mcp.schema import struct_input_schema as _argument_schema
+from server.mcp.spec import PROTOCOL_VERSION, SUPPORTED_VERSIONS
 
-logger = logging.getLogger(__name__)
-
-PROTOCOL_VERSION = "2025-03-26"
-SUPPORTED_VERSIONS = frozenset({PROTOCOL_VERSION, "2024-11-05"})
-
-ToolResult = dict[str, Any]
-Handler = Callable[[ToolContext, Any], Awaitable[Any]]
+__all__ = [
+    "Handler",
+    "PROTOCOL_VERSION",
+    "SUPPORTED_VERSIONS",
+    "TOOLS",
+    "TOOLS_BY_NAME",
+    "Tool",
+    "ToolResult",
+    "_argument_schema",
+    "_audit",
+    "_error",
+    "_parse_arguments",
+    "_result",
+    "call_tool",
+    "can_discover",
+    "custom_tool_descriptors",
+    "visible_tools",
+]
 
 ME = frozenset({"auth.me"})
 TUNNEL = frozenset({"tunnel.use"})
@@ -48,56 +64,6 @@ DATASET_READ = frozenset({"datasets.read"})
 DATASET_WRITE = frozenset({"datasets.write"})
 NOTEBOOK_READ = frozenset({"notebooks.read"})
 NOTEBOOK_WRITE = frozenset({"notebooks.write"})
-
-
-@dataclass(frozen=True)
-class Tool:
-    name: str
-    title: str
-    description: str
-    requires: tuple[frozenset[str], ...]
-    handler: Handler
-    arguments: type[msgspec.Struct] | None = None
-    read_only: bool = True
-    destructive: bool = False
-    open_world: bool = False
-    # Only callable from a custom tool script (`tools.<name>`), never on /mcp.
-    script_only: bool = False
-
-    def allows(self, scopes: frozenset[str]) -> bool:
-        return all(group & scopes for group in self.requires)
-
-    @property
-    def scope_label(self) -> str:
-        return " + ".join(" | ".join(sorted(group)) for group in self.requires)
-
-    def input_schema(self) -> dict[str, Any]:
-        if self.arguments is None:
-            return {"type": "object", "properties": {}, "additionalProperties": False}
-        return _argument_schema(self.arguments)
-
-    def descriptor(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "description": self.description,
-            "inputSchema": self.input_schema(),
-            "annotations": {
-                "title": self.title,
-                "readOnlyHint": self.read_only,
-                "destructiveHint": self.destructive,
-                "openWorldHint": self.open_world,
-            },
-        }
-
-
-@functools.cache
-def _argument_schema(arguments: type[msgspec.Struct]) -> dict[str, Any]:
-    raw = msgspec.json.schema(arguments)
-    ref = str(raw.get("$ref", "")).rsplit("/", 1)[-1]
-    defs = cast(dict[str, dict[str, Any]], raw.get("$defs", {}))
-    schema = dict(defs.get(ref, raw))
-    schema.pop("title", None)
-    return schema
 
 
 TOOLS: tuple[Tool, ...] = (
@@ -1133,6 +1099,183 @@ TOOLS: tuple[Tool, ...] = (
         (LOADTEST,),
         api_tools.list_loadtest_schedules,
     ),
+    # SSH Exec (direct or routed through SSH server origin)
+    Tool(
+        "ssh_exec",
+        "Execute command over SSH",
+        "Run an audited, timeout- and byte-capped command on a remote host directly or routed through an existing SSH server origin (`tunnel_id` / `tunnel_target_id`).",
+        (TUNNEL,),
+        infra_tools.ssh_exec,
+        infra_tools.SshExecArguments,
+        read_only=False,
+        open_world=True,
+    ),
+    Tool(
+        "ssh_read_file",
+        "Read remote file over SSH",
+        "Read a bounded slice (head or tail) of a remote file directly or routed through an existing SSH server origin.",
+        (TUNNEL,),
+        infra_tools.ssh_read_file,
+        infra_tools.SshReadFileArguments,
+        open_world=True,
+    ),
+    # Kafka (direct or routed through SSH server origin)
+    Tool(
+        "kafka_test",
+        "Test Kafka cluster",
+        "Connect to Kafka brokers (direct or via SSH tunnel origin `tunnel_id` / `tunnel_target_id`) and return broker metadata and topic count.",
+        (API,),
+        infra_tools.kafka_test,
+        infra_tools.KafkaConnArguments,
+        open_world=True,
+    ),
+    Tool(
+        "kafka_list_topics",
+        "List Kafka topics",
+        "List Kafka topics and partition counts (direct or routed via SSH server origin).",
+        (API,),
+        infra_tools.kafka_list_topics,
+        infra_tools.KafkaConnArguments,
+        open_world=True,
+    ),
+    Tool(
+        "kafka_describe_topic",
+        "Describe Kafka topic",
+        "Inspect partition leaders, replicas, ISRs, and earliest/latest offsets for a Kafka topic.",
+        (API,),
+        infra_tools.kafka_describe_topic,
+        infra_tools.KafkaDescribeTopicArguments,
+        open_world=True,
+    ),
+    Tool(
+        "kafka_consume",
+        "Consume/peek Kafka messages",
+        "Read a bounded sample of messages from a Kafka topic partition (direct or routed via SSH server origin).",
+        (API,),
+        infra_tools.kafka_consume,
+        infra_tools.KafkaConsumeArguments,
+        open_world=True,
+    ),
+    Tool(
+        "kafka_produce",
+        "Produce Kafka message",
+        "Publish a single audited message to a Kafka topic partition (direct or routed via SSH server origin).",
+        (API_WRITE,),
+        infra_tools.kafka_produce,
+        infra_tools.KafkaProduceArguments,
+        read_only=False,
+        open_world=True,
+    ),
+    # Kubernetes ConfigMaps & Flags (direct or routed through SSH server origin)
+    Tool(
+        "k8s_connect",
+        "Connect to Kubernetes cluster",
+        "Verify connectivity and discover namespaces (direct or routed via SSH server origin `tunnel_id` / `tunnel_target_id`).",
+        (API,),
+        infra_tools.k8s_connect,
+        infra_tools.K8sConnectArguments,
+        open_world=True,
+    ),
+    Tool(
+        "k8s_list_configmaps",
+        "List Kubernetes ConfigMaps",
+        "List ConfigMap metadata in a namespace without downloading `.data` payloads.",
+        (API,),
+        infra_tools.k8s_list_configmaps,
+        infra_tools.K8sListConfigMapsArguments,
+        open_world=True,
+    ),
+    Tool(
+        "k8s_get_configmap",
+        "Get Kubernetes ConfigMap",
+        "Fetch a ConfigMap's data and referencing workloads.",
+        (API,),
+        infra_tools.k8s_get_configmap,
+        infra_tools.K8sGetConfigMapArguments,
+        open_world=True,
+    ),
+    Tool(
+        "k8s_apply_configmap",
+        "Update Kubernetes ConfigMap & restart",
+        "Apply targeted ConfigMap changes with optimistic concurrency and optional rollout restart.",
+        (API_WRITE,),
+        infra_tools.k8s_apply_configmap,
+        infra_tools.K8sApplyConfigMapArguments,
+        read_only=False,
+        open_world=True,
+    ),
+    Tool(
+        "k8s_rollout_status",
+        "Check Kubernetes rollout status",
+        "Inspect rollout status for workloads referencing a ConfigMap.",
+        (API,),
+        infra_tools.k8s_rollout_status,
+        infra_tools.K8sRolloutArguments,
+        open_world=True,
+    ),
+    Tool(
+        "k8s_disconnect",
+        "Disconnect Kubernetes pool",
+        "Close and release the pooled HTTP/tunnel connection for a Kubernetes endpoint.",
+        (API,),
+        infra_tools.k8s_disconnect,
+        infra_tools.K8sDisconnectArguments,
+    ),
+    # High-Speed Remote Downloads
+    Tool(
+        "download_browse",
+        "Browse remote SSH files & folders",
+        "List files and directories on a remote SSH host (direct or via tunnel origin).",
+        (TUNNEL,),
+        infra_tools.download_browse,
+        infra_tools.DownloadBrowseArguments,
+        open_world=True,
+    ),
+    Tool(
+        "download_start",
+        "Start high-speed remote download",
+        "Start a resumable parallel SFTP (multi-GB files) or tar|zstd (folders) download to local disk.",
+        (TUNNEL,),
+        infra_tools.download_start,
+        infra_tools.DownloadStartArguments,
+        read_only=False,
+        open_world=True,
+    ),
+    Tool(
+        "download_list",
+        "List download jobs",
+        "List active and recent download jobs with live speed, ETA, and chunk progress.",
+        (TUNNEL,),
+        infra_tools.download_list,
+    ),
+    Tool(
+        "download_pause",
+        "Pause download job",
+        "Pause a running download job safely (preserves `.part.meta` resume state).",
+        (TUNNEL,),
+        infra_tools.download_pause,
+        infra_tools.DownloadJobIdArguments,
+        read_only=False,
+    ),
+    Tool(
+        "download_resume",
+        "Resume download job",
+        "Resume a paused/failed download job from its verified `.part.meta` checkpoint.",
+        (TUNNEL,),
+        infra_tools.download_resume,
+        infra_tools.DownloadJobIdArguments,
+        read_only=False,
+        open_world=True,
+    ),
+    Tool(
+        "download_cancel",
+        "Cancel download job",
+        "Cancel an active download job.",
+        (TUNNEL,),
+        infra_tools.download_cancel,
+        infra_tools.DownloadJobIdArguments,
+        read_only=False,
+    ),
     # Mail
     Tool(
         "send_mail",
@@ -1247,160 +1390,9 @@ TOOLS: tuple[Tool, ...] = (
 TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
-def can_discover(scopes: frozenset[str]) -> bool:
-    return "mcp.discover" in scopes or "auth.me" in scopes
-
-
 def visible_tools(scopes: frozenset[str]) -> list[dict[str, Any]]:
-    if not can_discover(scopes):
-        return []
-    return [
-        tool.descriptor()
-        for tool in TOOLS
-        if tool.allows(scopes) and not tool.script_only
-    ]
-
-
-def custom_tool_descriptors(ctx: ToolContext) -> list[dict[str, Any]]:
-    """MCP descriptors of custom tool actions this caller may run."""
-    if not ctx.actor.scopes >= CUSTOM_TOOLS or ctx.custom_tools is None:
-        return []
-    return [
-        {
-            "name": export.name,
-            "description": export.description,
-            "inputSchema": export.input_schema,
-            "annotations": {
-                "title": f"{export.tool_name} · {export.action}",
-                "readOnlyHint": export.read_only,
-                "destructiveHint": export.destructive,
-                "openWorldHint": True,
-            },
-        }
-        for export in ctx.custom_tools.mcp_exports(ctx.actor)
-    ]
-
-
-async def _call_custom_tool(
-    ctx: ToolContext, name: str, arguments: object
-) -> ToolResult:
-    if not ctx.actor.scopes >= CUSTOM_TOOLS or ctx.custom_tools is None:
-        raise TesterError("auth.invalid_request", "Unknown tool.", 400)
-    if arguments is None:
-        arguments = {}
-    if not isinstance(arguments, dict):
-        raise TesterError(
-            "auth.invalid_request", "Tool arguments must be an object.", 400
-        )
-    result = await ctx.custom_tools.call_mcp_export(
-        ctx.actor, name, cast(dict[str, Any], arguments), ctx.request_id
-    )
-    if result is None:
-        raise TesterError("auth.invalid_request", "Unknown tool.", 400)
-    if not result.get("success"):
-        payload = _error(
-            "custom_tools.action_failed",
-            str(result.get("error") or "The action failed."),
-        )
-        payload["structuredContent"]["logs"] = result.get("logs", [])
-        return payload
-    return _result({"result": result.get("result"), "logs": result.get("logs", [])})
-
-
-def _parse_arguments(tool: Tool, arguments: object) -> Any:
-    if arguments is None:
-        arguments = {}
-    if not isinstance(arguments, dict):
-        raise TesterError(
-            "auth.invalid_request", "Tool arguments must be an object.", 400
-        )
-    if tool.arguments is None:
-        if arguments:
-            raise TesterError(
-                "auth.invalid_request", "This tool does not accept arguments.", 400
-            )
-        return None
-    try:
-        return msgspec.convert(arguments, tool.arguments)
-    except msgspec.ValidationError as exc:
-        raise TesterError(
-            "auth.invalid_request", f"Invalid arguments: {exc}", 400
-        ) from exc
-
-
-def _result(payload: Any) -> ToolResult:
-    structured = msgspec.to_builtins(payload)
-    return {
-        "content": [{"type": "text", "text": json.dumps(structured)}],
-        "isError": False,
-        "structuredContent": structured,
-    }
-
-
-def _error(code: str, message: str, fields: dict[str, str] | None = None) -> ToolResult:
-    error: dict[str, Any] = {"code": code, "message": message}
-    if fields:
-        error["fields"] = fields
-    return {
-        "content": [{"type": "text", "text": message}],
-        "isError": True,
-        "structuredContent": {"error": error},
-    }
-
-
-async def _audit(
-    ctx: ToolContext, tool: str, outcome: str, code: str | None, started: float
-) -> None:
-    if ctx.writer is None:
-        return
-    actor = ctx.actor
-    details = {
-        "tool": tool,
-        "code": code,
-        "durationMs": int((time.perf_counter() - started) * 1000),
-    }
-
-    def write(conn: apsw.Connection) -> None:
-        record_audit(
-            conn,
-            "mcp.tool.call",
-            outcome,
-            ctx.request_id,
-            actor_user_id=actor.user_id,
-            team_id=actor.team_id,
-            credential=actor.credential,
-            details=details,
-        )
-
-    await ctx.writer.execute_write(write)
+    return list_visible_tools(TOOLS, scopes)
 
 
 async def call_tool(ctx: ToolContext, name: str, arguments: object) -> ToolResult:
-    tool = TOOLS_BY_NAME.get(name)
-    if tool is None and name.startswith("ct_"):
-        return await _call_custom_tool(ctx, name, arguments)
-    if tool is None or tool.script_only:
-        raise TesterError("auth.invalid_request", "Unknown tool.", 400)
-    started = time.perf_counter()
-    if not tool.allows(ctx.actor.scopes):
-        await _audit(ctx, name, "denied", "auth.forbidden", started)
-        return _error(
-            "auth.forbidden", f"Required scope is missing: {tool.scope_label}."
-        )
-    parsed = _parse_arguments(tool, arguments)
-    outcome, code = "error", None
-    try:
-        payload = await tool.handler(ctx, parsed)
-        outcome = "success"
-        return _result(payload)
-    except TesterError as exc:
-        code = exc.code
-        return _error(exc.code, exc.message, exc.fields)
-    except Exception:
-        logger.exception("MCP tool %s failed", name)
-        code = "server.internal_error"
-        return _error(code, "An internal error occurred.")
-    finally:
-        if ctx.cancelled:
-            outcome, code = "error", "mcp.cancelled"
-        await _audit(ctx, name, outcome, code, started)
+    return await execute_tool(TOOLS_BY_NAME, ctx, name, arguments)

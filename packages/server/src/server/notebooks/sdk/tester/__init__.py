@@ -39,6 +39,16 @@ from .connections import ConnectionClient, ConnectionsNamespace, connections
 from .custom_tools import CustomToolsNamespace, custom_tools
 from .datasets import DatasetsNamespace, datasets
 from .docs import docs, help
+from .infra import (
+    DownloadsNamespace,
+    K8sNamespace,
+    KafkaNamespace,
+    SshNamespace,
+    downloads,
+    k8s,
+    kafka,
+    ssh,
+)
 from .interop import InteropNamespace, interop
 from .notebooks import NotebooksNamespace, notebooks
 from .packages import PackagesNamespace, packages
@@ -73,8 +83,11 @@ __all__ = [
     "ConnectionsNamespace",
     "CustomToolsNamespace",
     "DatasetsNamespace",
+    "DownloadsNamespace",
     "ExportResult",
     "InteropNamespace",
+    "K8sNamespace",
+    "KafkaNamespace",
     "LoadtestNamespace",
     "MailNamespace",
     "NotebooksNamespace",
@@ -83,6 +96,7 @@ __all__ = [
     "PackagesNamespace",
     "QueryResult",
     "SequencesNamespace",
+    "SshNamespace",
     "TableClient",
     "TableColumn",
     "TableInfo",
@@ -101,14 +115,18 @@ __all__ = [
     "custom_tools",
     "datasets",
     "docs",
+    "downloads",
     "help",
     "interop",
+    "k8s",
+    "kafka",
     "loadtest",
     "mail",
     "notebooks",
     "packages",
     "reset_config",
     "sequences",
+    "ssh",
     "tables",
     "tools",
     "tunnels",

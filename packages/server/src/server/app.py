@@ -44,15 +44,18 @@ from server.database.connection import open_connection
 from server.database.writer import DatabaseWriter
 from server.datasets.routes import dataset_handlers
 from server.datasets.service import DatasetService
+from server.downloads import DownloadService, download_handlers
 from server.email_templates.routes import email_template_handlers
 from server.email_templates.service import EmailTemplateService
 from server.errors import ApiErrorDetail, ApiErrorEnvelope, TesterError
 from server.ide.routes import ide_handlers
 from server.ide.service import IdeService
 from server.k8s_flags import K8sFlagsService, k8s_flags_handlers
+from server.kafka import KafkaService, kafka_handlers
 from server.loadtest.routes import loadtest_handlers
 from server.loadtest.service import LoadTestService
-from server.mcp.routes import mcp_endpoint
+from server.mcp.routes import McpPreflightMiddleware, mcp_handlers
+from server.mcp.sessions import McpSessionStore
 from server.notebooks.routes import notebook_handlers
 from server.notebooks.service import NotebookService
 from server.paths import get_data_dir, get_db_path
@@ -66,6 +69,7 @@ from server.security.keys import get_or_create_data_key
 from server.security.tokens import hash_token
 from server.sequences.routes import sequence_handlers
 from server.sequences.service import SequenceService
+from server.ssh import SshExecService, ssh_handlers
 from server.sync_events import SyncEventHub, resource_for_mutation
 from server.sync_routes import sync_handlers
 from server.tables.routes import table_handlers
@@ -189,6 +193,7 @@ class RequestIdAndAuthMiddleware(ASGIMiddleware):
             actor_or_pending = None
             if auth_header:
                 scheme, _, secret = auth_header.partition(" ")
+                secret = secret.strip()
                 if scheme.lower() == "bearer" and secret.startswith("tst_at_"):
                     token_h = hash_token(secret)
                     actor_or_pending = resolve_actor_from_access_token(conn, token_h)
@@ -549,7 +554,10 @@ def tester_exception_handler(
                 fields=exc.fields,
             )
         )
-        return Response(envelope, status_code=exc.status_code)
+        headers: dict[str, str] | None = None
+        if exc.status_code == 401 and path in ("/mcp", "/mcp/"):
+            headers = {"WWW-Authenticate": 'Bearer realm="harsha-mcp"'}
+        return Response(envelope, status_code=exc.status_code, headers=headers)
 
     if isinstance(exc, HTTPException):
         if exc.status_code == 404 and request.method == "GET" and not is_api:
@@ -717,6 +725,17 @@ async def on_startup(app: Litestar) -> None:
         settings,
         tunnels=lambda: _tunnel_manager(app),
     )
+    app.state.ssh_exec = SshExecService(
+        writer,
+        tunnels=lambda: _tunnel_manager(app),
+    )
+    app.state.kafka = KafkaService(
+        writer,
+        tunnels=lambda: _tunnel_manager(app),
+    )
+    app.state.downloads = DownloadService(
+        tunnels=lambda: _tunnel_manager(app),
+    )
     sequences = SequenceService(writer)
     app.state.sequences = sequences
     tables = TableService(writer)
@@ -783,6 +802,8 @@ async def on_startup(app: Litestar) -> None:
         tunnels_getter=lambda: _tunnel_service(app),
         loadtest_getter=lambda: getattr(app.state, "loadtest", None),
         notebooks_getter=lambda: getattr(app.state, "notebooks", None),
+        api_client_getter=lambda: getattr(app.state, "api_client", None),
+        proxy_getter=lambda: getattr(app.state, "proxy", None),
         api_url_getter=lambda: api_base_url,
     )
     app.state.scheduler = scheduler
@@ -839,6 +860,9 @@ async def on_shutdown(app: Litestar) -> None:
     k8s_flags = getattr(app.state, "k8s_flags", None)
     if isinstance(k8s_flags, K8sFlagsService):
         await k8s_flags.close()
+    downloads = getattr(app.state, "downloads", None)
+    if isinstance(downloads, DownloadService):
+        await downloads.close()
     api_client = getattr(app.state, "api_client", None)
     if isinstance(api_client, ApiClientService):
         await api_client.close()
@@ -857,6 +881,9 @@ async def on_shutdown(app: Litestar) -> None:
     writer = getattr(app.state, "db_writer", None)
     if isinstance(writer, DatabaseWriter):
         await writer.stop()
+    mcp_sessions = getattr(app.state, "mcp_sessions", None)
+    if isinstance(mcp_sessions, McpSessionStore):
+        mcp_sessions.clear()
 
 
 def _resolve_static_dir() -> Path | None:
@@ -887,7 +914,7 @@ def create_app() -> Litestar:
     handlers: list[Any] = [
         health,
         ready,
-        mcp_endpoint,
+        *mcp_handlers,
         *auth_handlers,
         *backup_handlers,
         *capability_handlers,
@@ -896,6 +923,9 @@ def create_app() -> Litestar:
         *tunnel_handlers,
         *proxy_handlers,
         *k8s_flags_handlers,
+        *ssh_handlers,
+        *kafka_handlers,
+        *download_handlers,
         *workspace_handlers,
         *loadtest_handlers,
         *api_client_handlers,
@@ -924,6 +954,7 @@ def create_app() -> Litestar:
     app = Litestar(
         route_handlers=handlers,
         middleware=[
+            McpPreflightMiddleware(),
             SandboxWorkerCspMiddleware(),
             StaticCacheControlMiddleware(),
             RequestIdAndAuthMiddleware(),
@@ -938,6 +969,7 @@ def create_app() -> Litestar:
         request_max_body_size=8 * 1024,
     )
     app.state.sync_events = SyncEventHub()
+    app.state.mcp_sessions = McpSessionStore()
     return app
 
 

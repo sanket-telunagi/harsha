@@ -1,6 +1,15 @@
-import { AlertTriangle, Check, Plus, Save, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, ChevronsUpDown, Plus, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
@@ -43,10 +52,58 @@ const META_COLS = ["vu", "iteration", "label", "status", "method", "valid", "err
 
 type SubTab = "rules" | "output" | "caps";
 
-const SELECT_CLS =
-  "h-26 rounded-control border border-line bg-canvas px-6 font-mono text-[11px] text-primary focus:border-line-focus focus:outline-none";
-
 const INPUT_CLS = "h-26 border-line bg-canvas px-6 font-mono text-[11px] text-primary";
+
+interface ExtractDropdownOption {
+  value: string;
+  label: string;
+}
+
+function ExtractDropdown({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: ExtractDropdownOption[];
+  onChange: (next: string) => void;
+}) {
+  const active = options.find((o) => o.value === value);
+  return (
+    <DropdownMenu className="block w-full">
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="outline"
+            size="xs"
+            className="h-26 w-full justify-between border-line bg-canvas px-6 font-mono text-[11px] font-normal text-primary"
+          >
+            <span className="truncate">{active?.label ?? value}</span>
+            <ChevronsUpDown className="size-12 shrink-0 text-secondary" />
+          </Button>
+        }
+      />
+      <DropdownMenuContent className="min-w-44 w-full max-h-240 overflow-y-auto">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{label}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+            {options.map((opt) => (
+              <DropdownMenuRadioItem
+                key={opt.value}
+                value={opt.value}
+                className="font-mono text-[11px]"
+              >
+                {opt.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
   const [draft, setDraft] = useState<ExtractConfig>(config);
@@ -230,7 +287,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                 {draft.rules.map((rule, idx) => (
                   <div
                     key={`${idx}-${rule.name}`}
-                    className="grid grid-cols-1 gap-6 rounded-control border border-line bg-subtle/15 p-8 md:grid-cols-12"
+                    className="grid grid-cols-1 items-end gap-6 rounded-control border border-line bg-subtle/15 p-8 md:grid-cols-12"
                   >
                     <div className="md:col-span-2">
                       <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
@@ -247,19 +304,12 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
                         Source
                       </label>
-                      <select
+                      <ExtractDropdown
+                        label="Source"
                         value={rule.source}
-                        onChange={(e) =>
-                          updateRule(idx, { source: e.target.value as ExtractSource })
-                        }
-                        className={cn(SELECT_CLS, "w-full")}
-                      >
-                        {SOURCES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
+                        options={SOURCES.map((s) => ({ value: s, label: s }))}
+                        onChange={(v) => updateRule(idx, { source: v as ExtractSource })}
+                      />
                     </div>
                     <div className="md:col-span-3">
                       <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
@@ -309,19 +359,12 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
                         Validate
                       </label>
-                      <select
+                      <ExtractDropdown
+                        label="Validate"
                         value={rule.validateOp}
-                        onChange={(e) =>
-                          updateRule(idx, { validateOp: e.target.value as ValidateOp })
-                        }
-                        className={cn(SELECT_CLS, "w-full")}
-                      >
-                        {VALIDATORS.map((v) => (
-                          <option key={v} value={v}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
+                        options={VALIDATORS.map((v) => ({ value: v, label: v }))}
+                        onChange={(v) => updateRule(idx, { validateOp: v as ValidateOp })}
+                      />
                     </div>
                     <div className="md:col-span-3">
                       <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
@@ -338,19 +381,12 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
                         Transform
                       </label>
-                      <select
+                      <ExtractDropdown
+                        label="Transform"
                         value={rule.transform}
-                        onChange={(e) =>
-                          updateRule(idx, { transform: e.target.value as TransformOp })
-                        }
-                        className={cn(SELECT_CLS, "w-full")}
-                      >
-                        {TRANSFORMS.map((tr) => (
-                          <option key={tr} value={tr}>
-                            {tr}
-                          </option>
-                        ))}
-                      </select>
+                        options={TRANSFORMS.map((tr) => ({ value: tr, label: tr }))}
+                        onChange={(v) => updateRule(idx, { transform: v as TransformOp })}
+                      />
                     </div>
                     <div className="md:col-span-2">
                       <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
@@ -400,17 +436,12 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
               <label className="mb-4 block text-[11px] font-medium text-primary">
                 Default Output Format
               </label>
-              <select
+              <ExtractDropdown
+                label="Output Format"
                 value={draft.output.format}
-                onChange={(e) => updateOutput({ format: e.target.value as OutputFormat })}
-                className={cn(SELECT_CLS, "w-full")}
-              >
-                {OUTPUT_FORMATS.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
+                options={OUTPUT_FORMATS.map((f) => ({ value: f, label: f }))}
+                onChange={(v) => updateOutput({ format: v as OutputFormat })}
+              />
             </div>
 
             <div>
@@ -429,16 +460,17 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
               <label className="mb-4 block text-[11px] font-medium text-primary">
                 CSV Delimiter
               </label>
-              <select
+              <ExtractDropdown
+                label="CSV Delimiter"
                 value={draft.output.csvDelimiter}
-                onChange={(e) => updateOutput({ csvDelimiter: e.target.value })}
-                className={cn(SELECT_CLS, "w-full")}
-              >
-                <option value=",">Comma (,)</option>
-                <option value=";">Semicolon (;)</option>
-                <option value="\t">Tab (\t)</option>
-                <option value="|">Pipe (|)</option>
-              </select>
+                options={[
+                  { value: ",", label: "Comma (,)" },
+                  { value: ";", label: "Semicolon (;)" },
+                  { value: "\\t", label: "Tab (\\t)" },
+                  { value: "|", label: "Pipe (|)" },
+                ]}
+                onChange={(v) => updateOutput({ csvDelimiter: v })}
+              />
             </div>
 
             <div className="flex flex-wrap gap-14 md:col-span-2">
@@ -592,17 +624,12 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
 
             <div>
               <label className="mb-3 block text-[11px] font-medium text-primary">Sample Mode</label>
-              <select
+              <ExtractDropdown
+                label="Sample Mode"
                 value={draft.caps.sampleMode}
-                onChange={(e) => updateCaps({ sampleMode: e.target.value as SampleMode })}
-                className={cn(SELECT_CLS, "w-full")}
-              >
-                {SAMPLE_MODES.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+                options={SAMPLE_MODES.map((m) => ({ value: m, label: m }))}
+                onChange={(v) => updateCaps({ sampleMode: v as SampleMode })}
+              />
             </div>
 
             <div>

@@ -68,6 +68,7 @@ class Settings(msgspec.Struct, rename="camel"):
     dev_mode: bool = False
     totp_disabled: bool = False
     totp_mode: str = "all"
+    mcp_allow_remote: bool = True
     allowed_origins: list[str] = msgspec.field(default_factory=list)
     mail: MailSettings | None = None
     argon2: Argon2Settings = Argon2Settings()
@@ -298,6 +299,16 @@ def load_settings(config_path: Path | None = None) -> Settings:
     dev_env = os.environ.get("HARSHA_DEV_MODE") or os.environ.get("TESTER_DEV_MODE")
     if dev_env:
         settings.dev_mode = dev_env.strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+    mcp_remote_env = os.environ.get("HARSHA_MCP_ALLOW_REMOTE") or os.environ.get(
+        "TESTER_MCP_ALLOW_REMOTE"
+    )
+    if mcp_remote_env:
+        settings.mcp_allow_remote = mcp_remote_env.strip().lower() in (
             "1",
             "true",
             "yes",

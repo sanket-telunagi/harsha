@@ -10,6 +10,7 @@ import uuid_utils
 from server.auth.actor import Actor
 from server.scheduler.executors.base import ExecutionResult, JobExecutor
 from server.scheduler.repository import ScheduledJobRow
+from server.scheduler.sanitizer import redact_secrets
 from server.tunnels.service import TunnelService
 
 
@@ -130,13 +131,16 @@ class TunnelExecutor(JobExecutor):
                     )
         except Exception as exc:
             elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
-            error_stack = traceback.format_exc()
-            logs.append(("ERROR", f"Tunnel action failed after {elapsed_ms}ms: {exc}"))
+            error_stack = redact_secrets(traceback.format_exc())
+            safe_msg = redact_secrets(str(exc))
+            logs.append(
+                ("ERROR", f"Tunnel action failed after {elapsed_ms}ms: {safe_msg}")
+            )
             return ExecutionResult(
                 success=False,
                 exit_code=1,
                 summary={"elapsedMs": elapsed_ms},
-                error_message=str(exc),
+                error_message=safe_msg,
                 error_stack=error_stack,
                 logs=logs,
             )

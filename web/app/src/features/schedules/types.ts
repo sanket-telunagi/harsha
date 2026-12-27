@@ -44,6 +44,7 @@ export interface ScheduledJob {
   updatedAt: number;
   config: Record<string, unknown>;
   canManage: boolean;
+  webhookEnabled?: boolean;
 }
 
 export interface JobRun {

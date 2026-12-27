@@ -26,7 +26,7 @@ export const accessTokenApi = {
   revoke: (id: string) => post<{ ok: boolean }>(`/api/access-tokens/${id}/revoke`, {}),
 };
 
-export const MCP_PROTOCOL = "2025-03-26";
+export const MCP_PROTOCOL = "2025-11-25";
 
 export const TOKEN_PRESETS: { id: string; label: string; description: string; scopes: string[] }[] =
   [

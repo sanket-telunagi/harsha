@@ -158,7 +158,13 @@ export function CreateScheduleDialog({
       setCronExpression(jobToEdit.cronExpression || "0 * * * *");
       setTimezone(jobToEdit.timezone || "UTC");
       setOneShotAt(
-        jobToEdit.oneShotAt ? new Date(jobToEdit.oneShotAt * 1000).toISOString().slice(0, 16) : "",
+        jobToEdit.oneShotAt
+          ? (() => {
+              const d = new Date(jobToEdit.oneShotAt);
+              const pad = (n: number) => String(n).padStart(2, "0");
+              return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            })()
+          : "",
       );
       setCatchupPolicy(jobToEdit.catchupPolicy);
       setConcurrencyPolicy(jobToEdit.concurrencyPolicy);
@@ -241,8 +247,8 @@ export function CreateScheduleDialog({
         toast.error("Please select a date and time for the one-shot schedule.");
         return;
       }
-      oneShotTimestamp = Math.floor(new Date(oneShotAt).getTime() / 1000);
-      if (isNaN(oneShotTimestamp) || oneShotTimestamp <= 0) {
+      oneShotTimestamp = new Date(oneShotAt).getTime();
+      if (Number.isNaN(oneShotTimestamp) || oneShotTimestamp <= 0) {
         toast.error("Invalid execution timestamp.");
         return;
       }

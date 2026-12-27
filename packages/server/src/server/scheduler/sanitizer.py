@@ -33,9 +33,12 @@ _PATTERNS = [
         re.compile(r"([a-z0-9]+://)([^:]+):([^@]+)@", re.IGNORECASE),
         r"\1\2:[REDACTED]@",
     ),
-    # Authorization headers
+    # Authorization / cookie / API key headers
     (
-        re.compile(r"(authorization|x-api-key):\s*[^\r\n]+", re.IGNORECASE),
+        re.compile(
+            r"(authorization|proxy-authorization|proxy-authenticate|x-api-key|api-key|x-auth-token|x-access-token|set-cookie|cookie):\s*[^\r\n]+",
+            re.IGNORECASE,
+        ),
         r"\1: [REDACTED]",
     ),
 ]

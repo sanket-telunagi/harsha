@@ -39,6 +39,38 @@ class ConnectionClient:
         """Test connectivity to this database connection."""
         return dict(call_tool("test_connection", connection_id=self.id))
 
+    def list_scripts(self) -> builtins.list[dict[str, Any]]:
+        """List saved SQL/N1QL scripts for this connection."""
+        res = call_tool("list_connection_scripts", connection_id=self.id)
+        return list((res or {}).get("scripts", []))
+
+    def save_script(
+        self,
+        name: str,
+        content: str,
+        *,
+        script_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Save or update a SQL/N1QL script on this connection."""
+        args: dict[str, Any] = {
+            "connection_id": self.id,
+            "name": name,
+            "content": content,
+        }
+        if script_id is not None:
+            args["script_id"] = script_id
+        return dict(call_tool("save_connection_script", **args) or {})
+
+    def cancel(self) -> dict[str, Any]:
+        """Cancel an in-flight query on this connection."""
+        return dict(
+            request("POST", f"/api/workbook/connections/{self.id}/cancel") or {}
+        )
+
+    def delete(self) -> None:
+        """Delete this connection (owner/admin only)."""
+        request("DELETE", f"/api/workbook/connections/{self.id}")
+
     def query(
         self,
         statement: str,
@@ -143,6 +175,11 @@ class ConnectionsNamespace:
     def list(self) -> builtins.list[ConnectionInfo]:
         data = request("GET", "/api/workbook/connections")
         return [_to_connection_info(c) for c in data.get("connections", [])]
+
+    def list_route_targets(self) -> builtins.list[dict[str, Any]]:
+        """List SSH server origins (`tunnel:<id>`) and targets (`target:<id>`) usable for DB, Kafka, K8s & SSH routing."""
+        data = request("GET", "/api/workbook/connections/route-targets")
+        return list((data or {}).get("targets", data or []))
 
     def get(self, id_or_name: str) -> ConnectionClient:
         key = id_or_name.strip()

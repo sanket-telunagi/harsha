@@ -23,7 +23,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/sonner";
-import { fetchRunLogs, fetchScheduleRuns } from "../api";
+import { cancelScheduleRun, fetchRunLogs, fetchScheduleRuns } from "../api";
 import type { JobRun, JobRunLog, LogLevel, RunStatus, ScheduledJob } from "../types";
 
 export interface RunHistoryDrawerProps {
@@ -88,6 +88,7 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
   const [logs, setLogs] = React.useState<JobRunLog[]>([]);
   const [isLoadingRuns, setIsLoadingRuns] = React.useState(false);
   const [isLoadingLogs, setIsLoadingLogs] = React.useState(false);
+  const [isCancellingRun, setIsCancellingRun] = React.useState(false);
   const [logFilter, setLogFilter] = React.useState("");
 
   const loadRuns = React.useCallback(async () => {
@@ -96,15 +97,31 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
     try {
       const data = await fetchScheduleRuns(job.id, 50);
       setRuns(data);
-      if (data.length > 0 && !selectedRun && data[0]) {
-        setSelectedRun(data[0]);
-      }
+      setSelectedRun((prev) => {
+        if (!prev) return data[0] ?? null;
+        return data.find((r) => r.id === prev.id) ?? data[0] ?? null;
+      });
     } catch {
       toast.error("Failed to load run history.");
     } finally {
       setIsLoadingRuns(false);
     }
-  }, [job, selectedRun]);
+  }, [job]);
+
+  const handleCancelRun = async (runId: string) => {
+    setIsCancellingRun(true);
+    try {
+      const updated = await cancelScheduleRun(runId);
+      setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setSelectedRun((prev) => (prev?.id === updated.id ? updated : prev));
+      toast.success(`Cancelled run #${runId.slice(0, 8)}.`);
+      await loadLogs(runId);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to cancel run.");
+    } finally {
+      setIsCancellingRun(false);
+    }
+  };
 
   const loadLogs = React.useCallback(async (runId: string) => {
     setIsLoadingLogs(true);
@@ -139,10 +156,7 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
   const handleCopyLogs = () => {
     if (!logs.length) return;
     const text = logs
-      .map(
-        (l) =>
-          `[${new Date(l.timestamp * 1000).toISOString()}] [${l.level}] #${l.seq} ${l.message}`,
-      )
+      .map((l) => `[${new Date(l.timestamp).toISOString()}] [${l.level}] #${l.seq} ${l.message}`)
       .join("\n");
     navigator.clipboard.writeText(text);
     toast.success("Execution logs copied to clipboard.");
@@ -162,15 +176,15 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
     return `${(ms / 1000).toFixed(2)}s`;
   };
 
-  const formatTimestamp = (ts: number | null): string => {
-    if (!ts) return "--";
+  const formatTimestamp = (tsMs: number | null): string => {
+    if (!tsMs) return "--";
     return new Intl.DateTimeFormat("en-US", {
       month: "short",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
-    }).format(new Date(ts * 1000));
+    }).format(new Date(tsMs));
   };
 
   return (
@@ -304,6 +318,19 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
                     </div>
 
                     <div className="flex items-center gap-6">
+                      {(selectedRun.status === "running" || selectedRun.status === "pending") && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() => handleCancelRun(selectedRun.id)}
+                          disabled={isCancellingRun}
+                          className="text-[#B42318] border-[#B42318]/40 hover:bg-[#B42318]/10"
+                          title="Cancel running job"
+                        >
+                          <XCircle className="size-12" />
+                          {isCancellingRun ? "Cancelling..." : "Cancel Run"}
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="xs"
@@ -394,7 +421,7 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
                           #{log.seq}
                         </span>
                         <span className="text-[#8b949e] text-eyebrow shrink-0 select-none">
-                          {new Date(log.timestamp * 1000).toISOString().slice(11, 23)}
+                          {new Date(log.timestamp).toISOString().slice(11, 23)}
                         </span>
                         <span
                           className={`text-eyebrow font-bold px-4 py-1 rounded shrink-0 ${

@@ -73,5 +73,39 @@ class WorkbooksNamespace:
         )
         return _to_query_result(payload)
 
+    def describe_team(self) -> dict[str, Any]:
+        """Describe tables and columns in the active team's shared SQLite workbook."""
+        return dict(call_tool("describe_team_workbook") or {})
+
+    def list_scripts(self, id_or_name: str) -> builtins.list[dict[str, Any]]:
+        """List saved SQL scripts in a private workbook."""
+        target_id = self._resolve_id(id_or_name)
+        res = call_tool("list_database_scripts", database_id=target_id)
+        return list((res or {}).get("scripts", []))
+
+    def save_script(
+        self, id_or_name: str, name: str, content: str
+    ) -> dict[str, Any]:
+        """Save a SQL script in a private workbook."""
+        target_id = self._resolve_id(id_or_name)
+        return dict(
+            call_tool(
+                "save_database_script",
+                database_id=target_id,
+                name=name,
+                content=content,
+            )
+            or {}
+        )
+
+    def list_team_scripts(self) -> builtins.list[dict[str, Any]]:
+        """List saved SQL scripts in the active team workbook."""
+        res = call_tool("list_team_scripts")
+        return list((res or {}).get("scripts", []))
+
+    def save_team_script(self, name: str, content: str) -> dict[str, Any]:
+        """Save a SQL script in the active team workbook."""
+        return dict(call_tool("save_team_script", name=name, content=content) or {})
+
 
 workbooks = WorkbooksNamespace()

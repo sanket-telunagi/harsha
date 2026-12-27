@@ -73,15 +73,15 @@ export function CronBuilder({
     return () => clearTimeout(timer);
   }, [value, timezone]);
 
-  const formatTimestamp = (ts: number): string => {
+  const formatTimestamp = (tsMs: number): string => {
     try {
       return new Intl.DateTimeFormat("en-US", {
         timeZone: timezone || "UTC",
         dateStyle: "medium",
         timeStyle: "short",
-      }).format(new Date(ts * 1000));
+      }).format(new Date(tsMs));
     } catch {
-      return new Date(ts * 1000).toISOString();
+      return new Date(tsMs).toISOString();
     }
   };
 

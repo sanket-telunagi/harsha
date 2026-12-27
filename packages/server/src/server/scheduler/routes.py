@@ -17,10 +17,12 @@ from server.scheduler.schemas import (
     UpdateScheduledJobRequest,
     ValidateCronRequest,
     ValidateCronResponse,
+    WebhookTokenResponse,
 )
 from server.scheduler.service import SchedulerService
 
 SCHEDULER_BODY_LIMIT = 4 * 1024 * 1024
+WEBHOOK_BODY_LIMIT = 256 * 1024
 
 
 def _service(request: Request[Any, Any, Any]) -> tuple[Actor, SchedulerService, str]:
@@ -122,6 +124,63 @@ async def trigger_schedule(
     return await svc.trigger_job(actor, id)
 
 
+@post(
+    "/api/schedules/{id:str}/webhook/rotate",
+    guards=[web_client_guard, require_session_actor],
+    status_code=200,
+)
+async def rotate_schedule_webhook(
+    request: Request[Any, Any, Any],
+    id: str,
+) -> WebhookTokenResponse:
+    actor, svc, _ = _service(request)
+    return await svc.rotate_webhook_token(actor, id)
+
+
+@delete(
+    "/api/schedules/{id:str}/webhook",
+    guards=[web_client_guard, require_session_actor],
+    status_code=204,
+)
+async def disable_schedule_webhook(
+    request: Request[Any, Any, Any],
+    id: str,
+) -> None:
+    actor, svc, _ = _service(request)
+    await svc.disable_webhook(actor, id)
+
+
+@post(
+    "/api/schedules/{id:str}/webhook",
+    status_code=202,
+    request_max_body_size=WEBHOOK_BODY_LIMIT,
+)
+async def webhook_trigger_schedule(
+    request: Request[Any, Any, Any],
+    id: str,
+) -> TriggerJobResponse:
+    svc = getattr(request.app.state, "scheduler", None)
+    if not isinstance(svc, SchedulerService):
+        raise TesterError(
+            "scheduler.unavailable", "Scheduler service is not ready.", 503
+        )
+    token = request.headers.get("x-webhook-token")
+    return await svc.trigger_webhook(id, token)
+
+
+@post(
+    "/api/schedules/runs/{run_id:str}/cancel",
+    guards=[web_client_guard, require_session_actor],
+    status_code=200,
+)
+async def cancel_schedule_run(
+    request: Request[Any, Any, Any],
+    run_id: str,
+) -> JobRunView:
+    actor, svc, _ = _service(request)
+    return await svc.cancel_run(actor, run_id)
+
+
 @get(
     "/api/schedules/{id:str}/runs",
     guards=[require_session_actor],
@@ -192,6 +251,10 @@ scheduler_handlers = [
     delete_schedule,
     toggle_schedule,
     trigger_schedule,
+    rotate_schedule_webhook,
+    disable_schedule_webhook,
+    webhook_trigger_schedule,
+    cancel_schedule_run,
     list_schedule_runs,
     list_all_runs,
     get_run_detail,

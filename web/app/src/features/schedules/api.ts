@@ -65,6 +65,23 @@ export async function fetchRunLogs(runId: string, limit = 1000): Promise<JobRunL
   );
 }
 
+export async function cancelScheduleRun(runId: string): Promise<JobRun> {
+  return post<JobRun>(`/api/schedules/runs/${encodeURIComponent(runId)}/cancel`, {});
+}
+
+export async function rotateScheduleWebhook(
+  id: string,
+): Promise<{ webhookToken: string; webhookEnabled: boolean; webhookPath: string }> {
+  return post<{ webhookToken: string; webhookEnabled: boolean; webhookPath: string }>(
+    `/api/schedules/${encodeURIComponent(id)}/webhook/rotate`,
+    {},
+  );
+}
+
+export async function disableScheduleWebhook(id: string): Promise<void> {
+  return del<void>(`/api/schedules/${encodeURIComponent(id)}/webhook`);
+}
+
 export async function validateCron(
   cronExpression: string,
   timezone = "UTC",

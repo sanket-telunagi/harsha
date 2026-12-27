@@ -42,6 +42,8 @@ class ScheduledJobRow(msgspec.Struct, frozen=True, kw_only=True):
     created_by: str | None
     created_at: int
     updated_at: int
+    webhook_enabled: int = 0
+    webhook_token_hash: str | None = None
 
 
 class JobRunRow(msgspec.Struct, frozen=True, kw_only=True):
@@ -116,6 +118,8 @@ def _row_to_job(raw: Any) -> ScheduledJobRow:
         created_by=str(raw[22]) if raw[22] is not None else None,
         created_at=int(raw[23]),
         updated_at=int(raw[24]),
+        webhook_enabled=int(raw[25]) if raw[25] is not None else 0,
+        webhook_token_hash=str(raw[26]) if raw[26] is not None else None,
     )
 
 
@@ -158,7 +162,8 @@ id, team_id, name, description, subsystem, target_id, config_encrypted,
 cron_expression, timezone, one_shot_at, enabled, catchup_policy,
 concurrency_policy, max_retries, retry_delay_seconds, timeout_seconds,
 last_run_at, last_run_status, next_run_at, locked_until, locked_by,
-key_version, created_by, created_at, updated_at
+key_version, created_by, created_at, updated_at,
+webhook_enabled, webhook_token_hash
 """
 
 RUN_COLUMNS = """
@@ -202,7 +207,8 @@ def insert_scheduled_job(
             ?, ?, ?, ?, ?,
             ?, ?, ?, ?,
             NULL, NULL, ?, NULL, NULL,
-            ?, ?, ?, ?
+            ?, ?, ?, ?,
+            0, NULL
         ) RETURNING {JOB_COLUMNS};
         """,
         (
@@ -283,6 +289,7 @@ def update_scheduled_job(
     next_run_at: int | None,
     key_version: int | None,
     created_by: str | None = None,
+    clear_next_run: bool = False,
     now_ms: int,
 ) -> ScheduledJobRow | None:
     current = get_scheduled_job(conn, job_id)
@@ -318,7 +325,11 @@ def update_scheduled_job(
     new_timeout = (
         timeout_seconds if timeout_seconds is not None else current.timeout_seconds
     )
-    new_next_run = next_run_at if next_run_at is not None else current.next_run_at
+    new_next_run = (
+        None
+        if clear_next_run
+        else (next_run_at if next_run_at is not None else current.next_run_at)
+    )
     new_kv = key_version if key_version is not None else current.key_version
     new_created_by = created_by if created_by is not None else current.created_by
 
@@ -423,6 +434,62 @@ def acquire_due_job(
     return _row_to_job(raw) if raw else None
 
 
+def set_job_webhook_token(
+    conn: apsw.Connection,
+    job_id: str,
+    token_hash: str,
+    now_ms: int,
+) -> ScheduledJobRow | None:
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        UPDATE scheduled_jobs
+        SET webhook_enabled = 1, webhook_token_hash = ?, updated_at = ?
+        WHERE id = ?
+        RETURNING {JOB_COLUMNS};
+        """,
+        (token_hash, now_ms, job_id),
+    )
+    raw = cursor.fetchone()
+    return _row_to_job(raw) if raw else None
+
+
+def clear_job_webhook_token(
+    conn: apsw.Connection,
+    job_id: str,
+    now_ms: int,
+) -> ScheduledJobRow | None:
+    cursor = conn.cursor()
+    cursor.execute(
+        f"""
+        UPDATE scheduled_jobs
+        SET webhook_enabled = 0, webhook_token_hash = NULL, updated_at = ?
+        WHERE id = ?
+        RETURNING {JOB_COLUMNS};
+        """,
+        (now_ms, job_id),
+    )
+    raw = cursor.fetchone()
+    return _row_to_job(raw) if raw else None
+
+
+def renew_job_lease(
+    conn: apsw.Connection,
+    job_id: str,
+    worker_id: str,
+    locked_until: int,
+) -> None:
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE scheduled_jobs
+        SET locked_until = ?, locked_by = ?
+        WHERE id = ? AND (locked_by IS NULL OR locked_by = ?);
+        """,
+        (locked_until, worker_id, job_id, worker_id),
+    )
+
+
 def update_job_after_run(
     conn: apsw.Connection,
     *,
@@ -430,22 +497,36 @@ def update_job_after_run(
     last_run_at: int,
     last_run_status: RunStatus,
     next_run_at: int | None,
+    release_lock: bool = True,
     now_ms: int,
 ) -> None:
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        UPDATE scheduled_jobs
-        SET last_run_at = ?,
-            last_run_status = ?,
-            next_run_at = ?,
-            locked_until = NULL,
-            locked_by = NULL,
-            updated_at = ?
-        WHERE id = ?;
-        """,
-        (last_run_at, last_run_status, next_run_at, now_ms, job_id),
-    )
+    if release_lock:
+        cursor.execute(
+            """
+            UPDATE scheduled_jobs
+            SET last_run_at = ?,
+                last_run_status = ?,
+                next_run_at = ?,
+                locked_until = NULL,
+                locked_by = NULL,
+                updated_at = ?
+            WHERE id = ?;
+            """,
+            (last_run_at, last_run_status, next_run_at, now_ms, job_id),
+        )
+    else:
+        cursor.execute(
+            """
+            UPDATE scheduled_jobs
+            SET last_run_at = ?,
+                last_run_status = ?,
+                next_run_at = ?,
+                updated_at = ?
+            WHERE id = ?;
+            """,
+            (last_run_at, last_run_status, next_run_at, now_ms, job_id),
+        )
 
 
 def release_job_lock(conn: apsw.Connection, job_id: str) -> None:
@@ -525,6 +606,27 @@ def list_job_runs(
     return [_row_to_run(raw) for raw in cursor.fetchall()]
 
 
+def update_job_run_started(
+    conn: apsw.Connection,
+    *,
+    run_id: str,
+    worker_id: str,
+    started_at: int,
+) -> bool:
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE job_runs
+        SET status = 'running',
+            worker_id = ?,
+            started_at = ?
+        WHERE id = ? AND status = 'pending';
+        """,
+        (worker_id, started_at, run_id),
+    )
+    return conn.changes() > 0
+
+
 def update_job_run_completion(
     conn: apsw.Connection,
     *,
@@ -536,7 +638,7 @@ def update_job_run_completion(
     summary_json: str | None,
     error_message: str | None,
     error_stack: str | None,
-) -> None:
+) -> bool:
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -549,7 +651,7 @@ def update_job_run_completion(
             error_message = ?,
             error_stack = ?,
             locked_until = NULL
-        WHERE id = ?;
+        WHERE id = ? AND status IN ('pending', 'running');
         """,
         (
             status,
@@ -562,6 +664,7 @@ def update_job_run_completion(
             run_id,
         ),
     )
+    return conn.changes() > 0
 
 
 def insert_run_log(
