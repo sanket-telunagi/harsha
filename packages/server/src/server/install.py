@@ -26,7 +26,7 @@ from typing import Any, Literal, TextIO
 
 from server.backup.attach import attach_database, snapshot_database
 from server.backup.crypto import unwrap_data_key
-from server.config import normalize_totp_mode
+from server.config import load_settings, normalize_totp_mode
 from server.errors import TesterError
 from server.uninstall import (
     DEFAULT_LINUX_UNIT,
@@ -217,15 +217,28 @@ def _render_toml(
     origin: str,
     totp_mode: str,
 ) -> str:
+    def _upsert_top_level(text: str, pattern: str, line: str) -> str:
+        updated, count = re.subn(pattern, line, text)
+        if count:
+            return updated
+        # Insert missing top-level TOML keys before the first [section] header.
+        section_match = re.search(r"(?m)^\[", text)
+        if section_match:
+            prefix = text[: section_match.start()].rstrip()
+            suffix = text[section_match.start() :]
+            return (f"{prefix}\n{line}\n\n" if prefix else f"{line}\n\n") + suffix
+        return (text.rstrip() + f"\n{line}\n") if text.strip() else f"{line}\n"
+
     origins_toml = "[" + ", ".join(f'"{o}"' for o in _allowed_origins_for(host, port, origin)) + "]"
-    text = re.sub(r"(?m)^host\s*=.*$", f'host = "{host}"', template_text)
-    text = re.sub(r"(?m)^port\s*=.*$", f"port = {port}", text)
-    text = re.sub(r"(?m)^origin\s*=.*$", f'origin = "{origin}"', text)
-    text = re.sub(r"(?ms)^allowed_origins\s*=\s*\[.*?\]", f"allowed_origins = {origins_toml}", text)
-    if re.search(r"(?m)^totp_mode\s*=", text):
-        text = re.sub(r"(?m)^totp_mode\s*=.*$", f'totp_mode = "{totp_mode}"', text)
-    else:
-        text = text.rstrip() + f'\ntotp_mode = "{totp_mode}"\n'
+    text = _upsert_top_level(template_text, r"(?m)^host\s*=.*$", f'host = "{host}"')
+    text = _upsert_top_level(text, r"(?m)^port\s*=.*$", f"port = {port}")
+    text = _upsert_top_level(text, r"(?m)^origin\s*=.*$", f'origin = "{origin}"')
+    text = _upsert_top_level(
+        text,
+        r"""(?m)^allowed_origins\s*=\s*\[(?:"[^"]*"|'[^']*'|#[^\r\n]*|[^\]"'#])*\]""",
+        f"allowed_origins = {origins_toml}",
+    )
+    text = _upsert_top_level(text, r"(?m)^totp_mode\s*=.*$", f'totp_mode = "{totp_mode}"')
     return text
 
 
@@ -895,22 +908,28 @@ def _write_windows_helpers(
 ) -> Path:
     runner_script = install_dir / "run-server.ps1"
     admin_script = install_dir / "setup-admin.ps1"
-    setup_local_url = f"http://127.0.0.1:{port}/setup"
+    # Do NOT pass --host/--port so <data_dir>\tester.toml is the single source of truth after install.
     runner_text = f"""$env:TESTER_DATA_DIR = "{data_dir}"
 $env:TESTER_DATA_KEY_FILE = "{key_path}"
 $env:PYTHONUNBUFFERED = "1"
 Set-Location "{install_dir}"
 if (Test-Path "{install_dir}\\harsha.exe") {{
-    & "{install_dir}\\harsha.exe" serve --dir "{data_dir}" --host {host} --port {port} *>> "{data_dir}\\logs\\server.log"
+    & "{install_dir}\\harsha.exe" serve --dir "{data_dir}" *>> "{data_dir}\\logs\\server.log"
 }} elseif (Test-Path "{install_dir}\\tester.exe") {{
-    & "{install_dir}\\tester.exe" serve --dir "{data_dir}" --host {host} --port {port} *>> "{data_dir}\\logs\\server.log"
+    & "{install_dir}\\tester.exe" serve --dir "{data_dir}" *>> "{data_dir}\\logs\\server.log"
 }} else {{
     $env:TESTER_STATIC_DIR = "{install_dir}\\app\\dist"
-    & "{install_dir}\\app\\runtime\\python.exe" -m server.cli serve --dir "{data_dir}" --host {host} --port {port} *>> "{data_dir}\\logs\\server.log"
+    & "{install_dir}\\app\\runtime\\python.exe" -m server.cli serve --dir "{data_dir}" *>> "{data_dir}\\logs\\server.log"
 }}
 """
     admin_text = f"""$env:TESTER_DATA_DIR = "{data_dir}"
 $env:TESTER_DATA_KEY_FILE = "{key_path}"
+$port = {port}
+$cfgPath = "{data_dir}\\tester.toml"
+if (Test-Path $cfgPath) {{
+    $cfgText = Get-Content $cfgPath -Raw
+    if ($cfgText -match '(?m)^port\\s*=\\s*(\\d+)') {{ $port = [int]$matches[1] }}
+}}
 if (Test-Path "{install_dir}\\harsha.exe") {{
     & "{install_dir}\\harsha.exe" setup --dir "{data_dir}"
 }} elseif (Test-Path "{install_dir}\\tester.exe") {{
@@ -918,8 +937,8 @@ if (Test-Path "{install_dir}\\harsha.exe") {{
 }} else {{
     & "{install_dir}\\app\\runtime\\python.exe" -m server.cli setup --dir "{data_dir}"
 }}
-Write-Host "`nOpen locally on this server: {setup_local_url} (or http://localhost:{port}/setup)" -ForegroundColor Green
-Write-Host "Remote server? Forward the port via SSH: ssh -L {port}:127.0.0.1:{port} <user>@<server>" -ForegroundColor Yellow
+Write-Host "`nOpen locally on this server: http://127.0.0.1:$port/setup (or http://localhost:$port/setup)" -ForegroundColor Green
+Write-Host "Remote server? Forward the port via SSH: ssh -L $port`:127.0.0.1:$port <user>@<server>" -ForegroundColor Yellow
 """
     if dry_run:
         log.info(f"  [DRY RUN] Would write {runner_script} and {admin_script}")
@@ -1030,7 +1049,7 @@ def _register_linux_systemd(
         f'Environment="TESTER_DATA_KEY_FILE={key_path}"\n'
         f'Environment="TESTER_STATIC_DIR={install_dir / "app" / "dist"}"\n'
         'Environment="PYTHONUNBUFFERED=1"\n'
-        f"ExecStart={py_exe} -m server.cli serve --dir {data_dir} --host {host} --port {port}\n"
+        f"ExecStart={py_exe} -m server.cli serve --dir {data_dir}\n"
         "Restart=on-failure\n"
         "RestartSec=3\n\n"
         "[Install]\n"
@@ -1148,8 +1167,16 @@ def _gather_options_interactive(
             if raw_dir:
                 data_dir = Path(raw_dir).expanduser().resolve()
 
-    bind_host = _ask_str("Bind host (127.0.0.1 for local, 0.0.0.0 for LAN)", "0.0.0.0", opts.host)
-    port_raw = _ask_str("TCP port", "8787", str(opts.port) if opts.port is not None else None)
+    existing_cfg = None
+    existing_toml = data_dir / "tester.toml"
+    if existing_toml.is_file():
+        with contextlib.suppress(Exception):
+            existing_cfg = load_settings(existing_toml)
+
+    default_host = existing_cfg.host if existing_cfg is not None else "0.0.0.0"
+    default_port = str(existing_cfg.port) if existing_cfg is not None else "8787"
+    bind_host = _ask_str("Bind host (127.0.0.1 for local, 0.0.0.0 for LAN)", default_host, opts.host)
+    port_raw = _ask_str("TCP port", default_port, str(opts.port) if opts.port is not None else None)
     try:
         port = int(port_raw)
         if not (1 <= port <= 65535):
@@ -1157,9 +1184,18 @@ def _gather_options_interactive(
     except ValueError as exc:
         raise ValueError(f"Invalid TCP port '{port_raw}'. Must be 1-65535.") from exc
 
-    default_origin = f"http://{_url_host_for(bind_host)}:{port}"
+    if (
+        existing_cfg is not None
+        and existing_cfg.host == bind_host
+        and existing_cfg.port == port
+        and existing_cfg.origin
+    ):
+        default_origin = existing_cfg.origin
+    else:
+        default_origin = f"http://{_url_host_for(bind_host)}:{port}"
     origin = _ask_str("Primary HTTP origin", default_origin, opts.origin)
-    totp_raw = _ask_str("TOTP mode (all/admin/off)", "all", opts.totp_mode)
+    default_totp = existing_cfg.resolved_totp_mode if existing_cfg is not None else "all"
+    totp_raw = _ask_str("TOTP mode (all/admin/off)", default_totp, opts.totp_mode)
     totp_mode = normalize_totp_mode(totp_raw)
 
     default_task = DEFAULT_WINDOWS_TASK if os.name == "nt" else DEFAULT_LINUX_UNIT
@@ -1498,22 +1534,53 @@ def run_install(
     config_path = data_dir / "tester.toml"
     report.config_file = config_path
     if config_path.is_file():
-        log.info(f"  Existing configuration retained: {config_path}")
         try:
-            existing_cfg = config_path.read_text(encoding="utf-8", errors="replace")
-            if (
-                f"port = {port}" not in existing_cfg
-                or f'host = "{bind_host}"' not in existing_cfg
-                or f'origin = "{origin}"' not in existing_cfg
-            ):
-                warn_msg = (
-                    f"Existing {config_path} differs from requested host={bind_host}, "
-                    f"port={port}, origin={origin}. Review or update allowed_origins if needed."
+            existing_settings = load_settings(config_path)
+        except Exception as exc:
+            msg = f"Existing configuration is invalid and cannot be loaded: {exc}"
+            report.errors.append(msg)
+            log.info(f"  ERROR: {msg}")
+            if swapped:
+                _rollback_swap(install_dir, prev_dir, swapped, log=log)
+                report.rolled_back = True
+            return 1, report
+
+        explicit_override = any(
+            v is not None for v in (opts.host, opts.port, opts.origin, opts.totp_mode)
+        )
+        changed = (
+            existing_settings.host != bind_host
+            or existing_settings.port != port
+            or existing_settings.origin != origin
+            or existing_settings.resolved_totp_mode != totp_mode
+        )
+        if explicit_override and changed:
+            raw_existing = config_path.read_text(encoding="utf-8")
+            updated_text = _render_toml(
+                raw_existing,
+                host=bind_host,
+                port=port,
+                origin=origin,
+                totp_mode=totp_mode,
+            )
+            if opts.dry_run:
+                log.info(
+                    f"  [DRY RUN] Would update {config_path} "
+                    f"(host={bind_host}, port={port}, origin={origin}, totp_mode={totp_mode})"
                 )
-                report.warnings.append(warn_msg)
-                log.info(f"  [!] {warn_msg}")
-        except OSError:
-            pass
+            else:
+                config_path.write_text(updated_text, encoding="utf-8")
+                log.info(
+                    f"  Updated configuration: {config_path} "
+                    f"(host={bind_host}, port={port}, origin={origin}, totp_mode={totp_mode})"
+                )
+        else:
+            log.info(f"  Existing configuration retained: {config_path}")
+            if not explicit_override:
+                bind_host = existing_settings.host
+                port = existing_settings.port
+                origin = existing_settings.origin
+                totp_mode = existing_settings.resolved_totp_mode
     else:
         tmpl_file = install_dir / "config" / "tester.toml.template"
         tmpl_text = (

@@ -919,7 +919,7 @@ if (-not (Test-Path $configPath)) {{
     $tmpl = [regex]::Replace($tmpl, '(?m)^host\\s*=.*$', "host = `"$BindHost`"")
     $tmpl = [regex]::Replace($tmpl, '(?m)^port\\s*=.*$', "port = $Port")
     $tmpl = [regex]::Replace($tmpl, '(?m)^origin\\s*=.*$', "origin = `"$primaryOrigin`"")
-    $tmpl = [regex]::Replace($tmpl, '(?ms)^allowed_origins\\s*=\\s*\\[.*?\\]', "allowed_origins = $allowedOriginsToml")
+    $tmpl = [regex]::Replace($tmpl, '(?m)^allowed_origins\\s*=\\s*\\[(?:"[^"]*"|''[^'']*''|#[^\\r\\n]*|[^\\]"''#])*\\]', "allowed_origins = $allowedOriginsToml")
     Set-Content -Path $configPath -Value $tmpl -Encoding UTF8
     Write-Host "  -> Created configuration at $configPath (host=$BindHost, port=$Port)" -ForegroundColor Green
 }} else {{
@@ -931,7 +931,7 @@ Get-NetFirewallRule -DisplayName "Tester Standalone Web Server (Port *)" -ErrorA
 $ruleName = "Tester Standalone Web Server (Port $Port)"
 New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow | Out-Null
 
-# Write runner script (do NOT hardcode TESTER_STATIC_DIR so launcher.go resolves it from release-state.json)
+# Write runner script (do NOT hardcode TESTER_STATIC_DIR or --host/--port so launcher.go & tester.toml stay authoritative)
 $runnerScript = "$InstallDir\\run-server.ps1"
 @"
 `$env:TESTER_DATA_DIR = "$DataDir"
@@ -939,12 +939,12 @@ $runnerScript = "$InstallDir\\run-server.ps1"
 `$env:PYTHONUNBUFFERED = "1"
 Set-Location "$InstallDir"
 if (Test-Path "$InstallDir\\harsha.exe") {{
-    & "$InstallDir\\harsha.exe" serve --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+    & "$InstallDir\\harsha.exe" serve --dir "$DataDir" *>> "$DataDir\\logs\\server.log"
 }} elseif (Test-Path "$InstallDir\\tester.exe") {{
-    & "$InstallDir\\tester.exe" serve --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+    & "$InstallDir\\tester.exe" serve --dir "$DataDir" *>> "$DataDir\\logs\\server.log"
 }} else {{
     `$env:TESTER_STATIC_DIR = "$InstallDir\\app\\dist"
-    & "$pythonExe" -m server.cli serve --dir "$DataDir" --host $BindHost --port $Port *>> "$DataDir\\logs\\server.log"
+    & "$pythonExe" -m server.cli serve --dir "$DataDir" *>> "$DataDir\\logs\\server.log"
 }}
 "@ | Set-Content -Path $runnerScript -Encoding UTF8
 
@@ -952,6 +952,12 @@ $adminScript = "$InstallDir\\setup-admin.ps1"
 @"
 `$env:TESTER_DATA_DIR = "$DataDir"
 `$env:TESTER_DATA_KEY_FILE = "$keyPath"
+`$port = $Port
+`$cfgPath = "$DataDir\\tester.toml"
+if (Test-Path `$cfgPath) {{
+    `$cfgText = Get-Content `$cfgPath -Raw
+    if (`$cfgText -match '(?m)^port\\s*=\\s*(\\d+)') {{ `$port = [int]`$matches[1] }}
+}}
 if (Test-Path "$InstallDir\\harsha.exe") {{
     & "$InstallDir\\harsha.exe" setup --dir "$DataDir"
 }} elseif (Test-Path "$InstallDir\\tester.exe") {{
@@ -959,8 +965,8 @@ if (Test-Path "$InstallDir\\harsha.exe") {{
 }} else {{
     & "$pythonExe" -m server.cli setup --dir "$DataDir"
 }}
-Write-Host "``nOpen locally on this server: http://127.0.0.1:$Port/setup (or http://localhost:$Port/setup)" -ForegroundColor Green
-Write-Host "Remote server? Forward the port via SSH: ssh -L $Port`:127.0.0.1:$Port <user>@<server>" -ForegroundColor Yellow
+Write-Host "``nOpen locally on this server: http://127.0.0.1:`$port/setup (or http://localhost:`$port/setup)" -ForegroundColor Green
+Write-Host "Remote server? Forward the port via SSH: ssh -L `$port`:127.0.0.1:`$port <user>@<server>" -ForegroundColor Yellow
 "@ | Set-Content -Path $adminScript -Encoding UTF8
 
 # Write install-manifest.json so `tester uninstall` knows exact resources created
@@ -1077,9 +1083,13 @@ $env:TESTER_DATA_KEY_FILE = "$DataDir\\data-key"
 $env:PYTHONUNBUFFERED = "1"
 $logFile = "$DataDir\\logs\\server.log"
 
+$serveArgs = @("--dir", $DataDir)
+if ($PSBoundParameters.ContainsKey("BindHost")) {{ $serveArgs += @("--host", $BindHost) }}
+if ($PSBoundParameters.ContainsKey("Port")) {{ $serveArgs += @("--port", "$Port") }}
+
 $cliExe = @("harsha.exe", "tester.exe") | ForEach-Object {{ Join-Path $root $_ }} | Where-Object {{ Test-Path $_ }} | Select-Object -First 1
 if ($cliExe) {{
-    & $cliExe --dir $DataDir --host $BindHost --port $Port *>> $logFile
+    & $cliExe @serveArgs *>> $logFile
 }} else {{
     $env:TESTER_STATIC_DIR = (Join-Path $root "app\\dist")
     $pythonExe = Join-Path $root "app\\runtime\\python.exe"
@@ -1089,7 +1099,7 @@ if ($cliExe) {{
     if (-not (Test-Path $pythonExe)) {{
         $pythonExe = "C:\\TesterApp\\.venv\\Scripts\\python.exe"
     }}
-    & $pythonExe -m server.cli --dir $DataDir --host $BindHost --port $Port *>> $logFile
+    & $pythonExe -m server.cli @serveArgs *>> $logFile
 }}
 """
     (scripts_dir / "run-server.ps1").write_text(run_server_ps1, encoding="utf-8")
@@ -1146,6 +1156,13 @@ if (Test-Path $manifestPath) {{
         if (-not $PSBoundParameters.ContainsKey("Port") -and $manifest.port) {{ $Port = [int]$manifest.port }}
         if ($manifest.key_file) {{ $keyFile = $manifest.key_file }}
         else {{ $keyFile = "$DataDir\\data-key" }}
+    }} catch {{}}
+}}
+$cfgPath = Join-Path $DataDir "tester.toml"
+if (-not $PSBoundParameters.ContainsKey("Port") -and (Test-Path $cfgPath)) {{
+    try {{
+        $cfgText = Get-Content $cfgPath -Raw
+        if ($cfgText -match '(?m)^port\\s*=\\s*(\\d+)') {{ $Port = [int]$matches[1] }}
     }} catch {{}}
 }}
 

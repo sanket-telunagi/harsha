@@ -398,12 +398,44 @@ def test_stop_existing_ignores_windows_kernel_pseudo_exe(tmp_path: Path, monkeyp
 
 
 def test_allowed_origins_and_config_mismatch_warning(tmp_path: Path) -> None:
-    from server.install import _allowed_origins_for
+    import msgspec
+
+    from server.install import _allowed_origins_for, _render_toml
 
     origins = _allowed_origins_for("0.0.0.0", 8787, "http://localhost:8787")
     assert "http://localhost:8787" in origins
     assert "http://127.0.0.1:8787" in origins
     assert "http://[::1]:8787" in origins
+
+    # Regression: template containing IPv6 bracketed origin ([::1]) must render valid TOML.
+    ipv6_template = (
+        'host = "0.0.0.0"\n'
+        "port = 8787\n"
+        'origin = "http://localhost:8787"\n'
+        "allowed_origins = [\n"
+        '    "http://localhost:8787",\n'
+        '    "http://127.0.0.1:8787",\n'
+        '    "http://[::1]:8787"\n'
+        "]\n"
+        "cookie_secure = false\n"
+        'totp_mode = "all"\n'
+    )
+    rendered = _render_toml(
+        ipv6_template,
+        host="0.0.0.0",
+        port=9090,
+        origin="http://localhost:9090",
+        totp_mode="admin",
+    )
+    parsed = msgspec.toml.decode(rendered.encode("utf-8"))
+    assert parsed["port"] == 9090
+    assert parsed["totp_mode"] == "admin"
+    assert parsed["cookie_secure"] is False
+    assert parsed["allowed_origins"] == [
+        "http://localhost:9090",
+        "http://127.0.0.1:9090",
+        "http://[::1]:9090",
+    ]
 
     lan_origins = _allowed_origins_for("10.0.0.5", 9000, "https://harsha.corp.internal")
     assert "https://harsha.corp.internal" in lan_origins
@@ -435,4 +467,109 @@ def test_allowed_origins_and_config_mismatch_warning(tmp_path: Path) -> None:
         is_tty=False,
     )
     assert code == 0, buf.getvalue()
-    assert any("differs from requested" in w for w in report.warnings)
+    updated = msgspec.toml.decode((data_dir / "tester.toml").read_bytes())
+    assert updated["host"] == "0.0.0.0"
+    assert updated["port"] == 8787
+    assert updated["origin"] == "http://localhost:8787"
+    assert updated["allowed_origins"] == [
+        "http://localhost:8787",
+        "http://127.0.0.1:8787",
+        "http://[::1]:8787",
+    ]
+
+
+def test_run_server_helper_defers_host_port_to_tester_toml(tmp_path: Path) -> None:
+    from server.install import _Logger, _write_windows_helpers
+
+    install_dir = tmp_path / "inst"
+    install_dir.mkdir()
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    key_path = data_dir / "data-key"
+    runner = _write_windows_helpers(
+        install_dir,
+        data_dir,
+        key_path,
+        host="0.0.0.0",
+        port=9191,
+        origin="http://localhost:9191",
+        dry_run=False,
+        log=_Logger(verbose=False, stream=io.StringIO()),
+    )
+    runner_text = runner.read_text(encoding="utf-8")
+    assert "--host" not in runner_text
+    assert "--port" not in runner_text
+    assert f'--dir "{data_dir}"' in runner_text
+
+    admin_text = (install_dir / "setup-admin.ps1").read_text(encoding="utf-8")
+    assert "tester.toml" in admin_text
+    assert "ssh -L" in admin_text
+
+
+def test_install_upgrade_without_flags_preserves_existing_custom_port(
+    tmp_path: Path,
+) -> None:
+    bundle = _make_bundle(tmp_path / "bundle")
+    install_dir = tmp_path / "inst"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True)
+    (data_dir / "tester.toml").write_text(
+        'host = "127.0.0.1"\n'
+        "port = 9191\n"
+        'origin = "http://127.0.0.1:9191"\n'
+        'allowed_origins = ["http://127.0.0.1:9191", "http://localhost:9191"]\n'
+        'totp_mode = "admin"\n',
+        encoding="utf-8",
+    )
+
+    probed: list[str] = []
+    code, report = run_install(
+        InstallOptions(
+            source_dir=bundle,
+            install_dir=install_dir,
+            data_dir=data_dir,
+            mode="service",
+            firewall=False,
+            yes=True,
+        ),
+        runner=_ok_runner([]),
+        is_admin_fn=lambda: True,
+        port_checker=lambda _h, _p: True,
+        ready_checker=lambda url, _t, _l: (probed.append(url), True)[1],
+        stream=io.StringIO(),
+        is_tty=False,
+    )
+    assert code == 0
+    assert report.healthy is True
+    assert probed == ["http://127.0.0.1:9191/api/ready"]
+    manifest = json.loads((install_dir / "install-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["port"] == 9191
+    assert manifest["origin"] == "http://127.0.0.1:9191"
+
+
+def test_install_fails_cleanly_on_corrupt_existing_tester_toml(tmp_path: Path) -> None:
+    bundle = _make_bundle(tmp_path / "bundle")
+    install_dir = tmp_path / "inst"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True)
+    (data_dir / "tester.toml").write_text(
+        'allowed_origins = ["http://localhost:8787"]:8787"\n',
+        encoding="utf-8",
+    )
+    buf = io.StringIO()
+    code, report = run_install(
+        InstallOptions(
+            source_dir=bundle,
+            install_dir=install_dir,
+            data_dir=data_dir,
+            mode="portable",
+            yes=True,
+        ),
+        runner=_ok_runner([]),
+        is_admin_fn=lambda: False,
+        port_checker=lambda _h, _p: True,
+        stream=buf,
+        is_tty=False,
+    )
+    assert code == 1
+    assert any("cannot be loaded" in e for e in report.errors)
