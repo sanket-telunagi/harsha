@@ -634,6 +634,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Build a cumulative non-WASM patch instead of a minimal delta",
     )
     build_parser.add_argument(
+        "--clean",
+        "--clear",
+        dest="clean",
+        action="store_true",
+        help="Delete all build output directories (target/ and build/, or --out-dir) quickly and exit",
+    )
+    build_parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -721,6 +728,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 key_id=args.key_id,
                 cumulative=args.cumulative,
                 verbose=args.verbose,
+                clean=args.clean,
             )
         )
     if args.command == "dev":

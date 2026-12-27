@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import ctypes
 import getpass
@@ -12,6 +13,7 @@ import re
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -337,11 +339,63 @@ def _tail_file(path: Path, lines: int = 30) -> str:
 
 
 def _copy_entry(src: Path, dst: Path) -> None:
-    if src.is_dir():
-        shutil.copytree(src, dst, dirs_exist_ok=True)
-    else:
+    if not src.is_dir():
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
+        return
+
+    # On Windows, multi-threaded robocopy is dramatically faster than single-threaded
+    # shutil.copytree for the ~15,000 small files in app/runtime/Lib/site-packages.
+    if os.name == "nt":
+        robocopy = shutil.which("robocopy")
+        if robocopy:
+            dst.mkdir(parents=True, exist_ok=True)
+            res = subprocess.run(
+                [
+                    robocopy,
+                    str(src),
+                    str(dst),
+                    "/E",
+                    "/MT:16",
+                    "/R:1",
+                    "/W:1",
+                    "/NFL",
+                    "/NDL",
+                    "/NJH",
+                    "/NJS",
+                    "/NP",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            # Robocopy exit codes 0-7 indicate success (bits 0-2: copied/extras/mismatches).
+            if res.returncode < 8:
+                return
+            raise RuntimeError(
+                f"robocopy failed (exit {res.returncode}) copying '{src}' -> '{dst}': "
+                f"{(res.stderr or res.stdout).strip()}"
+            )
+
+    # Portable parallel fallback (POSIX or environments without robocopy).
+    pairs: list[tuple[Path, Path]] = []
+    dirs: set[Path] = {dst}
+    for root, dirnames, filenames in os.walk(src):
+        rel = Path(root).relative_to(src)
+        target_root = dst / rel
+        dirs.add(target_root)
+        for d in dirnames:
+            dirs.add(target_root / d)
+        for fname in filenames:
+            pairs.append((Path(root) / fname, target_root / fname))
+    for d in sorted(dirs):
+        d.mkdir(parents=True, exist_ok=True)
+    if pairs:
+        workers = min(16, max(4, (os.cpu_count() or 4) * 2))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(shutil.copy2, s, d) for s, d in pairs]
+            for fut in futs:
+                fut.result()
 
 
 def _stage_and_swap(
@@ -379,8 +433,11 @@ def _stage_and_swap(
         for name in present:
             src = source_dir / name
             dst = staging / name
-            log.detail(f"  staging {name} ({_format_bytes(_path_size(src))})")
+            t0 = time.perf_counter()
+            if log.verbose:
+                log.detail(f"  staging {name} ({_format_bytes(_path_size(src))})...")
             _copy_entry(src, dst)
+            log.info(f"  Staged {name} in {time.perf_counter() - t0:.2f}s")
 
         # Validate staged payload before touching the live install.
         if (staging / "app").is_dir() and not (staging / "app" / "dist" / "index.html").is_file():
@@ -1023,8 +1080,9 @@ def run_install(
         log.info(f"  ERROR: {msg}")
         return 1, report
 
-    bundle_bytes = _path_size(source_dir)
-    needed_bytes = int(bundle_bytes * 1.5) + 100 * 1024 * 1024
+    # Skip full 15,000-file walk on dry-run; check conservative minimum free space without
+    # re-walking the entire tree twice on Windows.
+    needed_bytes = 900 * 1024 * 1024
     ok_disk, free_bytes = _check_disk_space(install_dir, needed_bytes)
     if free_bytes >= 0:
         log.detail(

@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -193,6 +194,17 @@ def _remove_path(path: Path) -> None:
             os.chmod(path, stat.S_IWRITE)
             path.unlink()
         return
+    # On Windows, native `rmdir /s /q` is significantly faster than shutil.rmtree
+    # for ~15,000 small files in app/runtime/Lib/site-packages.
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd.exe", "/c", f'rmdir /s /q "{path}"'],
+            cwd=tempfile.gettempdir(),
+            capture_output=True,
+            check=False,
+        )
+        if not path.exists():
+            return
     last_exc: OSError | None = None
     for attempt in range(5):
         try:
@@ -885,12 +897,14 @@ def _clear_data_and_key(
         else:
             log.detail(f"  $ {rm_display}")
             try:
-                for entry in sorted(data_dir.iterdir()):
-                    size = _path_size(entry)
-                    log.detail(f"    removing {entry} ({_format_bytes(size)})")
+                if log.verbose:
+                    for entry in sorted(data_dir.iterdir()):
+                        size = _path_size(entry)
+                        log.detail(f"    removing {entry} ({_format_bytes(size)})")
+                t0 = time.perf_counter()
                 _remove_path(data_dir)
                 report.paths_removed.append(data_dir)
-                log.info(f"  Removed data directory: {data_dir}")
+                log.info(f"  Removed data directory: {data_dir} ({time.perf_counter() - t0:.2f}s)")
             except OSError as exc:
                 report.errors.append(f"Failed to remove data directory {data_dir}: {exc}")
                 log.info(f"  ERROR: Could not remove {data_dir}: {exc}")
@@ -942,7 +956,15 @@ def _schedule_windows_self_delete(
     log: _Logger,
     report: UninstallReport,
 ) -> None:
-    cmd_str = f'ping -n 3 127.0.0.1 >nul & rmdir /s /q "{install_dir}"'
+    # Run from %TEMP% so cmd.exe never holds a directory handle on install_dir itself,
+    # and retry until tester.exe / harsha.exe / python.exe release their file locks.
+    cmd_str = (
+        f'ping -n 2 127.0.0.1 >nul & '
+        f'for /L %i in (1,1,15) do ('
+        f'if exist "{install_dir}" (rmdir /s /q "{install_dir}" >nul 2>&1 & '
+        f'if exist "{install_dir}" ping -n 2 127.0.0.1 >nul)'
+        f')'
+    )
     report.commands_run.append(f'cmd.exe /c "{cmd_str}"')
     log.info(f"  Scheduling delayed removal of locked install directory: {install_dir}")
     log.detail(f'  $ cmd.exe /c "{cmd_str}"')
@@ -951,6 +973,7 @@ def _schedule_windows_self_delete(
     )
     subprocess.Popen(
         ["cmd.exe", "/c", cmd_str],
+        cwd=tempfile.gettempdir(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -1007,11 +1030,13 @@ def _clear_install_dir(
 
     log.detail(f"  $ {rm_display}")
     try:
-        for entry in sorted(install_dir.iterdir()):
-            log.detail(f"    removing {entry} ({_format_bytes(_path_size(entry))})")
+        if log.verbose:
+            for entry in sorted(install_dir.iterdir()):
+                log.detail(f"    removing {entry} ({_format_bytes(_path_size(entry))})")
+        t0 = time.perf_counter()
         _remove_path(install_dir)
         report.paths_removed.append(install_dir)
-        log.info(f"  Removed install directory: {install_dir}")
+        log.info(f"  Removed install directory: {install_dir} ({time.perf_counter() - t0:.2f}s)")
     except OSError as exc:
         if os.name == "nt":
             _schedule_windows_self_delete(install_dir, log=log, report=report)

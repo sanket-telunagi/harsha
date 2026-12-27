@@ -151,6 +151,19 @@ def _remove_tree(path: Path, *, force: bool = False) -> None:
     if not path.exists():
         return
 
+    # Fast native delete on Windows (much faster than shutil.rmtree on ~15,000 files).
+    if os.name == "nt" and not force:
+        import tempfile
+
+        subprocess.run(
+            ["cmd.exe", "/c", f'rmdir /s /q "{path}"'],
+            cwd=tempfile.gettempdir(),
+            capture_output=True,
+            check=False,
+        )
+        if not path.exists():
+            return
+
     last_exc: PermissionError | None = None
     for attempt in range(5):
         try:
@@ -2012,8 +2025,31 @@ def run_build(
     key_id: str = "harsha-release-2026-01",
     cumulative: bool = False,
     verbose: bool = False,
+    clean: bool = False,
 ) -> int:
     repo_root = get_repo_root()
+    if clean:
+        t0 = time.perf_counter()
+        targets = (
+            [out_dir.resolve()]
+            if out_dir is not None
+            else [repo_root / "target", repo_root / "build"]
+        )
+        removed = 0
+        for p in targets:
+            if p.exists():
+                t_one = time.perf_counter()
+                print(f"[*] Removing {p} ...", flush=True)
+                _remove_tree(p, force=force)
+                print(f"[OK] Removed {p} ({format_duration(time.perf_counter() - t_one)})")
+                removed += 1
+            elif verbose:
+                print(f"[*] Not present (skipped): {p}")
+        if removed == 0:
+            print("[OK] Nothing to clean.")
+        else:
+            print(f"[OK] Clean complete in {format_duration(time.perf_counter() - t0)}.")
+        return 0
     base_out = out_dir or (repo_root / "target" / "release")
     base_out.mkdir(parents=True, exist_ok=True)
     resolved_origin = origin or _default_origin_for(host, port)
@@ -2292,6 +2328,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Emit a cumulative non-WASM patch instead of a minimal delta",
     )
     parser.add_argument(
+        "--clean",
+        "--clear",
+        dest="clean",
+        action="store_true",
+        help="Delete all build output directories (target/ and build/, or --out-dir) quickly and exit",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -2318,6 +2361,7 @@ def main(argv: list[str] | None = None) -> int:
         key_id=args.key_id,
         cumulative=args.cumulative,
         verbose=args.verbose,
+        clean=args.clean,
     )
 
 

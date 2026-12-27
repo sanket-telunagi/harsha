@@ -221,3 +221,33 @@ def test_uninstall_cli_accepts_global_and_subcommand_verbose(
         out = capsys.readouterr().out
         assert "[DRY RUN]" in out
         assert "Tester Uninstall" in out
+
+
+def test_windows_self_delete_uses_temp_cwd_and_retry_loop(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+    import tempfile
+
+    from server.uninstall import UninstallReport, _Logger, _schedule_windows_self_delete
+
+    captured: dict[str, object] = {}
+
+    def _fake_popen(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return None
+
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+    install_dir = tmp_path / "inst"
+    report = UninstallReport()
+    _schedule_windows_self_delete(
+        install_dir,
+        log=_Logger(verbose=True, stream=io.StringIO()),
+        report=report,
+    )
+
+    assert report.self_delete_scheduled is True
+    assert captured["kwargs"]["cwd"] == tempfile.gettempdir()
+    cmd_str = " ".join(captured["cmd"])
+    assert "for /L %i in (1,1,15)" in cmd_str
+    assert "rmdir /s /q" in cmd_str
+    assert str(install_dir) in cmd_str

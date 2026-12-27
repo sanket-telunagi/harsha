@@ -151,3 +151,18 @@ def test_all_targets_honor_custom_host_and_port(tmp_path: Path, monkeypatch: pyt
         text = (docker_dir / rel).read_text(encoding="utf-8")
         assert "8787" not in text, f"Found hardcoded 8787 in docker/{rel}"
         assert "9443" in text
+
+
+def test_build_clean_removes_out_dir(tmp_path: Path) -> None:
+    from server.build import run_build
+
+    target = tmp_path / "target_out"
+    (target / "release" / "nested").mkdir(parents=True)
+    (target / "release" / "nested" / "artifact.bin").write_bytes(b"12345")
+
+    rc = run_build(out_dir=target, clean=True, verbose=True)
+    assert rc == 0
+    assert not target.exists()
+
+    # Running again when nothing exists is a clean no-op
+    assert run_build(out_dir=target, clean=True) == 0
