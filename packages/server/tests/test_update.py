@@ -895,3 +895,81 @@ def test_start_scheduled_task_missing_gives_actionable_hint(
     assert "--service-name" in str(exc.value)
     assert "--no-restart" in str(exc.value)
 
+
+def test_apply_patch_rolls_back_state_and_launcher_on_start_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.update.service_control import ServiceController
+
+    install_dir, data_dir, priv_key, trust_bundle, base_manifest_path = (
+        _setup_install_and_keys(tmp_path)
+    )
+    (install_dir / "tester.exe").write_bytes(b"OLD_LAUNCHER")
+
+    target_rel = tmp_path / "target_rel"
+    _make_fake_release(
+        target_rel,
+        js_content=b"console.log('v2');",
+        py_content=b'__version__ = "0.1.0"\nVALUE = 2\n',
+    )
+    (target_rel / "tester.exe").write_bytes(b"NEW_LAUNCHER")
+
+    target_manifest = build_release_manifest(
+        target_rel,
+        repo_root=tmp_path,
+        base_version="0.1.0",
+        git_sha="bbb2222",
+        build_seq=11,
+        runtime_hash="b3:runtime_same",
+    )
+    patch_path = tmp_path / "upgrade.tpatch"
+    create_patch(
+        base_manifest_path=base_manifest_path,
+        target_manifest=target_manifest,
+        target_dir=target_rel,
+        repo_root=tmp_path,
+        out_path=patch_path,
+        private_key_path=priv_key,
+        key_id="k1",
+        cumulative=True,
+    )
+
+    # Also prove a cumulative patch applies even when active release differs from base_version
+    save_release_state(
+        install_dir,
+        ReleaseState(
+            active="0.1.0+aaa1111",
+            last_known_good="0.1.0+aaa1111",
+            highest_seen_seq=10,
+        ),
+    )
+
+    start_calls: list[int] = []
+
+    def _fail_first_start(self, _logger) -> None:
+        start_calls.append(1)
+        if len(start_calls) == 1:
+            raise RuntimeError("Simulated Start-ScheduledTask failure")
+
+    monkeypatch.setattr(ServiceController, "stop", lambda self, _logger: None)
+    monkeypatch.setattr(ServiceController, "start", _fail_first_start)
+
+    rc = apply_patch(
+        patch_path,
+        install_dir,
+        data_dir=data_dir,
+        trust_bundle_path=trust_bundle,
+        service_mode="windows-task",
+        service_name="CustomTask",
+        skip_preflight_import=True,
+        skip_db_backup=True,
+    )
+    assert rc == EXIT_ROLLED_BACK
+    st = load_release_state(install_dir)
+    assert st.pending is None
+    assert st.active == "0.1.0+aaa1111"
+    assert st.highest_seen_seq == 10
+    assert st.last_update_result == "rolled_back"
+    assert (install_dir / "tester.exe").read_bytes() == b"OLD_LAUNCHER"
+    assert len(start_calls) == 2
+

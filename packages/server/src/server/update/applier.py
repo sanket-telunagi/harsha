@@ -434,7 +434,8 @@ def verify_patch(
                 active_meta = json.loads(active_manifest_path.read_text(encoding="utf-8"))
                 base_ver = str(manifest.get("base_version") or "")
                 active_ver = str(active_meta.get("version") or state.active)
-                if base_ver and active_ver != base_ver:
+                patch_kind = str(manifest.get("kind") or "delta")
+                if patch_kind != "cumulative" and base_ver and active_ver != base_ver:
                     raise UpdateError(
                         f"Base version mismatch: patch expects {base_ver}, active is {active_ver}.",
                         EXIT_INCOMPATIBLE,
@@ -924,6 +925,13 @@ def apply_patch(
     patch_hash = ""
     key_id = ""
     backup_path: Path | None = None
+    staged_dir: Path | None = None
+    service_stopped = False
+    state_swapped = False
+    launcher_replaced = False
+    old_launcher_version = ""
+    prev_state_snapshot: ReleaseState | None = None
+    controller: ServiceController | None = None
 
     try:
         with UpdateLogger(verbose=verbose, log_file=log_path) as logger:
@@ -1126,25 +1134,38 @@ def apply_patch(
                 ready_url=resolved_ready_url,
                 service_name=resolved_service_name,
             )
+            prev_active = state.active
+            prev_lkg = state.last_known_good or state.active
+            prev_state_snapshot = ReleaseState(
+                active=state.active,
+                previous=state.previous,
+                last_known_good=state.last_known_good,
+                pending=state.pending,
+                boot_attempts=state.boot_attempts,
+                max_boot_attempts=state.max_boot_attempts,
+                highest_seen_seq=state.highest_seen_seq,
+                last_update_result=state.last_update_result,
+            )
             controller.stop(logger)
+            service_stopped = True
 
             if launcher_bytes is not None:
+                old_launcher_version = prev_active
                 _replace_launcher(
-                    resolved_install, launcher_bytes, state.active, logger
+                    resolved_install, launcher_bytes, prev_active, logger
                 )
+                launcher_replaced = True
 
             _retry_fs(lambda: os.replace(staged_dir, final_dir))
             logger.detail("RENAME", f"{staged_dir.name} -> {final_dir.name}")
 
-            prev_active = state.active
-            prev_lkg = state.last_known_good or state.active
             state.previous = prev_active
             state.active = safe_target_name
             state.pending = safe_target_name
             state.boot_attempts = 0
-            state.highest_seen_seq = max(state.highest_seen_seq, target_seq)
             state.last_update_result = "pending"
             save_release_state(resolved_install, state)
+            state_swapped = True
             logger.detail(
                 "SWAP",
                 f"release-state.json: pending={safe_target_name} (previous={prev_active or 'flat'}, seq={target_seq})",
@@ -1183,6 +1204,7 @@ def apply_patch(
                 state.pending = None
                 state.boot_attempts = 0
                 state.last_known_good = safe_target_name
+                state.highest_seen_seq = max(state.highest_seen_seq, target_seq)
                 state.last_update_result = "ok"
                 save_release_state(resolved_install, state)
                 _prune_old_releases(resolved_install, state, keep_releases, logger)
@@ -1289,7 +1311,9 @@ def apply_patch(
             },
         )
         # Clean up any leftover staging directory on pre-switch error.
-        if target_ver:
+        if staged_dir is not None and staged_dir.is_dir():
+            shutil.rmtree(staged_dir, ignore_errors=True)
+        elif target_ver:
             leftover = (
                 resolved_install
                 / "releases"
@@ -1298,6 +1322,49 @@ def apply_patch(
             if leftover.is_dir():
                 shutil.rmtree(leftover, ignore_errors=True)
         return exc.exit_code
+    except Exception as exc:
+        with UpdateLogger(verbose=verbose, log_file=log_path) as logger:
+            logger.error(f"Unexpected error during update: {exc}")
+            # Fail-safe rollback: if we already swapped state or stopped the service,
+            # restore the previous release state, launcher binary, and restart safely.
+            if state_swapped and prev_state_snapshot is not None:
+                try:
+                    prev_state_snapshot.pending = None
+                    prev_state_snapshot.boot_attempts = 0
+                    prev_state_snapshot.last_update_result = "rolled_back"
+                    save_release_state(resolved_install, prev_state_snapshot)
+                    logger.warn(
+                        f"Restored release-state.json to {prev_state_snapshot.active or 'flat'}."
+                    )
+                except Exception as st_exc:
+                    logger.error(f"Could not restore release-state.json: {st_exc}")
+            if launcher_replaced:
+                safe_old = (old_launcher_version or "prev").replace("+", "-").replace("/", "_")
+                for exe_name in ("tester.exe", "harsha.exe"):
+                    bak = resolved_install / f"{exe_name}.{safe_old}.old"
+                    if bak.is_file():
+                        with contextlib.suppress(OSError):
+                            _retry_fs(lambda b=bak, dst=resolved_install / exe_name: os.replace(b, dst))
+                            logger.warn(f"Restored {exe_name} from {bak.name}.")
+            if service_stopped and controller is not None:
+                with contextlib.suppress(Exception):
+                    controller.start(logger)
+                    logger.warn("Restarted previous service after failed update.")
+        if staged_dir is not None and staged_dir.is_dir():
+            shutil.rmtree(staged_dir, ignore_errors=True)
+        append_audit_entry(
+            resolved_install,
+            {
+                "action": "apply",
+                "outcome": "rolled_back" if state_swapped else "error",
+                "exit_code": EXIT_ROLLED_BACK if state_swapped else EXIT_CRITICAL,
+                "error": str(exc),
+                "to_version": target_ver,
+                "build_seq": target_seq,
+                "patch_blake3": patch_hash,
+            },
+        )
+        return EXIT_ROLLED_BACK if state_swapped else EXIT_CRITICAL
     finally:
         lock.release()
 
