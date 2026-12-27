@@ -1,6 +1,17 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { AlertCircle, ArrowRight, Check, GalleryVerticalEnd, Loader2, Users } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  Clock,
+  GalleryVerticalEnd,
+  KeyRound,
+  Loader2,
+  Plus,
+  Search,
+  Users,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AuthForm,
   AuthLayout,
@@ -9,14 +20,14 @@ import {
   Notice,
   PageIntro,
   PrimaryAction,
-  SummaryList,
-  TeamOption,
-  TeamOptionGroup,
   TextAction,
   TextField,
 } from "ui";
 import { get, post } from "@/api/client";
-import { UiSdkButton } from "@/components/ui-sdk/button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { AppLayout } from "@/shell/app-layout";
 import type {
@@ -28,230 +39,100 @@ import type {
   TeamJoinRequestsResponse,
   TeamsListResponse,
 } from "../api";
+import { CreateTeamDialog } from "../components/create-team-dialog";
 import { apiErrorState, formDataRecord } from "../form";
-import { clearSessionClientStorage, invalidateAuthStatus } from "../status";
+import { clearSessionClientStorage, fetchAuthStatus, invalidateAuthStatus } from "../status";
 
-export function ChooseTeamScreen() {
-  const navigate = useNavigate();
-  const [teams, setTeams] = useState<TeamInfo[]>([]);
-  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
-  const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState(false);
-  const [formMessage, setFormMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    void get<TeamsListResponse>("/api/teams")
-      .then((data) => {
-        setTeams(data.teams);
-        if (data.teams.length > 0 && data.teams[0]) {
-          setSelectedTeamId((curr) => curr || data.teams[0]!.id);
-        }
-      })
-      .catch((error: unknown) => {
-        const state = apiErrorState(error);
-        setFormMessage(state.formMessage);
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending || !selectedTeamId) return;
-    setPending(true);
-    setFormMessage(null);
-    void post<{ team: TeamInfo }>("/api/session/team", { teamId: selectedTeamId })
-      .then(async (result) => {
-        invalidateAuthStatus();
-        await navigate({ to: "/workspace", search: { team: result.team.id } });
-      })
-      .catch((error: unknown) => {
-        const state = apiErrorState(error);
-        setFormMessage(state.formMessage);
-      })
-      .finally(() => setPending(false));
+function extractInviteToken(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.searchParams.get("token")?.trim() ?? trimmed;
+  } catch {
+    const match = trimmed.match(/[?&]token=([^&#]+)/);
+    return match?.[1] ? decodeURIComponent(match[1]) : trimmed;
   }
-
-  return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-[24px] bg-white p-[24px] font-[family-name:var(--font-geist)] text-[#0a0a0a] antialiased md:p-[40px] dark:bg-[#09090b] dark:text-[#fafafa]">
-      <div className="w-full max-w-[384px]">
-        <div className="flex flex-col gap-[24px]">
-          <form onSubmit={handleSubmit} noValidate>
-            <div className="flex flex-col gap-[20px]">
-              <div className="flex flex-col items-center gap-[8px] text-center">
-                <div className="flex size-[32px] items-center justify-center rounded-[6px] text-[#0a0a0a] dark:text-[#fafafa]">
-                  <GalleryVerticalEnd className="size-[24px]" strokeWidth={1.75} />
-                </div>
-                <h1 className="text-[20px] leading-[28px] font-bold tracking-[-0.015em] text-[#0a0a0a] dark:text-[#fafafa]">
-                  Choose a team
-                </h1>
-                <p className="text-[13px] leading-[19px] font-normal text-[#737373] dark:text-[#a3a3a3]">
-                  Select one of the teams you are allowed to access.
-                </p>
-              </div>
-
-              {formMessage && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-[8px] rounded-[6px] border border-[#dc2626]/25 bg-[#dc2626]/[0.06] px-[12px] py-[10px] text-[13px] leading-[18px] text-[#dc2626] dark:border-[#ef4444]/30 dark:bg-[#ef4444]/10 dark:text-[#fca5a5]"
-                >
-                  <AlertCircle className="mt-[1px] size-[15px] shrink-0" />
-                  <span>{formMessage}</span>
-                </div>
-              )}
-
-              <div className="flex flex-col gap-[12px]">
-                {loading ? (
-                  <div className="flex items-center justify-center gap-[8px] rounded-[6px] border border-[#e5e5e5] py-[20px] text-[13px] text-[#737373] dark:border-white/15 dark:text-[#a3a3a3]">
-                    <Loader2 className="size-[15px] animate-spin" />
-                    <span>Loading teams…</span>
-                  </div>
-                ) : teams.length > 0 ? (
-                  <fieldset className="flex flex-col gap-[8px]">
-                    <legend className="sr-only">Authorized teams</legend>
-                    {teams.map((team) => {
-                      const selected = team.id === selectedTeamId;
-                      return (
-                        <label
-                          key={team.id}
-                          className={cn(
-                            "flex cursor-pointer items-start gap-[12px] rounded-[6px] border px-[12px] py-[10px] transition-colors",
-                            selected
-                              ? "border-[#171717] bg-[#f5f5f5]/70 dark:border-[#e5e5e5] dark:bg-white/[0.06]"
-                              : "border-[#e5e5e5] bg-transparent hover:bg-[#f5f5f5]/40 dark:border-white/15 dark:hover:bg-white/[0.03]",
-                          )}
-                        >
-                          <input
-                            type="radio"
-                            name="team"
-                            value={team.id}
-                            checked={selected}
-                            onChange={() => setSelectedTeamId(team.id)}
-                            className="sr-only"
-                          />
-                          <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-                            <div className="flex items-center gap-[8px]">
-                              <span className="truncate text-[14px] font-medium text-[#0a0a0a] dark:text-[#fafafa]">
-                                {team.name}
-                              </span>
-                              {team.role && (
-                                <span className="shrink-0 rounded-[4px] border border-[#e5e5e5] px-[6px] py-[1px] text-[11px] font-medium text-[#737373] capitalize dark:border-white/15 dark:text-[#a3a3a3]">
-                                  {team.role}
-                                </span>
-                              )}
-                            </div>
-                            {team.description && (
-                              <span className="text-[12px] leading-[17px] text-[#737373] dark:text-[#a3a3a3]">
-                                {team.description}
-                              </span>
-                            )}
-                          </div>
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "mt-[2px] flex size-[18px] shrink-0 items-center justify-center rounded-full border",
-                              selected
-                                ? "border-[#171717] bg-[#171717] text-[#fafafa] dark:border-[#e5e5e5] dark:bg-[#e5e5e5] dark:text-[#171717]"
-                                : "border-[#d4d4d4] dark:border-white/25",
-                            )}
-                          >
-                            {selected && <Check className="size-[11px]" strokeWidth={2.5} />}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </fieldset>
-                ) : (
-                  <div className="flex flex-col items-center gap-[6px] rounded-[6px] border border-dashed border-[#e5e5e5] px-[16px] py-[20px] text-center dark:border-white/15">
-                    <Users className="size-[18px] text-[#737373] dark:text-[#a3a3a3]" />
-                    <p className="text-[13px] font-medium text-[#0a0a0a] dark:text-[#fafafa]">
-                      No teams yet
-                    </p>
-                    <p className="text-[12px] text-[#737373] dark:text-[#a3a3a3]">
-                      Request to join an existing team or create a new one below.
-                    </p>
-                  </div>
-                )}
-
-                <UiSdkButton
-                  type="submit"
-                  size="md"
-                  className="mt-[4px] w-full"
-                  disabled={pending || loading || teams.length === 0 || !selectedTeamId}
-                >
-                  {pending && <Loader2 className="size-[15px] animate-spin" />}
-                  <span>{pending ? "Continuing…" : "Continue to workspace"}</span>
-                </UiSdkButton>
-              </div>
-            </div>
-          </form>
-
-          <div className="flex flex-col gap-[8px]">
-            <UiSdkButton
-              variant="outline"
-              size="md"
-              className="w-full justify-between"
-              onClick={() => {
-                void navigate({ to: "/teams/pending" });
-              }}
-            >
-              <span>Find &amp; request to join teams</span>
-              <ArrowRight className="size-[15px]" aria-hidden="true" />
-            </UiSdkButton>
-            <UiSdkButton
-              variant="outline"
-              size="md"
-              className="w-full justify-between"
-              onClick={() => {
-                void navigate({ to: "/teams/new" });
-              }}
-            >
-              <span>Create a new team</span>
-              <ArrowRight className="size-[15px]" aria-hidden="true" />
-            </UiSdkButton>
-          </div>
-
-          <p className="flex items-center justify-center gap-[10px] px-[24px] text-center text-[13px] leading-[20px] text-[#737373] dark:text-[#a3a3a3]">
-            <span className="font-medium text-[#0a0a0a] dark:text-[#fafafa]">harsha</span>
-            <span aria-hidden="true" className="text-[#d4d4d4] dark:text-white/25">
-              |
-            </span>
-            <span>Team workspace</span>
-          </p>
-        </div>
-      </div>
-    </div>
-  );
 }
 
-export function TeamAccessPendingScreen() {
+interface TeamHubProps {
+  initialTab?: "my-teams" | "browse" | "requests";
+  openCreateOnMount?: boolean;
+}
+
+function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
   const navigate = useNavigate();
+  const [teams, setTeams] = useState<TeamInfo[]>([]);
   const [availableTeams, setAvailableTeams] = useState<AvailableTeamRow[]>([]);
   const [myRequests, setMyRequests] = useState<JoinRequestInfo[]>([]);
-  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [pending, setPending] = useState(false);
-  const [formMessage, setFormMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [validationErrors, setValidationErrors] = useState<Record<string, string | string[]>>({});
+  const [allowCreateTeam, setAllowCreateTeam] = useState(true);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
 
-  const loadData = (query = searchQuery) => {
+  const [loading, setLoading] = useState(true);
+  const [selectingId, setSelectingId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"my-teams" | "browse" | "requests">(
+    initialTab ?? "my-teams",
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [createOpen, setCreateOpen] = useState(openCreateOnMount);
+
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteInput, setInviteInput] = useState("");
+  const [acceptingInvite, setAcceptingInvite] = useState(false);
+
+  const [requestingTeamId, setRequestingTeamId] = useState<string | null>(null);
+  const [requestNote, setRequestNote] = useState("");
+  const [submittingTeamId, setSubmittingTeamId] = useState<string | null>(null);
+  const [formMessage, setFormMessage] = useState<string | null>(null);
+
+  const loadAll = useCallback(async (query = "") => {
     const q = query.trim() ? `?search=${encodeURIComponent(query.trim())}` : "";
-    void get<AvailableTeamsResponse>(`/api/teams/available${q}`)
-      .then((data) => {
-        setAvailableTeams(data.teams);
-        if (!selectedTeamId && data.teams.length > 0) {
-          const firstEligible = data.teams.find((t) => t.requestStatus !== "pending");
-          if (firstEligible) setSelectedTeamId(firstEligible.id);
-        }
-      })
-      .catch(() => {});
-    void get<TeamJoinRequestsResponse>("/api/teams/join-requests/mine")
-      .then((data) => setMyRequests(data.requests))
-      .catch(() => {});
-  };
+    const [teamsRes, availRes, reqRes, statusRes] = await Promise.allSettled([
+      get<TeamsListResponse>("/api/teams"),
+      get<AvailableTeamsResponse>(`/api/teams/available${q}`),
+      get<TeamJoinRequestsResponse>("/api/teams/join-requests/mine"),
+      fetchAuthStatus(),
+    ]);
+
+    let loadedTeams: TeamInfo[] = [];
+    if (teamsRes.status === "fulfilled") {
+      loadedTeams = teamsRes.value.teams;
+      setTeams(loadedTeams);
+    }
+    if (availRes.status === "fulfilled") {
+      setAvailableTeams(availRes.value.teams);
+    }
+    if (reqRes.status === "fulfilled") {
+      setMyRequests(reqRes.value.requests);
+    }
+    if (statusRes.status === "fulfilled") {
+      setAllowCreateTeam(Boolean(statusRes.value.allowCreateTeam));
+      const u = statusRes.value.user;
+      setIsPlatformAdmin(Boolean(u && "platformRole" in u && u.platformRole === "admin"));
+    }
+    return loadedTeams;
+  }, []);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    void loadAll()
+      .then((loadedTeams) => {
+        if (!active) return;
+        if (!initialTab) {
+          setActiveTab(loadedTeams.length > 0 ? "my-teams" : "browse");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialTab, loadAll]);
+
+  // Background poll when user has no teams yet so owner approval enters seamlessly
+  useEffect(() => {
+    if (loading || teams.length > 0) return;
     const interval = setInterval(() => {
       void get<TeamsListResponse>("/api/teams")
         .then(async (res) => {
@@ -261,165 +142,457 @@ export function TeamAccessPendingScreen() {
           }
         })
         .catch(() => {});
-      loadData();
-    }, 3000);
+      void loadAll(searchQuery);
+    }, 4000);
     return () => clearInterval(interval);
-  }, []);
+  }, [loading, teams.length, loadAll, navigate, searchQuery]);
 
-  const selectedTeam = availableTeams.find((t) => t.id === selectedTeamId);
+  const handleSelectTeam = (teamId: string) => {
+    if (selectingId) return;
+    setSelectingId(teamId);
+    setFormMessage(null);
+    void post<{ team: TeamInfo }>("/api/session/team", { teamId })
+      .then(async (result) => {
+        invalidateAuthStatus();
+        await navigate({ to: "/workspace", search: { team: result.team.id } });
+      })
+      .catch((error: unknown) => {
+        const state = apiErrorState(error);
+        setFormMessage(state.formMessage ?? "Could not enter team workspace.");
+      })
+      .finally(() => setSelectingId(null));
+  };
+
+  const handleDirectJoin = (team: AvailableTeamRow) => {
+    if (submittingTeamId) return;
+    setSubmittingTeamId(team.id);
+    setFormMessage(null);
+    void post<{ team: TeamInfo }>(`/api/teams/${team.id}/join`, {})
+      .then(async (res) => {
+        invalidateAuthStatus();
+        toast.success(`Joined "${res.team.name}".`);
+        await navigate({ to: "/workspace", search: { team: res.team.id } });
+      })
+      .catch((error: unknown) => {
+        const state = apiErrorState(error);
+        setFormMessage(state.formMessage ?? "Could not join team.");
+      })
+      .finally(() => setSubmittingTeamId(null));
+  };
+
+  const handleSendRequest = (team: AvailableTeamRow) => {
+    if (submittingTeamId) return;
+    setSubmittingTeamId(team.id);
+    setFormMessage(null);
+    void post<{ request: JoinRequestInfo }>(`/api/teams/${team.id}/join-requests`, {
+      message: requestNote.trim(),
+    })
+      .then(() => {
+        toast.success(`Join request sent to "${team.name}".`);
+        setRequestingTeamId(null);
+        setRequestNote("");
+        void loadAll(searchQuery);
+      })
+      .catch((error: unknown) => {
+        const state = apiErrorState(error);
+        setFormMessage(state.formMessage ?? "Could not send join request.");
+      })
+      .finally(() => setSubmittingTeamId(null));
+  };
+
+  const handleAcceptInvite = (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = extractInviteToken(inviteInput);
+    if (!token || acceptingInvite) return;
+    setAcceptingInvite(true);
+    setFormMessage(null);
+    void post<{ team: TeamInfo }>("/api/invitations/accept", { token })
+      .then(async (res) => {
+        invalidateAuthStatus();
+        toast.success(`Joined "${res.team.name}".`);
+        await post<{ team: TeamInfo }>("/api/session/team", { teamId: res.team.id });
+        await navigate({ to: "/workspace", search: { team: res.team.id } });
+      })
+      .catch((error: unknown) => {
+        const state = apiErrorState(error);
+        setFormMessage(state.formMessage ?? "Invalid or expired invite link.");
+      })
+      .finally(() => setAcceptingInvite(false));
+  };
+
+  const handleSearch = (val: string) => {
+    setSearchQuery(val);
+    void loadAll(val);
+  };
+
   const pendingRequests = myRequests.filter((r) => r.status === "pending");
+  const canCreate = allowCreateTeam || isPlatformAdmin;
+
+  const tabs: { id: "my-teams" | "browse" | "requests"; label: string }[] = [
+    ...(teams.length > 0 ? [{ id: "my-teams" as const, label: `Your teams (${teams.length})` }] : []),
+    { id: "browse", label: "Browse teams" },
+    {
+      id: "requests",
+      label: pendingRequests.length > 0 ? `My requests (${pendingRequests.length})` : "My requests",
+    },
+  ];
+
+  const resolvedTab =
+    activeTab === "my-teams" && teams.length === 0 ? "browse" : activeTab;
 
   return (
-    <AuthLayout>
-      <PageIntro
-        eyebrow="Account active"
-        title="Team access pending"
-        description="Your account is active, but it is not assigned to an active team."
-      />
-      {formMessage && <FormMessage>{formMessage}</FormMessage>}
-      {successMessage && <Notice title="Update">{successMessage}</Notice>}
+    <div className="flex min-h-svh flex-col items-center justify-center bg-canvas p-24 text-primary antialiased md:p-40">
+      <div className="flex w-full max-w-[540px] flex-col gap-20">
+        {/* Header */}
+        <div className="flex flex-col items-center gap-8 text-center">
+          <div className="flex size-36 items-center justify-center rounded-control border border-line bg-subtle text-primary">
+            <GalleryVerticalEnd className="size-18" strokeWidth={1.75} />
+          </div>
+          <h1 className="text-[22px] font-bold tracking-[-0.015em] text-primary">
+            {teams.length > 0 ? "Choose a team" : "Join or create a team"}
+          </h1>
+          <p className="text-body text-secondary max-w-[420px]">
+            {teams.length > 0
+              ? "Pick a workspace to continue, browse more teams, or start a new one."
+              : "Teams keep your databases, tunnels, and API collections organized and private."}
+          </p>
+        </div>
 
-      {pendingRequests.length > 0 && (
-        <SummaryList
-          label="Pending access requests"
-          emptyMessage=""
-          items={pendingRequests.map((req) => ({
-            id: req.id,
-            title: req.teamName,
-            detail: `Submitted on ${new Date(req.createdAt).toLocaleDateString()} · Waiting for team owner approval`,
-          }))}
-        />
-      )}
-
-      <div className="flex flex-col gap-10">
-        <TextField
-          name="search"
-          type="search"
-          label="Search teams"
-          placeholder="Filter by team name or description"
-          value={searchQuery}
-          onChange={(val) => {
-            setSearchQuery(val);
-            loadData(val);
-          }}
-        />
-
-        {availableTeams.length > 0 ? (
-          <AuthForm
-            validationErrors={validationErrors}
-            onSubmit={(event) => {
-              event.preventDefault();
-              const body = formDataRecord(event.currentTarget);
-              const targetTeamId = (body.team as string) || selectedTeamId;
-              const targetTeam = availableTeams.find((t) => t.id === targetTeamId);
-              if (!targetTeam) return;
-
-              setPending(true);
-              setFormMessage(null);
-              setSuccessMessage(null);
-              setValidationErrors({});
-
-              if (targetTeam.canDirectJoin) {
-                // Direct join for open teams
-                void post<{ team: TeamInfo }>(`/api/teams/${targetTeam.id}/join`, {})
-                  .then(async (res) => {
-                    invalidateAuthStatus();
-                    await navigate({ to: "/workspace", search: { team: res.team.id } });
-                  })
-                  .catch((error: unknown) => {
-                    const state = apiErrorState(error);
-                    setFormMessage(state.formMessage);
-                    setValidationErrors(state.validationErrors);
-                  })
-                  .finally(() => setPending(false));
-              } else {
-                // Request access for approval-required teams
-                void post<{ request: JoinRequestInfo }>(
-                  `/api/teams/${targetTeam.id}/join-requests`,
-                  {
-                    message: body.message ?? "",
-                  },
-                )
-                  .then(() => {
-                    setSuccessMessage("Your join request was sent to the team owner.");
-                    loadData();
-                  })
-                  .catch((error: unknown) => {
-                    const state = apiErrorState(error);
-                    setFormMessage(state.formMessage);
-                    setValidationErrors(state.validationErrors);
-                  })
-                  .finally(() => setPending(false));
-              }
-            }}
+        {/* Action bar: Create team + Join with invite */}
+        <div className="flex flex-wrap items-center justify-center gap-8">
+          {canCreate ? (
+            <Button size="md" onClick={() => setCreateOpen(true)}>
+              <Plus className="size-15" />
+              <span>Create team</span>
+            </Button>
+          ) : (
+            <Badge variant="secondary" className="h-32 px-12 text-caption">
+              Team creation is managed by your admin
+            </Badge>
+          )}
+          <Button
+            variant="outline"
+            size="md"
+            onClick={() => setInviteOpen((prev) => !prev)}
           >
-            <TeamOptionGroup
-              name="team"
-              aria-label="Available teams"
-              value={selectedTeamId}
-              onChange={setSelectedTeamId}
-              isRequired
+            <KeyRound className="size-14" />
+            <span>Join with invite</span>
+          </Button>
+        </div>
+
+        {/* Inline invite code / link drawer */}
+        {inviteOpen && (
+          <form
+            onSubmit={handleAcceptInvite}
+            className="flex flex-col gap-8 rounded-control border border-line bg-subtle/40 p-12 sm:flex-row sm:items-center"
+          >
+            <Input
+              value={inviteInput}
+              onChange={(e) => setInviteInput(e.target.value)}
+              placeholder="Paste invite link or token…"
+              className="flex-1"
+              autoFocus
+              aria-label="Invite link or token"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={acceptingInvite || !inviteInput.trim()}
             >
-              {availableTeams.map((team) => {
-                let badge = "Requires approval";
-                if (team.requestStatus === "pending") {
-                  badge = "Request pending approval";
-                } else if (team.canDirectJoin) {
-                  badge = "Open team · Join directly";
-                } else if (team.allowedDomains) {
-                  badge = `Restricted to @${team.allowedDomains}`;
-                }
-
-                return (
-                  <TeamOption
-                    key={team.id}
-                    value={team.id}
-                    title={team.name}
-                    description={`${badge}${team.description ? ` · ${team.description}` : ""}`}
-                  />
-                );
-              })}
-            </TeamOptionGroup>
-
-            {selectedTeam && !selectedTeam.canDirectJoin && (
-              <TextField
-                name="message"
-                label="Note for team owner"
-                autoComplete="off"
-                description="Optional. Let the owner know who you are and why you need access."
-              />
-            )}
-
-            <PrimaryAction isDisabled={pending || availableTeams.length === 0}>
-              {pending
-                ? "Processing…"
-                : selectedTeam?.canDirectJoin
-                  ? "Join team directly"
-                  : "Request to join team"}
-            </PrimaryAction>
-          </AuthForm>
-        ) : (
-          <Notice title="No matching teams found">
-            {searchQuery
-              ? "No teams match your search term. Clear your search or contact your administrator."
-              : "There are no discoverable teams currently available. Contact an administrator to create a team or invite you."}
-          </Notice>
+              {acceptingInvite && <Loader2 className="size-13 animate-spin" />}
+              <span>Join</span>
+            </Button>
+          </form>
         )}
+
+        {formMessage && (
+          <div
+            role="alert"
+            className="flex items-start gap-8 rounded-control border border-line-error/30 bg-line-error/10 px-12 py-10 text-caption text-line-error"
+          >
+            <AlertCircle className="mt-2 size-15 shrink-0" />
+            <span>{formMessage}</span>
+          </div>
+        )}
+
+        {/* Main hub card */}
+        <div className="overflow-hidden rounded-xl border border-line bg-canvas shadow-xs">
+          {/* Segmented tabs */}
+          <div className="flex items-center gap-4 border-b border-line bg-subtle/50 px-12 py-8">
+            {tabs.map((tab) => {
+              const active = resolvedTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "h-28 rounded-control px-12 text-caption font-medium transition-colors cursor-pointer",
+                    active
+                      ? "bg-canvas text-primary shadow-2xs border border-line"
+                      : "text-secondary hover:text-primary hover:bg-subtle",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="p-16">
+            {loading ? (
+              <div className="flex items-center justify-center gap-8 py-28 text-caption text-secondary">
+                <Loader2 className="size-15 animate-spin" />
+                <span>Loading teams…</span>
+              </div>
+            ) : resolvedTab === "my-teams" ? (
+              <div className="flex flex-col gap-8">
+                {teams.map((team) => {
+                  const busy = selectingId === team.id;
+                  return (
+                    <button
+                      key={team.id}
+                      type="button"
+                      disabled={selectingId !== null}
+                      onClick={() => handleSelectTeam(team.id)}
+                      className="group flex w-full items-center justify-between gap-12 rounded-control border border-line bg-canvas px-14 py-12 text-left transition-colors hover:border-line-focus hover:bg-subtle/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-8">
+                          <span className="truncate text-label-strong text-primary">
+                            {team.name}
+                          </span>
+                          {team.role && (
+                            <Badge variant="secondary" className="capitalize">
+                              {team.role}
+                            </Badge>
+                          )}
+                        </div>
+                        {team.description && (
+                          <p className="mt-2 truncate text-caption text-secondary">
+                            {team.description}
+                          </p>
+                        )}
+                      </div>
+                      <span className="flex size-24 shrink-0 items-center justify-center text-secondary transition-transform group-hover:translate-x-2 group-hover:text-primary">
+                        {busy ? (
+                          <Loader2 className="size-14 animate-spin" />
+                        ) : (
+                          <ArrowRight className="size-15" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : resolvedTab === "browse" ? (
+              <div className="flex flex-col gap-12">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-10 size-14 -translate-y-1/2 text-secondary" />
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => handleSearch(e.target.value)}
+                    placeholder="Search available teams…"
+                    className="pl-30"
+                    aria-label="Search available teams"
+                  />
+                </div>
+
+                {availableTeams.length > 0 ? (
+                  <div className="flex flex-col gap-8">
+                    {availableTeams.map((team) => {
+                      const isPending = team.requestStatus === "pending";
+                      const isBusy = submittingTeamId === team.id;
+                      const showNoteBox = requestingTeamId === team.id;
+
+                      return (
+                        <div
+                          key={team.id}
+                          className="flex flex-col gap-10 rounded-control border border-line bg-canvas p-12"
+                        >
+                          <div className="flex flex-col gap-8 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-6">
+                                <span className="truncate text-label-strong text-primary">
+                                  {team.name}
+                                </span>
+                                {isPending ? (
+                                  <Badge variant="amber">
+                                    <Clock className="size-11" />
+                                    Pending
+                                  </Badge>
+                                ) : team.canDirectJoin ? (
+                                  <Badge variant="sage">Open</Badge>
+                                ) : (
+                                  <Badge variant="secondary">Approval required</Badge>
+                                )}
+                                {team.allowedDomains && (
+                                  <Badge variant="outline">@{team.allowedDomains}</Badge>
+                                )}
+                              </div>
+                              {team.description && (
+                                <p className="mt-4 text-caption text-secondary">
+                                  {team.description}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="shrink-0">
+                              {isPending ? (
+                                <Button variant="outline" size="sm" disabled>
+                                  <Check className="size-13" />
+                                  <span>Requested</span>
+                                </Button>
+                              ) : team.canDirectJoin ? (
+                                <Button
+                                  size="sm"
+                                  disabled={isBusy}
+                                  onClick={() => handleDirectJoin(team)}
+                                >
+                                  {isBusy && <Loader2 className="size-13 animate-spin" />}
+                                  <span>Join</span>
+                                </Button>
+                              ) : (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setRequestingTeamId(showNoteBox ? null : team.id);
+                                    setRequestNote("");
+                                  }}
+                                >
+                                  <span>{showNoteBox ? "Cancel" : "Request access"}</span>
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+
+                          {showNoteBox && !isPending && (
+                            <div className="flex flex-col gap-8 border-t border-line pt-10 sm:flex-row">
+                              <Input
+                                value={requestNote}
+                                onChange={(e) => setRequestNote(e.target.value)}
+                                placeholder="Optional note for the team owner…"
+                                className="flex-1"
+                                autoFocus
+                              />
+                              <Button
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => handleSendRequest(team)}
+                              >
+                                {isBusy && <Loader2 className="size-13 animate-spin" />}
+                                <span>Send request</span>
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-6 rounded-control border border-dashed border-line px-16 py-24 text-center">
+                    <Users className="size-18 text-secondary" />
+                    <p className="text-body font-medium text-primary">
+                      {searchQuery.trim() ? "No matching teams" : "No discoverable teams yet"}
+                    </p>
+                    <p className="text-caption text-secondary max-w-[340px]">
+                      {searchQuery.trim()
+                        ? "Try a different search term or ask for an invite link."
+                        : canCreate
+                          ? "Create the first team above, or paste an invite link if you received one."
+                          : "Ask a team owner for an invite link or wait for an administrator to add you."}
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-8">
+                {pendingRequests.length > 0 ? (
+                  pendingRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex items-center justify-between gap-12 rounded-control border border-line bg-canvas px-14 py-12"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-label-strong text-primary">{req.teamName}</p>
+                        <p className="mt-2 text-caption text-secondary">
+                          Sent {new Date(req.createdAt).toLocaleDateString()} · Waiting for owner
+                          approval
+                        </p>
+                      </div>
+                      <Badge variant="amber">
+                        <Clock className="size-11" />
+                        Pending
+                      </Badge>
+                    </div>
+                  ))
+                ) : (
+                  <div className="flex flex-col items-center gap-6 rounded-control border border-dashed border-line px-16 py-24 text-center">
+                    <Clock className="size-18 text-secondary" />
+                    <p className="text-body font-medium text-primary">No pending requests</p>
+                    <p className="text-caption text-secondary">
+                      Requests you send from Browse teams will appear here until approved.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer links */}
+        <div className="flex items-center justify-between text-caption text-secondary px-4">
+          <div className="flex items-center gap-8">
+            <span className="font-medium text-primary">harsha</span>
+            <span aria-hidden="true">|</span>
+            <span>Team workspace</span>
+          </div>
+          <div className="flex items-center gap-12">
+            {isPlatformAdmin && (
+              <button
+                type="button"
+                onClick={() => void navigate({ to: "/admin" })}
+                className="hover:text-primary transition-colors cursor-pointer"
+              >
+                Admin
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                void post("/api/auth/sign-out").finally(() => {
+                  clearSessionClientStorage();
+                  invalidateAuthStatus();
+                  void navigate({ to: "/sign-in" });
+                });
+              }}
+              className="hover:text-primary transition-colors cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
       </div>
 
-      <TextAction
-        onPress={() => {
-          void post("/api/auth/sign-out").finally(() => {
-            clearSessionClientStorage();
-            invalidateAuthStatus();
-            void navigate({ to: "/sign-in" });
-          });
+      <CreateTeamDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreatedAndEnter={(team) => {
+          void navigate({ to: "/workspace", search: { team: team.id } });
         }}
-      >
-        Sign out
-      </TextAction>
-    </AuthLayout>
+      />
+    </div>
   );
+}
+
+export function ChooseTeamScreen() {
+  return <TeamHub />;
+}
+
+export function TeamAccessPendingScreen() {
+  return <TeamHub initialTab="browse" />;
 }
 
 export function CreateFirstTeamScreen() {

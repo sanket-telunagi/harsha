@@ -20,7 +20,7 @@ export function SidebarContent({ className = "", ...props }: HTMLAttributes<HTML
   return (
     <div
       className={cn(
-        "flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden no-scrollbar",
         className,
       )}
       {...props}

@@ -29,6 +29,7 @@ import type {
   UpdatePlatformSettingsRequest,
 } from "../api";
 import { BackupMigrationTab } from "../components/backup-migration-tab";
+import { ModuleCapabilitiesTab } from "../components/module-capabilities-tab";
 import { DevResetButton } from "../dev-reset";
 import { apiErrorState } from "../form";
 import { invalidateAuthStatus } from "../status";
@@ -38,7 +39,15 @@ function formatInitializedAt(ms: number | null): string {
   return new Date(ms).toLocaleString();
 }
 
-type TabKey = "overview" | "teams" | "users" | "storage" | "backup" | "policies" | "mcp";
+type TabKey =
+  | "overview"
+  | "teams"
+  | "users"
+  | "storage"
+  | "backup"
+  | "policies"
+  | "modules"
+  | "mcp";
 
 function argumentTemplate(tool: AdminMcpToolItem | undefined): string {
   const properties = tool?.inputSchema.properties ?? {};
@@ -1351,7 +1360,9 @@ export function AdminDashboardScreen() {
   useEffect(() => {
     if (
       searchTab &&
-      ["overview", "teams", "users", "storage", "backup", "mcp", "policies"].includes(searchTab)
+      ["overview", "teams", "users", "storage", "backup", "mcp", "policies", "modules"].includes(
+        searchTab,
+      )
     ) {
       setActiveTab(searchTab as TabKey);
     }
@@ -1475,6 +1486,7 @@ export function AdminDashboardScreen() {
                 <TabsTrigger value="storage">Storage & Security</TabsTrigger>
                 <TabsTrigger value="backup">Backup &amp; Migration</TabsTrigger>
                 <TabsTrigger value="policies">Policies & New Members</TabsTrigger>
+                <TabsTrigger value="modules">Modules &amp; Access</TabsTrigger>
                 <TabsTrigger value="mcp">MCP Tools</TabsTrigger>
               </TabsList>
             </Tabs>
@@ -1791,6 +1803,9 @@ export function AdminDashboardScreen() {
 
             {/* TAB: Policies & New Members */}
             {activeTab === "policies" && <PlatformPoliciesTab />}
+
+            {/* TAB: Modules & Access (RBAC / Sidebar visibility) */}
+            {activeTab === "modules" && <ModuleCapabilitiesTab />}
 
             {/* TAB: MCP Tools Testing */}
             {activeTab === "mcp" && <McpTestingSuite />}

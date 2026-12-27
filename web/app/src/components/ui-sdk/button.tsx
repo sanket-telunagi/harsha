@@ -9,7 +9,7 @@ const variants: Record<UiSdkButtonVariant, string> = {
   default:
     "bg-[#171717] text-[#fafafa] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] hover:bg-[#171717]/90 focus-visible:ring-[#a3a3a3]/50 dark:bg-[#e5e5e5] dark:text-[#171717] dark:hover:bg-[#e5e5e5]/90 dark:focus-visible:ring-[#737373]/50",
   outline:
-    "border border-[#e5e5e5] bg-transparent text-[#0a0a0a] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] hover:bg-[#f5f5f5] hover:text-[#0a0a0a] focus-visible:border-[#a3a3a3] focus-visible:ring-[#a3a3a3]/50 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa] dark:hover:bg-white/[0.09] dark:focus-visible:border-[#737373] dark:focus-visible:ring-[#737373]/50",
+    "border border-[#e5e5e5] bg-transparent text-[#0a0a0a] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] hover:bg-[#f5f5f5] hover:text-[#0a0a0a] focus-visible:border-[#a3a3a3] focus-visible:ring-[#a3a3a3]/50 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa] dark:hover:bg-white/[0.09] dark:hover:text-[#fafafa] dark:focus-visible:border-[#737373] dark:focus-visible:ring-[#737373]/50",
   secondary:
     "bg-[#f5f5f5] text-[#171717] hover:bg-[#f5f5f5]/80 focus-visible:ring-[#a3a3a3]/50 dark:bg-white/10 dark:text-[#fafafa] dark:hover:bg-white/15 dark:focus-visible:ring-[#737373]/50",
   ghost:

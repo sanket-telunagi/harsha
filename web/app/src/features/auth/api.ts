@@ -220,4 +220,24 @@ export interface MfaVerifyResponse {
   recoveryCodes: string[];
 }
 
+export type CapabilityMode = "all" | "admin" | "disabled";
+export type CapabilityRiskTier = "low" | "medium" | "high";
+
+export interface CapabilityItem {
+  key: string;
+  label: string;
+  description: string;
+  risk: CapabilityRiskTier;
+  mode: CapabilityMode;
+  prefixes: string[];
+}
+
+export interface CapabilitiesResponse {
+  capabilities: CapabilityItem[];
+}
+
+export interface UpdateCapabilitiesRequest {
+  modes: Record<string, CapabilityMode>;
+}
+
 export type { AuthStatus };

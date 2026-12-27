@@ -201,8 +201,8 @@ export function AppLayout({
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, []);
 
-  // Load active user and team data
-  useEffect(() => {
+  // Load active user and team data (re-fetch when admin updates module capabilities)
+  const loadMe = useCallback(() => {
     void get<{
       user: { email: string; fullName: string; platformRole: "admin" | "member" };
       team: TeamInfo | null;
@@ -234,6 +234,13 @@ export function AppLayout({
       })
       .catch(() => {});
   }, [activeTeamId]);
+
+  useEffect(() => {
+    loadMe();
+    const onCapabilitiesUpdated = () => loadMe();
+    window.addEventListener("tester:capabilities-updated", onCapabilitiesUpdated);
+    return () => window.removeEventListener("tester:capabilities-updated", onCapabilitiesUpdated);
+  }, [loadMe]);
 
   const mainClass = flush
     ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas"
