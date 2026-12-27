@@ -105,22 +105,35 @@ def build_release_manifest(
     build_seq: int | None = None,
     runtime_hash: str | None = None,
     launcher_version: int = DEFAULT_LAUNCHER_VERSION,
+    direct_source: bool = False,
 ) -> ReleaseManifest:
-    """Scan a built target directory (`app/dist`, `app/runtime/Lib/site-packages/server`, etc.) into a `ReleaseManifest`."""
+    """Scan a built target directory (`app/dist`, `app/runtime/Lib/site-packages/server`, etc.) into a `ReleaseManifest`.
+
+    When `direct_source=True`, reads `packages/server/src/server`, `web/app/dist`, `tools`,
+    `plugin-templates`, and `packages/server/bin/tester.exe` directly from the workspace without
+    copying the ~389 MB Python runtime into `release_dir`.
+    """
     sha = git_sha or get_git_sha(repo_root)
     seq = build_seq if build_seq is not None else get_git_commit_count(repo_root)
     ver = compute_release_version(base_version, sha, repo_root=repo_root)
     rt_hash = runtime_hash or compute_runtime_hash(repo_root)
 
-    app_dir = release_dir / "app"
-    server_pkg = app_dir / "runtime" / "Lib" / "site-packages" / "server"
-    if not server_pkg.is_dir():
-        # Linux / wheel-mode fallback directly from source tree
+    if direct_source:
         server_pkg = repo_root / "packages" / "server" / "src" / "server"
-
-    frontend_dir = app_dir / "dist"
-    tools_dir = app_dir / "tools"
-    templates_dir = app_dir / "plugin-templates"
+        frontend_dir = repo_root / "web" / "app" / "dist"
+        tools_dir = repo_root / "tools"
+        templates_dir = repo_root / "plugin-templates"
+        launcher_exe = repo_root / "packages" / "server" / "bin" / "tester.exe"
+    else:
+        app_dir = release_dir / "app"
+        server_pkg = app_dir / "runtime" / "Lib" / "site-packages" / "server"
+        if not server_pkg.is_dir():
+            # Linux / wheel-mode fallback directly from source tree
+            server_pkg = repo_root / "packages" / "server" / "src" / "server"
+        frontend_dir = app_dir / "dist"
+        tools_dir = app_dir / "tools"
+        templates_dir = app_dir / "plugin-templates"
+        launcher_exe = release_dir / "tester.exe"
 
     backend_inv = {
         f"server/{k}": v for k, v in scan_tree_blake3(server_pkg).items()
@@ -134,7 +147,6 @@ def build_release_manifest(
     migrations_dir = server_pkg / "database" / "migrations"
     migrations = scan_migrations(migrations_dir)
 
-    launcher_exe = release_dir / "tester.exe"
     launcher_hash = blake3_file(launcher_exe) if launcher_exe.is_file() else ""
 
     return ReleaseManifest(
@@ -219,6 +231,7 @@ def create_patch(
     base_version: str = __version__,
     build_seq: int | None = None,
     target_manifest: ReleaseManifest | None = None,
+    direct_source: bool = False,
     logger: UpdateLogger | None = None,
 ) -> PatchBuildResult:
     """Diff `target_dir` against `base_manifest_path` and emit a deterministic `.tpatch` archive."""
@@ -234,6 +247,7 @@ def create_patch(
         repo_root=repo_root,
         base_version=base_version,
         build_seq=build_seq,
+        direct_source=direct_source,
     )
 
     if target.platform != base.platform:
@@ -257,10 +271,21 @@ def create_patch(
         f"[{'UNCHANGED -> Layer 0 skipped' if runtime_unchanged else 'CHANGED -> runtime_hash mismatch'}]"
     )
 
-    app_dir = target_dir / "app"
-    server_root = app_dir / "runtime" / "Lib" / "site-packages"
-    if not (server_root / "server").is_dir():
+    if direct_source:
+        frontend_root = repo_root / "web" / "app" / "dist"
         server_root = repo_root / "packages" / "server" / "src"
+        tools_root = repo_root / "tools"
+        templates_root = repo_root / "plugin-templates"
+        launcher_exe = repo_root / "packages" / "server" / "bin" / "tester.exe"
+    else:
+        app_dir = target_dir / "app"
+        server_root = app_dir / "runtime" / "Lib" / "site-packages"
+        if not (server_root / "server").is_dir():
+            server_root = repo_root / "packages" / "server" / "src"
+        frontend_root = app_dir / "dist"
+        tools_root = app_dir / "tools"
+        templates_root = app_dir / "plugin-templates"
+        launcher_exe = target_dir / "tester.exe"
 
     kind = "cumulative" if cumulative else "delta"
     files_manifest: dict[str, list[dict[str, Any]]] = {
@@ -276,14 +301,14 @@ def create_patch(
     skipped_count = 0
 
     layers = (
-        ("frontend", base.frontend, target.frontend, app_dir / "dist", "app/dist/", True),
+        ("frontend", base.frontend, target.frontend, frontend_root, "app/dist/", True),
         ("backend", base.backend, target.backend, server_root, "app/runtime/Lib/site-packages/", False),
-        ("tools", base.tools, target.tools, app_dir / "tools", "app/tools/", False),
+        ("tools", base.tools, target.tools, tools_root, "app/tools/", False),
         (
             "plugin_templates",
             base.plugin_templates,
             target.plugin_templates,
-            app_dir / "plugin-templates",
+            templates_root,
             "app/plugin-templates/",
             False,
         ),
@@ -344,10 +369,10 @@ def create_patch(
     include_launcher = bool(
         target.launcher_blake3
         and target.launcher_blake3 != base.launcher_blake3
-        and (target_dir / "tester.exe").is_file()
+        and launcher_exe.is_file()
     )
     if include_launcher:
-        launcher_bytes = (target_dir / "tester.exe").read_bytes()
+        launcher_bytes = launcher_exe.read_bytes()
         payload_entries.append(("launcher/tester.exe", launcher_bytes))
         log.detail(
             "REPLACE",

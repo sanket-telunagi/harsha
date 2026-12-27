@@ -186,10 +186,13 @@ def serve(
     ).serve()
 
 
-def doctor() -> int:
+def doctor(*, init: bool = False) -> int:
+    import apsw
+
     from server.database.connection import open_connection
-    from server.database.migrate import run_migrations
+    from server.database.migrate import inspect_migrations, run_migrations
     from server.paths import (
+        _portable_app_dir,
         get_data_dir,
         get_db_path,
         get_external_lib_dir,
@@ -198,7 +201,7 @@ def doctor() -> int:
         get_plugin_data_dir,
         get_plugins_dir,
     )
-    from server.security.keys import get_or_create_data_key
+    from server.security.keys import get_or_create_data_key, inspect_data_key
 
     data_dir = get_data_dir()
     db_path = get_db_path()
@@ -218,25 +221,68 @@ def doctor() -> int:
         f"Plugin data:    {get_plugin_data_dir()} (exists: {get_plugin_data_dir().exists()})"
     )
 
+    if _portable_app_dir() is not None and not os.environ.get("TESTER_DATA_KEY_FILE"):
+        print(
+            "Warning:        Portable runtime detected without TESTER_DATA_KEY_FILE; "
+            "key is shared via the global OS keyring."
+        )
+
     healthy = True
     try:
-        key = get_or_create_data_key()
-        print(f"Data key:       Loaded successfully ({len(key)} bytes)")
+        if init:
+            key = get_or_create_data_key()
+            print(f"Data key:       Loaded/created successfully ({len(key)} bytes)")
+        else:
+            _, detail = inspect_data_key()
+            print(f"Data key:       {detail}")
     except Exception as e:
         print(f"Data key:       Error: {e}")
         healthy = False
 
-    conn = None
-    try:
-        conn = open_connection(db_path)
-        run_migrations(conn)
-        print("Database:       Connected, SQLite WAL active, migrations applied.")
-    except Exception as e:
-        print(f"Database:       Error: {e}")
-        healthy = False
-    finally:
-        if conn is not None:
-            conn.close()
+    if init:
+        conn = None
+        try:
+            conn = open_connection(db_path)
+            run_migrations(conn)
+            print("Database:       Connected, SQLite WAL active, migrations applied.")
+        except Exception as e:
+            print(f"Database:       Error: {e}")
+            healthy = False
+        finally:
+            if conn is not None:
+                conn.close()
+    elif not db_path.exists():
+        print(
+            "Database:       Not initialized yet (run 'tester serve', 'tester setup', "
+            "or 'tester doctor --init' to create it)."
+        )
+    else:
+        conn = None
+        try:
+            conn = apsw.Connection(str(db_path), flags=apsw.SQLITE_OPEN_READONLY)
+            cursor = conn.cursor()
+            mode_row = cursor.execute("PRAGMA journal_mode;").fetchone()
+            journal_mode = str(mode_row[0]).upper() if mode_row else "unknown"
+            check_row = cursor.execute("PRAGMA quick_check;").fetchone()
+            check_status = str(check_row[0]) if check_row else "unknown"
+            if check_status.lower() != "ok":
+                healthy = False
+            applied, pending = inspect_migrations(conn)
+            total = len(applied) + len(pending)
+            print(
+                f"Database:       Readable, journal={journal_mode}, "
+                f"integrity={check_status}, migrations={len(applied)}/{total}"
+            )
+            if pending:
+                preview = ", ".join(pending[:5])
+                suffix = f" (+{len(pending) - 5} more)" if len(pending) > 5 else ""
+                print(f"Pending:        {preview}{suffix}")
+        except Exception as e:
+            print(f"Database:       Error: {e}")
+            healthy = False
+        finally:
+            if conn is not None:
+                conn.close()
 
     return 0 if healthy else 1
 
@@ -456,13 +502,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
 
     doctor_command = commands.add_parser(
-        "doctor", help="Check database, keyring, paths, and migrations"
+        "doctor", help="Check database, keyring, paths, and migrations (read-only by default)"
     )
     doctor_command.add_argument(
         "--dir",
         type=str,
         default=argparse.SUPPRESS,
         help="Root directory for database, logs, and config (overrides TESTER_DATA_DIR)",
+    )
+    doctor_command.add_argument(
+        "--init",
+        action="store_true",
+        help="Create the data directory, encryption key, database, and apply migrations",
     )
 
     setup_parser = commands.add_parser("setup", help="Generate single-use setup token")
@@ -714,7 +765,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             reload=getattr(args, "reload", False),
         )
     elif args.command == "doctor":
-        raise SystemExit(doctor())
+        raise SystemExit(doctor(init=getattr(args, "init", False)))
     elif args.command == "setup":
         setup_cmd(reset=getattr(args, "reset", False))
     elif args.command == "reset-password":

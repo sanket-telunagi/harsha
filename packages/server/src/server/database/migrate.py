@@ -7,6 +7,43 @@ import apsw
 _FK_OFF_RE = re.compile(r"PRAGMA\s+foreign_keys\s*=\s*(OFF|0)\b", re.IGNORECASE)
 
 
+def _discover_migrations() -> list[tuple[int, Path]]:
+    migrations_dir = Path(__file__).parent / "migrations"
+    if not migrations_dir.is_dir():
+        from server.paths import get_bundle_dir
+
+        migrations_dir = get_bundle_dir() / "server" / "database" / "migrations"
+    found: list[tuple[int, Path]] = []
+    for m_file in sorted(migrations_dir.glob("*.sql")):
+        try:
+            version = int(m_file.name.split("_")[0])
+        except ValueError:
+            continue
+        found.append((version, m_file))
+    return found
+
+
+def inspect_migrations(conn: apsw.Connection) -> tuple[list[str], list[str]]:
+    """Read-only report returning `(applied_names, pending_names)` without modifying the DB."""
+    cursor = conn.cursor()
+    table_exists = cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+    ).fetchone()
+    applied_versions: set[int] = set()
+    if table_exists:
+        for (ver,) in cursor.execute("SELECT version FROM schema_migrations").fetchall():
+            applied_versions.add(int(ver))
+
+    applied: list[str] = []
+    pending: list[str] = []
+    for version, m_file in _discover_migrations():
+        if version in applied_versions:
+            applied.append(m_file.name)
+        else:
+            pending.append(m_file.name)
+    return applied, pending
+
+
 def run_migrations(conn: apsw.Connection) -> None:
     cursor = conn.cursor()
     cursor.execute("""
@@ -17,20 +54,8 @@ def run_migrations(conn: apsw.Connection) -> None:
         );
     """)
 
-    migrations_dir = Path(__file__).parent / "migrations"
-    if not migrations_dir.is_dir():
-        from server.paths import get_bundle_dir
-
-        migrations_dir = get_bundle_dir() / "server" / "database" / "migrations"
-    migration_files = sorted(migrations_dir.glob("*.sql"))
-
-    for m_file in migration_files:
+    for version, m_file in _discover_migrations():
         filename = m_file.name
-        try:
-            version_str = filename.split("_")[0]
-            version = int(version_str)
-        except ValueError:
-            continue
 
         cursor.execute(
             "SELECT version FROM schema_migrations WHERE version = ?", (version,)

@@ -44,6 +44,33 @@ def _read_or_create_key_file(path: Path) -> bytes:
     return new_key
 
 
+def inspect_data_key() -> tuple[bool, str]:
+    """Read-only check for an existing valid 32-byte data key (never writes)."""
+    env_file = os.environ.get("TESTER_DATA_KEY_FILE")
+    if env_file:
+        path = Path(env_file)
+        if not path.exists():
+            return False, f"Not created yet ({path})"
+        _validate_data_key(path.read_bytes(), str(path))
+        return True, f"Loaded from {path} (32 bytes)"
+
+    try:
+        stored = keyring.get_password(SERVICE_NAME, ENTRY_NAME)
+    except KeyringError as error:
+        raise RuntimeError(
+            "The operating-system keyring is unavailable. Set "
+            "TESTER_DATA_KEY_FILE to a service-account-only file."
+        ) from error
+
+    if not stored:
+        return False, "Not created yet (OS keyring entry absent)"
+    try:
+        _validate_data_key(bytes.fromhex(stored), "The Tester keyring entry")
+    except ValueError as error:
+        raise RuntimeError("The Tester keyring entry is not valid hex") from error
+    return True, "Loaded from OS keyring (32 bytes)"
+
+
 def get_or_create_data_key() -> bytes:
     env_file = os.environ.get("TESTER_DATA_KEY_FILE")
     if env_file:

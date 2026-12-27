@@ -20,10 +20,18 @@ def get_data_dir() -> Path:
         portable_data = Path(sys.executable).resolve().parent / "data"
         if portable_data.is_dir():
             return portable_data
+    portable_app = _portable_app_dir()
+    if portable_app is not None:
+        portable_data = portable_app.parent / "data"
+        if portable_data.is_dir():
+            return portable_data
     tester_dir = Path(platformdirs.user_data_dir("Tester", appauthor=False))
     if tester_dir.is_dir():
         return tester_dir
-    return Path(platformdirs.user_data_dir("Harsha", appauthor=False))
+    legacy_dir = Path(platformdirs.user_data_dir("Harsha", appauthor=False))
+    if legacy_dir.is_dir():
+        return legacy_dir
+    return tester_dir
 
 
 def get_db_path() -> Path:

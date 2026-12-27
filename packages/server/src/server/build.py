@@ -609,7 +609,8 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
         print(
             f"[*] Reusing up-to-date Windows PE launcher: {precompiled_bin.name} ({format_size(precompiled_bin.stat().st_size)})"
         )
-        shutil.copy2(precompiled_bin, target_exe)
+        if precompiled_bin.resolve() != target_exe.resolve():
+            shutil.copy2(precompiled_bin, target_exe)
         _write_launcher_aliases(target_dir)
         return target_exe
 
@@ -652,7 +653,8 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
             if res.returncode == 0 and target_exe.is_file():
                 try:
                     precompiled_bin.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(target_exe, precompiled_bin)
+                    if precompiled_bin.resolve() != target_exe.resolve():
+                        shutil.copy2(target_exe, precompiled_bin)
                 except Exception as exc:
                     print(f"[!] Warning: could not update cached launcher {precompiled_bin.name}: {exc}")
                 print(
@@ -670,7 +672,8 @@ def build_windows_launcher(repo_root: Path, target_dir: Path) -> Path:
         print(
             f"[*] Copying pre-compiled native Windows PE executable: {precompiled_bin.name}"
         )
-        shutil.copy2(precompiled_bin, target_exe)
+        if precompiled_bin.resolve() != target_exe.resolve():
+            shutil.copy2(precompiled_bin, target_exe)
         _write_launcher_aliases(target_dir)
         return target_exe
 
@@ -2035,6 +2038,82 @@ def run_build(
         else [target]
     )
 
+    from server.update.builder import (
+        build_release_manifest,
+        create_patch,
+        write_release_info,
+    )
+    from server.update.logging_utils import UpdateLogger
+
+    # Fast path for delta/cumulative .tpatch builds: read directly from workspace sources
+    # without wiping target/release or copying the ~389 MB Python runtime, and skip Vite
+    # automatically whenever web/app/dist is already up-to-date.
+    if patch and not zip_output and format != "standalone" and target != "all":
+        if base_manifest is None:
+            raise RuntimeError("--patch requires --base <release-manifest.json>.")
+        t_fe = time.perf_counter()
+        dist_index = repo_root / "web" / "app" / "dist" / "index.html"
+        fe_fresh = dist_index.is_file() and not _is_frontend_stale(repo_root, dist_index)
+        if skip_frontend or fe_fresh:
+            if fe_fresh:
+                print(f"[*] Fast patch: frontend dist is up-to-date at {dist_index.parent} (skipping vite build)")
+            else:
+                print(f"[*] Fast patch: --skip-frontend set, using existing {dist_index.parent}")
+        else:
+            build_frontend(repo_root, skip_if_exists=False)
+        fe_dur = time.perf_counter() - t_fe
+
+        # Refresh cached launcher only if launcher.go is newer than cached binary.
+        t_ln = time.perf_counter()
+        launcher_cache = repo_root / "packages" / "server" / "bin"
+        if sys.platform == "win32":
+            build_windows_launcher(repo_root, launcher_cache)
+        ln_dur = time.perf_counter() - t_ln
+
+        t_mf = time.perf_counter()
+        rel_manifest = build_release_manifest(
+            repo_root,
+            repo_root=repo_root,
+            base_version=__version__,
+            git_sha=get_git_sha(repo_root),
+            build_seq=get_git_commit_count(repo_root),
+            direct_source=True,
+        )
+        mf_dur = time.perf_counter() - t_mf
+        if manifest_out is not None:
+            manifest_out.parent.mkdir(parents=True, exist_ok=True)
+            manifest_out.write_bytes(rel_manifest.to_bytes())
+            print(f"[OK] Wrote release manifest: {manifest_out}")
+
+        t_pk = time.perf_counter()
+        out_patch = patch_out or (
+            base_out
+            / f"harsha-patch-{rel_manifest.version.replace('+', '-')}.tpatch"
+        )
+        with UpdateLogger(verbose=verbose) as logger:
+            create_patch(
+                base_manifest_path=base_manifest,
+                target_dir=repo_root,
+                out_path=out_patch,
+                repo_root=repo_root,
+                private_key_path=signing_key,
+                key_id=key_id,
+                cumulative=cumulative,
+                base_version=__version__,
+                build_seq=rel_manifest.build_seq,
+                target_manifest=rel_manifest,
+                direct_source=True,
+                logger=logger,
+            )
+        pk_dur = time.perf_counter() - t_pk
+        total_duration = time.perf_counter() - t_start
+        print(
+            f"\n[OK] Fast patch built in {format_duration(total_duration)} "
+            f"(frontend={format_duration(fe_dur)}, launcher={format_duration(ln_dur)}, "
+            f"manifest={format_duration(mf_dur)}, pack={format_duration(pk_dur)})"
+        )
+        return 0
+
     # Build the frontend once up-front instead of once per target / twice for standalone
     build_frontend(repo_root, skip_if_exists=skip_frontend)
     target_ctx = BuildContext(
@@ -2052,13 +2131,7 @@ def run_build(
         verbose=ctx.verbose,
     )
 
-    from server.update.builder import (
-        build_release_manifest,
-        create_patch,
-        write_release_info,
-    )
-    from server.update.logging_utils import UpdateLogger
-
+    # Also guard Go cache copy when target_exe == precompiled_bin
     results: list[tuple[TargetType, float, int]] = []
     for tgt in targets_to_build:
         tgt_out, dur, sz = build_single_target(target_ctx, tgt)
