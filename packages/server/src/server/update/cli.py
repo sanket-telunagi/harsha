@@ -144,13 +144,27 @@ def add_update_subparser(
     kg_p = sub.add_parser(
         "keygen", help="Generate an offline Ed25519 signing keypair and trust bundle"
     )
-    kg_p.add_argument("--private-out", type=Path, required=True)
-    kg_p.add_argument("--trust-out", type=Path, default=None)
+    kg_p.add_argument(
+        "--private-out",
+        type=Path,
+        default=Path("target/release/keys/release-priv.pem"),
+        help="Output path for the Ed25519 private key PEM (default: target/release/keys/release-priv.pem)",
+    )
+    kg_p.add_argument(
+        "--trust-out",
+        type=Path,
+        default=Path("target/release/keys") / TRUST_BUNDLE_FILENAME,
+        help="Output path for trusted-keys.json (default: target/release/keys/trusted-keys.json)",
+    )
     kg_p.add_argument("--key-id", type=str, default="harsha-release-2026-01")
     kg_p.add_argument("--valid-days", type=int, default=365 * 3)
 
     tr_p = sub.add_parser("trust", help="Add a public key to trusted-keys.json")
-    tr_p.add_argument("--bundle", type=Path, default=Path(TRUST_BUNDLE_FILENAME))
+    tr_p.add_argument(
+        "--bundle",
+        type=Path,
+        default=Path("target/release/keys") / TRUST_BUNDLE_FILENAME,
+    )
     tr_p.add_argument("--key-id", type=str, required=True)
     tr_p.add_argument("--public-key-b64", type=str, required=True)
     tr_p.add_argument("--valid-until", type=str, default="")
