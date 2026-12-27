@@ -1239,7 +1239,7 @@ def read_install_manifest(install_dir: Path) -> dict[str, object] | None:
     if not path.is_file():
         return None
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
         return raw if isinstance(raw, dict) else None
     except Exception:
         return None

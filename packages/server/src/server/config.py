@@ -254,12 +254,13 @@ def load_settings(config_path: Path | None = None) -> Settings:
     path = config_path or get_config_path()
     if path.exists():
         try:
-            raw = msgspec.toml.decode(path.read_bytes())
+            raw_bytes = path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+            raw = msgspec.toml.decode(raw_bytes)
             if isinstance(raw, dict):
                 normalized = _normalize_toml_keys(raw)
                 settings = msgspec.convert(normalized, Settings)
             else:
-                settings = msgspec.toml.decode(path.read_bytes(), type=Settings)
+                settings = msgspec.toml.decode(raw_bytes, type=Settings)
         except (msgspec.DecodeError, msgspec.ValidationError) as error:
             raise RuntimeError(
                 f"Invalid Tester configuration at {path}: {error}"

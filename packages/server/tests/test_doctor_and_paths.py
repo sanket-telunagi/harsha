@@ -219,3 +219,65 @@ def test_setup_cmd_uses_install_manifest_and_token_redeems_in_same_db(
             await writer.stop()
 
     assert asyncio.run(_redeem()) == "administrator"
+
+
+def test_manifest_and_toml_tolerate_powershell_utf8_bom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from server.config import load_settings
+    from server.install import read_install_manifest as install_read_manifest
+    from server.uninstall import _load_install_manifest
+
+    for key in (
+        "HARSHA_DATA_DIR",
+        "TESTER_DATA_DIR",
+        "HARSHA_DATA_KEY_FILE",
+        "TESTER_DATA_KEY_FILE",
+        "HARSHA_DB_PATH",
+        "TESTER_DB_PATH",
+        "HARSHA_CONFIG_FILE",
+        "TESTER_CONFIG_FILE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    install_root = tmp_path / "BomInstall"
+    install_root.mkdir(parents=True)
+    release_app = install_root / "app"
+    custom_data = tmp_path / "BomData"
+    custom_data.mkdir(parents=True)
+    custom_key = custom_data / "data-key"
+    custom_key.write_bytes(b"b" * 32)
+    toml_path = custom_data / "tester.toml"
+    toml_path.write_bytes(
+        b"\xef\xbb\xbf"
+        + b'host = "0.0.0.0"\nport = 9292\norigin = "http://localhost:9292"\n'
+    )
+    (install_root / "install-manifest.json").write_bytes(
+        b"\xef\xbb\xbf"
+        + json.dumps(
+            {
+                "mode": "service",
+                "install_dir": str(install_root),
+                "data_dir": str(custom_data),
+                "key_file": str(custom_key),
+                "port": 9292,
+            }
+        ).encode("utf-8")
+    )
+
+    monkeypatch.setattr(paths, "_portable_app_dir", lambda: release_app)
+    monkeypatch.setattr(paths.sys, "frozen", False, raising=False)
+
+    assert paths.get_data_dir() == custom_data
+    assert install_read_manifest(install_root)["data_dir"] == str(custom_data)  # type: ignore[index]
+    assert _load_install_manifest(install_root)["data_dir"] == str(custom_data)  # type: ignore[index]
+    assert load_settings(toml_path).port == 9292
+
+    assert cli.setup_cmd() == 0
+    out = capsys.readouterr().out
+    assert str(install_root) in out
+    assert str(custom_data) in out
+    assert str(custom_data / "tester.sqlite3") in out
+    assert "http://127.0.0.1:9292/setup" in out

@@ -44,7 +44,7 @@ def read_install_manifest() -> dict[str, Any] | None:
         manifest_path = root / "install-manifest.json"
         if manifest_path.is_file():
             try:
-                raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+                raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
                 if isinstance(raw, dict):
                     return raw
             except (OSError, ValueError):

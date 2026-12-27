@@ -920,7 +920,7 @@ if (-not (Test-Path $configPath)) {{
     $tmpl = [regex]::Replace($tmpl, '(?m)^port\\s*=.*$', "port = $Port")
     $tmpl = [regex]::Replace($tmpl, '(?m)^origin\\s*=.*$', "origin = `"$primaryOrigin`"")
     $tmpl = [regex]::Replace($tmpl, '(?m)^allowed_origins\\s*=\\s*\\[(?:"[^"]*"|''[^'']*''|#[^\\r\\n]*|[^\\]"''#])*\\]', "allowed_origins = $allowedOriginsToml")
-    Set-Content -Path $configPath -Value $tmpl -Encoding UTF8
+    [System.IO.File]::WriteAllText($configPath, $tmpl, [System.Text.UTF8Encoding]::new($false))
     Write-Host "  -> Created configuration at $configPath (host=$BindHost, port=$Port)" -ForegroundColor Green
 }} else {{
     Write-Host "  -> Existing configuration found at $configPath" -ForegroundColor Gray
@@ -933,7 +933,7 @@ New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -LocalPort $Port -
 
 # Write runner script (do NOT hardcode TESTER_STATIC_DIR or --host/--port so launcher.go & tester.toml stay authoritative)
 $runnerScript = "$InstallDir\\run-server.ps1"
-@"
+$runnerBody = @"
 `$env:TESTER_DATA_DIR = "$DataDir"
 `$env:TESTER_DATA_KEY_FILE = "$keyPath"
 `$env:PYTHONUNBUFFERED = "1"
@@ -946,10 +946,11 @@ if (Test-Path "$InstallDir\\harsha.exe") {{
     `$env:TESTER_STATIC_DIR = "$InstallDir\\app\\dist"
     & "$pythonExe" -m server.cli serve --dir "$DataDir" *>> "$DataDir\\logs\\server.log"
 }}
-"@ | Set-Content -Path $runnerScript -Encoding UTF8
+"@
+[System.IO.File]::WriteAllText($runnerScript, $runnerBody, [System.Text.UTF8Encoding]::new($false))
 
 $adminScript = "$InstallDir\\setup-admin.ps1"
-@"
+$adminBody = @"
 `$env:TESTER_DATA_DIR = "$DataDir"
 `$env:TESTER_DATA_KEY_FILE = "$keyPath"
 `$port = $Port
@@ -967,10 +968,11 @@ if (Test-Path "$InstallDir\\harsha.exe") {{
 }}
 Write-Host "``nOpen locally on this server: http://127.0.0.1:`$port/setup (or http://localhost:`$port/setup)" -ForegroundColor Green
 Write-Host "Remote server? Forward the port via SSH: ssh -L `$port`:127.0.0.1:`$port <user>@<server>" -ForegroundColor Yellow
-"@ | Set-Content -Path $adminScript -Encoding UTF8
+"@
+[System.IO.File]::WriteAllText($adminScript, $adminBody, [System.Text.UTF8Encoding]::new($false))
 
-# Write install-manifest.json so `tester uninstall` knows exact resources created
-@{{
+# Write install-manifest.json (UTF-8 without BOM so Python/Go JSON parsers accept it)
+$manifestJson = @{{
     manifest_version = 1
     mode             = "service"
     install_dir      = $InstallDir
@@ -983,7 +985,8 @@ Write-Host "Remote server? Forward the port via SSH: ssh -L `$port`:127.0.0.1:`$
     service_name     = $TaskName
     firewall_rule    = $ruleName
     installed_at     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-}} | ConvertTo-Json | Set-Content -Path "$InstallDir\\install-manifest.json" -Encoding UTF8
+}} | ConvertTo-Json
+[System.IO.File]::WriteAllText("$InstallDir\\install-manifest.json", $manifestJson, [System.Text.UTF8Encoding]::new($false))
 
 # 7. Register and start Windows Task Scheduler task, then verify /api/ready
 Write-Host "[7/7] Registering Windows Task Scheduler task '$TaskName' and verifying readiness..." -ForegroundColor Cyan

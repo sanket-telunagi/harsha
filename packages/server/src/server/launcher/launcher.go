@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,6 +27,8 @@ func readInstallManifest(dir string) *installManifest {
 	if err != nil {
 		return nil
 	}
+	// Tolerate UTF-8 BOM written by Windows PowerShell 5.1 Set-Content -Encoding UTF8.
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	var m installManifest
 	if json.Unmarshal(raw, &m) != nil {
 		return nil
@@ -69,6 +72,7 @@ func isUpdateCommand(args []string) bool {
 func resolveActiveReleaseDir(dir string, bumpBoot bool) string {
 	statePath := filepath.Join(dir, "release-state.json")
 	if raw, err := os.ReadFile(statePath); err == nil {
+		raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 		var st releaseState
 		if json.Unmarshal(raw, &st) == nil && isValidReleaseID(st.Active) {
 			// Boot-loop protection: if a pending release keeps failing before promoting, revert automatically.

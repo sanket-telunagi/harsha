@@ -1057,7 +1057,7 @@ def _load_install_manifest(install_dir: Path | None) -> dict[str, Any] | None:
     if not manifest_path.is_file():
         return None
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
         return raw if isinstance(raw, dict) else None
     except Exception:
         return None

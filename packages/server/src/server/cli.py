@@ -397,6 +397,8 @@ def setup_cmd(reset: bool = False) -> int:
     print("Harsha setup token generated (valid for 1 hour):")
     print(f"  {raw_token}")
     print("-------------------------------------------------------")
+    if manifest and manifest.get("install_dir"):
+        print(f"  Install dir:    {manifest['install_dir']}")
     print(f"  Data directory: {data_dir}")
     print(f"  Database path:  {db_path}")
     if revoked_count:
