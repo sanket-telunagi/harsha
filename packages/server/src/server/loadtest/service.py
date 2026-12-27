@@ -1602,7 +1602,7 @@ class LoadTestService:
     def get_project_extract_config(
         self, actor: Actor, project_id: str
     ) -> lt_extract.ExtractConfig:
-        self.projects.get(actor, project_id)
+        self.projects.visible_project(actor, project_id)
         conn = self._conn()
         try:
             return self._load_project_extract_config(conn, project_id)
@@ -1616,7 +1616,7 @@ class LoadTestService:
         config: lt_extract.ExtractConfig,
         request_id: str,
     ) -> lt_extract.ExtractConfig:
-        detail = self.projects.get(actor, project_id)
+        detail = self.projects.project(actor, project_id)
         if not detail.project.can_manage:
             raise TesterError(
                 "auth.forbidden", "You cannot modify this project.", 403

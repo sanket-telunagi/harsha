@@ -256,3 +256,47 @@ def test_project_folders_are_created_with_quoted_paths() -> None:
     assert command.startswith("sh -c ")
     assert "runs/r1/data" in command and "runs/r1/lib/a b" in command
     assert "$HOME" in command
+
+
+def test_project_extract_config_get_and_put() -> None:
+    owner = seed.person("ltp-extract-owner@test.local")
+    stranger = seed.person("ltp-extract-stranger@test.local")
+    with TestClient(app=create_app()) as client:
+        seed.sign_in(client, owner)
+        project_id = client.post(
+            PROJECTS, json={"name": "Extract"}, headers=seed.WEB_HEADERS
+        ).json()["project"]["id"]
+        url = f"{PROJECTS}/{project_id}/extract-config"
+
+        initial = client.get(url)
+        assert initial.status_code == 200, initial.text
+        assert initial.json()["config"]["enabled"] is False
+
+        saved = client.put(
+            url,
+            json={
+                "enabled": True,
+                "rules": [{"name": "order_id", "source": "json", "path": "$.id"}],
+            },
+            headers=seed.WEB_HEADERS,
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["config"]["enabled"] is True
+        assert saved.json()["config"]["rules"][0]["name"] == "order_id"
+
+        fetched = client.get(url)
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.json()["config"]["enabled"] is True
+        assert fetched.json()["config"]["rules"][0]["path"] == "$.id"
+
+    with TestClient(app=create_app()) as client:
+        seed.sign_in(client, stranger)
+        assert client.get(url).status_code == 404
+        assert (
+            client.put(
+                url,
+                json={"enabled": False, "rules": []},
+                headers=seed.WEB_HEADERS,
+            ).status_code
+            == 404
+        )

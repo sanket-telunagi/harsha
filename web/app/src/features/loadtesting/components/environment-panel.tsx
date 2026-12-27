@@ -461,7 +461,7 @@ export function EnvironmentPanel({
 
       {/* Minimal Left Environment Rail (API Client structure) */}
       <aside className="flex w-160 shrink-0 flex-col border-r border-line bg-subtle/30">
-        <div className="flex h-32 shrink-0 items-center justify-between border-b border-line px-10">
+        <div className="flex h-28 shrink-0 items-center justify-between border-b border-line px-10">
           <span className="text-[11px] font-semibold text-primary">Environments</span>
           <div className="flex items-center gap-2">
             {active && (
@@ -561,7 +561,7 @@ export function EnvironmentPanel({
       {active ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Compact Top Bar */}
-          <div className={cn(SECTION_BAR_CLASS, "h-32 shrink-0 gap-8 px-10")}>
+          <div className={cn(SECTION_BAR_CLASS, "h-28 shrink-0 gap-8 px-10")}>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}

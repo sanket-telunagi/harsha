@@ -89,7 +89,7 @@ export default defineConfig({
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
       "monaco-editor/esm": fileURLToPath(
-        new URL("./node_modules/monaco-editor/esm", import.meta.url),
+        new URL("../../node_modules/monaco-editor/esm", import.meta.url),
       ),
     },
     dedupe: ["react", "react-dom", "react-aria-components"],
