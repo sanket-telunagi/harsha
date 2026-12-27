@@ -30,7 +30,12 @@ def _default_install_dir() -> Path:
     pkg = Path(__file__).resolve()
     if len(pkg.parents) >= 6 and pkg.parents[4].name == "app":
         candidate = pkg.parents[5]
-        if (candidate / "release-state.json").is_file() or (candidate / "tester.exe").is_file():
+        if (
+            (candidate / "release-state.json").is_file()
+            or (candidate / "install-manifest.json").is_file()
+            or (candidate / "harsha.exe").is_file()
+            or (candidate / "tester.exe").is_file()
+        ):
             return candidate
         if len(pkg.parents) >= 8 and pkg.parents[6].name == "releases":
             return pkg.parents[7]
@@ -81,7 +86,12 @@ def add_update_subparser(
         choices=["windows-task", "windows-nssm", "systemd", "none"],
         default=None,
     )
-    apply_p.add_argument("--service-name", type=str, default="TesterServer")
+    apply_p.add_argument(
+        "--service-name",
+        type=str,
+        default=None,
+        help="Scheduled Task / NSSM / systemd service name (default: auto-detected from install-manifest.json or OS)",
+    )
     apply_p.add_argument("--ready-url", type=str, default=None)
     apply_p.add_argument("--ready-timeout", type=float, default=30.0)
     apply_p.add_argument("--keep", type=int, default=3)
@@ -114,7 +124,12 @@ def add_update_subparser(
         choices=["windows-task", "windows-nssm", "systemd", "none"],
         default=None,
     )
-    rb_p.add_argument("--service-name", type=str, default="TesterServer")
+    rb_p.add_argument(
+        "--service-name",
+        type=str,
+        default=None,
+        help="Scheduled Task / NSSM / systemd service name (default: auto-detected from install-manifest.json or OS)",
+    )
     rb_p.add_argument("--ready-url", type=str, default=None)
     rb_p.add_argument("--ready-timeout", type=float, default=30.0)
     rb_p.add_argument("--no-restart", action="store_true")
@@ -199,7 +214,7 @@ def update_cmd(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     install_dir: Path = (args.install_dir or _default_install_dir()).resolve()
-    data_dir = Path(args.dir).resolve() if getattr(args, "dir", None) else get_data_dir()
+    data_dir = Path(args.dir).resolve() if getattr(args, "dir", None) else None
     verbose = bool(getattr(args, "verbose", False))
     log_file: Path | None = getattr(args, "log_file", None)
 
@@ -235,7 +250,7 @@ def update_cmd(args: argparse.Namespace) -> int:
     if cmd == "doctor":
         report = run_update_doctor(
             install_dir,
-            data_dir=data_dir,
+            data_dir=data_dir or get_data_dir(),
             verify_files=bool(getattr(args, "verify_files", False)),
             check_live=not bool(getattr(args, "no_live", False)),
             ready_url=getattr(args, "ready_url", None),

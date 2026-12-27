@@ -46,12 +46,14 @@ type releaseState struct {
 }
 
 func sweepOldLauncherBackups(dir string) {
-	matches, err := filepath.Glob(filepath.Join(dir, "tester.exe.*.old"))
-	if err != nil {
-		return
-	}
-	for _, m := range matches {
-		_ = os.Remove(m)
+	for _, pattern := range []string{"tester.exe.*.old", "harsha.exe.*.old"} {
+		matches, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil {
+			continue
+		}
+		for _, m := range matches {
+			_ = os.Remove(m)
+		}
 	}
 }
 

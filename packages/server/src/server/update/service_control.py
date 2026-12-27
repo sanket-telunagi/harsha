@@ -3,23 +3,143 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
 from server.build import _find_locking_processes
+from server.paths import get_data_dir
 from server.tunnels.lock import SupervisorLock
 from server.update.logging_utils import UpdateLogger
 
 ServiceMode = Literal["windows-task", "windows-nssm", "systemd", "none"]
+DEFAULT_WINDOWS_TASK = "TesterServer"
+DEFAULT_LINUX_UNIT = "tester-server.service"
+
+
+def _ps_single_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _read_install_manifest(install_dir: Path) -> dict[str, object] | None:
+    manifest_path = install_dir / "install-manifest.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        return raw if isinstance(raw, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _normalize_systemd_unit(name: str) -> str:
+    cleaned = name.strip()
+    if cleaned and not cleaned.endswith(".service"):
+        return f"{cleaned}.service"
+    return cleaned
+
+
+def discover_windows_task(install_dir: Path) -> str | None:
+    """Best-effort discovery of a Scheduled Task whose action references `install_dir`."""
+    if sys.platform != "win32":
+        return None
+    needle = _ps_single_quote(str(install_dir.resolve()).rstrip("\\/").lower())
+    ps = (
+        f"$needle = {needle}; "
+        "Get-ScheduledTask -ErrorAction SilentlyContinue | "
+        "ForEach-Object { "
+        "  $t = $_; "
+        "  foreach ($a in $t.Actions) { "
+        "    $exec = ($a.Execute | Out-String).Trim().ToLower(); "
+        "    $args = ($a.Arguments | Out-String).Trim().ToLower(); "
+        "    $wd = ($a.WorkingDirectory | Out-String).Trim().ToLower(); "
+        "    if (($exec -and $exec.Contains($needle)) -or ($args -and $args.Contains($needle)) -or ($wd -and $wd.Contains($needle))) { "
+        "      $t.TaskName; break "
+        "    } "
+        "  } "
+        "} | Select-Object -First 1"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        found = (res.stdout or "").strip()
+        if res.returncode == 0 and found:
+            return found.splitlines()[0].strip() or None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return None
+
+
+def resolve_service_config(
+    install_dir: Path,
+    *,
+    data_dir: Path | None = None,
+    service_mode: ServiceMode | None = None,
+    service_name: str | None = None,
+) -> tuple[ServiceMode, str, Path]:
+    """Resolve effective `(mode, service_name, data_dir)` dynamically from manifest/OS.
+
+    Precedence:
+      1. Explicit CLI/function arguments
+      2. `<install_dir>/install-manifest.json` (`mode`, `task_name`/`service_name`, `data_dir`)
+      3. OS discovery (Windows Scheduled Task matching `install_dir`)
+      4. Platform defaults
+    """
+    resolved_install = install_dir.resolve()
+    manifest = _read_install_manifest(resolved_install) or {}
+
+    if data_dir is not None:
+        resolved_data = data_dir.resolve()
+    elif isinstance(manifest.get("data_dir"), str) and manifest["data_dir"].strip():
+        resolved_data = Path(manifest["data_dir"]).resolve()
+    else:
+        resolved_data = get_data_dir().resolve()
+
+    manifest_mode = str(manifest.get("mode") or "").strip().lower()
+    if service_mode is not None:
+        mode = service_mode
+    elif manifest_mode == "portable":
+        mode = "none"
+    else:
+        mode = detect_service_mode()
+
+    explicit_name = (service_name or "").strip()
+    manifest_name = ""
+    for key in ("task_name", "service_name"):
+        val = manifest.get(key)
+        if isinstance(val, str) and val.strip():
+            manifest_name = val.strip()
+            break
+
+    if explicit_name:
+        resolved_name = explicit_name
+    elif manifest_name:
+        resolved_name = manifest_name
+    elif mode == "windows-task":
+        discovered = discover_windows_task(resolved_install)
+        resolved_name = discovered or DEFAULT_WINDOWS_TASK
+    elif mode == "systemd":
+        resolved_name = DEFAULT_LINUX_UNIT
+    else:
+        resolved_name = ""
+
+    if mode == "systemd" and resolved_name:
+        resolved_name = _normalize_systemd_unit(resolved_name)
+
+    return mode, resolved_name, resolved_data
 
 
 def detect_service_mode() -> ServiceMode:
-    import sys
-
     if sys.platform == "win32":
         return "windows-task"
     return "systemd"
@@ -101,17 +221,22 @@ class ServiceController:
         install_dir: Path,
         data_dir: Path,
         ready_url: str,
-        service_name: str = "TesterServer",
+        service_name: str | None = None,
     ) -> None:
         self.mode = mode
         self.install_dir = install_dir
         self.data_dir = data_dir
         self.ready_url = ready_url
-        self.service_name = service_name
+        default_name = DEFAULT_LINUX_UNIT if mode == "systemd" else DEFAULT_WINDOWS_TASK
+        self.service_name = (service_name or "").strip() or default_name
 
     def _ready_host_port(self) -> tuple[str, int]:
         parsed = urlparse(self.ready_url)
         host = parsed.hostname or "127.0.0.1"
+        if host == "0.0.0.0":
+            host = "127.0.0.1"
+        elif host == "::":
+            host = "::1"
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         return host, port
 
@@ -125,10 +250,10 @@ class ServiceController:
                 "powershell.exe",
                 "-NoProfile",
                 "-Command",
-                f"Stop-ScheduledTask -TaskName '{self.service_name}' -ErrorAction SilentlyContinue",
+                f"Stop-ScheduledTask -TaskName {_ps_single_quote(self.service_name)} -ErrorAction SilentlyContinue",
             ]
             subprocess.run(cmd, capture_output=True, text=True, check=False)
-            # Stop-ScheduledTask often leaves child tester.exe/python.exe processes alive.
+            # Stop-ScheduledTask often leaves child harsha.exe/tester.exe/python.exe processes alive.
             _terminate_scoped_processes(self.install_dir, logger, timeout=timeout / 2)
         elif self.mode == "windows-nssm":
             subprocess.run(
@@ -184,12 +309,19 @@ class ServiceController:
                 "powershell.exe",
                 "-NoProfile",
                 "-Command",
-                f"Start-ScheduledTask -TaskName '{self.service_name}'",
+                f"Start-ScheduledTask -TaskName {_ps_single_quote(self.service_name)}",
             ]
             res = subprocess.run(cmd, capture_output=True, text=True, check=False)
             if res.returncode != 0:
+                stderr = res.stderr.strip()
+                hint = ""
+                if "cannot find" in stderr.lower() or "0x80070002" in stderr.lower():
+                    hint = (
+                        f" Hint: pass --service-name <actual-task-name>, set 'task_name' in "
+                        f"{self.install_dir / 'install-manifest.json'}, or use --no-restart."
+                    )
                 raise RuntimeError(
-                    f"Failed to start ScheduledTask '{self.service_name}': {res.stderr.strip()}"
+                    f"Failed to start ScheduledTask '{self.service_name}': {stderr}{hint}"
                 )
             logger.detail("START", f"ScheduledTask '{self.service_name}' -> started")
         elif self.mode == "windows-nssm":

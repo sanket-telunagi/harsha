@@ -25,7 +25,6 @@ import apsw
 from server.backup.attach import snapshot_database
 from server.config import internal_api_url, load_settings
 from server.format import format_bytes, format_duration
-from server.paths import get_data_dir
 from server.tunnels.lock import SupervisorLock
 from server.update import (
     EXIT_BAD_INPUT,
@@ -57,7 +56,7 @@ from server.update.manifest import (
 from server.update.service_control import (
     ServiceController,
     ServiceMode,
-    detect_service_mode,
+    resolve_service_config,
 )
 from server.update.signing import (
     TRUST_BUNDLE_FILENAME,
@@ -742,20 +741,24 @@ def _poll_ready(
 def _replace_launcher(
     install_dir: Path, launcher_bytes: bytes, old_version: str, logger: UpdateLogger
 ) -> None:
-    exe_path = install_dir / "tester.exe"
     safe_old = (old_version or "prev").replace("+", "-").replace("/", "_")
-    if exe_path.is_file():
-        old_backup = install_dir / f"tester.exe.{safe_old}.old"
-        if old_backup.exists():
-            with contextlib.suppress(OSError):
-                old_backup.unlink()
-        _retry_fs(lambda: os.replace(exe_path, old_backup))
-    _atomic_write_file(exe_path, launcher_bytes)
-    _clear_motw(exe_path)
-    logger.detail(
-        "REPLACE",
-        f"tester.exe updated (old renamed to tester.exe.{safe_old}.old)",
-    )
+    targets = ["tester.exe"]
+    if (install_dir / "harsha.exe").is_file():
+        targets.append("harsha.exe")
+    for name in targets:
+        exe_path = install_dir / name
+        if exe_path.is_file():
+            old_backup = install_dir / f"{name}.{safe_old}.old"
+            if old_backup.exists():
+                with contextlib.suppress(OSError):
+                    old_backup.unlink()
+            _retry_fs(lambda p=exe_path, b=old_backup: os.replace(p, b))
+        _atomic_write_file(exe_path, launcher_bytes)
+        _clear_motw(exe_path)
+        logger.detail(
+            "REPLACE",
+            f"{name} updated (old renamed to {name}.{safe_old}.old)",
+        )
 
 
 def _prune_old_releases(
@@ -887,7 +890,7 @@ def apply_patch(
     data_dir: Path | None = None,
     trust_bundle_path: Path | None = None,
     service_mode: ServiceMode | None = None,
-    service_name: str = "TesterServer",
+    service_name: str | None = None,
     ready_url: str | None = None,
     ready_timeout_s: float = 30.0,
     keep_releases: int = 3,
@@ -902,8 +905,12 @@ def apply_patch(
     """Apply a verified `.tpatch` bundle with parallel hardlink staging, backup, and rollback."""
     t_start = time.perf_counter()
     resolved_install = install_dir.resolve()
-    resolved_data = (data_dir or get_data_dir()).resolve()
-    mode = service_mode or detect_service_mode()
+    mode, resolved_service_name, resolved_data = resolve_service_config(
+        resolved_install,
+        data_dir=data_dir,
+        service_mode=service_mode,
+        service_name=service_name,
+    )
     log_path = log_file or default_log_file(resolved_install, "apply")
 
     lock = SupervisorLock(resolved_install / "update.lock")
@@ -923,7 +930,8 @@ def apply_patch(
             state = load_release_state(resolved_install)
             resolved_ready_url = _resolve_ready_url(resolved_data, ready_url)
             logger.info(
-                f"InstallDir: {resolved_install} | DataDir: {resolved_data} | ServiceMode: {mode} ({service_name})"
+                f"InstallDir: {resolved_install} | DataDir: {resolved_data} | "
+                f"ServiceMode: {mode} ({resolved_service_name or 'none'})"
             )
             logger.info(
                 f"Active: {state.active or '(legacy flat app/)'} (seq={state.highest_seen_seq}) | ReadyURL: {resolved_ready_url}"
@@ -1116,7 +1124,7 @@ def apply_patch(
                 install_dir=resolved_install,
                 data_dir=resolved_data,
                 ready_url=resolved_ready_url,
-                service_name=service_name,
+                service_name=resolved_service_name,
             )
             controller.stop(logger)
 
@@ -1300,7 +1308,7 @@ def rollback_release(
     data_dir: Path | None = None,
     restore_db_path: Path | None = None,
     service_mode: ServiceMode | None = None,
-    service_name: str = "TesterServer",
+    service_name: str | None = None,
     ready_url: str | None = None,
     ready_timeout_s: float = 30.0,
     verbose: bool = False,
@@ -1308,8 +1316,12 @@ def rollback_release(
 ) -> int:
     """Atomically roll back `release-state.json` to `previous` (optionally restoring a DB snapshot)."""
     resolved_install = install_dir.resolve()
-    resolved_data = (data_dir or get_data_dir()).resolve()
-    mode = service_mode or detect_service_mode()
+    mode, resolved_service_name, resolved_data = resolve_service_config(
+        resolved_install,
+        data_dir=data_dir,
+        service_mode=service_mode,
+        service_name=service_name,
+    )
     log_path = log_file or default_log_file(resolved_install, "rollback")
 
     lock = SupervisorLock(resolved_install / "update.lock")
@@ -1337,7 +1349,7 @@ def rollback_release(
                 install_dir=resolved_install,
                 data_dir=resolved_data,
                 ready_url=resolved_ready_url,
-                service_name=service_name,
+                service_name=resolved_service_name,
             )
 
             controller.stop(logger)

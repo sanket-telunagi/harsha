@@ -791,3 +791,107 @@ def test_post_switch_smoke_check_detects_bad_html_and_schema_lag(
         is False
     )
 
+
+def test_resolve_service_config_uses_manifest_and_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.update.service_control import resolve_service_config
+
+    install_dir = tmp_path / "CustomApp"
+    install_dir.mkdir()
+    custom_data = tmp_path / "CustomData"
+    custom_data.mkdir()
+
+    # 1. Reads custom task_name + data_dir even with UTF-8 BOM manifest
+    (install_dir / "install-manifest.json").write_bytes(
+        b"\xef\xbb\xbf"
+        + json.dumps(
+            {
+                "mode": "service",
+                "task_name": "HarshaProdTask",
+                "data_dir": str(custom_data),
+            }
+        ).encode("utf-8")
+    )
+    mode, name, resolved_data = resolve_service_config(install_dir)
+    assert mode in ("windows-task", "systemd")
+    assert name == ("HarshaProdTask.service" if mode == "systemd" else "HarshaProdTask")
+    assert resolved_data == custom_data.resolve()
+
+    # 2. Explicit CLI overrides win over manifest
+    mode2, name2, data2 = resolve_service_config(
+        install_dir,
+        service_mode="windows-task",
+        service_name="OverrideTask",
+        data_dir=tmp_path / "OtherData",
+    )
+    assert mode2 == "windows-task"
+    assert name2 == "OverrideTask"
+    assert data2 == (tmp_path / "OtherData").resolve()
+
+    # 3. Portable mode disables automatic service stop/start
+    (install_dir / "install-manifest.json").write_text(
+        json.dumps({"mode": "portable", "data_dir": str(custom_data)}),
+        encoding="utf-8",
+    )
+    mode3, _name3, data3 = resolve_service_config(install_dir)
+    assert mode3 == "none"
+    assert data3 == custom_data.resolve()
+
+    # 4. Falls back to OS task discovery when manifest has no task_name
+    (install_dir / "install-manifest.json").unlink()
+    monkeypatch.setattr(
+        "server.update.service_control.discover_windows_task",
+        lambda _dir: "DiscoveredHarshaTask",
+    )
+    mode4, name4, _ = resolve_service_config(install_dir, service_mode="windows-task")
+    assert mode4 == "windows-task"
+    assert name4 == "DiscoveredHarshaTask"
+
+
+def test_replace_launcher_updates_both_tester_and_harsha_exe(tmp_path: Path) -> None:
+    from server.update.applier import _replace_launcher
+
+    install_dir = tmp_path / "App"
+    install_dir.mkdir()
+    (install_dir / "tester.exe").write_bytes(b"OLD_T")
+    (install_dir / "harsha.exe").write_bytes(b"OLD_H")
+
+    logger = UpdateLogger(verbose=False)
+    _replace_launcher(install_dir, b"NEW_BIN", "0.1.0+old", logger)
+
+    assert (install_dir / "tester.exe").read_bytes() == b"NEW_BIN"
+    assert (install_dir / "harsha.exe").read_bytes() == b"NEW_BIN"
+    assert (install_dir / "tester.exe.0.1.0-old.old").read_bytes() == b"OLD_T"
+    assert (install_dir / "harsha.exe.0.1.0-old.old").read_bytes() == b"OLD_H"
+
+
+def test_start_scheduled_task_missing_gives_actionable_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from server.update.service_control import ServiceController
+
+    def _fake_run(*_args, **_kwargs):
+        return subprocess.CompletedProcess(
+            args=[],
+            returncode=1,
+            stdout="",
+            stderr="Start-ScheduledTask : The system cannot find the file specified. HRESULT 0x80070002",
+        )
+
+    monkeypatch.setattr("server.update.service_control.subprocess.run", _fake_run)
+    ctrl = ServiceController(
+        mode="windows-task",
+        install_dir=tmp_path,
+        data_dir=tmp_path,
+        ready_url="http://0.0.0.0:9090/api/ready",
+        service_name="MyMissingTask",
+    )
+    assert ctrl._ready_host_port() == ("127.0.0.1", 9090)
+    with pytest.raises(RuntimeError) as exc:
+        ctrl.start(UpdateLogger(verbose=False))
+    assert "--service-name" in str(exc.value)
+    assert "--no-restart" in str(exc.value)
+

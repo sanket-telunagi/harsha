@@ -130,7 +130,11 @@ def collect_status_warnings(install_dir: Path) -> list[str]:
         if staging:
             warnings.append(f"Leftover staging directories found: {', '.join(staging)}")
 
-    old_launchers = sorted(p.name for p in install_dir.glob("tester.exe.*.old"))
+    old_launchers = sorted(
+        p.name
+        for pattern in ("tester.exe.*.old", "harsha.exe.*.old")
+        for p in install_dir.glob(pattern)
+    )
     if old_launchers:
         warnings.append(
             f"Leftover launcher backups found (swept on next launcher start): {', '.join(old_launchers)}"
@@ -505,20 +509,27 @@ def run_update_doctor(
                     hint="Safe to delete once no update is running.",
                 )
             )
-    old_launchers = sorted(p.name for p in resolved_install.glob("tester.exe.*.old"))
+    old_launchers = sorted(
+        p.name
+        for pattern in ("tester.exe.*.old", "harsha.exe.*.old")
+        for p in resolved_install.glob(pattern)
+    )
     if old_launchers:
         report.checks.append(
             DoctorCheck(
                 name="launcher_backups",
                 status="warn",
                 message=f"Old launcher backups present: {', '.join(old_launchers)}",
-                hint="Swept automatically on next tester.exe startup.",
+                hint="Swept automatically on next harsha.exe/tester.exe startup.",
             )
         )
 
     # 4. Static dir override trap check
     run_ps1 = resolved_install / "run-server.ps1"
-    if run_ps1.is_file() and (resolved_install / "tester.exe").is_file():
+    if run_ps1.is_file() and (
+        (resolved_install / "harsha.exe").is_file()
+        or (resolved_install / "tester.exe").is_file()
+    ):
         text = run_ps1.read_text(encoding="utf-8", errors="ignore")
         before_else = text.split("} else {", 1)[0]
         if re.search(r"TESTER_STATIC_DIR", before_else):
@@ -526,8 +537,8 @@ def run_update_doctor(
                 DoctorCheck(
                     name="static_dir_script",
                     status="error",
-                    message="run-server.ps1 sets TESTER_STATIC_DIR unconditionally alongside tester.exe.",
-                    hint="Remove TESTER_STATIC_DIR from the tester.exe branch so launcher.go resolves it from release-state.json.",
+                    message="run-server.ps1 sets TESTER_STATIC_DIR unconditionally alongside launcher exe.",
+                    hint="Remove TESTER_STATIC_DIR from the launcher branch so launcher.go resolves it from release-state.json.",
                 )
             )
         else:
