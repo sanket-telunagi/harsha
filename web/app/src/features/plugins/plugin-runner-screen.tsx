@@ -111,7 +111,7 @@ export function PluginRunnerScreen() {
       data-testid="plugin-runner-screen"
       className="flex-1 flex flex-col h-full bg-background overflow-hidden"
     >
-      <div className="h-48 border-b border-border bg-card/70 backdrop-blur-sm px-20 flex items-center justify-between gap-12 shrink-0">
+      <div className="h-48 border-b border-line bg-field px-20 flex items-center justify-between gap-12 shrink-0">
         <div className="flex items-center gap-10 min-w-0">
           {isStandalone ? (
             <button

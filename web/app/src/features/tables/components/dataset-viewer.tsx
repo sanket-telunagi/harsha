@@ -1,16 +1,16 @@
 import {
-  IconArrowLeft,
-  IconCalendar,
-  IconCheck,
-  IconDatabase,
-  IconDownload,
-  IconExternalLink,
-  IconFlame,
-  IconLock,
-  IconSearch,
-  IconServer,
-  IconSparkles,
-} from "@tabler/icons-react";
+  ArrowLeft as IconArrowLeft,
+  Calendar as IconCalendar,
+  Check as IconCheck,
+  Database as IconDatabase,
+  Download as IconDownload,
+  ExternalLink as IconExternalLink,
+  Flame as IconFlame,
+  Lock as IconLock,
+  Search as IconSearch,
+  Server as IconServer,
+  Sparkles as IconSparkles,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -205,7 +205,7 @@ export function DatasetViewer({ dataset, onBack, onSnapshotToTable }: DatasetVie
             placeholder="Search records..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-28 w-220 rounded-control border border-line bg-canvas pl-26 pr-8 text-caption text-primary outline-none focus:w-260 focus:border-line-focus transition-all"
+            className="h-28 w-220 rounded-control border border-line bg-canvas pl-26 pr-8 text-caption text-primary outline-none focus:w-260 focus:border-line-focus transition-[color,background-color,border-color,opacity,transform]"
           />
         </div>
         <div className="text-caption text-secondary">

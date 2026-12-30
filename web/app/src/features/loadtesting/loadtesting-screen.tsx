@@ -1912,7 +1912,7 @@ export function LoadTestingScreen() {
                   }
                   setSidebarView("history");
                 }}
-                className="ml-6 inline-flex h-20 cursor-pointer items-center gap-5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-8 font-mono text-[10.5px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                className="ml-6 inline-flex h-20 cursor-pointer items-center gap-5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-8 font-mono text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
               >
                 <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />
                 {liveRunsCount} running
@@ -2083,7 +2083,7 @@ export function LoadTestingScreen() {
                           {r.id === runnerId && <Check className="size-12 text-emerald-500" />}
                         </span>
                         <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                        <span className="font-mono text-[10px] uppercase text-secondary">
+                        <span className="font-mono text-[11px] uppercase text-secondary">
                           {r.connection}
                         </span>
                       </UiSdkMenuItem>

@@ -1,14 +1,4 @@
-import {
-  Menu,
-  MenuContent,
-  MenuContextTrigger,
-  MenuItem,
-  MenuSeparator,
-  MenuShortcut,
-  MenuSub,
-  MenuSubContent,
-  MenuSubTrigger,
-} from "@ui-sdk/react/menu";
+import { ContextMenu as BaseContextMenu } from "@base-ui/react/context-menu";
 import { ChevronRight } from "lucide-react";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
@@ -21,92 +11,111 @@ export interface ContextMenuProps {
   children?: React.ReactNode;
 }
 
-/**
- * Accessible Context Menu powered by @ui-sdk/react/menu.
- * Uses native top-layer popovers, safe-triangle submenu hover intent, and fast transitions.
- */
-export function ContextMenu({
-  open,
-  defaultOpen,
-  onOpenChange,
-  delay = 0,
+export function ContextMenu({ open, defaultOpen, onOpenChange, children }: ContextMenuProps) {
+  return (
+    <BaseContextMenu.Root
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
+    >
+      {children}
+    </BaseContextMenu.Root>
+  );
+}
+
+export interface ContextMenuTriggerProps extends React.HTMLAttributes<HTMLDivElement> {
+  render?: React.ReactElement;
+}
+
+export function ContextMenuTrigger({
+  className,
   children,
-}: ContextMenuProps) {
+  render,
+  ...props
+}: ContextMenuTriggerProps) {
+  if (render) {
+    return (
+      <BaseContextMenu.Trigger
+        render={render}
+        className={cn("outline-none", className)}
+        {...props}
+      />
+    );
+  }
   return (
-    <Menu open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} delay={delay}>
+    <BaseContextMenu.Trigger className={cn("outline-none", className)} {...props}>
       {children}
-    </Menu>
+    </BaseContextMenu.Trigger>
   );
 }
 
-export interface ContextMenuTriggerProps
-  extends Omit<React.ComponentPropsWithoutRef<typeof MenuContextTrigger>, "className"> {
-  className?: string;
-}
-
-export function ContextMenuTrigger({ className, children, ...props }: ContextMenuTriggerProps) {
-  return (
-    <MenuContextTrigger className={cn("outline-none", className)} {...props}>
-      {children}
-    </MenuContextTrigger>
-  );
-}
-
-export interface ContextMenuPopupProps
-  extends Omit<React.ComponentPropsWithoutRef<typeof MenuContent>, "className"> {
-  className?: string;
+export interface ContextMenuPopupProps extends React.HTMLAttributes<HTMLDivElement> {
+  sideOffset?: number;
+  alignOffset?: number;
+  collisionPadding?: number;
 }
 
 const POPUP_CLASSES =
-  "m-0 z-[99999] min-w-[205px] max-w-[calc(100vw-24px)] max-h-[min(var(--available-height,360px),360px)] overflow-y-auto overflow-x-hidden " +
-  "rounded-xl border border-line bg-canvas p-4 text-body text-primary shadow-xl ring-1 ring-line/10 outline-none " +
-  "flex flex-col gap-1 origin-[var(--transform-origin)] " +
-  "transition-[opacity,transform] duration-100 ease-out " +
+  "min-w-[196px] max-w-[calc(100vw-16px)] max-h-[min(var(--available-height,360px),360px)] overflow-y-auto overflow-x-hidden " +
+  "rounded-lg border border-line bg-popover p-4 text-body text-popover-foreground shadow-lg outline-none " +
+  "flex flex-col gap-1 " +
+  "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] " +
   "data-[starting-style]:opacity-0 data-[starting-style]:scale-95 " +
   "data-[ending-style]:opacity-0 data-[ending-style]:scale-95";
 
 export function ContextMenuPopup({
   className,
   sideOffset = 4,
+  alignOffset = 0,
   collisionPadding = 8,
   children,
   ...props
 }: ContextMenuPopupProps) {
   return (
-    <MenuContent
-      sideOffset={sideOffset}
-      collisionPadding={collisionPadding}
-      className={cn(POPUP_CLASSES, className)}
-      {...props}
-    >
-      {children}
-    </MenuContent>
+    <BaseContextMenu.Portal>
+      <BaseContextMenu.Positioner
+        sideOffset={sideOffset}
+        alignOffset={alignOffset}
+        collisionPadding={collisionPadding}
+        className="z-[9999] outline-none"
+      >
+        <BaseContextMenu.Popup className={cn(POPUP_CLASSES, className)} {...props}>
+          {children}
+        </BaseContextMenu.Popup>
+      </BaseContextMenu.Positioner>
+    </BaseContextMenu.Portal>
   );
 }
 
 export const ContextMenuContent = ContextMenuPopup;
 
-export interface ContextMenuItemProps
-  extends Omit<React.ComponentPropsWithoutRef<typeof MenuItem>, "className" | "onSelect"> {
-  className?: string;
+export interface ContextMenuItemProps extends React.HTMLAttributes<HTMLDivElement> {
+  destructive?: boolean;
+  disabled?: boolean;
+  closeOnClick?: boolean;
   onSelect?: () => void;
 }
 
 export function ContextMenuItem({
   className,
   destructive,
+  disabled,
+  closeOnClick = true,
   onSelect,
   onClick,
   children,
   ...props
 }: ContextMenuItemProps) {
   return (
-    <MenuItem
-      destructive={destructive}
-      onSelect={onSelect}
-      onClick={onClick}
+    <BaseContextMenu.Item
+      disabled={disabled}
+      closeOnClick={closeOnClick}
+      onClick={(e) => {
+        onClick?.(e);
+        onSelect?.();
+      }}
       className={cn(
-        "relative flex w-full cursor-pointer select-none items-center gap-7 rounded-md px-8 py-5 text-[12.5px] outline-none transition-colors duration-75",
+        "relative flex w-full cursor-pointer select-none items-center gap-8 rounded-md px-8 py-5 text-label outline-none transition-colors duration-75",
         "text-primary data-[highlighted]:bg-subtle data-[highlighted]:text-primary hover:bg-subtle",
         destructive &&
           "text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive",
@@ -116,7 +125,7 @@ export function ContextMenuItem({
       {...props}
     >
       {children}
-    </MenuItem>
+    </BaseContextMenu.Item>
   );
 }
 
@@ -127,7 +136,7 @@ export function ContextMenuLabel({
   return (
     <div
       className={cn(
-        "px-8 py-4 text-[10.5px] font-semibold uppercase tracking-wider text-secondary select-none",
+        "px-8 py-4 text-eyebrow uppercase tracking-[0.06em] text-secondary select-none",
         className,
       )}
       {...props}
@@ -138,17 +147,25 @@ export function ContextMenuLabel({
 export function ContextMenuSeparator({
   className,
   ...props
-}: Omit<React.ComponentPropsWithoutRef<typeof MenuSeparator>, "className"> & { className?: string }) {
-  return <MenuSeparator className={cn("-mx-4 my-3 h-px bg-line/70", className)} {...props} />;
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <BaseContextMenu.Separator
+      className={cn("-mx-4 my-3 h-px bg-line", className)}
+      {...props}
+    />
+  );
 }
 
 export function ContextMenuShortcut({
   className,
   ...props
-}: Omit<React.ComponentPropsWithoutRef<typeof MenuShortcut>, "className"> & { className?: string }) {
+}: React.HTMLAttributes<HTMLSpanElement>) {
   return (
-    <MenuShortcut
-      className={cn("ml-auto pl-12 font-mono text-[10.5px] tracking-wider text-secondary/75", className)}
+    <span
+      className={cn(
+        "ml-auto pl-12 font-mono text-[11px] tracking-wider text-placeholder",
+        className,
+      )}
       {...props}
     />
   );
@@ -166,31 +183,34 @@ export function ContextMenuSub({
   open,
   defaultOpen,
   onOpenChange,
-  delay = 0,
   children,
 }: ContextMenuSubProps) {
   return (
-    <MenuSub open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} delay={delay}>
+    <BaseContextMenu.SubmenuRoot
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
+    >
       {children}
-    </MenuSub>
+    </BaseContextMenu.SubmenuRoot>
   );
 }
 
-export interface ContextMenuSubTriggerProps
-  extends Omit<React.ComponentPropsWithoutRef<typeof MenuSubTrigger>, "className" | "children"> {
-  className?: string;
-  children?: React.ReactNode;
+export interface ContextMenuSubTriggerProps extends React.HTMLAttributes<HTMLDivElement> {
+  disabled?: boolean;
 }
 
 export function ContextMenuSubTrigger({
   className,
   children,
+  disabled,
   ...props
 }: ContextMenuSubTriggerProps) {
   return (
-    <MenuSubTrigger
+    <BaseContextMenu.SubmenuTrigger
+      disabled={disabled}
       className={cn(
-        "relative flex w-full cursor-pointer select-none items-center gap-7 rounded-md px-8 py-5 text-[12.5px] text-primary outline-none transition-colors duration-75",
+        "relative flex w-full cursor-pointer select-none items-center gap-8 rounded-md px-8 py-5 text-label text-primary outline-none transition-colors duration-75",
         "data-[highlighted]:bg-subtle data-[popup-open]:bg-subtle data-[popup-open]:font-medium hover:bg-subtle",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
         className,
@@ -198,34 +218,40 @@ export function ContextMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRight className="ml-auto size-13 text-secondary transition-transform duration-100 data-[popup-open]:translate-x-1" />
-    </MenuSubTrigger>
+      <ChevronRight className="ml-auto size-13 text-secondary" />
+    </BaseContextMenu.SubmenuTrigger>
   );
 }
 
-export interface ContextMenuSubPopupProps
-  extends Omit<React.ComponentPropsWithoutRef<typeof MenuSubContent>, "className"> {
-  className?: string;
+export interface ContextMenuSubPopupProps extends React.HTMLAttributes<HTMLDivElement> {
+  sideOffset?: number;
+  alignOffset?: number;
+  collisionPadding?: number;
 }
 
 export function ContextMenuSubPopup({
   className,
-  sideOffset = -4,
+  sideOffset = 2,
   alignOffset = -4,
   collisionPadding = 8,
   children,
   ...props
 }: ContextMenuSubPopupProps) {
   return (
-    <MenuSubContent
-      sideOffset={sideOffset}
-      alignOffset={alignOffset}
-      collisionPadding={collisionPadding}
-      className={cn(POPUP_CLASSES, "min-w-[205px]", className)}
-      {...props}
-    >
-      {children}
-    </MenuSubContent>
+    <BaseContextMenu.Portal>
+      <BaseContextMenu.Positioner
+        side="right"
+        align="start"
+        sideOffset={sideOffset}
+        alignOffset={alignOffset}
+        collisionPadding={collisionPadding}
+        className="z-[9999] outline-none"
+      >
+        <BaseContextMenu.Popup className={cn(POPUP_CLASSES, className)} {...props}>
+          {children}
+        </BaseContextMenu.Popup>
+      </BaseContextMenu.Positioner>
+    </BaseContextMenu.Portal>
   );
 }
 

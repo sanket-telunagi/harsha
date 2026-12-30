@@ -345,7 +345,7 @@ export function CreateTableDialog({
                   key={tpl.id}
                   type="button"
                   onClick={() => setSelectedTemplate(tpl.id)}
-                  className={`flex flex-col rounded-lg border p-10 text-left transition-all cursor-pointer ${
+                  className={`flex flex-col rounded-lg border p-10 text-left transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
                     selectedTemplate === tpl.id
                       ? "border-[#2383e2] bg-[#2383e2]/8 ring-1 ring-[#2383e2]/35"
                       : "border-line bg-canvas hover:bg-subtle/50"

@@ -191,7 +191,7 @@ export function NotionDatePicker({ value, onChange, readOnly = false }: NotionDa
 
         <div className="grid grid-cols-7 gap-2 text-center mb-4">
           {DAYS_OF_WEEK.map((d) => (
-            <span key={d} className="text-[10px] font-medium text-secondary/70">
+            <span key={d} className="text-[11px] font-medium text-secondary/70">
               {d}
             </span>
           ))}
@@ -206,7 +206,7 @@ export function NotionDatePicker({ value, onChange, readOnly = false }: NotionDa
                 key={item.isoDate}
                 type="button"
                 onClick={() => handleSelectIso(item.isoDate)}
-                className={`flex size-28 items-center justify-center rounded-md text-eyebrow transition-all cursor-pointer ${
+                className={`flex size-28 items-center justify-center rounded-md text-eyebrow transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
                   isSelected
                     ? "bg-[#2383e2] text-white font-bold shadow-xs"
                     : item.isCurrentMonth

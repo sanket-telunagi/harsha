@@ -288,7 +288,7 @@ export function CustomGalleryDrawer() {
             {filtered.map((item, idx) => (
               <Drawer.Item key={item.name} name={item.name} index={idx} label={item.title}>
                 {() => (
-                  <div className="group flex cursor-grab items-start gap-10 rounded-xl border border-line bg-canvas p-10 shadow-2xs transition-all hover:border-line-focus hover:bg-subtle/60 active:cursor-grabbing">
+                  <div className="group flex cursor-grab items-start gap-10 rounded-xl border border-line bg-canvas p-10 transition-[color,background-color,border-color,opacity,transform] hover:border-line-focus hover:bg-subtle/60 active:cursor-grabbing">
                     <div className="mt-2 flex size-28 shrink-0 items-center justify-center rounded-lg border border-line/70 bg-subtle/70">
                       {item.icon}
                     </div>
@@ -298,7 +298,7 @@ export function CustomGalleryDrawer() {
                           {item.title}
                         </span>
                         {item.badge ? (
-                          <span className="shrink-0 rounded-full bg-subtle px-6 py-1 text-[10px] font-medium text-secondary">
+                          <span className="shrink-0 rounded-full bg-subtle px-6 py-1 text-[11px] font-medium text-secondary">
                             {item.badge}
                           </span>
                         ) : null}

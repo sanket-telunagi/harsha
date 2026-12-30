@@ -108,7 +108,7 @@ function OptionColorMenu({
         className="w-[240px] p-10 bg-popover"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-secondary mb-6">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary mb-6">
           Notion Colors
         </div>
         <div className="grid grid-cols-3 gap-4 mb-10">
@@ -130,7 +130,7 @@ function OptionColorMenu({
           ))}
         </div>
 
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-secondary mb-6">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary mb-6">
           Full Spectrum
         </div>
         <div className="grid grid-cols-6 gap-5 mb-10">
@@ -147,7 +147,7 @@ function OptionColorMenu({
           ))}
         </div>
 
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-secondary mb-4">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary mb-4">
           Custom Hex
         </div>
         <div className="flex items-center gap-6">
@@ -325,7 +325,7 @@ export function NotionCellRenderer({
             onClick={(e) => void handlePullNext(e)}
             disabled={seqBusy}
             title={`Generate next from ${seqName}`}
-            className="opacity-0 group-hover/seq:opacity-100 focus:opacity-100 inline-flex h-20 items-center gap-3 rounded px-5 text-[10px] font-medium bg-sky-500/12 text-sky-600 dark:text-sky-300 hover:bg-sky-500/20 transition-all cursor-pointer shrink-0"
+            className="opacity-0 group-hover/seq:opacity-100 focus:opacity-100 inline-flex h-20 items-center gap-3 rounded px-5 text-[11px] font-medium bg-sky-500/12 text-sky-600 dark:text-sky-300 hover:bg-sky-500/20 transition-[color,background-color,border-color,opacity,transform] cursor-pointer shrink-0"
           >
             <Sparkles className={`size-10 ${seqBusy ? "animate-spin" : ""}`} />
             <span>Next</span>
@@ -664,7 +664,7 @@ export function NotionCellRenderer({
         >
           <div className="h-6 flex-1 overflow-hidden rounded-full bg-subtle">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${colorDef.dotColor}`}
+              className={`h-full rounded-full transition-[color,background-color,border-color,opacity,transform] duration-300 ${colorDef.dotColor}`}
               style={{ width: `${pct}%` }}
             />
           </div>
@@ -695,7 +695,7 @@ export function NotionCellRenderer({
                 key={v}
                 type="button"
                 onClick={() => onChange?.(v)}
-                className="flex-1 rounded bg-subtle py-3 text-[10px] font-mono text-secondary hover:text-primary cursor-pointer"
+                className="flex-1 rounded bg-subtle py-3 text-[11px] font-mono text-secondary hover:text-primary cursor-pointer"
               >
                 {v}%
               </button>
@@ -750,7 +750,7 @@ export function NotionCellRenderer({
         {personName ? (
           <>
             <span
-              className={`flex size-18 items-center justify-center rounded-full text-[9px] font-bold text-white shrink-0 ${def.dotColor}`}
+              className={`flex size-18 items-center justify-center rounded-full text-[11px] font-bold text-white shrink-0 ${def.dotColor}`}
             >
               {initials || <User className="size-10" />}
             </span>

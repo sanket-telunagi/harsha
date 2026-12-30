@@ -15,7 +15,7 @@ export function PromptInput({ children, className, onSubmit, ...props }: PromptI
   return (
     <form
       className={cn(
-        "relative rounded-2xl border border-line bg-field shadow-xs transition-all focus-within:border-line-focus focus-within:shadow-sm overflow-hidden",
+        "relative rounded-2xl border border-line bg-field shadow-xs transition-[color,background-color,border-color,opacity,transform] focus-within:border-line-focus focus-within:shadow-sm overflow-hidden",
         className,
       )}
       onSubmit={onSubmit}
@@ -152,7 +152,7 @@ export function PromptInputSubmit({
         size="icon-sm"
         variant="secondary"
         className={cn(
-          "size-32 rounded-full shrink-0 shadow-2xs transition-all hover:bg-subtle",
+          "size-32 rounded-full shrink-0 transition-[color,background-color,border-color,opacity,transform] hover:bg-subtle",
           className,
         )}
         onClick={onStop}
@@ -171,7 +171,7 @@ export function PromptInputSubmit({
       variant="default"
       disabled={disabled}
       className={cn(
-        "size-32 rounded-full shrink-0 shadow-xs transition-all disabled:opacity-40",
+        "size-32 rounded-full shrink-0 shadow-xs transition-[color,background-color,border-color,opacity,transform] disabled:opacity-40",
         className,
       )}
       aria-label="Send prompt"

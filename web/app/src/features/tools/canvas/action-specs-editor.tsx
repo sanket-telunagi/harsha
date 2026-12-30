@@ -83,7 +83,7 @@ export function ActionSpecsEditor({ actions, specs, onChange }: ActionSpecsEdito
             <summary className="cursor-pointer font-mono text-[11px] text-foreground flex items-center gap-8">
               {name}
               {spec.mcp && (
-                <span className="text-[10px] px-4 rounded bg-primary/10 text-primary">MCP</span>
+                <span className="text-[11px] px-4 rounded bg-primary/10 text-primary">MCP</span>
               )}
             </summary>
             <div className="flex flex-col gap-6 pt-6">

@@ -1,24 +1,8 @@
-import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { useHotkeys, useMediaQuery } from "@astryxdesign/core/hooks";
-import { Icon } from "@astryxdesign/core/Icon";
-import { IconButton } from "@astryxdesign/core/IconButton";
-import { Layout, LayoutContent, LayoutPanel, Stack, StackItem } from "@astryxdesign/core/Layout";
-import { List, ListItem } from "@astryxdesign/core/List";
-import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { Heading, Text } from "@astryxdesign/core/Text";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { useToast } from "@astryxdesign/core/Toast";
-import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { ClockIcon, DocumentTextIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import * as stylex from "@stylexjs/stylex";
+import { Clock, FileText, X } from "lucide-react";
 import type * as monacoNs from "monaco-editor";
 import {
+  type PointerEvent as ReactPointerEvent,
   type Ref,
   useCallback,
   useEffect,
@@ -27,9 +11,21 @@ import {
   useRef,
   useState,
 } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input, Label } from "@/components/ui/input";
+import { toast } from "@/components/ui/sonner";
 import { monaco } from "@/features/databases/monaco-setup";
 import { useEditorPreferences } from "@/lib/editor-settings";
 import { useDarkMode } from "@/lib/use-dark-mode";
+import { cn } from "@/lib/utils";
 import type { IdePreviewStatus, IdeProjectSummary, IdeTaskName, IdeTaskResult } from "./api";
 import { IdePreviewPanel } from "./ide-preview";
 import { type BottomPanelTab, IdeBottomPanel } from "./ide-terminal";
@@ -74,17 +70,6 @@ function ensureIdeMonacoLibs() {
       export const jsxs: any;
       export const Fragment: any;
     }
-    declare module "@astryxdesign/core/Button" {
-      export function Button(props: { label: string; variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md" | "lg"; onClick?: () => void }): any;
-    }
-    declare module "@astryxdesign/core/Text" {
-      export function Text(props: { children?: any; type?: string; color?: string; maxLines?: number }): any;
-      export function Heading(props: { children?: any; level?: number }): any;
-    }
-    declare module "@astryxdesign/core/Layout" {
-      export function Layout(props: Record<string, any>): any;
-      export function LayoutContent(props: Record<string, any>): any;
-    }
     declare module "@harsha/plugin-sdk" {
       export interface PluginApiClient {
         baseUrl: string;
@@ -109,132 +94,6 @@ function ensureIdeMonacoLibs() {
     "file:///node_modules/@types/harsha-ide-ambient/index.d.ts",
   );
 }
-
-const styles = stylex.create({
-  contentFill: {
-    height: "100%",
-    minHeight: 0,
-  },
-  tabStrip: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderBottomWidth: "1px",
-    borderBottomStyle: "solid",
-    borderBottomColor: colorVars["--color-border"],
-    backgroundColor: colorVars["--color-background-surface"],
-    minHeight: 36,
-    flexShrink: 0,
-  },
-  tabScroll: {
-    display: "flex",
-    alignItems: "stretch",
-    overflowX: "auto",
-    minWidth: 0,
-    flex: 1,
-  },
-  tabButton: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-1-5"],
-    paddingInline: spacingVars["--spacing-3"],
-    paddingBlock: spacingVars["--spacing-1-5"],
-    borderRightWidth: "1px",
-    borderRightStyle: "solid",
-    borderRightColor: colorVars["--color-border"],
-    backgroundColor: "transparent",
-    color: colorVars["--color-text-secondary"],
-    fontSize: "12px",
-    cursor: "pointer",
-    whiteSpace: "nowrap",
-  },
-  tabButtonActive: {
-    backgroundColor: colorVars["--color-background-body"],
-    color: colorVars["--color-text-primary"],
-    fontWeight: 600,
-    boxShadow: `inset 0 2px 0 0 ${colorVars["--color-accent"]}`,
-  },
-  tabClose: {
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: 18,
-    height: 18,
-    borderRadius: "4px",
-    borderWidth: 0,
-    backgroundColor: "transparent",
-    color: colorVars["--color-text-secondary"],
-    cursor: "pointer",
-  },
-  tabStatus: {
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-3"],
-    flexShrink: 0,
-  },
-  breadcrumbBar: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-3"],
-    paddingBlock: spacingVars["--spacing-1"],
-    borderBottomWidth: "1px",
-    borderBottomStyle: "solid",
-    borderBottomColor: colorVars["--color-border"],
-    backgroundColor: colorVars["--color-background-surface"],
-    fontSize: "12px",
-    flexShrink: 0,
-  },
-  editorArea: {
-    flex: 1,
-    minHeight: 0,
-    minWidth: 0,
-    position: "relative",
-    overflow: "hidden",
-  },
-  emptyEditor: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    height: "100%",
-    gap: spacingVars["--spacing-3"],
-    padding: spacingVars["--spacing-6"],
-  },
-  terminalPanel: {
-    flexShrink: 0,
-    overflow: "hidden",
-  },
-  propertiesPanel: {
-    height: "100%",
-    minHeight: 0,
-    padding: spacingVars["--spacing-4"],
-  },
-  propertiesContent: {
-    flex: 1,
-    minHeight: 0,
-    overflowY: "auto",
-  },
-  metadataCompact: {
-    gap: `${spacingVars["--spacing-1"]} ${spacingVars["--spacing-3"]}`,
-  },
-  propertyActions: {
-    marginTop: "auto",
-    paddingTop: spacingVars["--spacing-3"],
-  },
-  dialogBody: {
-    display: "flex",
-    flexDirection: "column",
-    gap: spacingVars["--spacing-3"],
-  },
-  dialogActions: {
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: spacingVars["--spacing-2"],
-  },
-});
 
 export interface IdeWorkspaceHandle {
   handleAction: (actionId: string) => void;
@@ -277,6 +136,54 @@ export interface IdeWorkspaceProps {
 }
 
 type MonacoEditorInstance = Parameters<OnMount>[0];
+
+function useIsMobile() {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 768px)").matches : false,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return isMobile;
+}
+
+function usePointerResize({
+  defaultSize,
+  minSize,
+  maxSize,
+  axis,
+}: {
+  defaultSize: number;
+  minSize: number;
+  maxSize: number;
+  axis: "horizontal" | "vertical";
+}) {
+  const [size, setSize] = useState(defaultSize);
+  const onPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startPos = axis === "horizontal" ? e.clientX : e.clientY;
+      const startSize = size;
+      const handleMove = (ev: PointerEvent) => {
+        const current = axis === "horizontal" ? ev.clientX : ev.clientY;
+        const delta = startPos - current;
+        setSize(Math.min(maxSize, Math.max(minSize, startSize + delta)));
+      };
+      const handleUp = () => {
+        window.removeEventListener("pointermove", handleMove);
+        window.removeEventListener("pointerup", handleUp);
+      };
+      window.addEventListener("pointermove", handleMove);
+      window.addEventListener("pointerup", handleUp);
+    },
+    [axis, maxSize, minSize, size],
+  );
+  return { size, onPointerDown };
+}
 
 function formatNowTime(): string {
   return new Date().toLocaleTimeString([], {
@@ -321,10 +228,9 @@ export function IdeWorkspace({
   onToggleTerminal,
   onToggleZen,
 }: IdeWorkspaceProps) {
-  const showToast = useToast();
   const dark = useDarkMode();
   const { preferences: editorPrefs } = useEditorPreferences();
-  const isMobile = useMediaQuery("(max-width: 768px)");
+  const isMobile = useIsMobile();
 
   const editorRef = useRef<MonacoEditorInstance | null>(null);
   const [activeTermTab, setActiveTermTab] = useState<BottomPanelTab>("terminal");
@@ -350,21 +256,18 @@ export function IdeWorkspace({
   const [newFilePath, setNewFilePath] = useState("web/src/components/Panel.tsx");
   const [newFileError, setNewFileError] = useState<string | null>(null);
 
-  const endPanel = useResizable({
+  const endPanel = usePointerResize({
     defaultSize: 480,
     minSize: 300,
     maxSize: 960,
-    collapsible: true,
-    collapsedSize: 48,
+    axis: "horizontal",
   });
 
-  const bottomPanel = useResizable({
+  const bottomPanel = usePointerResize({
     defaultSize: 220,
     minSize: 96,
     maxSize: 480,
-    direction: "vertical",
-    collapsible: true,
-    collapsedSize: 40,
+    axis: "vertical",
   });
 
   const activeFile = useMemo(
@@ -458,7 +361,7 @@ export function IdeWorkspace({
   const runFile = useCallback(
     async (targetFile: IdeFile | null) => {
       if (!targetFile) {
-        showToast({ body: "No active file to run.", uniqueID: "ide-run-empty" });
+        toast.info("No active file to run.", { id: "ide-run-empty" });
         return;
       }
       if (!showTerminal) onToggleTerminal();
@@ -488,7 +391,6 @@ export function IdeWorkspace({
       onSaveFile,
       onToggleTerminal,
       showTerminal,
-      showToast,
     ],
   );
 
@@ -502,8 +404,8 @@ export function IdeWorkspace({
     a.click();
     URL.revokeObjectURL(url);
     appendOutput("info", `Downloaded ${activeFile.name}`);
-    showToast({ body: `Downloaded ${activeFile.name}`, uniqueID: "ide-download" });
-  }, [activeFile, appendOutput, showToast]);
+    toast.info(`Downloaded ${activeFile.name}`, { id: "ide-download" });
+  }, [activeFile, appendOutput]);
 
   const handleAction = useCallback(
     (actionId: string) => {
@@ -520,7 +422,7 @@ export function IdeWorkspace({
           void Promise.resolve(onSaveFile(activeFile.path)).then(() => {
             appendHistory(`Saved ${activeFile.name}`);
             appendOutput("success", `Saved ${activeFile.path}`);
-            showToast({ body: `Saved ${activeFile.name}`, uniqueID: "ide-save" });
+            toast.success(`Saved ${activeFile.name}`, { id: "ide-save" });
           });
           return;
         }
@@ -528,7 +430,7 @@ export function IdeWorkspace({
           void Promise.resolve(onSaveAllFiles()).then(() => {
             appendHistory("Saved all files");
             appendOutput("success", "Saved all modified files.");
-            showToast({ body: "All workspace files saved", uniqueID: "ide-save-all" });
+            toast.success("All workspace files saved", { id: "ide-save-all" });
           });
           return;
         }
@@ -584,7 +486,7 @@ export function IdeWorkspace({
                 appendHistory(`Formatted ${activeFile.name}`);
                 appendOutput("info", `Formatted ${activeFile.path}`);
               }
-              showToast({ body: "Document formatted", uniqueID: "ide-format" });
+              toast.info("Document formatted", { id: "ide-format" });
             });
           return;
         }
@@ -659,9 +561,8 @@ export function IdeWorkspace({
           return;
         }
         case "about-ide": {
-          showToast({
-            body: "Harsha IDE — Astryx Shell Nav + Monaco TypeScript Editor",
-            uniqueID: "ide-about",
+          toast.info("Harsha IDE — Private Plugin Studio + Monaco TypeScript Editor", {
+            id: "ide-about",
           });
           return;
         }
@@ -691,7 +592,6 @@ export function IdeWorkspace({
       openTabPaths,
       runFile,
       showTerminal,
-      showToast,
     ],
   );
 
@@ -712,19 +612,42 @@ export function IdeWorkspace({
     [handleAction, openFileWithHistory],
   );
 
-  useHotkeys([
-    { keys: "mod+s", onPress: () => handleAction("save"), allowInInputs: true },
-    { keys: "mod+shift+s", onPress: () => handleAction("save-all"), allowInInputs: true },
-    { keys: "alt+n", onPress: () => handleAction("new-file"), allowInInputs: true },
-    { keys: "alt+w", onPress: () => handleAction("close-editor"), allowInInputs: true },
-    { keys: "alt+e", onPress: () => handleAction("toggle-explorer"), allowInInputs: true },
-    { keys: "alt+i", onPress: () => handleAction("toggle-inspector"), allowInInputs: true },
-    { keys: "alt+z", onPress: () => handleAction("toggle-zen"), allowInInputs: true },
-    { keys: "ctrl+`", onPress: () => handleAction("toggle-terminal"), allowInInputs: true },
-  ]);
-
   const actionsRef = useRef({ handleAction });
   actionsRef.current = { handleAction };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === "s" && e.shiftKey) {
+        e.preventDefault();
+        actionsRef.current.handleAction("save-all");
+      } else if (mod && key === "s") {
+        e.preventDefault();
+        actionsRef.current.handleAction("save");
+      } else if (e.altKey && !mod && key === "n") {
+        e.preventDefault();
+        actionsRef.current.handleAction("new-file");
+      } else if (e.altKey && !mod && key === "w") {
+        e.preventDefault();
+        actionsRef.current.handleAction("close-editor");
+      } else if (e.altKey && !mod && key === "e") {
+        e.preventDefault();
+        actionsRef.current.handleAction("toggle-explorer");
+      } else if (e.altKey && !mod && key === "i") {
+        e.preventDefault();
+        actionsRef.current.handleAction("toggle-inspector");
+      } else if (e.altKey && !mod && key === "z") {
+        e.preventDefault();
+        actionsRef.current.handleAction("toggle-zen");
+      } else if (e.ctrlKey && e.key === "`") {
+        e.preventDefault();
+        actionsRef.current.handleAction("toggle-terminal");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const handleMount: OnMount = (editor, monacoInstance) => {
     editorRef.current = editor;
@@ -942,362 +865,362 @@ export function IdeWorkspace({
     appendOutput("success", `Created ${normalized}`);
   };
 
+  const isDirty = activeFile ? activeFile.content !== activeFile.savedContent : false;
+
   return (
     <>
-      <Layout
-        height="fill"
-        content={
-          <LayoutContent role="main" padding={0}>
-            <VisuallyHidden as="h1">Code editor</VisuallyHidden>
-            <Layout
-              height="fill"
-              content={
-                <LayoutContent padding={0}>
-                  <Stack direction="vertical" xstyle={styles.contentFill}>
-                    {/* Open Editor Tabs */}
-                    <div {...stylex.props(styles.tabStrip)}>
-                      <div role="tablist" {...stylex.props(styles.tabScroll)}>
-                        {openTabs.map((tab) => {
-                          const selected = tab.path === activeFilePath;
-                          const dirty = tab.content !== tab.savedContent;
-                          return (
-                            <div
-                              key={tab.path}
-                              role="tab"
-                              aria-selected={selected}
-                              {...stylex.props(
-                                styles.tabButton,
-                                selected && styles.tabButtonActive,
-                              )}
-                              onClick={() => openFileWithHistory(tab.path)}
-                              onAuxClick={(e) => {
-                                if (e.button === 1) onCloseTab(tab.path);
-                              }}
-                              title={tab.path}
-                            >
-                              <Icon icon={DocumentTextIcon} size="xsm" />
-                              <span>{tab.name}</span>
-                              {dirty ? <span>•</span> : null}
-                              <button
-                                type="button"
-                                aria-label={`Close ${tab.name}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onCloseTab(tab.path);
-                                }}
-                                {...stylex.props(styles.tabClose)}
-                              >
-                                <Icon icon={XMarkIcon} size="xsm" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div {...stylex.props(styles.tabStatus)}>
-                        {activeFile ? (
-                          <Badge
-                            label={
-                              activeFile.content !== activeFile.savedContent ? "Modified" : "Saved"
-                            }
-                            variant={
-                              activeFile.content !== activeFile.savedContent ? "warning" : "neutral"
-                            }
-                          />
-                        ) : null}
-                        <Button
-                          label="Format"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleAction("format")}
-                        />
-                        <Button
-                          label="Save"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => handleAction("save")}
-                        />
-                      </div>
-                    </div>
+      <main className="flex h-full min-h-0 flex-1 overflow-hidden bg-background">
+        <h1 className="sr-only">Code editor</h1>
 
-                    {/* Breadcrumb & Cursor Status */}
-                    {activeFile ? (
-                      <div {...stylex.props(styles.breadcrumbBar)}>
-                        <Text type="supporting" color="secondary" maxLines={1}>
-                          {activeFile.path}
-                        </Text>
-                        <Text type="supporting" color="secondary" maxLines={1}>
-                          Ln {cursor.line}, Col {cursor.column} ·{" "}
-                          {activeMetrics?.languageLabel ?? "Text"}
-                        </Text>
-                      </div>
-                    ) : null}
-
-                    {/* Monaco Editor */}
-                    <div {...stylex.props(styles.editorArea)}>
-                      {activeFile ? (
-                        <Editor
-                          height="100%"
-                          width="100%"
-                          path={`file:///${activeFile.path}`}
-                          language={languageForPath(activeFile.path)}
-                          value={activeFile.content}
-                          theme={dark ? "tester-dark" : "tester-light"}
-                          onMount={handleMount}
-                          onChange={(value) => {
-                            if (typeof value === "string") {
-                              onUpdateFileContent(activeFile.path, value);
-                            }
-                          }}
-                          options={{
-                            automaticLayout: true,
-                            fontSize: 13,
-                            tabSize: editorPrefs.tabSize,
-                            wordWrap: editorPrefs.wordWrap ? "on" : "off",
-                            lineNumbers: editorPrefs.lineNumbers ? "on" : "off",
-                            minimap: { enabled: editorPrefs.minimap },
-                            formatOnPaste: editorPrefs.formatOnPaste,
-                            scrollBeyondLastLine: false,
-                            smoothScrolling: true,
-                            padding: { top: 10, bottom: 10 },
-                            fontFamily: "var(--font-mono)",
-                            fontLigatures: true,
-                          }}
-                        />
-                      ) : (
-                        <div {...stylex.props(styles.emptyEditor)}>
-                          <Heading level={3}>No file open</Heading>
-                          <Text color="secondary">
-                            Select a file from the Explorer or create a new file to start editing.
-                          </Text>
-                          <Button
-                            label="New File"
-                            variant="primary"
-                            onClick={() => handleAction("new-file")}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Resizable Bottom Terminal / Problems / Output / Debug */}
-                    {showTerminal ? (
-                      <>
-                        <ResizeHandle
-                          direction="vertical"
-                          hasDivider
-                          isReversed
-                          isAlwaysVisible={false}
-                          resizable={bottomPanel.props}
-                          label="Resize terminal"
-                        />
-                        {!bottomPanel.isCollapsed ? (
-                          <Stack
-                            direction="vertical"
-                            height={bottomPanel.size}
-                            xstyle={styles.terminalPanel}
-                          >
-                            <IdeBottomPanel
-                              activeTab={activeTermTab}
-                              onTabChange={setActiveTermTab}
-                              terminalLines={terminalLines}
-                              outputLines={outputLines}
-                              problems={problems}
-                              activeFile={activeFile}
-                              activeMetrics={activeMetrics}
-                              cursor={cursor}
-                              dirtyCount={dirtyCount}
-                              openTabsCount={openTabs.length}
-                              onRunCommand={handleRunCommand}
-                              onClearTerminal={() => setTerminalLines([])}
-                              onClearOutput={() => setOutputLines([])}
-                              onSelectProblem={handleSelectProblem}
-                              onRunActiveFile={() => handleAction("run-active")}
-                            />
-                          </Stack>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </Stack>
-                </LayoutContent>
-              }
-              end={
-                isMobile || !showInspector ? undefined : (
-                  <>
-                    <ResizeHandle
-                      direction="horizontal"
-                      hasDivider
-                      isAlwaysVisible={false}
-                      isReversed
-                      resizable={endPanel.props}
-                      label="Resize properties panel"
-                    />
-                    {!endPanel.isCollapsed ? (
-                      <LayoutPanel width={endPanel.size} hasDivider={false} padding={0}>
-                        <Stack direction="vertical" xstyle={styles.propertiesPanel} gap={3}>
-                          <SegmentedControl
-                            value={activePropertiesTab}
-                            onChange={(val) =>
-                              setActivePropertiesTab(val as "preview" | "properties" | "history")
-                            }
-                            label="Inspector view"
-                            size="sm"
-                            layout="fill"
-                          >
-                            <SegmentedControlItem value="preview" label="Preview & Test" />
-                            <SegmentedControlItem value="properties" label="Properties" />
-                            <SegmentedControlItem value="history" label="History" />
-                          </SegmentedControl>
-
-                          <div {...stylex.props(styles.propertiesContent)}>
-                            {activePropertiesTab === "preview" ? (
-                              <IdePreviewPanel
-                                project={project}
-                                preview={preview}
-                                busy={previewBusy}
-                                onRefreshPreview={onRefreshPreview}
-                                onStopPreview={onStopPreview}
-                                onDeployPlugin={onDeployPlugin}
-                                onRunTests={(kind) => onRunTask(kind)}
-                              />
-                            ) : activePropertiesTab === "properties" ? (
-                              <Stack direction="vertical" gap={3} xstyle={styles.contentFill}>
-                                <Stack direction="vertical" gap={1}>
-                                  <Heading level={4}>
-                                    {activeFile ? activeFile.name : "Workspace"}
-                                  </Heading>
-                                  <Text type="supporting" color="secondary" maxLines={1}>
-                                    {activeFile ? activeFile.path : "No active buffer"}
-                                  </Text>
-                                </Stack>
-
-                                {activeFile && activeMetrics ? (
-                                  <MetadataList xstyle={styles.metadataCompact}>
-                                    <MetadataListItem label="Type">
-                                      {activeMetrics.typeLabel}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Language">
-                                      {activeMetrics.languageLabel}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Lines">
-                                      {String(activeMetrics.lines)}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Size">
-                                      {activeMetrics.sizeLabel}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Cursor">
-                                      Ln {cursor.line}, Col {cursor.column}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Imports">
-                                      {String(activeMetrics.importsCount)}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Exports">
-                                      {String(activeMetrics.exportsCount)}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Hooks">
-                                      {activeMetrics.hooksSummary}
-                                    </MetadataListItem>
-                                    <MetadataListItem label="Modified">
-                                      {activeFile.lastModified}
-                                    </MetadataListItem>
-                                  </MetadataList>
-                                ) : null}
-
-                                <Stack direction="vertical" gap={2} xstyle={styles.propertyActions}>
-                                  <Button
-                                    label="Format Document"
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => handleAction("format")}
-                                  />
-                                  <Button
-                                    label="Go to Definition"
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => handleAction("go-to-definition")}
-                                  />
-                                  <Button
-                                    label="Find References"
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => handleAction("find-references")}
-                                  />
-                                  <Button
-                                    label="Download File"
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => handleAction("download-file")}
-                                  />
-                                </Stack>
-                              </Stack>
-                            ) : (
-                              <List density="compact" edge="flush">
-                                {history.map((item) => (
-                                  <ListItem
-                                    key={item.id}
-                                    label={item.label}
-                                    endContent={
-                                      <Text type="supporting" color="secondary" maxLines={1}>
-                                        {item.time}
-                                      </Text>
-                                    }
-                                    startContent={
-                                      <Icon icon={ClockIcon} size="xsm" color="secondary" />
-                                    }
-                                  />
-                                ))}
-                              </List>
-                            )}
-                          </div>
-                        </Stack>
-                      </LayoutPanel>
-                    ) : null}
-                  </>
-                )
-              }
-            />
-          </LayoutContent>
-        }
-      />
-
-      <Dialog
-        isOpen={newFileDialogOpen}
-        onOpenChange={setNewFileDialogOpen}
-        purpose="form"
-        width={420}
-      >
-        <div {...stylex.props(styles.dialogBody)}>
-          <DialogHeader
-            title="New File"
-            onOpenChange={(open) => {
-              if (!open) setNewFileDialogOpen(false);
-            }}
-          />
-          <TextInput
-            label="File path"
-            value={newFilePath}
-            onChange={(val) => {
-              setNewFilePath(val);
-              setNewFileError(null);
-            }}
-            onEnter={handleConfirmNewFile}
-            placeholder="src/utils/helper.ts"
-            hasAutoFocus
-            status={newFileError ? { type: "error", message: newFileError } : undefined}
-          />
-          <div {...stylex.props(styles.dialogActions)}>
-            <Button
-              label="Cancel"
-              variant="ghost"
-              size="sm"
-              onClick={() => setNewFileDialogOpen(false)}
-            />
-            <Button
-              label="Create File"
-              variant="primary"
-              size="sm"
-              onClick={handleConfirmNewFile}
-            />
+        {/* Main Editor Column */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Open Editor Tabs */}
+          <div className="flex min-h-[36px] shrink-0 items-center justify-between border-b border-line bg-card">
+            <div role="tablist" className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+              {openTabs.map((tab) => {
+                const selected = tab.path === activeFilePath;
+                const dirty = tab.content !== tab.savedContent;
+                return (
+                  <div
+                    key={tab.path}
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={selected}
+                    title={tab.path}
+                    onClick={() => openFileWithHistory(tab.path)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openFileWithHistory(tab.path);
+                      }
+                    }}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) onCloseTab(tab.path);
+                    }}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-6 whitespace-nowrap border-r border-line px-12 py-6 text-[12px] transition-colors",
+                      selected
+                        ? "bg-background font-semibold text-foreground shadow-[inset_0_2px_0_0_var(--color-action)]"
+                        : "bg-transparent text-secondary hover:bg-subtle hover:text-foreground",
+                    )}
+                  >
+                    <FileText className="size-13 shrink-0" />
+                    <span>{tab.name}</span>
+                    {dirty ? <span className="text-amber-500">•</span> : null}
+                    <button
+                      type="button"
+                      aria-label={`Close ${tab.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(tab.path);
+                      }}
+                      className="inline-flex size-18 cursor-pointer items-center justify-center rounded text-secondary hover:bg-subtle hover:text-foreground"
+                    >
+                      <X className="size-12" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex shrink-0 items-center gap-8 px-12">
+              {activeFile ? (
+                <Badge variant={isDirty ? "warn" : "secondary"}>
+                  {isDirty ? "Modified" : "Saved"}
+                </Badge>
+              ) : null}
+              <Button size="sm" variant="ghost" onClick={() => handleAction("format")}>
+                Format
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => handleAction("save")}>
+                Save
+              </Button>
+            </div>
           </div>
+
+          {/* Breadcrumb & Cursor Status */}
+          {activeFile ? (
+            <div className="flex shrink-0 items-center justify-between gap-8 border-b border-line bg-card px-12 py-4 text-[12px] text-secondary">
+              <span className="truncate font-mono">{activeFile.path}</span>
+              <span className="shrink-0 tabular-nums">
+                Ln {cursor.line}, Col {cursor.column} · {activeMetrics?.languageLabel ?? "Text"}
+              </span>
+            </div>
+          ) : null}
+
+          {/* Monaco Editor */}
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+            {activeFile ? (
+              <Editor
+                height="100%"
+                width="100%"
+                path={`file:///${activeFile.path}`}
+                language={languageForPath(activeFile.path)}
+                value={activeFile.content}
+                theme={dark ? "tester-dark" : "tester-light"}
+                onMount={handleMount}
+                onChange={(value) => {
+                  if (typeof value === "string") {
+                    onUpdateFileContent(activeFile.path, value);
+                  }
+                }}
+                options={{
+                  automaticLayout: true,
+                  fontSize: 13,
+                  tabSize: editorPrefs.tabSize,
+                  wordWrap: editorPrefs.wordWrap ? "on" : "off",
+                  lineNumbers: editorPrefs.lineNumbers ? "on" : "off",
+                  minimap: { enabled: editorPrefs.minimap },
+                  formatOnPaste: editorPrefs.formatOnPaste,
+                  scrollBeyondLastLine: false,
+                  smoothScrolling: true,
+                  padding: { top: 10, bottom: 10 },
+                  fontFamily: "var(--font-mono)",
+                  fontLigatures: true,
+                }}
+              />
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-12 p-24 text-center">
+                <h3 className="text-[14px] font-semibold text-foreground">No file open</h3>
+                <p className="max-w-[360px] text-[12px] text-secondary">
+                  Select a file from the Explorer or create a new file to start editing.
+                </p>
+                <Button size="sm" onClick={() => handleAction("new-file")}>
+                  New File
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* Resizable Bottom Terminal / Problems / Output / Debug */}
+          {showTerminal ? (
+            <>
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize terminal"
+                onPointerDown={bottomPanel.onPointerDown}
+                className="h-4 shrink-0 cursor-row-resize border-t border-line bg-card transition-colors hover:bg-line-strong"
+              />
+              <div
+                className="shrink-0 overflow-hidden"
+                style={{ height: bottomPanel.size }}
+              >
+                <IdeBottomPanel
+                  activeTab={activeTermTab}
+                  onTabChange={setActiveTermTab}
+                  terminalLines={terminalLines}
+                  outputLines={outputLines}
+                  problems={problems}
+                  activeFile={activeFile}
+                  activeMetrics={activeMetrics}
+                  cursor={cursor}
+                  dirtyCount={dirtyCount}
+                  openTabsCount={openTabs.length}
+                  onRunCommand={handleRunCommand}
+                  onClearTerminal={() => setTerminalLines([])}
+                  onClearOutput={() => setOutputLines([])}
+                  onSelectProblem={handleSelectProblem}
+                  onRunActiveFile={() => handleAction("run-active")}
+                />
+              </div>
+            </>
+          ) : null}
         </div>
+
+        {/* Resizable Right Inspector */}
+        {!isMobile && showInspector ? (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize properties panel"
+              onPointerDown={endPanel.onPointerDown}
+              className="w-4 shrink-0 cursor-col-resize border-l border-line bg-card transition-colors hover:bg-line-strong"
+            />
+            <aside
+              className="flex h-full min-h-0 shrink-0 flex-col gap-12 overflow-hidden bg-card p-16"
+              style={{ width: endPanel.size }}
+            >
+              <div
+                role="tablist"
+                aria-label="Inspector view"
+                className="grid shrink-0 grid-cols-3 rounded-md border border-line bg-subtle p-2"
+              >
+                {(
+                  [
+                    ["preview", "Preview & Test"],
+                    ["properties", "Properties"],
+                    ["history", "History"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={activePropertiesTab === value}
+                    onClick={() => setActivePropertiesTab(value)}
+                    className={cn(
+                      "cursor-pointer rounded px-8 py-4 text-[12px] font-medium transition-colors",
+                      activePropertiesTab === value
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-secondary hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {activePropertiesTab === "preview" ? (
+                  <IdePreviewPanel
+                    project={project}
+                    preview={preview}
+                    busy={previewBusy}
+                    onRefreshPreview={onRefreshPreview}
+                    onStopPreview={onStopPreview}
+                    onDeployPlugin={onDeployPlugin}
+                    onRunTests={(kind) => onRunTask(kind)}
+                  />
+                ) : activePropertiesTab === "properties" ? (
+                  <div className="flex h-full min-h-0 flex-col gap-12">
+                    <div className="flex flex-col gap-4">
+                      <h4 className="text-[13px] font-semibold text-foreground">
+                        {activeFile ? activeFile.name : "Workspace"}
+                      </h4>
+                      <p className="truncate font-mono text-[12px] text-secondary">
+                        {activeFile ? activeFile.path : "No active buffer"}
+                      </p>
+                    </div>
+
+                    {activeFile && activeMetrics ? (
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-12 gap-y-4 text-[12px]">
+                        <dt className="text-secondary">Type</dt>
+                        <dd className="text-foreground">{activeMetrics.typeLabel}</dd>
+                        <dt className="text-secondary">Language</dt>
+                        <dd className="text-foreground">{activeMetrics.languageLabel}</dd>
+                        <dt className="text-secondary">Lines</dt>
+                        <dd className="tabular-nums text-foreground">{activeMetrics.lines}</dd>
+                        <dt className="text-secondary">Size</dt>
+                        <dd className="tabular-nums text-foreground">{activeMetrics.sizeLabel}</dd>
+                        <dt className="text-secondary">Cursor</dt>
+                        <dd className="tabular-nums text-foreground">
+                          Ln {cursor.line}, Col {cursor.column}
+                        </dd>
+                        <dt className="text-secondary">Imports</dt>
+                        <dd className="tabular-nums text-foreground">
+                          {activeMetrics.importsCount}
+                        </dd>
+                        <dt className="text-secondary">Exports</dt>
+                        <dd className="tabular-nums text-foreground">
+                          {activeMetrics.exportsCount}
+                        </dd>
+                        <dt className="text-secondary">Hooks</dt>
+                        <dd className="text-foreground">{activeMetrics.hooksSummary}</dd>
+                        <dt className="text-secondary">Modified</dt>
+                        <dd className="text-foreground">{activeFile.lastModified}</dd>
+                      </dl>
+                    ) : null}
+
+                    <div className="mt-auto flex flex-col gap-8 pt-12">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleAction("format")}
+                      >
+                        Format Document
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleAction("go-to-definition")}
+                      >
+                        Go to Definition
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleAction("find-references")}
+                      >
+                        Find References
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleAction("download-file")}
+                      >
+                        Download File
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <ul className="flex flex-col divide-y divide-line">
+                    {history.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-8 py-8 text-[12px]"
+                      >
+                        <span className="flex min-w-0 items-center gap-8 text-foreground">
+                          <Clock className="size-13 shrink-0 text-secondary" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        <span className="shrink-0 tabular-nums text-[11px] text-secondary">
+                          {item.time}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </aside>
+          </>
+        ) : null}
+      </main>
+
+      <Dialog open={newFileDialogOpen} onOpenChange={setNewFileDialogOpen}>
+        <DialogContent widthClass="max-w-[420px]">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleConfirmNewFile();
+            }}
+            className="flex flex-col gap-12"
+          >
+            <DialogHeader>
+              <DialogTitle>New File</DialogTitle>
+            </DialogHeader>
+            <div className="flex flex-col gap-6 pt-8">
+              <Label htmlFor="ide-new-file-path">File path</Label>
+              <Input
+                id="ide-new-file-path"
+                autoFocus
+                value={newFilePath}
+                onChange={(e) => {
+                  setNewFilePath(e.target.value);
+                  setNewFileError(null);
+                }}
+                placeholder="src/utils/helper.ts"
+                aria-invalid={Boolean(newFileError)}
+              />
+              {newFileError ? (
+                <p className="text-[12px] text-destructive">{newFileError}</p>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setNewFileDialogOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm">
+                Create File
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
       </Dialog>
     </>
   );

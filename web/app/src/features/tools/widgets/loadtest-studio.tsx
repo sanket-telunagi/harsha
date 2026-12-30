@@ -140,7 +140,7 @@ export function LoadtestStudioWidget({
             </div>
             <div>
               <h4 className="font-semibold text-xs text-foreground leading-none">Load Tester</h4>
-              <p className="text-[10px] text-muted-foreground font-mono mt-2">
+              <p className="text-[11px] text-muted-foreground font-mono mt-2">
                 {isRunning ? `${targetVUs} VUs active` : "Standby"}
               </p>
             </div>
@@ -157,21 +157,21 @@ export function LoadtestStudioWidget({
 
         <div className="grid grid-cols-3 gap-8 py-8 my-4 border-y border-border/50 text-center font-mono">
           <div>
-            <div className="text-[10px] text-muted-foreground">RPS</div>
+            <div className="text-[11px] text-muted-foreground">RPS</div>
             <div className="text-sm font-bold text-foreground">{isRunning ? currentRps : "0"}</div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">p95</div>
+            <div className="text-[11px] text-muted-foreground">p95</div>
             <div className="text-sm font-bold text-foreground">{p95Latency}ms</div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">Errors</div>
+            <div className="text-[11px] text-muted-foreground">Errors</div>
             <div className="text-sm font-bold text-emerald-500">{errorRate}%</div>
           </div>
         </div>
 
         <div className="flex items-center justify-between gap-8">
-          <span className="text-[10px] font-mono text-muted-foreground truncate max-w-[140px]">
+          <span className="text-[11px] font-mono text-muted-foreground truncate max-w-[140px]">
             {targetUrl.replace("https://", "")}
           </span>
           <button
@@ -212,7 +212,7 @@ export function LoadtestStudioWidget({
                 <h3 className="font-bold text-sm text-foreground">
                   Distributed Load Testing Studio
                 </h3>
-                <span className="px-6 py-0.5 rounded-full text-[10px] font-mono bg-orange-500/10 text-orange-600 border border-orange-500/20">
+                <span className="px-6 py-0.5 rounded-full text-[11px] font-mono bg-orange-500/10 text-orange-600 border border-orange-500/20">
                   Cluster Mode (3 Workers)
                 </span>
               </div>
@@ -357,9 +357,9 @@ export function LoadtestStudioWidget({
                 <div
                   key={idx}
                   style={{ height: `${heightPct}%` }}
-                  className="flex-1 bg-gradient-to-t from-orange-500/30 to-orange-500 rounded-t-sm transition-all duration-300 relative group"
+                  className="flex-1 bg-gradient-to-t from-orange-500/30 to-orange-500 rounded-t-sm transition-[color,background-color,border-color,opacity,transform] duration-300 relative group"
                 >
-                  <div className="opacity-0 group-hover:opacity-100 absolute -top-24 left-1/2 -translate-x-1/2 bg-popover text-popover-foreground text-[9px] font-mono px-4 py-1 rounded shadow pointer-events-none whitespace-nowrap">
+                  <div className="opacity-0 group-hover:opacity-100 absolute -top-24 left-1/2 -translate-x-1/2 bg-popover text-popover-foreground text-[11px] font-mono px-4 py-1 rounded shadow pointer-events-none whitespace-nowrap">
                     {val} RPS
                   </div>
                 </div>
@@ -428,7 +428,7 @@ export function LoadtestStudioWidget({
           </div>
           <div>
             <h3 className="font-semibold text-xs text-foreground">Distributed Load Tester</h3>
-            <p className="text-[10px] text-muted-foreground font-mono">
+            <p className="text-[11px] text-muted-foreground font-mono">
               {isRunning ? `Running: ${elapsedSec}s / ${durationSec}s` : "Ready to run"}
             </p>
           </div>
@@ -440,7 +440,7 @@ export function LoadtestStudioWidget({
       {/* Target input & VU selector */}
       <div className="p-16 flex flex-col gap-12">
         <div>
-          <label className="text-[10px] font-semibold text-muted-foreground block mb-4">
+          <label className="text-[11px] font-semibold text-muted-foreground block mb-4">
             Endpoint URL
           </label>
           <input
@@ -471,17 +471,17 @@ export function LoadtestStudioWidget({
         {/* Live Gauges */}
         <div className="grid grid-cols-3 gap-8 py-10 px-12 rounded-xl bg-muted/20 border border-border/60 text-center font-mono">
           <div>
-            <div className="text-[10px] text-muted-foreground">RPS</div>
+            <div className="text-[11px] text-muted-foreground">RPS</div>
             <div className="text-base font-bold text-foreground">
               {isRunning ? currentRps : "0"}
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">p95 Latency</div>
+            <div className="text-[11px] text-muted-foreground">p95 Latency</div>
             <div className="text-base font-bold text-foreground">{p95Latency}ms</div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">Errors</div>
+            <div className="text-[11px] text-muted-foreground">Errors</div>
             <div className="text-base font-bold text-emerald-500">{errorRate}%</div>
           </div>
         </div>

@@ -277,7 +277,7 @@ export function ScenarioRunBar({
                           )}
                         />
                         <span className="truncate font-medium text-primary">{r.name}</span>
-                        <span className="ml-auto font-mono text-[10px] text-secondary">
+                        <span className="ml-auto font-mono text-[11px] text-secondary">
                           {r.connection}
                         </span>
                       </div>
@@ -364,7 +364,7 @@ export function ScenarioRunBar({
             </Button>
           ) : (
             <UiSdkMenu>
-              <div className="btn-gloss-primary inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md text-on-action shadow-xs">
+              <div className="bg-action inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md text-on-action">
                 <button
                   type="button"
                   aria-label="Run scenario"

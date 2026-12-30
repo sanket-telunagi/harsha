@@ -196,7 +196,7 @@ export function BentoToolsTab({
               key={tool.id}
               data-testid={`bento-card-${tool.id}`}
               onClick={() => handleTileClick(tool)}
-              className={`group rounded-xl border border-border bg-card hover:border-line-selected/60 hover:shadow-sm transition-all duration-150 flex flex-col justify-between overflow-hidden p-16 cursor-pointer ${getColSpanClass(
+              className={`group rounded-xl border border-border bg-card hover:border-line-selected/60 hover:shadow-sm transition-[color,background-color,border-color,opacity,transform] duration-150 flex flex-col justify-between overflow-hidden p-16 cursor-pointer ${getColSpanClass(
                 colSpan,
               )} ${getRowSpanClass(rowSpan)}`}
             >
@@ -212,7 +212,7 @@ export function BentoToolsTab({
                     </h4>
                     <div className="flex items-center gap-6 mt-4">
                       <ToolVisibilityBadge visibility={tool.visibility} />
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-[11px] text-muted-foreground">
                         {`${colSpan}x${rowSpan}`}
                       </span>
                     </div>

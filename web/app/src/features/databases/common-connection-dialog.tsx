@@ -658,7 +658,7 @@ export function CommonConnectionDialog({
                     type="button"
                     onClick={() => handleEngineChange(engKey)}
                     className={cn(
-                      "flex flex-col items-center justify-center gap-6 rounded-control border p-8 text-center transition-all cursor-pointer",
+                      "flex flex-col items-center justify-center gap-6 rounded-control border p-8 text-center transition-[color,background-color,border-color,opacity,transform] cursor-pointer",
                       isSelected
                         ? "border-line-focus bg-primary/5 shadow-sm ring-1 ring-line-focus text-primary"
                         : "border-line bg-canvas hover:border-line-strong hover:bg-subtle/40 text-secondary hover:text-primary",
@@ -752,7 +752,7 @@ export function CommonConnectionDialog({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. prod-primary-cluster or analytics-replica"
-                  className="w-full rounded-input border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                  className="w-full rounded-md border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   autoFocus
                 />
                 <span className="text-caption text-secondary">
@@ -790,7 +790,7 @@ export function CommonConnectionDialog({
                         ? selectedTarget.targetHost
                         : "localhost or db.company.internal"
                     }
-                    className="w-full rounded-input border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                    className="w-full rounded-md border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   />
                   {routeMode === "tunnel" ? (
                     <span className="text-caption text-purple-400 font-medium flex items-center gap-4">
@@ -814,7 +814,7 @@ export function CommonConnectionDialog({
                     value={port}
                     onChange={(e) => setPort(e.target.value)}
                     placeholder={String(currentMeta.defaultPort)}
-                    className="w-full rounded-input border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                    className="w-full rounded-md border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   />
                   <span className="text-caption text-secondary">
                     Default: {currentMeta.defaultPort}
@@ -834,7 +834,7 @@ export function CommonConnectionDialog({
                     value={database}
                     onChange={(e) => setDatabase(e.target.value)}
                     placeholder={currentMeta.defaultDatabase}
-                    className="w-full rounded-input border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                    className="w-full rounded-md border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   />
                 </div>
 
@@ -848,7 +848,7 @@ export function CommonConnectionDialog({
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder={currentMeta.defaultUser}
-                    className="w-full rounded-input border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                    className="w-full rounded-md border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   />
                 </div>
               </div>
@@ -867,7 +867,7 @@ export function CommonConnectionDialog({
                     placeholder={
                       isEditing ? "Leave blank to keep existing password" : "Enter password"
                     }
-                    className="w-full rounded-input border border-line bg-field pl-10 pr-36 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                    className="w-full rounded-md border border-line bg-field pl-10 pr-36 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   />
                   <button
                     type="button"
@@ -920,7 +920,7 @@ export function CommonConnectionDialog({
                     max="600"
                     value={timeoutSeconds}
                     onChange={(e) => setTimeoutSeconds(e.target.value)}
-                    className="w-full rounded-input border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                    className="w-full rounded-md border border-line bg-field px-10 py-6 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   />
                 </div>
               </div>
@@ -963,7 +963,7 @@ export function CommonConnectionDialog({
                     type="button"
                     onClick={() => setRouteMode("direct")}
                     className={cn(
-                      "flex flex-col items-start rounded-control border p-12 text-left transition-all cursor-pointer",
+                      "flex flex-col items-start rounded-control border p-12 text-left transition-[color,background-color,border-color,opacity,transform] cursor-pointer",
                       routeMode === "direct"
                         ? "border-line-focus bg-primary/5 ring-1 ring-line-focus shadow-sm"
                         : "border-line bg-canvas hover:border-line-strong hover:bg-subtle/40",
@@ -989,7 +989,7 @@ export function CommonConnectionDialog({
                     type="button"
                     onClick={() => setRouteMode("tunnel")}
                     className={cn(
-                      "flex flex-col items-start rounded-control border p-12 text-left transition-all cursor-pointer",
+                      "flex flex-col items-start rounded-control border p-12 text-left transition-[color,background-color,border-color,opacity,transform] cursor-pointer",
                       routeMode === "tunnel"
                         ? "border-line-focus bg-primary/5 ring-1 ring-line-focus shadow-sm"
                         : "border-line bg-canvas hover:border-line-strong hover:bg-subtle/40",
@@ -1070,12 +1070,12 @@ export function CommonConnectionDialog({
                                     <span className="font-mono text-secondary">
                                       ({tgt.targetHost}:{tgt.targetPort})
                                     </span>
-                                    <Badge variant="outline" className="ml-auto text-[10px]">
+                                    <Badge variant="outline" className="ml-auto text-[11px]">
                                       {tgt.tunnelName || "Bastion"}
                                     </Badge>
                                     <Badge
                                       variant={tgt.environment === "prod" ? "bad" : "good"}
-                                      className="text-[10px]"
+                                      className="text-[11px]"
                                     >
                                       {tgt.environment.toUpperCase()}
                                     </Badge>
@@ -1151,26 +1151,26 @@ export function CommonConnectionDialog({
                             <div className="flex items-center justify-between text-[11px] font-mono text-secondary">
                               <div className="flex flex-col items-center gap-2 rounded bg-field border border-line px-8 py-4">
                                 <span className="font-bold text-primary">Web Client</span>
-                                <span className="text-[10px] text-secondary">Workbench</span>
+                                <span className="text-[11px] text-secondary">Workbench</span>
                               </div>
                               <ArrowRight className="size-14 text-secondary/60 shrink-0" />
                               <div className="flex flex-col items-center gap-2 rounded bg-field border border-line px-8 py-4">
                                 <span className="font-bold text-primary">Tester Server</span>
-                                <span className="text-[10px] text-purple-400">
+                                <span className="text-[11px] text-purple-400">
                                   Ephemeral Loopback
                                 </span>
                               </div>
                               <ArrowRight className="size-14 text-purple-400 shrink-0" />
                               <div className="flex flex-col items-center gap-2 rounded bg-field border border-purple-500/40 px-8 py-4 bg-purple-500/5">
                                 <span className="font-bold text-purple-300">SSH Bastion</span>
-                                <span className="text-[10px] text-purple-400">
+                                <span className="text-[11px] text-purple-400">
                                   Lease Forwarding
                                 </span>
                               </div>
                               <ArrowRight className="size-14 text-purple-400 shrink-0" />
                               <div className="flex flex-col items-center gap-2 rounded bg-field border border-line px-8 py-4">
                                 <span className="font-bold text-primary">VPC Database</span>
-                                <span className="text-[10px] text-secondary font-mono">
+                                <span className="text-[11px] text-secondary font-mono">
                                   {host.trim() || selectedTarget.targetHost}
                                 </span>
                               </div>
@@ -1203,7 +1203,7 @@ export function CommonConnectionDialog({
                     type="button"
                     onClick={() => void handleTest()}
                     disabled={testing}
-                    className="inline-flex items-center gap-6 rounded-control bg-primary text-on-action px-12 py-6 text-label font-semibold hover:opacity-90 active:scale-98 transition-all disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-6 rounded-control bg-primary text-on-action px-12 py-6 text-label font-semibold hover:opacity-90 active:scale-98 transition-[color,background-color,border-color,opacity,transform] disabled:opacity-50 cursor-pointer"
                   >
                     {testing ? (
                       <>
@@ -1288,7 +1288,7 @@ export function CommonConnectionDialog({
               type="button"
               onClick={() => void handleTest()}
               disabled={testing || submitting}
-              className="inline-flex items-center gap-6 rounded-control border border-line bg-subtle/40 px-14 py-6 text-label font-semibold text-primary hover:bg-subtle hover:border-line-strong active:scale-98 transition-all disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-6 rounded-control border border-line bg-subtle/40 px-14 py-6 text-label font-semibold text-primary hover:bg-subtle hover:border-line-strong active:scale-98 transition-[color,background-color,border-color,opacity,transform] disabled:opacity-50 cursor-pointer"
             >
               {testing ? (
                 <>
@@ -1314,7 +1314,7 @@ export function CommonConnectionDialog({
               <button
                 type="submit"
                 disabled={submitting || testing}
-                className="inline-flex items-center gap-6 rounded-control bg-primary text-on-action px-16 py-6 text-label font-semibold hover:opacity-90 active:scale-98 transition-all disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-6 rounded-control bg-primary text-on-action px-16 py-6 text-label font-semibold hover:opacity-90 active:scale-98 transition-[color,background-color,border-color,opacity,transform] disabled:opacity-50 cursor-pointer"
               >
                 {submitting ? (
                   <>

@@ -1,15 +1,4 @@
-import {
-  Select,
-  SelectContent,
-  SelectEmpty,
-  SelectGroup,
-  SelectGroupLabel,
-  SelectItem,
-  SelectItemIndicator,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@ui-sdk/react/select";
+import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -34,11 +23,6 @@ export interface UiSdkSelectProps {
   children?: React.ReactNode;
 }
 
-/**
- * Accessible Select powered by Vercel Labs UI SDK (@ui-sdk/react/select).
- * Uses native top-layer popovers so selections work reliably inside UiSdkModal
- * without inert blocking, clipping, or full-screen width expansion.
- */
 export function UiSdkSelect({
   value,
   defaultValue,
@@ -48,7 +32,6 @@ export function UiSdkSelect({
   onOpenChange,
   disabled,
   name,
-  placeholder,
   items,
   children,
 }: UiSdkSelectProps) {
@@ -57,27 +40,25 @@ export function UiSdkSelect({
     [items],
   );
 
-  // Treat empty string as null so placeholder displays cleanly when unset
   const normalizedValue = value === "" ? null : value;
   const normalizedDefault = defaultValue === "" ? null : defaultValue;
 
   return (
-    <Select
+    <BaseSelect.Root
       value={normalizedValue}
       defaultValue={normalizedDefault}
       onValueChange={(next) => {
-        if (next !== null) onValueChange?.(next);
+        if (next !== null && next !== undefined) onValueChange?.(String(next));
       }}
       open={open}
       defaultOpen={defaultOpen}
-      onOpenChange={onOpenChange}
+      onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
       disabled={disabled}
       name={name}
-      placeholder={placeholder}
       items={mappedItems}
     >
       {children}
-    </Select>
+    </BaseSelect.Root>
   );
 }
 
@@ -97,41 +78,41 @@ export function UiSdkSelectTrigger({
   ...props
 }: UiSdkSelectTriggerProps) {
   return (
-    <SelectTrigger
+    <BaseSelect.Trigger
       disabled={disabled}
       className={cn(
         variant === "flush"
           ? "flex h-full min-w-0 items-center justify-between gap-6 px-10 text-caption text-foreground outline-none transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           : variant === "compact"
-            ? "inline-flex h-22 w-auto shrink-0 items-center justify-between gap-6 whitespace-nowrap rounded-control border border-input bg-field px-8 text-[11px] font-medium text-foreground shadow-2xs transition-colors cursor-pointer hover:border-line-focus/70 hover:bg-subtle/40 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[open]:border-ring data-[open]:ring-1 data-[open]:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-            : "flex h-32 w-full min-w-0 items-center justify-between gap-8 rounded-md border border-input bg-field px-10 py-6 text-sm text-foreground shadow-xs transition-colors cursor-pointer hover:border-line-focus/70 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[open]:border-ring data-[open]:ring-1 data-[open]:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+            ? "inline-flex h-24 w-auto shrink-0 items-center justify-between gap-6 whitespace-nowrap rounded-md border border-line-strong bg-field px-8 text-[12px] font-medium text-foreground transition-colors cursor-pointer hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-line-focus data-[popup-open]:border-line-focus disabled:cursor-not-allowed disabled:opacity-50"
+            : "flex h-32 w-full min-w-0 items-center justify-between gap-8 rounded-md border border-line-strong bg-field px-10 py-6 text-body text-foreground transition-colors cursor-pointer hover:bg-subtle/40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-line-focus data-[popup-open]:border-line-focus disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}
     >
       {children}
-      <ChevronDown className="size-12 shrink-0 text-secondary transition-transform duration-150 [[data-open]>&]:rotate-180" />
-    </SelectTrigger>
+      <ChevronDown className="size-12 shrink-0 text-secondary transition-transform duration-150 [[data-popup-open]>&]:rotate-180" />
+    </BaseSelect.Trigger>
   );
 }
 
 export interface UiSdkSelectValueProps {
   placeholder?: string;
   className?: string;
-  children?: React.ReactNode;
+  children?: React.ReactNode | ((value: unknown) => React.ReactNode);
 }
 
 export function UiSdkSelectValue({ placeholder, className, children }: UiSdkSelectValueProps) {
   return (
-    <SelectValue
+    <BaseSelect.Value
       placeholder={placeholder}
       className={cn(
         "block min-w-0 flex-1 truncate text-left data-[placeholder]:text-placeholder",
         className,
       )}
     >
-      {children}
-    </SelectValue>
+      {children as React.ComponentProps<typeof BaseSelect.Value>["children"]}
+    </BaseSelect.Value>
   );
 }
 
@@ -152,22 +133,29 @@ export function UiSdkSelectContent({
   ...props
 }: UiSdkSelectContentProps) {
   return (
-    <SelectContent
-      align={align}
-      side={side}
-      sideOffset={sideOffset}
-      collisionPadding={8}
-      className={cn(
-        "m-0 z-[99999] w-max min-w-[max(var(--anchor-width,8rem),8rem)] max-w-[min(calc(100vw-16px),420px)] max-h-[min(var(--available-height,280px),280px)] overflow-y-auto overflow-x-hidden",
-        "rounded-md border border-border bg-popover p-4 text-sm text-popover-foreground shadow-lg outline-none",
-        "dark:shadow-[0_14px_32px_-4px_rgba(0,0,0,0.55)]",
-        "flex flex-col gap-1",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </SelectContent>
+    <BaseSelect.Portal>
+      <BaseSelect.Positioner
+        align={align}
+        side={side}
+        sideOffset={sideOffset}
+        collisionPadding={8}
+        alignItemWithTrigger={false}
+        className="z-[9999] outline-none"
+      >
+        <BaseSelect.Popup
+          className={cn(
+            "w-max min-w-[max(var(--anchor-width,128px),128px)] max-w-[min(calc(100vw-16px),420px)] max-h-[min(var(--available-height,280px),280px)] overflow-y-auto overflow-x-hidden",
+            "rounded-lg border border-line bg-popover p-4 text-body text-popover-foreground shadow-lg outline-none",
+            "flex flex-col gap-1",
+            "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+            className,
+          )}
+          {...props}
+        >
+          {children}
+        </BaseSelect.Popup>
+      </BaseSelect.Positioner>
+    </BaseSelect.Portal>
   );
 }
 
@@ -188,29 +176,29 @@ export function UiSdkSelectItem({
 }: UiSdkSelectItemProps) {
   const resolvedLabel = label ?? (typeof children === "string" ? children : undefined);
   return (
-    <SelectItem
+    <BaseSelect.Item
       value={value}
       label={resolvedLabel}
       disabled={disabled}
       className={cn(
-        "relative flex w-full cursor-pointer select-none items-center rounded-sm py-6 pl-28 pr-12 text-xs outline-none transition-colors",
-        "data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground hover:bg-accent hover:text-accent-foreground",
-        "data-[selected]:bg-accent/70 data-[selected]:font-medium data-[selected]:text-foreground",
+        "relative flex w-full cursor-pointer select-none items-center rounded-md py-6 pl-28 pr-12 text-label outline-none transition-colors",
+        "data-[highlighted]:bg-subtle data-[highlighted]:text-primary hover:bg-subtle",
+        "data-[selected]:bg-subtle/80 data-[selected]:font-medium data-[selected]:text-primary",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
       {...props}
     >
-      <SelectItemIndicator className="absolute left-8 flex size-14 items-center justify-center">
-        <Check className="size-13 text-foreground stroke-[2.5]" />
-      </SelectItemIndicator>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-    </SelectItem>
+      <BaseSelect.ItemIndicator className="absolute left-8 flex size-14 items-center justify-center">
+        <Check className="size-13 text-primary stroke-[2.5]" />
+      </BaseSelect.ItemIndicator>
+      <BaseSelect.ItemText className="min-w-0 flex-1 truncate">{children}</BaseSelect.ItemText>
+    </BaseSelect.Item>
   );
 }
 
 export function UiSdkSelectGroup({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <SelectGroup className={cn("flex flex-col gap-1", className)} {...props} />;
+  return <BaseSelect.Group className={cn("flex flex-col gap-1", className)} {...props} />;
 }
 
 export function UiSdkSelectGroupLabel({
@@ -218,9 +206,9 @@ export function UiSdkSelectGroupLabel({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <SelectGroupLabel
+    <BaseSelect.GroupLabel
       className={cn(
-        "px-8 py-4 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground",
+        "px-8 py-4 text-eyebrow uppercase tracking-[0.06em] text-secondary",
         className,
       )}
       {...props}
@@ -232,13 +220,13 @@ export function UiSdkSelectSeparator({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) {
-  return <SelectSeparator className={cn("my-2 h-px bg-border/80", className)} {...props} />;
+  return <BaseSelect.Separator className={cn("my-2 h-px bg-line", className)} {...props} />;
 }
 
 export function UiSdkSelectEmpty({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <SelectEmpty
-      className={cn("px-10 py-8 text-center text-xs text-muted-foreground", className)}
+    <div
+      className={cn("px-10 py-8 text-center text-caption text-secondary", className)}
       {...props}
     />
   );

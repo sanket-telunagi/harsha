@@ -901,7 +901,7 @@ export function ResultsDataTable({
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Active filters & sorting summary toolbar */}
         {(activeFilterList.length > 0 || sort) && (
-          <div className="flex shrink-0 items-center justify-between border-b border-line bg-subtle/70 px-10 py-4 text-[11px] backdrop-blur-xs select-none">
+          <div className="flex shrink-0 items-center justify-between border-b border-line bg-subtle px-10 py-4 text-[11px] select-none">
             <div className="flex flex-wrap items-center gap-6 min-w-0">
               <span className="flex items-center gap-4 font-semibold text-primary shrink-0">
                 <Filter className="size-12 text-action" />
@@ -909,7 +909,7 @@ export function ResultsDataTable({
               </span>
 
               {sort && (
-                <span className="inline-flex items-center gap-4 rounded-control border border-line bg-canvas px-6 py-1.5 text-[11px] font-medium text-primary shadow-2xs">
+                <span className="inline-flex items-center gap-4 rounded-control border border-line bg-canvas px-6 py-1.5 text-[11px] font-medium text-primary">
                   {sort.direction === "asc" ? (
                     <ArrowUp className="size-11 text-action stroke-[2.5]" />
                   ) : (
@@ -917,7 +917,7 @@ export function ResultsDataTable({
                   )}
                   <span>
                     {columns[sort.colIndex]?.name}{" "}
-                    <span className="text-[10px] text-secondary">
+                    <span className="text-[11px] text-secondary">
                       ({sort.direction.toUpperCase()})
                     </span>
                   </span>
@@ -952,7 +952,7 @@ export function ResultsDataTable({
                 return (
                   <span
                     key={f.colIndex}
-                    className="inline-flex items-center gap-4 rounded-control border border-line bg-canvas px-6 py-1.5 text-[11px] font-medium text-primary shadow-2xs"
+                    className="inline-flex items-center gap-4 rounded-control border border-line bg-canvas px-6 py-1.5 text-[11px] font-medium text-primary"
                   >
                     <span className="text-secondary">{colName}:</span>
                     <span className="font-semibold text-action">{cond}</span>
@@ -1016,7 +1016,7 @@ export function ResultsDataTable({
                     scope="col"
                     onClick={onCornerClick}
                     title={allRowsSelected ? "Clear selection" : "Select all rows"}
-                    className={`sticky left-0 top-0 z-30 h-[44px] cursor-pointer border-b border-r border-line p-0 text-center align-middle text-[10px] font-medium uppercase tracking-wide text-secondary ${
+                    className={`sticky left-0 top-0 z-30 h-[44px] cursor-pointer border-b border-r border-line p-0 text-center align-middle text-[11px] font-medium uppercase tracking-wide text-secondary ${
                       allRowsSelected
                         ? "bg-[#e8eeff] text-indigo-700 dark:bg-[#1f2338] dark:text-indigo-300 font-semibold"
                         : "bg-subtle hover:text-primary"
@@ -1119,7 +1119,7 @@ export function ResultsDataTable({
                             >
                               <HighlightedText text={col.name} query={query} />
                             </div>
-                            <div className="mt-2 truncate text-[10px] leading-tight text-secondary">
+                            <div className="mt-2 truncate text-[11px] leading-tight text-secondary">
                               {kind}
                             </div>
                           </div>
@@ -1135,7 +1135,7 @@ export function ResultsDataTable({
                                   toggleSort(colIndex);
                                 }}
                                 title={`Sorted ${sort.direction}. Click to change.`}
-                                className="flex size-18 items-center justify-center rounded-control bg-primary text-canvas shadow-2xs transition-transform hover:scale-110 cursor-pointer"
+                                className="flex size-18 items-center justify-center rounded-control bg-primary text-canvas transition-transform hover:scale-110 cursor-pointer"
                               >
                                 {isSortedAsc ? (
                                   <ArrowUp className="size-11 stroke-[2.5]" />
@@ -1159,7 +1159,7 @@ export function ResultsDataTable({
                                   });
                                 }}
                                 title="Filter active. Click to view/edit."
-                                className="flex size-18 items-center justify-center rounded-control bg-action text-on-action shadow-2xs transition-transform hover:scale-110 cursor-pointer"
+                                className="flex size-18 items-center justify-center rounded-control bg-action text-on-action transition-transform hover:scale-110 cursor-pointer"
                               >
                                 <Filter className="size-10 stroke-[2.5]" />
                               </button>
@@ -1178,7 +1178,7 @@ export function ResultsDataTable({
                                 });
                               }}
                               title={`Sort & filter options for ${col.name}`}
-                              className={`flex size-20 items-center justify-center rounded-control text-secondary transition-all hover:bg-line/50 hover:text-primary cursor-pointer ${
+                              className={`flex size-20 items-center justify-center rounded-control text-secondary transition-[color,background-color,border-color,opacity,transform] hover:bg-line/50 hover:text-primary cursor-pointer ${
                                 isSorted || hasFilter
                                   ? "opacity-100"
                                   : "opacity-0 group-hover/th:opacity-100"
@@ -1218,7 +1218,7 @@ export function ResultsDataTable({
                   />
                 </tr>
               </thead>
-              <tbody style={{ fontFamily: GEIST_MONO_STACK }}>
+              <tbody className="font-mono">
                 {topSpacerHeight > 0 ? (
                   <tr style={{ height: topSpacerHeight }} aria-hidden="true">
                     <td

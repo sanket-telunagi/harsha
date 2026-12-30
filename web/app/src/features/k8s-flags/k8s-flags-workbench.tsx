@@ -21,6 +21,8 @@ import {
   Unplug,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PromptDialog } from "@/components/ui/prompt-dialog";
 import { toast } from "@/components/ui/sonner";
 import { tunnelsApi } from "@/features/tunnels";
 import type { WidgetInstanceNode } from "../tools/ast";
@@ -604,12 +606,14 @@ export function K8sConfigMapFlagsWidget({
     }
   };
 
+  const [saveProfileOpen, setSaveProfileOpen] = useState(false);
+
   const handleSaveProfile = () => {
-    const label = window.prompt(
-      "Preset name (non-secret settings only; token is never saved):",
-      selectedCmName ? `${namespace} / ${selectedCmName}` : namespace || "Cluster Preset",
-    );
-    if (!label?.trim()) return;
+    setSaveProfileOpen(true);
+  };
+
+  const commitSaveProfile = (label: string) => {
+    if (!label.trim()) return;
     const item: K8sFlagProfile = {
       id: `prof_${Date.now()}`,
       label: label.trim(),
@@ -694,7 +698,7 @@ export function K8sConfigMapFlagsWidget({
               <h4 className="font-semibold text-xs text-foreground leading-none truncate">
                 K8s ConfigMap Flags
               </h4>
-              <p className="text-[10px] text-muted-foreground font-mono mt-2 truncate">
+              <p className="text-[11px] text-muted-foreground font-mono mt-2 truncate">
                 {selectedCmName ? `${namespace}/${selectedCmName}` : "Tunnel-aware YAML flags"}
               </p>
             </div>
@@ -708,7 +712,7 @@ export function K8sConfigMapFlagsWidget({
           </span>
           {selectedNode && (
             <span
-              className={`px-6 py-1 rounded-full text-[10px] font-semibold ${
+              className={`px-6 py-1 rounded-full text-[11px] font-semibold ${
                 boolState === true
                   ? "bg-emerald-500/15 text-emerald-600"
                   : boolState === false
@@ -722,7 +726,7 @@ export function K8sConfigMapFlagsWidget({
         </div>
 
         <div className="flex items-center justify-between gap-8">
-          <span className="text-[10px] font-mono text-muted-foreground">
+          <span className="text-[11px] font-mono text-muted-foreground">
             {connected ? `Connected (${resolvedMode})` : "Not connected"}
           </span>
           {onOpenPopup && (
@@ -763,7 +767,7 @@ export function K8sConfigMapFlagsWidget({
                 {node?.title || "Kubernetes ConfigMap Flag Manager"}
               </h3>
               {connected && resolvedMode && (
-                <span className="px-6 py-1 rounded-full text-[10px] font-mono bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 shrink-0">
+                <span className="px-6 py-1 rounded-full text-[11px] font-mono bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 shrink-0">
                   {resolvedMode === "dashboard" ? "Dashboard API" : "K8s API"}
                   {connectLatencyMs !== null ? ` · ${connectLatencyMs}ms` : ""}
                 </span>
@@ -841,7 +845,7 @@ export function K8sConfigMapFlagsWidget({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
           {/* Kubernetes Dashboard / API URL */}
           <div className="md:col-span-5 flex flex-col gap-2">
-            <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+            <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
               Kubernetes Dashboard / API URL
             </label>
             <input
@@ -857,14 +861,14 @@ export function K8sConfigMapFlagsWidget({
           {/* Bearer / Dashboard Token */}
           <div className="md:col-span-4 flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+              <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
                 Token
               </label>
               <select
                 value={tokenType}
                 onChange={(e) => setTokenType(e.target.value as K8sTokenType)}
                 data-testid="k8s-token-type-quick-select"
-                className="h-20 px-4 rounded border border-input bg-background text-[10px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                className="h-20 px-4 rounded border border-input bg-background text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
                 title="Token authentication type"
               >
                 <option value="auto">Auto</option>
@@ -904,7 +908,7 @@ export function K8sConfigMapFlagsWidget({
 
           {/* Network Route / Tunnel Diversion Selector (matching API Client) */}
           <div className="md:col-span-3 flex flex-col gap-2">
-            <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+            <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
               Tunnel Route (API Client Diversion)
             </label>
             <div className="relative flex items-center gap-4">
@@ -1077,7 +1081,7 @@ export function K8sConfigMapFlagsWidget({
             <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
               <span>ConfigMap Name</span>
               {cmDetail && (
-                <span className="font-mono text-[10px]">
+                <span className="font-mono text-[11px]">
                   rv:{cmDetail.resourceVersion || "—"} · {cmDetail.latencyMs}ms
                 </span>
               )}
@@ -1209,7 +1213,7 @@ export function K8sConfigMapFlagsWidget({
                 {/* Path + Live Status Pill */}
                 <div className="flex flex-wrap items-center justify-between gap-8 p-10 rounded-md bg-canvas border border-border/60">
                   <div className="flex flex-col gap-2 min-w-0">
-                    <span className="text-[10px] text-muted-foreground font-mono">
+                    <span className="text-[11px] text-muted-foreground font-mono">
                       {selectedCmName} › {activeKey}
                     </span>
                     <span
@@ -1393,7 +1397,7 @@ export function K8sConfigMapFlagsWidget({
                         {found ? (
                           bVal !== null ? (
                             <span
-                              className={`px-6 py-1 rounded-full text-[10px] font-mono font-semibold ${
+                              className={`px-6 py-1 rounded-full text-[11px] font-mono font-semibold ${
                                 bVal
                                   ? "bg-emerald-500/15 text-emerald-600"
                                   : "bg-rose-500/15 text-rose-600"
@@ -1407,7 +1411,7 @@ export function K8sConfigMapFlagsWidget({
                             </span>
                           )
                         ) : (
-                          <span className="text-[10px] text-muted-foreground italic">
+                          <span className="text-[11px] text-muted-foreground italic">
                             Not in {activeKey}
                           </span>
                         )}
@@ -1422,7 +1426,7 @@ export function K8sConfigMapFlagsWidget({
                                   : !bVal;
                               stageValueChange(nextVal, parsedData.format === "scalar" ? [] : segs);
                             }}
-                            className="px-6 py-2 rounded border border-border bg-background hover:bg-muted text-[10px] font-medium cursor-pointer"
+                            className="px-6 py-2 rounded border border-border bg-background hover:bg-muted text-[11px] font-medium cursor-pointer"
                           >
                             Toggle
                           </button>
@@ -1477,6 +1481,18 @@ export function K8sConfigMapFlagsWidget({
           />
         </div>
       </div>
+      <PromptDialog
+        open={saveProfileOpen}
+        onOpenChange={setSaveProfileOpen}
+        title="Save cluster preset"
+        description="Saves non-secret settings only. Tokens are never saved."
+        defaultValue={
+          selectedCmName ? `${namespace} / ${selectedCmName}` : namespace || "Cluster Preset"
+        }
+        placeholder="Preset name"
+        confirmLabel="Save preset"
+        onSubmit={commitSaveProfile}
+      />
     </div>
   );
 }

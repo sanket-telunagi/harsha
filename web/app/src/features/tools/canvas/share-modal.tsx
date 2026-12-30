@@ -185,7 +185,7 @@ export function ShareModal({
                   <Lock className="size-12 text-amber-500" />
                   Private
                 </div>
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-[11px] text-muted-foreground">
                   Only you and explicit shares
                 </span>
               </button>
@@ -203,7 +203,7 @@ export function ShareModal({
                   <Users className="size-12 text-blue-500" />
                   Team
                 </div>
-                <span className="text-[10px] text-muted-foreground">All active team members</span>
+                <span className="text-[11px] text-muted-foreground">All active team members</span>
               </button>
             </div>
           </div>
@@ -293,14 +293,14 @@ export function ShareModal({
                         {share.user_full_name || share.user_email || share.user_id}
                       </span>
                       {share.user_email && (
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-[11px] text-muted-foreground">
                           {share.user_email}
                         </span>
                       )}
                     </div>
 
                     <div className="flex items-center gap-8">
-                      <span className="text-[10px] px-6 py-1 rounded bg-muted text-muted-foreground font-mono uppercase">
+                      <span className="text-[11px] px-6 py-1 rounded bg-muted text-muted-foreground font-mono uppercase">
                         {share.permission}
                       </span>
                       <button

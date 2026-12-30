@@ -107,7 +107,7 @@ const MAX_RELAYED = 32;
 const MAX_DOCUMENTS = 50;
 
 const selectClass =
-  "h-32 min-w-0 max-w-160 sm:max-w-200 truncate rounded-input border border-line bg-field px-8 text-label text-primary focus-visible:outline-2 focus-visible:outline-line-focus disabled:opacity-60";
+  "h-32 min-w-0 max-w-160 sm:max-w-200 truncate rounded-md border border-line bg-field px-8 text-label text-primary focus-visible:outline-2 focus-visible:outline-line-focus disabled:opacity-60";
 
 function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -1263,7 +1263,7 @@ export function ApiStudioScreen() {
               variant={
                 summary.access === "owner" ? "good" : summary.access === "write" ? "info" : "warn"
               }
-              className="text-[10px] font-bold uppercase tracking-wider"
+              className="text-[11px] font-bold uppercase tracking-wider"
               title={`Your role: ${summary.access}`}
             >
               {summary.access === "owner"

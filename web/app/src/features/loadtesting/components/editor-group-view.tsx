@@ -270,7 +270,7 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
           {leafBuffers.length === 0 ? (
             <div className="flex items-center px-12 text-caption text-secondary/80">
               Drag a file here or press{" "}
-              <kbd className="mx-4 rounded border border-line bg-canvas px-4 font-mono text-[10px]">
+              <kbd className="mx-4 rounded border border-line bg-canvas px-4 font-mono text-[11px]">
                 Ctrl+P
               </kbd>
             </div>
@@ -355,7 +355,7 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
                     <span className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-sky-500" />
                   )}
                   <span
-                    className={cn("shrink-0 font-mono text-[10px] font-semibold", fmt.badgeColor)}
+                    className={cn("shrink-0 font-mono text-[11px] font-semibold", fmt.badgeColor)}
                   >
                     {fmt.shortBadge}
                   </span>
@@ -534,7 +534,7 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
                   </span>
                 ))}
                 {activeFormat && !activeFormat.runnable && activeFormat.runHint && (
-                  <span className="ml-8 hidden truncate rounded bg-subtle px-6 py-1 font-sans text-[10.5px] text-secondary xl:inline">
+                  <span className="ml-8 hidden truncate rounded bg-subtle px-6 py-1 font-sans text-[11px] text-secondary xl:inline">
                     {activeFormat.runHint}
                   </span>
                 )}
@@ -674,7 +674,7 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
           </>
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-14 px-24 text-center">
-            <span className="flex size-42 items-center justify-center rounded-xl border border-line bg-subtle/50 shadow-2xs">
+            <span className="flex size-42 items-center justify-center rounded-xl border border-line bg-subtle/50">
               <Code2 className="size-20 text-secondary" />
             </span>
             <div className="flex flex-col gap-5">
@@ -705,7 +705,7 @@ function EditorLeafPane(props: EditorGroupTreeProps & { leaf: EditorLeafNode }) 
           <div
             aria-hidden
             className={cn(
-              "lt-drop-indicator absolute z-30 transition-all duration-100",
+              "lt-drop-indicator absolute z-30 transition-[color,background-color,border-color,opacity,transform] duration-100",
               dropOverlayStyle(dropZone),
             )}
           />
@@ -749,7 +749,7 @@ function LoadProfileView({
         <span className="text-[12px] font-semibold text-primary">
           Load Profile &amp; Execution Caps
         </span>
-        <Badge variant={customLimit ? "info" : "secondary"} className="font-mono text-[10px]">
+        <Badge variant={customLimit ? "info" : "secondary"} className="font-mono text-[11px]">
           {effective.mode}
         </Badge>
       </div>

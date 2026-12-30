@@ -80,7 +80,7 @@ export function PlatformEmbedWidget({ node }: PlatformEmbedWidgetProps) {
           <div>
             <div className="flex items-center gap-8">
               <span className="font-semibold text-sm">{node.title || cfg.title}</span>
-              <span className="text-[10px] uppercase font-mono px-6 py-1 rounded bg-muted text-muted-foreground">
+              <span className="text-[11px] uppercase font-mono px-6 py-1 rounded bg-muted text-muted-foreground">
                 {cfg.badge}
               </span>
             </div>

@@ -339,7 +339,7 @@ export function CanvasBuilder() {
         className="flex-1 flex flex-col h-full bg-background overflow-hidden"
       >
         {/* Builder Top Bar */}
-        <div className="h-48 border-b border-border bg-card/80 backdrop-blur px-16 flex items-center justify-between shrink-0">
+        <div className="h-48 border-b border-line bg-field px-16 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-12">
             <button
               type="button"

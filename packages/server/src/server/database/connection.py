@@ -1,17 +1,41 @@
+import contextlib
+import os
+import threading
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import apsw
 
+_wal_lock = threading.Lock()
+_initialized_wal_keys: set[tuple[str, int]] = set()
+_thread_local = threading.local()
+_STAT_TTL_S = 1.0
+_stat_cache: dict[str, tuple[float, int]] = {}
 
-def open_connection(db_path: Path) -> apsw.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = apsw.Connection(str(db_path))
-    # High-Performance SQLite Pragmas
+
+def _db_file_key(db_path: Path) -> tuple[str, int]:
+    resolved = os.path.abspath(str(db_path))
+    now = time.monotonic()
+    cached = _stat_cache.get(resolved)
+    if cached is not None and (now - cached[0]) < _STAT_TTL_S:
+        return (resolved, cached[1])
+    try:
+        st = os.stat(resolved)
+        ino = int(getattr(st, "st_ino", 0))
+    except OSError:
+        ino = 0
+    _stat_cache[resolved] = (now, ino)
+    return (resolved, ino)
+
+
+def _apply_connection_pragmas(conn: apsw.Connection, *, ensure_wal: bool) -> None:
     cursor = conn.cursor()
     cursor.execute("PRAGMA trusted_schema = OFF;")
     if hasattr(conn, "config") and hasattr(apsw, "SQLITE_DBCONFIG_DEFENSIVE"):
         conn.config(apsw.SQLITE_DBCONFIG_DEFENSIVE, 1)
-    cursor.execute("PRAGMA journal_mode = WAL;")
+    if ensure_wal:
+        cursor.execute("PRAGMA journal_mode = WAL;")
     cursor.execute("PRAGMA synchronous = NORMAL;")
     cursor.execute("PRAGMA foreign_keys = ON;")
     cursor.execute("PRAGMA busy_timeout = 5000;")
@@ -21,4 +45,71 @@ def open_connection(db_path: Path) -> apsw.Connection:
     )  # 64 MB in-memory page cache (negative value = KiB)
     cursor.execute("PRAGMA mmap_size = 268435456;")  # 256 MB memory-mapped I/O
     cursor.execute("PRAGMA threads = 4;")  # Enable multi-threaded worker threads
+
+
+def open_connection(db_path: Path) -> apsw.Connection:
+    key = _db_file_key(db_path)
+    need_wal = False
+    with _wal_lock:
+        if key not in _initialized_wal_keys:
+            need_wal = True
+    if need_wal:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = apsw.Connection(str(db_path))
+    _apply_connection_pragmas(conn, ensure_wal=need_wal)
+    if need_wal:
+        new_key = _db_file_key(db_path)
+        with _wal_lock:
+            _initialized_wal_keys.add(new_key)
     return conn
+
+
+def _get_thread_pool() -> dict[str, tuple[int, apsw.Connection]]:
+    pool = getattr(_thread_local, "read_conns", None)
+    if pool is None:
+        pool = {}
+        _thread_local.read_conns = pool
+    return pool
+
+
+@contextlib.contextmanager
+def borrow_read_connection(db_path: Path) -> Iterator[apsw.Connection]:
+    """Borrow a thread-local cached SQLite read connection (re-opens if file inode changes)."""
+    resolved, ino = _db_file_key(db_path)
+    pool = _get_thread_pool()
+    entry = pool.get(resolved)
+    conn: apsw.Connection | None = None
+    if entry is not None:
+        cached_ino, cached_conn = entry
+        if cached_ino == ino and ino != 0:
+            conn = cached_conn
+        else:
+            with contextlib.suppress(Exception):
+                cached_conn.close()
+            pool.pop(resolved, None)
+
+    if conn is None:
+        conn = open_connection(db_path)
+        _, current_ino = _db_file_key(db_path)
+        pool[resolved] = (current_ino, conn)
+
+    try:
+        yield conn
+    except apsw.Error:
+        pool.pop(resolved, None)
+        with contextlib.suppress(Exception):
+            conn.close()
+        raise
+
+
+def reset_read_connections() -> None:
+    """Close thread-local cached read connections (call after DB file swap/restore)."""
+    pool = getattr(_thread_local, "read_conns", None)
+    if pool:
+        for _, conn in list(pool.values()):
+            with contextlib.suppress(Exception):
+                conn.close()
+        pool.clear()
+    with _wal_lock:
+        _initialized_wal_keys.clear()
+        _stat_cache.clear()

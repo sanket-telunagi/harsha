@@ -72,6 +72,8 @@ const EMPTY_SUMMARY: CollectionRunSummary & { p99DurationMs: number } = {
   passed: 0,
   failed: 0,
   skipped: 0,
+  totalAssertions: 0,
+  passedAssertions: 0,
   passedTests: 0,
   totalTests: 0,
   totalDurationMs: 0,
@@ -156,6 +158,8 @@ export interface UseCollectionRunnerOptions {
   sessionVariables: Record<string, string>;
   environmentVariables: Record<string, string>;
   onCommitVariables?: (variables: Record<string, string>) => void;
+  resetOnCollectionChange?: boolean;
+  confirmScriptTrust?: (collectionName: string) => Promise<boolean>;
 }
 
 export function useCollectionRunner({
@@ -164,6 +168,8 @@ export function useCollectionRunner({
   sessionVariables,
   environmentVariables,
   onCommitVariables,
+  resetOnCollectionChange = true,
+  confirmScriptTrust,
 }: UseCollectionRunnerOptions) {
   const requests = collection?.requests ?? [];
 
@@ -216,9 +222,42 @@ export function useCollectionRunner({
     };
   }, []);
 
+  const [pendingTrustPrompt, setPendingTrustPrompt] = useState<{
+    collectionName: string;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+
+  const defaultConfirmScriptTrust = useCallback(
+    (collectionName: string) =>
+      confirmScriptTrust
+        ? confirmScriptTrust(collectionName)
+        : new Promise<boolean>((resolve) => {
+            setPendingTrustPrompt({ collectionName, resolve });
+          }),
+    [confirmScriptTrust],
+  );
+
+  const resolveTrustPrompt = useCallback((accepted: boolean) => {
+    setPendingTrustPrompt((prev) => {
+      prev?.resolve(accepted);
+      return null;
+    });
+  }, []);
+
+  const resetSelectionForCollection = useCallback((target: CollectionDetail) => {
+    lastCollectionIdRef.current = target.summary.id;
+    setSelectedIds(new Set(target.requests.map((r) => r.id)));
+    setRequestOverrides({});
+    const matchingRun = getOrderedSnapshots().find((r) => r.collectionId === target.summary.id);
+    if (matchingRun) {
+      setActiveRunId(matchingRun.runId);
+    }
+  }, []);
+
   // When switching collections, update selected requests WITHOUT aborting any active runs!
   const lastCollectionIdRef = useRef<string | null>(collection?.summary.id ?? null);
   useEffect(() => {
+    if (!resetOnCollectionChange) return;
     const nextId = collection?.summary.id ?? null;
     if (nextId !== lastCollectionIdRef.current) {
       lastCollectionIdRef.current = nextId;
@@ -239,7 +278,7 @@ export function useCollectionRunner({
         return kept.size === 0 && prev.size === 0 ? valid : kept;
       });
     }
-  }, [collection]);
+  }, [collection, resetOnCollectionChange]);
 
   const selectedRequests = useMemo<RequestSummary[]>(
     () => requests.filter((r) => selectedIds.has(r.id)),
@@ -470,6 +509,7 @@ export function useCollectionRunner({
           activeEnvironmentId,
           sessionVariables,
           environmentVariables,
+          confirmScriptTrust: defaultConfirmScriptTrust,
           signal: abortController.signal,
           loadRequest: apiClient.getRequest,
           send: apiClient.send,
@@ -745,5 +785,8 @@ export function useCollectionRunner({
     togglePauseRun,
     removeRun,
     clearResults,
+    resetSelectionForCollection,
+    pendingTrustPrompt,
+    resolveTrustPrompt,
   };
 }

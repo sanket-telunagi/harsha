@@ -88,7 +88,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       onClick={onCopy}
       title={label}
       aria-label={label}
-      className="inline-flex cursor-pointer items-center gap-4 rounded-control border border-line bg-canvas px-6 py-2 text-[10px] font-medium text-secondary transition-colors hover:bg-subtle hover:text-primary"
+      className="inline-flex cursor-pointer items-center gap-4 rounded-control border border-line bg-canvas px-6 py-2 text-[11px] font-medium text-secondary transition-colors hover:bg-subtle hover:text-primary"
     >
       {copied ? <Check className="size-10 text-emerald-500" /> : <Copy className="size-10" />}
       <span>{copied ? "Copied" : "Copy"}</span>
@@ -97,7 +97,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 const INSPECTOR_TAB_CLASS =
-  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-6 text-[10.5px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold whitespace-nowrap";
+  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-6 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold whitespace-nowrap";
 
 export function RunnerResultInspector({
   item,
@@ -147,7 +147,7 @@ export function RunnerResultInspector({
       {failureReason && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-8 border-b border-rose-500/25 bg-rose-500/10 px-10 py-6 text-[10.5px] text-rose-600 dark:text-rose-400"
+          className="flex items-start justify-between gap-8 border-b border-rose-500/25 bg-rose-500/10 px-10 py-6 text-[11px] text-rose-600 dark:text-rose-400"
         >
           <div className="flex min-w-0 items-start gap-6">
             <AlertTriangle className="mt-1 size-12 shrink-0" />
@@ -162,7 +162,7 @@ export function RunnerResultInspector({
             <UiSdkTabsTab value="response" className={INSPECTOR_TAB_CLASS}>
               <span>Response</span>
               {item.responseSizeBytes > 0 && (
-                <span className="font-mono text-[9.5px] text-secondary">
+                <span className="font-mono text-[11px] text-secondary">
                   {formatBytes(item.responseSizeBytes)}
                 </span>
               )}
@@ -173,7 +173,7 @@ export function RunnerResultInspector({
             <UiSdkTabsTab value="vars" className={INSPECTOR_TAB_CLASS}>
               <span>Vars</span>
               {varsBadgeCount > 0 && (
-                <span className="font-mono text-[9.5px] text-secondary">{varsBadgeCount}</span>
+                <span className="font-mono text-[11px] text-secondary">{varsBadgeCount}</span>
               )}
             </UiSdkTabsTab>
             <UiSdkTabsTab value="tests" className={INSPECTOR_TAB_CLASS}>
@@ -181,7 +181,7 @@ export function RunnerResultInspector({
               {(item.totalTests > 0 || consoleEntries.length > 0) && (
                 <span
                   className={cn(
-                    "font-mono text-[9.5px]",
+                    "font-mono text-[11px]",
                     item.passedTests < item.totalTests ? "text-rose-500" : "text-secondary",
                   )}
                 >
@@ -193,18 +193,18 @@ export function RunnerResultInspector({
             </UiSdkTabsTab>
             <UiSdkTabsTab value="timing" className={INSPECTOR_TAB_CLASS}>
               <span>Timing</span>
-              <span className="font-mono text-[9.5px] text-secondary">
+              <span className="font-mono text-[11px] text-secondary">
                 {formatDuration(item.durationMs)}
               </span>
             </UiSdkTabsTab>
-            <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-all duration-150" />
+            <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-[color,background-color,border-color,opacity,transform] duration-150" />
           </UiSdkTabsList>
         </div>
 
         {/* RESPONSE TAB */}
         <UiSdkTabsPanel value="response" className="space-y-8 p-10">
           {item.error && (
-            <div className="rounded-control border border-rose-500/30 bg-rose-500/10 px-8 py-6 font-mono text-[10.5px] text-rose-500">
+            <div className="rounded-control border border-rose-500/30 bg-rose-500/10 px-8 py-6 font-mono text-[11px] text-rose-500">
               {item.error}
             </div>
           )}
@@ -213,13 +213,13 @@ export function RunnerResultInspector({
             <div className="flex items-center gap-6">
               <Badge
                 variant={item.status && item.status > 0 ? statusVariant(item.status) : "bad"}
-                className="font-mono text-[10.5px]"
+                className="font-mono text-[11px]"
               >
                 {item.status && item.status > 0
                   ? `${item.status} ${item.statusText}`
                   : item.statusText || "ERR"}
               </Badge>
-              <span className="font-mono text-[10.5px] text-secondary">
+              <span className="font-mono text-[11px] text-secondary">
                 {formatDuration(item.durationMs)} · {formatBytes(item.responseSizeBytes)}
               </span>
             </div>
@@ -231,7 +231,7 @@ export function RunnerResultInspector({
               <summary className="cursor-pointer select-none px-8 py-5 font-medium text-secondary hover:text-primary">
                 Response headers ({resHeaders.length})
               </summary>
-              <div className="max-h-140 overflow-auto border-t border-line/70 px-8 py-6 font-mono text-[10.5px] [scrollbar-width:thin]">
+              <div className="max-h-140 overflow-auto border-t border-line/70 px-8 py-6 font-mono text-[11px] [scrollbar-width:thin]">
                 {resHeaders.map((h, i) => (
                   <div
                     key={`${h.name}-${i}`}
@@ -256,7 +256,7 @@ export function RunnerResultInspector({
               {prettyResBody.length > 8000 ? "\n… (truncated preview)" : ""}
             </pre>
           ) : (
-            <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-12 text-center text-[10.5px] text-secondary">
+            <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-12 text-center text-[11px] text-secondary">
               No response body captured for this run.
             </div>
           )}
@@ -269,19 +269,19 @@ export function RunnerResultInspector({
               <div className="flex items-center gap-6">
                 <span
                   className={cn(
-                    "font-mono text-[10.5px] font-semibold",
+                    "font-mono text-[11px] font-semibold",
                     METHOD_COLORS[item.request.method],
                   )}
                 >
                   {item.request.method}
                 </span>
                 {item.requestSnapshot?.bodyType && item.requestSnapshot.bodyType !== "none" && (
-                  <span className="rounded bg-subtle px-5 py-1 font-mono text-[9.5px] text-secondary">
+                  <span className="rounded bg-subtle px-5 py-1 font-mono text-[11px] text-secondary">
                     {item.requestSnapshot.bodyType}
                   </span>
                 )}
               </div>
-              <code className="block break-all font-mono text-[10.5px] text-primary">
+              <code className="block break-all font-mono text-[11px] text-primary">
                 {item.requestSnapshot?.url ?? item.url}
               </code>
             </div>
@@ -290,10 +290,10 @@ export function RunnerResultInspector({
 
           {reqHeaders.length > 0 && (
             <div className="rounded-control border border-line bg-canvas">
-              <div className="border-b border-line/70 px-8 py-4 text-[10.5px] font-medium text-secondary">
+              <div className="border-b border-line/70 px-8 py-4 text-[11px] font-medium text-secondary">
                 Request headers ({reqHeaders.length})
               </div>
-              <div className="max-h-130 overflow-auto px-8 py-6 font-mono text-[10.5px] [scrollbar-width:thin]">
+              <div className="max-h-130 overflow-auto px-8 py-6 font-mono text-[11px] [scrollbar-width:thin]">
                 {reqHeaders.map((h, i) => (
                   <div
                     key={`${h.name}-${i}`}
@@ -309,7 +309,7 @@ export function RunnerResultInspector({
 
           {prettyReqBody ? (
             <div className="space-y-4">
-              <div className="flex items-center justify-between text-[10.5px] text-secondary">
+              <div className="flex items-center justify-between text-[11px] text-secondary">
                 <span>Request body</span>
                 <CopyButton value={prettyReqBody} label="Copy request body" />
               </div>
@@ -319,7 +319,7 @@ export function RunnerResultInspector({
               </pre>
             </div>
           ) : (
-            <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-10 text-center text-[10.5px] text-secondary">
+            <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-10 text-center text-[11px] text-secondary">
               Empty request body.
             </div>
           )}
@@ -329,27 +329,27 @@ export function RunnerResultInspector({
         <UiSdkTabsPanel value="vars" className="space-y-8 p-10">
           {varChanges.length > 0 && (
             <div className="rounded-control border border-line bg-canvas">
-              <div className="border-b border-line/70 px-8 py-4 text-[10.5px] font-medium text-secondary">
+              <div className="border-b border-line/70 px-8 py-4 text-[11px] font-medium text-secondary">
                 Script changes ({varChanges.length})
               </div>
               <div className="divide-y divide-line/50">
                 {varChanges.map((ev, idx) => (
                   <div
                     key={`${ev.phase}-${ev.key}-${idx}`}
-                    className="flex items-start justify-between gap-8 px-8 py-5 font-mono text-[10.5px]"
+                    className="flex items-start justify-between gap-8 px-8 py-5 font-mono text-[11px]"
                   >
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-4">
                         <span className="font-semibold text-primary">{ev.key}</span>
                         <span
                           className={cn(
-                            "rounded px-4 py-1 text-[9.5px] font-sans font-medium",
+                            "rounded px-4 py-1 text-[11px] font-sans font-medium",
                             variableActionBadgeClass(ev.action),
                           )}
                         >
                           {ev.action}
                         </span>
-                        <span className="rounded bg-subtle px-4 py-1 text-[9.5px] text-secondary">
+                        <span className="rounded bg-subtle px-4 py-1 text-[11px] text-secondary">
                           {ev.scope} · {ev.phase === "pre-request" ? "pre" : "post"}
                         </span>
                       </div>
@@ -371,10 +371,10 @@ export function RunnerResultInspector({
 
           {varUsed.length > 0 && (
             <div className="rounded-control border border-line bg-canvas">
-              <div className="border-b border-line/70 px-8 py-4 text-[10.5px] font-medium text-secondary">
+              <div className="border-b border-line/70 px-8 py-4 text-[11px] font-medium text-secondary">
                 Used in request ({varUsed.length})
               </div>
-              <div className="divide-y divide-line/50 px-8 py-2 font-mono text-[10.5px]">
+              <div className="divide-y divide-line/50 px-8 py-2 font-mono text-[11px]">
                 {varUsed.map((key) => {
                   const hasVal = Object.hasOwn(varResolved, key);
                   const isDynamic = key.startsWith("$");
@@ -405,7 +405,7 @@ export function RunnerResultInspector({
               <summary className="cursor-pointer select-none px-8 py-5 font-medium text-secondary hover:text-primary">
                 Runtime variables ({varResolvedEntries.length})
               </summary>
-              <div className="max-h-160 overflow-auto border-t border-line/70 px-8 py-4 font-mono text-[10.5px] [scrollbar-width:thin]">
+              <div className="max-h-160 overflow-auto border-t border-line/70 px-8 py-4 font-mono text-[11px] [scrollbar-width:thin]">
                 {varResolvedEntries.map(([key, value]) => (
                   <div
                     key={key}
@@ -420,7 +420,7 @@ export function RunnerResultInspector({
           ) : (
             varChanges.length === 0 &&
             varUsed.length === 0 && (
-              <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-10 text-center text-[10.5px] text-secondary">
+              <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-10 text-center text-[11px] text-secondary">
                 No variables used or set in this run.
               </div>
             )
@@ -430,7 +430,7 @@ export function RunnerResultInspector({
         {/* TIMING TAB */}
         <UiSdkTabsPanel value="timing" className="space-y-10 p-10">
           <div className="space-y-6 rounded-control border border-line bg-canvas p-8">
-            <div className="flex items-center justify-between text-[10.5px]">
+            <div className="flex items-center justify-between text-[11px]">
               <span className="font-medium text-primary">Execution phases</span>
               <span className="font-mono text-secondary tabular-nums">
                 Started @ +{formatDuration(timing?.startedAtOffsetMs ?? 0)}
@@ -459,7 +459,7 @@ export function RunnerResultInspector({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-x-12 gap-y-4 font-mono text-[10.5px]">
+            <div className="grid grid-cols-2 gap-x-12 gap-y-4 font-mono text-[11px]">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-5 text-secondary">
                   <span className="size-6 rounded-full bg-sky-500" /> Pre-script
@@ -501,14 +501,14 @@ export function RunnerResultInspector({
 
           {attempts.length > 1 && (
             <div className="rounded-control border border-line bg-canvas">
-              <div className="border-b border-line/70 px-8 py-4 text-[10.5px] font-medium text-secondary">
+              <div className="border-b border-line/70 px-8 py-4 text-[11px] font-medium text-secondary">
                 Retry attempts ({attempts.length})
               </div>
               <div className="divide-y divide-line/50">
                 {attempts.map((a) => (
                   <div
                     key={a.attempt}
-                    className="flex items-center justify-between gap-8 px-8 py-5 font-mono text-[10.5px]"
+                    className="flex items-center justify-between gap-8 px-8 py-5 font-mono text-[11px]"
                   >
                     <span className="text-secondary">Attempt #{a.attempt}</span>
                     <div className="flex items-center gap-8">
@@ -536,7 +536,7 @@ export function RunnerResultInspector({
         <UiSdkTabsPanel value="tests" className="space-y-8 p-10">
           {item.tests.length > 0 && (
             <div className="space-y-4 rounded-control border border-line bg-canvas p-8">
-              <div className="text-[10.5px] font-medium text-secondary">
+              <div className="text-[11px] font-medium text-secondary">
                 Assertions ({item.passedTests}/{item.totalTests})
               </div>
               {item.tests.map((t, idx) => (
@@ -546,7 +546,7 @@ export function RunnerResultInspector({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-primary">{t.name}</div>
-                    {t.error && <div className="text-[10px] text-rose-500">{t.error}</div>}
+                    {t.error && <div className="text-[11px] text-rose-500">{t.error}</div>}
                   </div>
                 </div>
               ))}
@@ -555,7 +555,7 @@ export function RunnerResultInspector({
 
           {consoleEntries.length > 0 ? (
             <div className="space-y-4">
-              <div className="flex items-center justify-between text-[10.5px] text-secondary">
+              <div className="flex items-center justify-between text-[11px] text-secondary">
                 <span className="font-medium">Console output ({consoleEntries.length})</span>
                 <CopyButton
                   value={consoleEntries
@@ -567,13 +567,13 @@ export function RunnerResultInspector({
                   label="Copy console logs"
                 />
               </div>
-              <div className="max-h-180 overflow-auto rounded-control border border-line bg-canvas p-6 font-mono text-[10.5px] [scrollbar-width:thin]">
+              <div className="max-h-180 overflow-auto rounded-control border border-line bg-canvas p-6 font-mono text-[11px] [scrollbar-width:thin]">
                 {consoleEntries.map((entry, idx) => (
                   <div
                     key={`${entry.phase}-${idx}`}
                     className="flex items-start gap-6 border-b border-line/40 py-3 last:border-b-0"
                   >
-                    <span className="shrink-0 rounded bg-subtle px-4 py-1 text-[9.5px] text-secondary">
+                    <span className="shrink-0 rounded bg-subtle px-4 py-1 text-[11px] text-secondary">
                       {entry.phase === "pre-request" ? "pre" : "post"}
                     </span>
                     <span
@@ -590,7 +590,7 @@ export function RunnerResultInspector({
             </div>
           ) : (
             item.tests.length === 0 && (
-              <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-10 text-center text-[10.5px] text-secondary">
+              <div className="rounded-control border border-dashed border-line/80 bg-canvas/50 px-8 py-10 text-center text-[11px] text-secondary">
                 No assertions or console output captured.
               </div>
             )
@@ -660,10 +660,10 @@ export const RunnerResultItem = memo(function RunnerResultItem({
           ) : (
             <XCircle className="size-12 shrink-0 text-rose-500" />
           )}
-          <span className="shrink-0 font-mono text-[10px] text-secondary">#{item.iteration}</span>
+          <span className="shrink-0 font-mono text-[11px] text-secondary">#{item.iteration}</span>
           <span
             className={cn(
-              "w-30 shrink-0 font-mono text-[10px] font-semibold",
+              "w-30 shrink-0 font-mono text-[11px] font-semibold",
               METHOD_COLORS[item.request.method],
             )}
           >
@@ -676,7 +676,7 @@ export const RunnerResultItem = memo(function RunnerResultItem({
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium text-primary">{item.request.name}</div>
             {failureReason && (
-              <div className="truncate text-[10px] text-rose-500">{failureReason}</div>
+              <div className="truncate text-[11px] text-rose-500">{failureReason}</div>
             )}
           </div>
         </div>
@@ -684,7 +684,7 @@ export const RunnerResultItem = memo(function RunnerResultItem({
         <div className="flex shrink-0 items-center gap-6">
           {item.attempt > 1 && (
             <span
-              className="rounded bg-amber-500/15 px-4 py-1 font-mono text-[9.5px] font-medium text-amber-600 dark:text-amber-400"
+              className="rounded bg-amber-500/15 px-4 py-1 font-mono text-[11px] font-medium text-amber-600 dark:text-amber-400"
               title={`Succeeded/ended on attempt ${item.attempt}`}
             >
               ×{item.attempt}
@@ -693,7 +693,7 @@ export const RunnerResultItem = memo(function RunnerResultItem({
           {item.totalTests > 0 && (
             <span
               className={cn(
-                "font-mono text-[10px]",
+                "font-mono text-[11px]",
                 item.passedTests < item.totalTests ? "text-rose-500" : "text-secondary",
               )}
             >
@@ -702,11 +702,11 @@ export const RunnerResultItem = memo(function RunnerResultItem({
           )}
           <Badge
             variant={item.status && item.status > 0 ? statusVariant(item.status) : "bad"}
-            className="px-5 py-1 font-mono text-[10px]"
+            className="px-5 py-1 font-mono text-[11px]"
           >
             {item.status && item.status > 0 ? item.status : "ERR"}
           </Badge>
-          <span className="w-44 text-right font-mono text-[10.5px] tabular-nums text-secondary">
+          <span className="w-44 text-right font-mono text-[11px] tabular-nums text-secondary">
             {formatDuration(item.durationMs)}
           </span>
         </div>
@@ -768,7 +768,7 @@ export function RunnerResultsFeed({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between gap-6">
-        <div className="inline-flex rounded-control border border-line/80 bg-subtle/40 p-2 text-[10.5px]">
+        <div className="inline-flex rounded-control border border-line/80 bg-subtle/40 p-2 text-[11px]">
           {(
             [
               { id: "all", label: `All (${counts.all})` },
@@ -786,7 +786,7 @@ export function RunnerResultsFeed({
               className={cn(
                 "cursor-pointer rounded-control px-6 py-2 font-medium transition-colors",
                 filter === tab.id
-                  ? "bg-canvas text-primary shadow-2xs"
+                  ? "bg-canvas text-primary"
                   : "text-secondary hover:text-primary",
               )}
             >
@@ -853,10 +853,10 @@ export function RunnerConsoleFeed({ results }: { results: CollectionRunResult[] 
         />
       </div>
 
-      <div className="divide-y divide-line/50 rounded-control border border-line/80 bg-canvas font-mono text-[10.5px]">
+      <div className="divide-y divide-line/50 rounded-control border border-line/80 bg-canvas font-mono text-[11px]">
         {entries.map((entry) => (
           <div key={entry.id} className="space-y-2 px-8 py-6">
-            <div className="flex flex-wrap items-center gap-6 text-[10px] text-secondary">
+            <div className="flex flex-wrap items-center gap-6 text-[11px] text-secondary">
               <span>#{entry.iteration}</span>
               <span className={cn("font-semibold", METHOD_COLORS[entry.method])}>
                 {entry.method}
@@ -931,25 +931,25 @@ export function RunnerVariablesSummary({ results }: { results: CollectionRunResu
           <div className="border-b border-line/70 px-8 py-5 font-medium text-secondary">
             Created & modified by scripts ({changes.length})
           </div>
-          <div className="divide-y divide-line/50 font-mono text-[10.5px]">
+          <div className="divide-y divide-line/50 font-mono text-[11px]">
             {changes.map((c) => (
               <div key={c.id} className="flex items-start justify-between gap-8 px-8 py-5">
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-wrap items-center gap-5">
-                    <span className="text-[10px] text-secondary">#{c.iteration}</span>
+                    <span className="text-[11px] text-secondary">#{c.iteration}</span>
                     <span className="font-semibold text-primary">{c.key}</span>
                     <span
                       className={cn(
-                        "rounded px-4 py-1 font-sans text-[9.5px] font-medium",
+                        "rounded px-4 py-1 font-sans text-[11px] font-medium",
                         variableActionBadgeClass(c.action),
                       )}
                     >
                       {c.action}
                     </span>
-                    <span className="rounded bg-subtle px-4 py-1 text-[9.5px] text-secondary">
+                    <span className="rounded bg-subtle px-4 py-1 text-[11px] text-secondary">
                       {c.scope} · {c.phase === "pre-request" ? "pre" : "post"}
                     </span>
-                    <span className="truncate font-sans text-[10px] text-secondary">
+                    <span className="truncate font-sans text-[11px] text-secondary">
                       {c.requestName}
                     </span>
                   </div>
@@ -972,7 +972,7 @@ export function RunnerVariablesSummary({ results }: { results: CollectionRunResu
           <div className="border-b border-line/70 px-8 py-5 font-medium text-secondary">
             Used in requests ({usedKeys.length})
           </div>
-          <div className="divide-y divide-line/50 px-8 py-2 font-mono text-[10.5px]">
+          <div className="divide-y divide-line/50 px-8 py-2 font-mono text-[11px]">
             {usedKeys.map((key) => {
               const found = latestResolved.find(([k]) => k === key);
               return (
@@ -998,7 +998,7 @@ export function RunnerVariablesSummary({ results }: { results: CollectionRunResu
           <summary className="cursor-pointer select-none px-8 py-5 font-medium text-secondary hover:text-primary">
             Final variable scope ({latestResolved.length})
           </summary>
-          <div className="max-h-180 overflow-auto border-t border-line/70 px-8 py-4 font-mono text-[10.5px] [scrollbar-width:thin]">
+          <div className="max-h-180 overflow-auto border-t border-line/70 px-8 py-4 font-mono text-[11px] [scrollbar-width:thin]">
             {latestResolved.map(([key, value]) => (
               <div
                 key={key}

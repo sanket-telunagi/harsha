@@ -154,7 +154,7 @@ export function StandaloneMonitorScreen() {
                   </span>
                 )}
                 <span>{formatWhen(run.createdAt)}</span>
-                <Badge variant="secondary" className="font-mono text-[10px]">
+                <Badge variant="secondary" className="font-mono text-[11px]">
                   {monitor.samples.length.toLocaleString()} pts
                 </Badge>
               </div>

@@ -145,8 +145,16 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   return (data ?? {}) as T;
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>();
+
 export function get<T>(path: string): Promise<T> {
-  return request<T>(path, { method: "GET" });
+  const existing = inFlightGets.get(path);
+  if (existing) return existing as Promise<T>;
+  const promise = request<T>(path, { method: "GET" }).finally(() => {
+    inFlightGets.delete(path);
+  });
+  inFlightGets.set(path, promise);
+  return promise;
 }
 
 export function post<T>(

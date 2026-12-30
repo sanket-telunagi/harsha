@@ -108,7 +108,7 @@ export function RunCompareView({
                 <UiSdkSelectItem key={r.id} value={r.id} className="text-caption">
                   <div className="flex min-w-0 items-center justify-between gap-8">
                     <span className="truncate font-medium">{r.name}</span>
-                    <span className="shrink-0 font-mono text-[10px] text-secondary">
+                    <span className="shrink-0 font-mono text-[11px] text-secondary">
                       {formatWhen(r.createdAt)}
                     </span>
                   </div>
@@ -121,13 +121,13 @@ export function RunCompareView({
 
       {baselineRun && (
         <div className="flex flex-wrap items-center gap-8 text-caption text-secondary">
-          <Badge variant="secondary" className="font-mono text-[10px]">
+          <Badge variant="secondary" className="font-mono text-[11px]">
             Baseline
           </Badge>
           <span className="font-medium text-primary">{baselineRun.name}</span>
           <RunStateBadge run={baselineRun} />
           <span className="text-secondary/60">vs</span>
-          <Badge variant="info" className="font-mono text-[10px]">
+          <Badge variant="info" className="font-mono text-[11px]">
             Current
           </Badge>
           <span className="font-medium text-primary">{currentRun.name}</span>
@@ -238,7 +238,7 @@ function DeltaCard({
         <span className="text-caption text-secondary">{label}</span>
         <span
           className={cn(
-            "inline-flex items-center gap-2 rounded border px-5 py-1 font-mono text-[10px] font-semibold tabular-nums",
+            "inline-flex items-center gap-2 rounded border px-5 py-1 font-mono text-[11px] font-semibold tabular-nums",
             isNeutral
               ? "border-line bg-subtle text-secondary"
               : isImproved

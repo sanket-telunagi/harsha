@@ -44,7 +44,7 @@ export function K8sFlagsPopupModal({ open, onClose }: K8sFlagsPopupModalProps) {
             <h2 className="text-sm font-semibold text-foreground truncate">
               Kubernetes ConfigMap Flag Manager
             </h2>
-            <span className="px-6 py-1 rounded-full bg-emerald-500/10 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 shrink-0">
+            <span className="px-6 py-1 rounded-full bg-emerald-500/10 text-[11px] font-mono text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 shrink-0">
               UI SDK · Popup
             </span>
           </div>

@@ -292,7 +292,7 @@ const SortableNotionRow = memo(function SortableNotionRow({
                   e.stopPropagation();
                   onOpenRow(row);
                 }}
-                className="opacity-0 group-hover/row:opacity-100 focus:opacity-100 shrink-0 rounded border border-[var(--notion-border-strong,var(--color-line))] bg-[var(--notion-surface,var(--color-canvas))] px-6 py-2 text-[10px] font-semibold tracking-wide text-secondary hover:text-primary shadow-2xs transition-opacity cursor-pointer"
+                className="opacity-0 group-hover/row:opacity-100 focus:opacity-100 shrink-0 rounded border border-[var(--notion-border-strong,var(--color-line))] bg-[var(--notion-surface,var(--color-canvas))] px-6 py-2 text-[11px] font-semibold tracking-wide text-secondary hover:text-primary transition-opacity cursor-pointer"
                 title="Open row"
               >
                 OPEN
@@ -1284,7 +1284,7 @@ export function TableGrid({
                           )}
                         </UiSdkPopoverTrigger>
                         <UiSdkPopoverContent align="start" className="w-[210px] p-6 bg-popover">
-                          <div className="px-6 py-4 text-[10px] font-semibold uppercase tracking-wider text-secondary">
+                          <div className="px-6 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                             Calculate {col.name}
                           </div>
                           <button

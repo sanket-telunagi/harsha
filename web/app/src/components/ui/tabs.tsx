@@ -1,23 +1,10 @@
+import { Tabs as BaseTabs } from "@base-ui/react/tabs";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
 export type TabsVariant = "default" | "line" | "folder";
 
-interface TabsContextValue {
-  value: string;
-  onValueChange: (val: string) => void;
-  variant: TabsVariant;
-}
-
-const TabsContext = React.createContext<TabsContextValue | null>(null);
-
-function useTabs() {
-  const context = React.useContext(TabsContext);
-  if (!context) {
-    throw new Error("Tabs components must be used within a <Tabs>");
-  }
-  return context;
-}
+const TabsListContext = React.createContext<{ variant: TabsVariant }>({ variant: "default" });
 
 export interface TabsProps extends React.HTMLAttributes<HTMLDivElement> {
   defaultValue?: string;
@@ -29,43 +16,27 @@ export interface TabsProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export function Tabs({
   defaultValue = "",
-  value: controlledValue,
+  value,
   onValueChange,
   variant = "default",
   children,
   className,
   ...props
 }: TabsProps) {
-  const [uncontrolledValue, setUncontrolledValue] = React.useState(defaultValue);
-
-  const activeValue = controlledValue !== undefined ? controlledValue : uncontrolledValue;
-
-  const handleValueChange = React.useCallback(
-    (newVal: string) => {
-      if (controlledValue === undefined) {
-        setUncontrolledValue(newVal);
-      }
-      onValueChange?.(newVal);
-    },
-    [controlledValue, onValueChange],
-  );
-
   return (
-    <TabsContext.Provider
-      value={{
-        value: activeValue,
-        onValueChange: handleValueChange,
-        variant,
-      }}
-    >
-      <div className={cn("flex flex-col", className)} {...props}>
+    <TabsListContext.Provider value={{ variant }}>
+      <BaseTabs.Root
+        defaultValue={value === undefined ? defaultValue : undefined}
+        value={value}
+        onValueChange={(next) => onValueChange?.(String(next))}
+        className={cn("flex flex-col", className)}
+        {...props}
+      >
         {children}
-      </div>
-    </TabsContext.Provider>
+      </BaseTabs.Root>
+    </TabsListContext.Provider>
   );
 }
-
-const TabsListContext = React.createContext<{ variant: TabsVariant }>({ variant: "default" });
 
 export interface TabsListProps extends React.HTMLAttributes<HTMLDivElement> {
   variant?: TabsVariant;
@@ -73,58 +44,21 @@ export interface TabsListProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(
   ({ variant: listVariant, className, children, ...props }, ref) => {
-    const parentContext = React.useContext(TabsContext);
-    const activeVariant = listVariant || parentContext?.variant || "default";
+    const parent = React.useContext(TabsListContext);
+    const activeVariant = listVariant ?? parent.variant;
 
-    if (activeVariant === "line") {
-      return (
-        <TabsListContext.Provider value={{ variant: "line" }}>
-          <div
-            ref={ref}
-            role="tablist"
-            className={cn(
-              "flex h-40 items-center gap-16 border-b border-line bg-transparent p-0 font-sans text-secondary overflow-x-hidden overflow-y-hidden no-scrollbar",
-              className,
-            )}
-            {...props}
-          >
-            {children}
-          </div>
-        </TabsListContext.Provider>
-      );
-    }
-
-    if (activeVariant === "folder") {
-      return (
-        <TabsListContext.Provider value={{ variant: "folder" }}>
-          <div
-            ref={ref}
-            role="tablist"
-            className={cn(
-              "flex items-center gap-2 border-b border-line bg-subtle/60 px-6 pt-6 font-sans text-secondary overflow-x-auto no-scrollbar",
-              className,
-            )}
-            {...props}
-          >
-            {children}
-          </div>
-        </TabsListContext.Provider>
-      );
-    }
+    const variantClass =
+      activeVariant === "line"
+        ? "flex h-36 items-center gap-16 border-b border-line bg-transparent p-0 text-secondary overflow-x-auto no-scrollbar"
+        : activeVariant === "folder"
+          ? "flex items-center gap-2 border-b border-line bg-subtle/60 px-6 pt-6 text-secondary overflow-x-auto no-scrollbar"
+          : "inline-flex h-32 items-center justify-center rounded-md bg-subtle border border-line p-2 text-secondary gap-2";
 
     return (
-      <TabsListContext.Provider value={{ variant: "default" }}>
-        <div
-          ref={ref}
-          role="tablist"
-          className={cn(
-            "inline-flex h-38 items-center justify-center rounded-xl bg-subtle/80 border border-line/60 p-3 text-secondary font-sans gap-3 backdrop-blur-xs shadow-2xs",
-            className,
-          )}
-          {...props}
-        >
+      <TabsListContext.Provider value={{ variant: activeVariant }}>
+        <BaseTabs.List ref={ref} className={cn("font-sans", variantClass, className)} {...props}>
           {children}
-        </div>
+        </BaseTabs.List>
       </TabsListContext.Provider>
     );
   },
@@ -136,95 +70,30 @@ export interface TabsTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonE
 }
 
 export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
-  ({ value, children, className, disabled, onClick, ...props }, ref) => {
-    const { value: activeValue, onValueChange } = useTabs();
+  ({ value, children, className, disabled, ...props }, ref) => {
     const { variant } = React.useContext(TabsListContext);
 
-    const isSelected = activeValue === value;
-
-    if (variant === "line") {
-      return (
-        <button
-          ref={ref}
-          role="tab"
-          type="button"
-          aria-selected={isSelected}
-          data-state={isSelected ? "active" : "inactive"}
-          disabled={disabled}
-          onClick={(e) => {
-            onClick?.(e);
-            if (!e.defaultPrevented) {
-              onValueChange(value);
-            }
-          }}
-          className={cn(
-            "relative inline-flex h-full box-border cursor-pointer select-none items-center gap-8 border-b-2 px-4 font-sans text-body font-medium tracking-tight outline-none transition-colors focus-visible:outline-2 focus-visible:outline-line-focus disabled:pointer-events-none disabled:opacity-50",
-            isSelected
-              ? "border-primary font-semibold text-primary"
-              : "border-transparent text-secondary hover:border-line hover:text-primary",
-            className,
-          )}
-          {...props}
-        >
-          {children}
-        </button>
-      );
-    }
-
-    if (variant === "folder") {
-      return (
-        <button
-          ref={ref}
-          role="tab"
-          type="button"
-          aria-selected={isSelected}
-          data-state={isSelected ? "active" : "inactive"}
-          disabled={disabled}
-          onClick={(e) => {
-            onClick?.(e);
-            if (!e.defaultPrevented) {
-              onValueChange(value);
-            }
-          }}
-          className={cn(
-            "group relative inline-flex cursor-pointer select-none items-center gap-6 rounded-t-lg border-t border-l border-r px-12 py-6 font-sans text-xs font-medium outline-none transition-all -mb-px disabled:pointer-events-none disabled:opacity-50",
-            isSelected
-              ? "border-line bg-canvas text-primary font-semibold shadow-xs z-10"
-              : "border-transparent bg-transparent text-secondary hover:bg-canvas/50 hover:text-primary",
-            className,
-          )}
-          {...props}
-        >
-          {children}
-        </button>
-      );
-    }
+    const variantClass =
+      variant === "line"
+        ? "relative inline-flex h-full shrink-0 items-center gap-6 border-b-2 border-transparent px-4 text-label font-medium text-secondary -mb-px hover:text-primary data-[active]:border-primary data-[active]:text-primary data-[active]:font-semibold"
+        : variant === "folder"
+          ? "relative inline-flex shrink-0 items-center gap-6 rounded-t-md border-t border-l border-r border-transparent px-10 py-5 text-label font-medium text-secondary -mb-px hover:bg-field/60 hover:text-primary data-[active]:border-line data-[active]:bg-field data-[active]:text-primary data-[active]:font-semibold data-[active]:z-10"
+          : "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-md px-10 py-4 text-label font-medium text-secondary hover:text-primary data-[active]:bg-field data-[active]:text-primary data-[active]:font-semibold data-[active]:shadow-xs";
 
     return (
-      <button
+      <BaseTabs.Tab
         ref={ref}
-        role="tab"
-        type="button"
-        aria-selected={isSelected}
-        data-state={isSelected ? "active" : "inactive"}
+        value={value}
         disabled={disabled}
-        onClick={(e) => {
-          onClick?.(e);
-          if (!e.defaultPrevented) {
-            onValueChange(value);
-          }
-        }}
         className={cn(
-          "inline-flex cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-lg px-12 py-5 font-sans text-sm font-medium outline-none transition-all focus-visible:outline-2 focus-visible:outline-line-focus disabled:pointer-events-none disabled:opacity-50",
-          isSelected
-            ? "bg-canvas font-semibold text-primary shadow-xs border border-line/60"
-            : "text-secondary hover:text-primary",
+          "cursor-pointer select-none font-sans outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-line-focus disabled:pointer-events-none disabled:opacity-50",
+          variantClass,
           className,
         )}
         {...props}
       >
         {children}
-      </button>
+      </BaseTabs.Tab>
     );
   },
 );
@@ -235,21 +104,15 @@ export interface TabsContentProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(
-  ({ value, className, children, ...props }, ref) => {
-    const { value: activeValue } = useTabs();
-    if (activeValue !== value) return null;
-
-    return (
-      <div
-        ref={ref}
-        role="tabpanel"
-        data-state="active"
-        className={cn("focus-visible:outline-none font-sans", className)}
-        {...props}
-      >
-        {children}
-      </div>
-    );
-  },
+  ({ value, className, children, ...props }, ref) => (
+    <BaseTabs.Panel
+      ref={ref}
+      value={value}
+      className={cn("focus-visible:outline-none font-sans", className)}
+      {...props}
+    >
+      {children}
+    </BaseTabs.Panel>
+  ),
 );
 TabsContent.displayName = "TabsContent";

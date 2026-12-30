@@ -106,7 +106,7 @@ export function DeviceQrConnectPreview() {
       </div>
 
       <div className="flex items-center gap-6 mt-14 pt-12 border-t border-border/50 w-full justify-between">
-        <span className="font-mono text-[10px] text-muted-foreground truncate max-w-140">
+        <span className="font-mono text-[11px] text-muted-foreground truncate max-w-140">
           {token}
         </span>
         <div className="flex items-center gap-4">
@@ -121,7 +121,7 @@ export function DeviceQrConnectPreview() {
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-3 px-8 py-3 rounded bg-muted/80 hover:bg-muted text-foreground text-[10px] font-semibold transition"
+            className="inline-flex items-center gap-3 px-8 py-3 rounded bg-muted/80 hover:bg-muted text-foreground text-[11px] font-semibold transition"
           >
             {copied ? <Check className="size-10 text-emerald-500" /> : <Copy className="size-10" />}
             {copied ? "Copied" : "Copy"}
@@ -154,7 +154,7 @@ export function ContributionHistoryPreview() {
           <h4 className="text-xs font-semibold text-foreground">Contribution History</h4>
           <p className="text-[11px] text-muted-foreground">Last 6 months of system activity</p>
         </div>
-        <span className="text-[10px] font-mono font-semibold px-6 py-1 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+        <span className="text-[11px] font-mono font-semibold px-6 py-1 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
           +24.6%
         </span>
       </div>
@@ -172,7 +172,7 @@ export function ContributionHistoryPreview() {
               <div className="relative w-full flex items-end justify-center h-85">
                 <div
                   style={{ height: `${m.height}%` }}
-                  className={`w-full max-w-28 rounded-lg transition-all duration-300 ${
+                  className={`w-full max-w-28 rounded-lg transition-[color,background-color,border-color,opacity,transform] duration-300 ${
                     isSelected
                       ? "bg-primary shadow-sm"
                       : "bg-muted-foreground/30 group-hover:bg-muted-foreground/50"
@@ -180,7 +180,7 @@ export function ContributionHistoryPreview() {
                 />
               </div>
               <span
-                className={`text-[10px] font-mono transition-colors ${
+                className={`text-[11px] font-mono transition-colors ${
                   isSelected ? "font-bold text-foreground" : "text-muted-foreground"
                 }`}
               >
@@ -194,18 +194,18 @@ export function ContributionHistoryPreview() {
       {/* Milestone Breakdown Summary */}
       <div className="grid grid-cols-2 gap-10 p-10 rounded-lg bg-muted/20 border border-border/40 text-[11px]">
         <div>
-          <span className="text-[9px] uppercase tracking-wider text-muted-foreground font-semibold">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
             Upcoming
           </span>
           <div className="font-semibold text-foreground text-xs mt-1">May 2024</div>
-          <span className="text-[10px] text-muted-foreground">Scheduled</span>
+          <span className="text-[11px] text-muted-foreground">Scheduled</span>
         </div>
         <div>
-          <span className="text-[9px] uppercase tracking-wider text-muted-foreground font-semibold">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
             Savings Plan
           </span>
           <div className="font-semibold text-foreground text-xs mt-1">Accelerated</div>
-          <span className="text-[10px] text-muted-foreground">Recurring</span>
+          <span className="text-[11px] text-muted-foreground">Recurring</span>
         </div>
       </div>
 
@@ -242,7 +242,7 @@ export function PayoutThresholdPreview() {
 
       <div className="mt-12 space-y-12">
         <div>
-          <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Preferred Currency
           </label>
           <div className="mt-4">
@@ -302,7 +302,7 @@ export function PayoutThresholdPreview() {
 
         <div className="p-10 rounded-lg bg-muted/20 border border-border/40">
           <div className="flex items-baseline justify-between">
-            <span className="text-[10px] text-muted-foreground font-medium">
+            <span className="text-[11px] text-muted-foreground font-medium">
               Minimum Payout Amount
             </span>
             <span className="text-base font-bold font-mono text-foreground">
@@ -320,14 +320,14 @@ export function PayoutThresholdPreview() {
             className="w-full mt-8 accent-primary cursor-pointer"
           />
 
-          <div className="flex justify-between text-[9px] font-mono text-muted-foreground mt-2">
+          <div className="flex justify-between text-[11px] font-mono text-muted-foreground mt-2">
             <span>$50 (MIN)</span>
             <span>$10,000 (MAX)</span>
           </div>
         </div>
 
         <div>
-          <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Notes
           </label>
           <textarea
@@ -352,7 +352,7 @@ export function ClaimableBalancePreview() {
     <div className="flex flex-col p-16 rounded-xl bg-card/60 border border-border/70 select-none">
       <div className="flex items-center justify-between">
         <span className="text-[11px] text-muted-foreground font-medium">Claimable Balance</span>
-        <span className="inline-flex items-center gap-4 text-[10px] font-semibold px-6 py-1 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20">
+        <span className="inline-flex items-center gap-4 text-[11px] font-semibold px-6 py-1 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20">
           <span className="size-5 rounded-full bg-amber-500 animate-pulse" />
           Pending Setup
         </span>
@@ -379,7 +379,7 @@ export function ClaimableBalancePreview() {
         </div>
       </div>
 
-      <p className="text-[10px] text-muted-foreground mt-12 leading-relaxed">
+      <p className="text-[11px] text-muted-foreground mt-12 leading-relaxed">
         Once your destination account is connected, balances over $10.00 are automatically eligible
         for monthly distribution.
       </p>
@@ -430,7 +430,7 @@ export function NotificationDispatcherPreview() {
           </div>
           <div>
             <div className="text-xs font-medium text-foreground">Transaction alerts</div>
-            <div className="text-[10px] text-muted-foreground mt-1">
+            <div className="text-[11px] text-muted-foreground mt-1">
               Deposits, withdrawals, and incoming transfers.
             </div>
           </div>
@@ -451,7 +451,7 @@ export function NotificationDispatcherPreview() {
           </div>
           <div>
             <div className="text-xs font-medium text-foreground">Security alerts</div>
-            <div className="text-[10px] text-muted-foreground mt-1">
+            <div className="text-[11px] text-muted-foreground mt-1">
               Login attempts, credential updates, and IP changes.
             </div>
           </div>
@@ -472,7 +472,7 @@ export function NotificationDispatcherPreview() {
           </div>
           <div>
             <div className="text-xs font-medium text-foreground">Goal milestones</div>
-            <div className="text-[10px] text-muted-foreground mt-1">
+            <div className="text-[11px] text-muted-foreground mt-1">
               Progress pings at 25%, 50%, 75%, and 100%.
             </div>
           </div>

@@ -50,7 +50,7 @@ export function ComponentInspector({ plugin }: ComponentInspectorProps) {
             <Badge variant="outline" className="font-mono text-[11px]">
               {plugin.id}
             </Badge>
-            <Badge variant="default" className="text-[10px] uppercase tracking-wider">
+            <Badge variant="default" className="text-[11px] uppercase tracking-wider">
               {plugin.category}
             </Badge>
           </div>
@@ -164,7 +164,7 @@ export function ComponentInspector({ plugin }: ComponentInspectorProps) {
           <h3 className="text-label-strong font-semibold text-primary">
             Examples &amp; States Gallery
           </h3>
-          <Badge variant="secondary" className="text-[10px]">
+          <Badge variant="secondary" className="text-[11px]">
             {plugin.examples.length} Example{plugin.examples.length === 1 ? "" : "s"}
           </Badge>
         </div>

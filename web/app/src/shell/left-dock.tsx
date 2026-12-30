@@ -17,11 +17,9 @@ import {
   Shield,
   TableProperties,
   Terminal,
-  User,
-  Users,
   Wrench,
 } from "lucide-react";
-import { type RefObject, useRef, useState } from "react";
+import { type RefObject, useState } from "react";
 import {
   SidebarContent,
   SidebarFooter,
@@ -93,29 +91,10 @@ export function LeftDock({
   const currentPath = location.pathname;
   const [profile] = useUserProfile(userEmail);
 
-  const [isHovered, setIsHovered] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
-  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const isDesktopExpanded = isPinned || isHovered || isFocused;
+  const isDesktopExpanded = isPinned || isFocused;
   const isExpanded = open || isDesktopExpanded;
-
-  const handleMouseEnter = () => {
-    if (hoverTimeoutRef.current) {
-      clearTimeout(hoverTimeoutRef.current);
-      hoverTimeoutRef.current = null;
-    }
-    setIsHovered(true);
-  };
-
-  const handleMouseLeave = () => {
-    if (hoverTimeoutRef.current) {
-      clearTimeout(hoverTimeoutRef.current);
-    }
-    hoverTimeoutRef.current = setTimeout(() => {
-      setIsHovered(false);
-    }, 140);
-  };
 
   const handleFocus = () => {
     setIsFocused(true);
@@ -144,6 +123,18 @@ export function LeftDock({
     void navigate({ to, search });
   };
 
+  const renderRailTooltip = (label: string, node: React.ReactElement) =>
+    isExpanded ? (
+      node
+    ) : (
+      <Tooltip className="w-full">
+        <TooltipTrigger render={node} />
+        <TooltipContent side="right">
+          <p>{label}</p>
+        </TooltipContent>
+      </Tooltip>
+    );
+
   const initials = getInitials(userName, userEmail);
 
   return (
@@ -162,8 +153,6 @@ export function LeftDock({
         ref={dockRef}
         tabIndex={-1}
         aria-label="Sidebar navigation"
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
         onFocus={handleFocus}
         onBlur={handleBlur}
         className={cn(
@@ -178,7 +167,7 @@ export function LeftDock({
           "transition-[width,box-shadow,transform] duration-280 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
           "border-r border-line",
           !isPinned && isDesktopExpanded
-            ? "shadow-[6px_0_24px_-4px_rgba(0,0,0,0.14),2px_0_6px_-1px_rgba(0,0,0,0.08)] ring-1 ring-line/60"
+            ? "shadow-lg"
             : "shadow-none",
         )}
         style={{
@@ -191,7 +180,7 @@ export function LeftDock({
             <SidebarGroup>
               <div
                 className={cn(
-                  "flex items-center justify-between transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+                  "flex items-center justify-between transition-[opacity,height,margin] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
                   isExpanded ? "mb-4 px-2" : "h-0 opacity-0 overflow-hidden mb-0",
                 )}
               >
@@ -200,7 +189,7 @@ export function LeftDock({
                   type="button"
                   onClick={onTogglePin}
                   className={cn(
-                    "hidden md:inline-flex size-20 items-center justify-center rounded-control text-secondary hover:bg-subtle hover:text-primary transition-all duration-200 outline-none focus-visible:outline-2 focus-visible:outline-line-focus",
+                    "hidden md:inline-flex size-20 items-center justify-center rounded-md text-secondary hover:bg-subtle hover:text-primary transition-[color,background-color,opacity,transform] duration-150 outline-none focus-visible:outline-2 focus-visible:outline-line-focus",
                     isExpanded ? "opacity-100 scale-100" : "opacity-0 scale-75 pointer-events-none",
                   )}
                   title={isPinned ? "Unpin sidebar (Ctrl+B)" : "Pin sidebar open (Ctrl+B)"}
@@ -227,44 +216,34 @@ export function LeftDock({
               <SidebarGroupLabel className="px-0">Menu</SidebarGroupLabel>
               <SidebarMenu>
                 <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/workspace"}
-                    icon={<LayoutGrid className="size-16" />}
-                    onClick={() =>
-                      go(activeTeamId || isPlatformAdmin ? "/workspace" : "/teams", workspaceSearch)
-                    }
-                  >
-                    Workspace
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/account"}
-                    icon={<User className="size-16" />}
-                    onClick={() => go("/account")}
-                  >
-                    Profile
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/teams" || currentPath.startsWith("/teams/")}
-                    icon={<Users className="size-16" />}
-                    onClick={() => go(activeTeamId ? "/teams" : "/teams/pending")}
-                  >
-                    Teams
-                  </SidebarMenuButton>
+                  {renderRailTooltip(
+                    "Workspace",
+                    <SidebarMenuButton
+                      isActive={currentPath === "/workspace"}
+                      icon={<LayoutGrid className="size-16" />}
+                      title=""
+                      onClick={() =>
+                        go(activeTeamId || isPlatformAdmin ? "/workspace" : "/teams", workspaceSearch)
+                      }
+                    >
+                      Workspace
+                    </SidebarMenuButton>,
+                  )}
                 </SidebarMenuItem>
                 {canReviewJoinRequests && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton
-                      isActive={currentPath === "/workspace"}
-                      icon={<Inbox className="size-16" />}
-                      badge={pendingRequestsCount}
-                      onClick={() => go("/workspace", workspaceSearch)}
-                    >
-                      Join requests
-                    </SidebarMenuButton>
+                    {renderRailTooltip(
+                      "Join requests",
+                      <SidebarMenuButton
+                        isActive={currentPath === "/workspace"}
+                        icon={<Inbox className="size-16" />}
+                        badge={pendingRequestsCount}
+                        title=""
+                        onClick={() => go("/workspace", workspaceSearch)}
+                      >
+                        Join requests
+                      </SidebarMenuButton>,
+                    )}
                   </SidebarMenuItem>
                 )}
               </SidebarMenu>
@@ -280,37 +259,49 @@ export function LeftDock({
                   <SidebarMenu>
                     {hasCap("workbook") && (
                       <SidebarMenuItem>
-                        <SidebarMenuButton
-                          isActive={currentPath === "/databases/workbook"}
-                          icon={<BookOpen className="size-16" />}
-                          onClick={() => go("/databases/workbook", workspaceSearch)}
-                        >
-                          Workbook
-                        </SidebarMenuButton>
+                        {renderRailTooltip(
+                          "Workbook",
+                          <SidebarMenuButton
+                            isActive={currentPath === "/databases/workbook"}
+                            icon={<BookOpen className="size-16" />}
+                            title=""
+                            onClick={() => go("/databases/workbook", workspaceSearch)}
+                          >
+                            Workbook
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                     {hasCap("tables") && (
                       <SidebarMenuItem>
-                        <SidebarMenuButton
-                          isActive={currentPath === "/databases/tables"}
-                          icon={<TableProperties className="size-16" />}
-                          onClick={() => go("/databases/tables", workspaceSearch)}
-                        >
-                          Tables
-                        </SidebarMenuButton>
+                        {renderRailTooltip(
+                          "Tables",
+                          <SidebarMenuButton
+                            isActive={currentPath === "/databases/tables"}
+                            icon={<TableProperties className="size-16" />}
+                            title=""
+                            onClick={() => go("/databases/tables", workspaceSearch)}
+                          >
+                            Tables
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                     {hasCap("notebooks") && (
                       <SidebarMenuItem>
-                        <SidebarMenuButton
-                          isActive={
-                            currentPath === "/notebooks" || currentPath.startsWith("/notebooks/")
-                          }
-                          icon={<FileCode2 className="size-16" />}
-                          onClick={() => go("/notebooks", workspaceSearch)}
-                        >
-                          Notebooks
-                        </SidebarMenuButton>
+                        {renderRailTooltip(
+                          "Notebooks",
+                          <SidebarMenuButton
+                            isActive={
+                              currentPath === "/notebooks" || currentPath.startsWith("/notebooks/")
+                            }
+                            icon={<FileCode2 className="size-16" />}
+                            title=""
+                            onClick={() => go("/notebooks", workspaceSearch)}
+                          >
+                            Notebooks
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                   </SidebarMenu>
@@ -327,139 +318,103 @@ export function LeftDock({
                   <SidebarMenu>
                     {hasCap("api_client") && (
                       <SidebarMenuItem>
-                        <Tooltip className="w-full">
-                          <TooltipTrigger
-                            render={
-                              <SidebarMenuButton
-                                isActive={
-                                  currentPath === "/api-client" ||
-                                  currentPath.startsWith("/api-client/")
-                                }
-                                icon={<Send className="size-16" />}
-                                onClick={() => go("/api-client", workspaceSearch)}
-                                title=""
-                              >
-                                API Client
-                              </SidebarMenuButton>
+                        {renderRailTooltip(
+                          "API Client",
+                          <SidebarMenuButton
+                            isActive={
+                              currentPath === "/api-client" ||
+                              currentPath.startsWith("/api-client/")
                             }
-                          />
-                          <TooltipContent side="right">
-                            <p>API Client</p>
-                          </TooltipContent>
-                        </Tooltip>
+                            icon={<Send className="size-16" />}
+                            onClick={() => go("/api-client", workspaceSearch)}
+                            title=""
+                          >
+                            API Client
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                     {hasCap("loadtest") && (
                       <SidebarMenuItem>
-                        <Tooltip className="w-full">
-                          <TooltipTrigger
-                            render={
-                              <SidebarMenuButton
-                                isActive={currentPath === "/load-testing"}
-                                icon={<Gauge className="size-16" />}
-                                onClick={() => go("/load-testing", workspaceSearch)}
-                                title=""
-                              >
-                                Load Testing
-                              </SidebarMenuButton>
-                            }
-                          />
-                          <TooltipContent side="right">
-                            <p>Load Testing</p>
-                          </TooltipContent>
-                        </Tooltip>
+                        {renderRailTooltip(
+                          "Load Testing",
+                          <SidebarMenuButton
+                            isActive={currentPath === "/load-testing"}
+                            icon={<Gauge className="size-16" />}
+                            onClick={() => go("/load-testing", workspaceSearch)}
+                            title=""
+                          >
+                            Load Testing
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                     {hasCap("scheduler") && (
                       <SidebarMenuItem>
-                        <Tooltip className="w-full">
-                          <TooltipTrigger
-                            render={
-                              <SidebarMenuButton
-                                isActive={
-                                  currentPath === "/schedules" ||
-                                  currentPath.startsWith("/schedules/")
-                                }
-                                icon={<Clock className="size-16" />}
-                                onClick={() => go("/schedules", workspaceSearch)}
-                                title=""
-                              >
-                                Schedules
-                              </SidebarMenuButton>
+                        {renderRailTooltip(
+                          "Schedules",
+                          <SidebarMenuButton
+                            isActive={
+                              currentPath === "/schedules" ||
+                              currentPath.startsWith("/schedules/")
                             }
-                          />
-                          <TooltipContent side="right">
-                            <p>Schedules</p>
-                          </TooltipContent>
-                        </Tooltip>
+                            icon={<Clock className="size-16" />}
+                            onClick={() => go("/schedules", workspaceSearch)}
+                            title=""
+                          >
+                            Schedules
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                     {hasCap("tools") && (
                       <SidebarMenuItem>
-                        <Tooltip className="w-full">
-                          <TooltipTrigger
-                            render={
-                              <SidebarMenuButton
-                                isActive={
-                                  currentPath === "/tools" || currentPath.startsWith("/tools/")
-                                }
-                                icon={<Wrench className="size-16" />}
-                                onClick={() => go("/tools", workspaceSearch)}
-                                title=""
-                              >
-                                Tools Gallery
-                              </SidebarMenuButton>
+                        {renderRailTooltip(
+                          "Tools Gallery",
+                          <SidebarMenuButton
+                            isActive={
+                              currentPath === "/tools" || currentPath.startsWith("/tools/")
                             }
-                          />
-                          <TooltipContent side="right">
-                            <p>Tools Gallery</p>
-                          </TooltipContent>
-                        </Tooltip>
+                            icon={<Wrench className="size-16" />}
+                            onClick={() => go("/tools", workspaceSearch)}
+                            title=""
+                          >
+                            Tools Gallery
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                     {hasCap("ide") && (
                       <SidebarMenuItem>
-                        <Tooltip className="w-full">
-                          <TooltipTrigger
-                            render={
-                              <SidebarMenuButton
-                                isActive={currentPath === "/ide" || currentPath.startsWith("/ide/")}
-                                icon={<Code2 className="size-16" />}
-                                onClick={() => go("/ide", workspaceSearch)}
-                                title=""
-                              >
-                                Code IDE
-                              </SidebarMenuButton>
-                            }
-                          />
-                          <TooltipContent side="right">
-                            <p>Code IDE</p>
-                          </TooltipContent>
-                        </Tooltip>
+                        {renderRailTooltip(
+                          "Code IDE",
+                          <SidebarMenuButton
+                            isActive={currentPath === "/ide" || currentPath.startsWith("/ide/")}
+                            icon={<Code2 className="size-16" />}
+                            onClick={() => go("/ide", workspaceSearch)}
+                            title=""
+                          >
+                            Code IDE
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                     {hasCap("email_templates") && (
                       <SidebarMenuItem>
-                        <Tooltip className="w-full">
-                          <TooltipTrigger
-                            render={
-                              <SidebarMenuButton
-                                isActive={
-                                  currentPath === "/email-builder" ||
-                                  currentPath.startsWith("/email-builder/")
-                                }
-                                icon={<Mail className="size-16" />}
-                                onClick={() => go("/email-builder", workspaceSearch)}
-                                title=""
-                              >
-                                Email Builder
-                              </SidebarMenuButton>
+                        {renderRailTooltip(
+                          "Email Builder",
+                          <SidebarMenuButton
+                            isActive={
+                              currentPath === "/email-builder" ||
+                              currentPath.startsWith("/email-builder/")
                             }
-                          />
-                          <TooltipContent side="right">
-                            <p>Email Builder</p>
-                          </TooltipContent>
-                        </Tooltip>
+                            icon={<Mail className="size-16" />}
+                            onClick={() => go("/email-builder", workspaceSearch)}
+                            title=""
+                          >
+                            Email Builder
+                          </SidebarMenuButton>,
+                        )}
                       </SidebarMenuItem>
                     )}
                   </SidebarMenu>
@@ -474,31 +429,39 @@ export function LeftDock({
               <SidebarMenu>
                 {showNetwork && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton
-                      isActive={currentPath === "/tunnels"}
-                      icon={<Route className="size-16" />}
-                      badge={tunnelReviewsCount > 0 ? tunnelReviewsCount : undefined}
-                      onClick={() =>
-                        go(
-                          "/tunnels",
-                          tunnelReviewsCount > 0
-                            ? { ...(workspaceSearch ?? {}), tab: "requests" }
-                            : workspaceSearch,
-                        )
-                      }
-                    >
-                      Tunnels
-                    </SidebarMenuButton>
+                    {renderRailTooltip(
+                      "Tunnels",
+                      <SidebarMenuButton
+                        isActive={currentPath === "/tunnels"}
+                        icon={<Route className="size-16" />}
+                        badge={tunnelReviewsCount > 0 ? tunnelReviewsCount : undefined}
+                        title=""
+                        onClick={() =>
+                          go(
+                            "/tunnels",
+                            tunnelReviewsCount > 0
+                              ? { ...(workspaceSearch ?? {}), tab: "requests" }
+                              : workspaceSearch,
+                          )
+                        }
+                      >
+                        Tunnels
+                      </SidebarMenuButton>,
+                    )}
                   </SidebarMenuItem>
                 )}
                 <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={currentPath === "/downloads"}
-                    icon={<Download className="size-16" />}
-                    onClick={() => go("/downloads", workspaceSearch)}
-                  >
-                    Downloads
-                  </SidebarMenuButton>
+                  {renderRailTooltip(
+                    "Downloads",
+                    <SidebarMenuButton
+                      isActive={currentPath === "/downloads"}
+                      icon={<Download className="size-16" />}
+                      title=""
+                      onClick={() => go("/downloads", workspaceSearch)}
+                    >
+                      Downloads
+                    </SidebarMenuButton>,
+                  )}
                 </SidebarMenuItem>
               </SidebarMenu>
             </SidebarGroup>
@@ -511,22 +474,30 @@ export function LeftDock({
                   <SidebarGroupLabel className="px-0">Platform</SidebarGroupLabel>
                   <SidebarMenu>
                     <SidebarMenuItem>
-                      <SidebarMenuButton
-                        isActive={currentPath === "/admin" && !isMcpActive}
-                        icon={<Shield className="size-16" />}
-                        onClick={() => go("/admin", workspaceSearch)}
-                      >
-                        Admin
-                      </SidebarMenuButton>
+                      {renderRailTooltip(
+                        "Admin",
+                        <SidebarMenuButton
+                          isActive={currentPath === "/admin" && !isMcpActive}
+                          icon={<Shield className="size-16" />}
+                          title=""
+                          onClick={() => go("/admin", workspaceSearch)}
+                        >
+                          Admin
+                        </SidebarMenuButton>,
+                      )}
                     </SidebarMenuItem>
                     <SidebarMenuItem>
-                      <SidebarMenuButton
-                        isActive={currentPath === "/admin" && isMcpActive}
-                        icon={<Terminal className="size-16" />}
-                        onClick={() => go("/admin", { ...(workspaceSearch ?? {}), tab: "mcp" })}
-                      >
-                        MCP Tools
-                      </SidebarMenuButton>
+                      {renderRailTooltip(
+                        "MCP Tools",
+                        <SidebarMenuButton
+                          isActive={currentPath === "/admin" && isMcpActive}
+                          icon={<Terminal className="size-16" />}
+                          title=""
+                          onClick={() => go("/admin", { ...(workspaceSearch ?? {}), tab: "mcp" })}
+                        >
+                          MCP Tools
+                        </SidebarMenuButton>,
+                      )}
                     </SidebarMenuItem>
                   </SidebarMenu>
                 </SidebarGroup>
@@ -544,7 +515,7 @@ export function LeftDock({
                 title={`${userName || "Signed in"} (${userEmail || ""})`}
                 aria-label="My account"
                 className={cn(
-                  "group flex w-full items-center rounded-control transition-all duration-280 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)] outline-none hover:bg-subtle",
+                  "group flex w-full items-center rounded-md transition-[background-color,padding,height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none hover:bg-subtle",
                   isExpanded ? "h-44 px-8 gap-10 justify-start" : "h-36 justify-center p-0",
                   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus",
                 )}
@@ -559,7 +530,7 @@ export function LeftDock({
                 </div>
                 <div
                   className={cn(
-                    "text-left whitespace-nowrap overflow-hidden flex flex-col justify-center transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+                    "text-left whitespace-nowrap overflow-hidden flex flex-col justify-center transition-[opacity,max-width,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
                     isExpanded
                       ? "min-w-0 flex-1 opacity-100 max-w-160 translate-x-0"
                       : "w-0 max-w-0 opacity-0 -translate-x-2 pointer-events-none",
@@ -577,7 +548,7 @@ export function LeftDock({
               {/* Sign out button */}
               <div
                 className={cn(
-                  "overflow-hidden transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+                  "overflow-hidden transition-[opacity,max-height,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
                   isExpanded
                     ? "max-h-36 opacity-100 translate-y-0"
                     : "max-h-0 opacity-0 -translate-y-2 pointer-events-none",

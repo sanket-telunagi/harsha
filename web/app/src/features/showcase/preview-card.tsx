@@ -92,7 +92,7 @@ export function PreviewCard({ plugin, isSelected, onSelect }: PreviewCardProps) 
         }
       }}
       className={cn(
-        "group relative flex flex-col justify-between rounded-control border p-16 text-left transition-all duration-150 cursor-pointer select-none",
+        "group relative flex flex-col justify-between rounded-control border p-16 text-left transition-[color,background-color,border-color,opacity,transform] duration-150 cursor-pointer select-none",
         isSelected
           ? "border-action bg-subtle/80 ring-1 ring-action shadow-xs"
           : "border-line bg-card hover:border-action/40 hover:bg-subtle/40",
@@ -120,7 +120,7 @@ export function PreviewCard({ plugin, isSelected, onSelect }: PreviewCardProps) 
           </div>
           <Badge
             variant={categoryColor[plugin.category] || "outline"}
-            className="text-[10px] uppercase tracking-wider"
+            className="text-[11px] uppercase tracking-wider"
           >
             {plugin.category}
           </Badge>
@@ -132,7 +132,7 @@ export function PreviewCard({ plugin, isSelected, onSelect }: PreviewCardProps) 
       </div>
 
       <div className="mt-12 flex items-center justify-between border-t border-line/50 pt-8 text-footer text-secondary">
-        <span className="font-mono text-[10px]">v{plugin.version}</span>
+        <span className="font-mono text-[11px]">v{plugin.version}</span>
         <span className="text-[11px] font-medium group-hover:text-primary transition-colors">
           {plugin.examples.length} example{plugin.examples.length === 1 ? "" : "s"} &rarr;
         </span>

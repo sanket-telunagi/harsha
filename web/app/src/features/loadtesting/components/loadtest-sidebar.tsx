@@ -303,7 +303,7 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
             {view === "files" ? (
               <UiSdkMenu>
                 <UiSdkMenuTrigger className="flex h-24 min-w-0 flex-1 cursor-pointer items-center gap-6 rounded-control px-4 text-left transition-colors hover:bg-subtle/70">
-                  <span className="flex size-16 shrink-0 items-center justify-center rounded-mark bg-action text-[9.5px] font-semibold text-on-action">
+                  <span className="flex size-16 shrink-0 items-center justify-center rounded-mark bg-action text-[11px] font-semibold text-on-action">
                     {(project?.name ?? "?").slice(0, 1).toUpperCase()}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-caption font-semibold text-primary">
@@ -439,7 +439,7 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
                   ×
                 </button>
               )}
-              <span className="shrink-0 font-mono text-[10px] tabular-nums text-secondary/80">
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-secondary/80">
                 {visibleFiles.length}
               </span>
             </div>
@@ -468,14 +468,14 @@ export const LoadTestSidebar = memo(function LoadTestSidebar(props: LoadTestSide
                         className={cn(
                           "cursor-pointer rounded-control border px-8 py-3 text-[11px] font-medium capitalize transition-colors",
                           historyFilter === f
-                            ? "border-line bg-canvas text-primary shadow-2xs"
+                            ? "border-line bg-canvas text-primary"
                             : "border-transparent text-secondary hover:bg-subtle hover:text-primary",
                         )}
                       >
                         {f}
                       </button>
                     ))}
-                    <span className="ml-auto font-mono text-[10px] text-secondary">
+                    <span className="ml-auto font-mono text-[11px] text-secondary">
                       {filteredRuns.length}
                     </span>
                   </div>
@@ -776,7 +776,7 @@ function SidebarHistoryList({
     <div className="flex flex-col gap-10 p-4">
       {activeRuns.length > 0 && (
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between px-4 text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+          <div className="flex items-center justify-between px-4 text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
             <span className="inline-flex items-center gap-5">
               <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />
               Running Now ({activeRuns.length})
@@ -791,7 +791,7 @@ function SidebarHistoryList({
                   className={cn(
                     "flex flex-col gap-4 rounded-lg border px-10 py-8 transition-colors",
                     selected
-                      ? "border-emerald-500/50 bg-emerald-500/8 shadow-2xs"
+                      ? "border-emerald-500/50 bg-emerald-500/8"
                       : "border-emerald-500/25 bg-field",
                   )}
                 >
@@ -805,7 +805,7 @@ function SidebarHistoryList({
                     </span>
                     <RunStateBadge run={run} />
                   </button>
-                  <div className="flex items-center justify-between gap-6 font-mono text-[10.5px] text-secondary">
+                  <div className="flex items-center justify-between gap-6 font-mono text-[11px] text-secondary">
                     <span>
                       {run.vus} VUs · {formatWhen(run.createdAt)}
                     </span>
@@ -813,7 +813,7 @@ function SidebarHistoryList({
                       <button
                         type="button"
                         onClick={() => onStopRun(run.id)}
-                        className="inline-flex h-20 cursor-pointer items-center gap-3 rounded border border-rose-500/35 bg-rose-500/12 px-6 text-[10px] font-semibold text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+                        className="inline-flex h-20 cursor-pointer items-center gap-3 rounded border border-rose-500/35 bg-rose-500/12 px-6 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
                       >
                         <Square className="size-9 fill-current" />
                         Stop
@@ -841,7 +841,7 @@ function SidebarHistoryList({
                   className={cn(
                     "flex w-full cursor-pointer flex-col gap-4 rounded-lg border px-10 py-8 text-left transition-colors",
                     selected
-                      ? "border-line-focus/60 bg-subtle text-primary shadow-2xs"
+                      ? "border-line-focus/60 bg-subtle text-primary"
                       : "border-line bg-field hover:bg-subtle/50",
                   )}
                 >
@@ -851,7 +851,7 @@ function SidebarHistoryList({
                     </span>
                     <RunStateBadge run={run} />
                   </span>
-                  <span className="flex flex-wrap gap-8 font-mono text-[10.5px] text-secondary">
+                  <span className="flex flex-wrap gap-8 font-mono text-[11px] text-secondary">
                     <span>{formatWhen(run.createdAt)}</span>
                     {duration !== null && <span>{formatSeconds(duration)}</span>}
                     {run.latest && <span>{run.latest.rps.toFixed(1)}/s</span>}
@@ -946,13 +946,13 @@ function SidebarSchedulesPanel({
       {creating && (
         <form
           onSubmit={handleSubmit}
-          className="flex flex-col gap-10 rounded-lg border border-line bg-field p-10 shadow-2xs"
+          className="flex flex-col gap-10 rounded-lg border border-line bg-field p-10"
         >
           <div className="flex items-center justify-between gap-6 border-b border-line pb-6">
             <span className="truncate text-caption font-semibold text-primary">
               {ready.scenarioPath}
             </span>
-            <span className="shrink-0 font-mono text-[10px] text-secondary">
+            <span className="shrink-0 font-mono text-[11px] text-secondary">
               {ready.runnerName}
             </span>
           </div>
@@ -989,7 +989,7 @@ function SidebarSchedulesPanel({
                   type="button"
                   onClick={() => setCronExpr(preset.expr)}
                   className={cn(
-                    "cursor-pointer rounded border px-6 py-2 text-[10px] transition",
+                    "cursor-pointer rounded border px-6 py-2 text-[11px] transition",
                     cronExpr === preset.expr
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-line bg-subtle/50 text-secondary hover:text-primary",
@@ -1044,11 +1044,11 @@ function SidebarSchedulesPanel({
                     <span className="truncate text-caption font-semibold text-primary">
                       {sched.name}
                     </span>
-                    <span className="rounded border border-line bg-subtle px-5 py-1 font-mono text-[10px] text-secondary">
+                    <span className="rounded border border-line bg-subtle px-5 py-1 font-mono text-[11px] text-secondary">
                       {sched.cronExpression ?? "one-shot"}
                     </span>
                   </div>
-                  <p className="mt-2 truncate font-mono text-[10.5px] text-secondary">
+                  <p className="mt-2 truncate font-mono text-[11px] text-secondary">
                     {sched.runnerName} · {sched.vus} VUs · {formatSeconds(sched.durationSeconds)}
                   </p>
                 </div>
@@ -1090,7 +1090,7 @@ function SidebarSchedulesPanel({
               </div>
 
               {(sched.nextRunAt || sched.lastRunAt) && (
-                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-6 text-[10px] text-secondary">
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-6 text-[11px] text-secondary">
                   <span>
                     {sched.lastRunAt ? `Last: ${formatWhen(sched.lastRunAt)}` : "Never run"}
                   </span>
@@ -1150,7 +1150,7 @@ function SidebarRunnersPanel({
                 className={cn(
                   "flex w-full cursor-pointer flex-col gap-4 rounded-lg border p-10 text-left transition-colors",
                   active
-                    ? "border-line-focus/60 bg-subtle/60 shadow-2xs"
+                    ? "border-line-focus/60 bg-subtle/60"
                     : "border-line bg-field hover:bg-subtle/40",
                 )}
               >
@@ -1166,11 +1166,11 @@ function SidebarRunnersPanel({
                       {runner.name}
                     </span>
                   </span>
-                  <span className="rounded border border-line bg-subtle px-5 py-1 font-mono text-[10px] text-secondary uppercase">
+                  <span className="rounded border border-line bg-subtle px-5 py-1 font-mono text-[11px] text-secondary uppercase">
                     {runner.connection}
                   </span>
                 </div>
-                <div className="flex items-center justify-between font-mono text-[10.5px] text-secondary">
+                <div className="flex items-center justify-between font-mono text-[11px] text-secondary">
                   <span>Max {runner.config.maxVus} VUs</span>
                   <span>{formatSeconds(runner.config.maxDurationSeconds)} cap</span>
                 </div>
@@ -1286,9 +1286,9 @@ function SidebarSettingsPanel({
                 aria-pressed={traceMode === opt.id}
                 onClick={() => onTraceModeChange(opt.id)}
                 className={cn(
-                  "cursor-pointer rounded px-4 py-4 text-[10.5px] font-medium transition-colors",
+                  "cursor-pointer rounded px-4 py-4 text-[11px] font-medium transition-colors",
                   traceMode === opt.id
-                    ? "border border-line bg-canvas text-primary shadow-2xs"
+                    ? "border border-line bg-canvas text-primary"
                     : "border border-transparent text-secondary hover:text-primary",
                 )}
               >
@@ -1363,7 +1363,7 @@ function SidebarSettingsPanel({
                 className={cn(
                   "cursor-pointer rounded px-6 py-2 font-mono text-[11px] transition-colors",
                   settings.editorFontSize === sz
-                    ? "border border-line bg-canvas font-semibold text-primary shadow-2xs"
+                    ? "border border-line bg-canvas font-semibold text-primary"
                     : "text-secondary hover:text-primary",
                 )}
               >

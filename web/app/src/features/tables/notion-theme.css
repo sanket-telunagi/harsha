@@ -1,41 +1,39 @@
-/* Authentic Notion Workspace & BlockNote Theme Integration */
+/* Workspace & BlockNote Theme — mapped to core Precision Neutral Workbench tokens */
 
 .notion-workspace {
-  --notion-bg: #ffffff;
-  --notion-sidebar-bg: #f8f8f7;
-  --notion-surface: #ffffff;
-  --notion-hover: rgba(55, 53, 47, 0.06);
-  --notion-active: rgba(55, 53, 47, 0.08);
-  --notion-border: rgba(55, 53, 47, 0.09);
-  --notion-border-strong: rgba(55, 53, 47, 0.16);
-  --notion-text: #37352f;
-  --notion-text-muted: rgba(55, 53, 47, 0.65);
-  --notion-text-subtle: rgba(55, 53, 47, 0.45);
-  --notion-accent: #2383e2;
-  --notion-accent-hover: #1b6ec2;
-  --notion-accent-soft: rgba(35, 131, 226, 0.12);
+  --notion-bg: var(--color-field);
+  --notion-sidebar-bg: var(--color-canvas);
+  --notion-surface: var(--color-field);
+  --notion-hover: color-mix(in srgb, var(--color-primary) 5%, transparent);
+  --notion-active: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  --notion-border: var(--color-line);
+  --notion-border-strong: var(--color-line-strong);
+  --notion-text: var(--color-primary);
+  --notion-text-muted: var(--color-secondary);
+  --notion-text-subtle: var(--color-placeholder);
+  --notion-accent: var(--color-action);
+  --notion-accent-hover: var(--color-action-hover);
+  --notion-accent-soft: var(--color-subtle);
 }
 
 html.dark .notion-workspace {
-  --notion-bg: #191919;
-  --notion-sidebar-bg: #202020;
-  --notion-surface: #252525;
-  --notion-hover: rgba(255, 255, 255, 0.055);
-  --notion-active: rgba(255, 255, 255, 0.08);
-  --notion-border: rgba(255, 255, 255, 0.09);
-  --notion-border-strong: rgba(255, 255, 255, 0.16);
-  --notion-text: rgba(255, 255, 255, 0.9);
-  --notion-text-muted: rgba(255, 255, 255, 0.6);
-  --notion-text-subtle: rgba(255, 255, 255, 0.4);
-  --notion-accent: #2383e2;
-  --notion-accent-hover: #3b96f0;
-  --notion-accent-soft: rgba(35, 131, 226, 0.22);
+  --notion-bg: var(--color-field);
+  --notion-sidebar-bg: var(--color-canvas);
+  --notion-surface: var(--color-subtle);
+  --notion-hover: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  --notion-active: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  --notion-border: var(--color-line);
+  --notion-border-strong: var(--color-line-strong);
+  --notion-text: var(--color-primary);
+  --notion-text-muted: var(--color-secondary);
+  --notion-text-subtle: var(--color-placeholder);
+  --notion-accent: var(--color-action);
+  --notion-accent-hover: var(--color-action-hover);
+  --notion-accent-soft: var(--color-subtle);
 }
 
 .notion-font-default {
-  font-family:
-    "Inter Variable", "Geist Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
 }
 
 .notion-font-serif {
@@ -43,10 +41,10 @@ html.dark .notion-workspace {
 }
 
 .notion-font-mono {
-  font-family: "JetBrains Mono Variable", "Fira Code Variable", "SF Mono", ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 
-/* BlockNote Notion Integration Overrides */
+/* BlockNote Integration Overrides */
 .notion-block-editor,
 .notion-block-editor .bn-root,
 .notion-block-editor .bn-editor,
@@ -76,15 +74,15 @@ html.dark .notion-workspace {
   --bn-colors-editor-background: transparent;
   --bn-colors-menu-text: var(--notion-text);
   --bn-colors-menu-background: var(--notion-surface);
-  --bn-colors-tooltip-text: var(--notion-text);
-  --bn-colors-tooltip-background: var(--notion-sidebar-bg);
+  --bn-colors-tooltip-text: var(--color-canvas);
+  --bn-colors-tooltip-background: var(--color-primary);
   --bn-colors-hovered-text: var(--notion-text);
   --bn-colors-hovered-background: var(--notion-hover);
-  --bn-colors-selected-text: #ffffff;
+  --bn-colors-selected-text: var(--color-on-action);
   --bn-colors-selected-background: var(--notion-accent);
   --bn-colors-border: var(--notion-border);
   --bn-colors-side-menu: var(--notion-text-subtle);
-  --bn-font-family: inherit;
+  --bn-font-family: var(--font-sans);
 }
 
 .notion-block-editor .bn-editor {

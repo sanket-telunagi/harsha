@@ -12,7 +12,7 @@ import {
 import type { AccessLevel, TunnelState } from "./api";
 
 const inputClass =
-  "w-full rounded-input border border-line bg-field px-10 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus disabled:opacity-60";
+  "w-full rounded-md border border-line bg-field px-10 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus disabled:opacity-60";
 
 export function DialogShell({
   isOpen,

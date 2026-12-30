@@ -1,14 +1,14 @@
 import {
-  IconAlertTriangle,
-  IconCheck,
-  IconCopy,
-  IconHash,
-  IconPhone,
-  IconPlayerPlay,
-  IconPlus,
-  IconRefresh,
-  IconTrash,
-} from "@tabler/icons-react";
+  AlertTriangle as IconAlertTriangle,
+  Check as IconCheck,
+  Copy as IconCopy,
+  Hash as IconHash,
+  Phone as IconPhone,
+  Play as IconPlayerPlay,
+  Plus as IconPlus,
+  RefreshCw as IconRefresh,
+  Trash2 as IconTrash,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerChanges } from "@/api/live-sync";
 import { Badge } from "@/components/ui/badge";
@@ -161,7 +161,7 @@ export function SequencesPanel() {
               return (
                 <div
                   key={seq.id}
-                  className="flex flex-col justify-between gap-12 rounded-xl border border-line bg-field p-16 shadow-2xs transition-colors hover:border-line-focus/50"
+                  className="flex flex-col justify-between gap-12 rounded-xl border border-line bg-field p-16 transition-colors hover:border-line-focus/50"
                 >
                   <div className="flex flex-col gap-8">
                     <div className="flex items-start justify-between gap-8">
@@ -185,7 +185,7 @@ export function SequencesPanel() {
                           )}
                         </div>
                         {seq.description && (
-                          <p className="mt-2 truncate text-[11.5px] text-secondary">
+                          <p className="mt-2 truncate text-[12px] text-secondary">
                             {seq.description}
                           </p>
                         )}
@@ -230,7 +230,7 @@ export function SequencesPanel() {
                           <span className="font-mono font-semibold text-primary">
                             {activeSlice.npa}-{activeSlice.nxx}
                           </span>
-                          <span className="ml-auto text-[10px] text-secondary">
+                          <span className="ml-auto text-[11px] text-secondary">
                             Slice {seq.prefix_index + 1}/{seq.prefix_pool.length}
                           </span>
                         </div>
@@ -251,7 +251,7 @@ export function SequencesPanel() {
                       <div className="h-6 w-full overflow-hidden rounded-full bg-subtle">
                         <div
                           className={cn(
-                            "h-full transition-all duration-300",
+                            "h-full transition-[color,background-color,border-color,opacity,transform] duration-300",
                             seq.exhausted
                               ? "bg-rose-500"
                               : seq.near_exhaustion

@@ -1,16 +1,17 @@
 import {
-  IconCheck,
-  IconChevronDown,
-  IconDatabase,
-  IconHash,
-  IconLock,
-  IconPlus,
-  IconRefresh,
-  IconTable,
-} from "@tabler/icons-react";
+  Check as IconCheck,
+  ChevronDown as IconChevronDown,
+  Database as IconDatabase,
+  Hash as IconHash,
+  Lock as IconLock,
+  Plus as IconPlus,
+  RefreshCw as IconRefresh,
+  Table as IconTable,
+} from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useServerChanges } from "@/api/live-sync";
 import { Button } from "@/components/ui/button";
+import { CardGridSkeleton, TableSkeleton } from "@/components/ui/skeleton";
 import {
   UiSdkMenu,
   UiSdkMenuContent,
@@ -478,24 +479,24 @@ export function TablesScreen() {
             setActiveTab("tables");
             setActiveDataset(null);
           }}
-          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[11.5px] transition-all cursor-pointer ${
+          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[12px] transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
             activeTab === "tables"
-              ? "bg-canvas text-primary font-semibold shadow-2xs border border-line/60"
+              ? "bg-canvas text-primary font-semibold border border-line/60"
               : "text-secondary hover:text-primary"
           }`}
         >
           <IconTable className="size-12 shrink-0" />
           <span>Tables</span>
-          <span className="rounded-full pastel-pill-cyan px-4 py-0 text-[10px] font-semibold">
+          <span className="rounded-full pastel-pill-cyan px-4 py-0 text-[11px] font-semibold">
             {tables.length}
           </span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab("sequences")}
-          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[11.5px] transition-all cursor-pointer ${
+          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[12px] transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
             activeTab === "sequences"
-              ? "bg-canvas text-primary font-semibold shadow-2xs border border-line/60"
+              ? "bg-canvas text-primary font-semibold border border-line/60"
               : "text-secondary hover:text-primary"
           }`}
         >
@@ -505,15 +506,15 @@ export function TablesScreen() {
         <button
           type="button"
           onClick={openDatasets}
-          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[11.5px] transition-all cursor-pointer ${
+          className={`flex items-center gap-4 rounded-md px-6 py-1.5 text-[12px] transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
             activeTab === "datasets"
-              ? "bg-canvas text-primary font-semibold shadow-2xs border border-line/60"
+              ? "bg-canvas text-primary font-semibold border border-line/60"
               : "text-secondary hover:text-primary"
           }`}
         >
           <IconDatabase className="size-12 shrink-0" />
           <span>Datasets</span>
-          <span className="rounded-full pastel-pill-lavender px-4 py-0 text-[10px] font-semibold">
+          <span className="rounded-full pastel-pill-lavender px-4 py-0 text-[11px] font-semibold">
             {datasetsLoaded ? datasets.length : "—"}
           </span>
         </button>
@@ -549,12 +550,12 @@ export function TablesScreen() {
         {/* Content Body */}
         <div className="flex-1 flex flex-col overflow-hidden min-h-0">
           {activeTab === "sequences" ? (
-            <Suspense fallback={<div className="flex-1 animate-pulse bg-subtle/30" />}>
+            <Suspense fallback={<div className="p-16"><TableSkeleton rows={6} cols={4} /></div>}>
               <SequencesPanel />
             </Suspense>
           ) : activeTab === "datasets" ? (
             activeDataset ? (
-              <Suspense fallback={<div className="flex-1 animate-pulse bg-subtle/30" />}>
+              <Suspense fallback={<div className="p-16"><TableSkeleton rows={8} cols={5} /></div>}>
                 <DatasetViewer
                   dataset={activeDataset}
                   onBack={() => setActiveDataset(null)}
@@ -562,7 +563,7 @@ export function TablesScreen() {
                 />
               </Suspense>
             ) : (
-              <Suspense fallback={<div className="flex-1 animate-pulse bg-subtle/30" />}>
+              <Suspense fallback={<div className="p-16"><CardGridSkeleton count={6} /></div>}>
                 <DatasetCatalog
                   datasets={datasets}
                   loading={datasetsLoading}

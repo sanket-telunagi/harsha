@@ -1,10 +1,7 @@
-import { Theme } from "@astryxdesign/core/theme";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, FolderGit2, Hammer, Lock, Plus, Rocket, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { defaultThemeSlug, themes } from "@/astryx-themes";
 import { toast } from "@/components/ui/sonner";
-import { useDarkMode } from "@/lib/use-dark-mode";
 import { AppLayout } from "@/shell/app-layout";
 import {
   type IdeFileEntry,
@@ -47,7 +44,6 @@ function defaultOpenTabs(files: IdeFile[]): string[] {
 }
 
 export function IdeScreen() {
-  const dark = useDarkMode();
   const navigate = useNavigate();
   const workspaceRef = useRef<IdeWorkspaceHandle | null>(null);
 
@@ -419,9 +415,8 @@ export function IdeScreen() {
           ) : null}
         </div>
 
-        <Theme theme={themes[defaultThemeSlug]} mode={dark ? "dark" : "light"}>
-          <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
-            {loading ? (
+        <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
+          {loading ? (
               <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground animate-pulse">
                 Loading your private IDE workspace...
               </div>
@@ -481,9 +476,8 @@ export function IdeScreen() {
                   onToggleZen={handleToggleZen}
                 />
               </IdeShellNav>
-            )}
-          </div>
-        </Theme>
+          )}
+        </div>
 
         {newProjOpen ? (
           <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-16">

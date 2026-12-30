@@ -210,7 +210,7 @@ export function EnvironmentsDialog({
                           color: event.target.value,
                         }))
                       }
-                      className="h-36 w-48 rounded-input border border-line bg-field p-2"
+                      className="h-36 w-48 rounded-md border border-line bg-field p-2"
                     />
                   </label>
                   {canEdit && (

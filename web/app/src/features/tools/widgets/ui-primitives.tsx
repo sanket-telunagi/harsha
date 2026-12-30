@@ -230,7 +230,7 @@ export function UiFilterBarWidget({ node }: { node: WidgetInstanceNode }) {
           <button
             type="submit"
             data-testid={`filter-submit-${node.id}`}
-            className="inline-flex items-center gap-6 h-30 px-14 rounded-control bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition shadow-2xs"
+            className="inline-flex items-center gap-6 h-30 px-14 rounded-control bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition"
           >
             <Play className="size-12 fill-current" />
             {submitLabel}
@@ -378,7 +378,7 @@ export function UiJsonViewerWidget({ node }: { node: WidgetInstanceNode }) {
     >
       <div className="flex items-center justify-between">
         <span className="font-semibold text-sm">{node.title || "JSON Inspector"}</span>
-        <span className="text-[10px] font-mono text-muted-foreground">
+        <span className="text-[11px] font-mono text-muted-foreground">
           {data === undefined
             ? "empty"
             : Array.isArray(data)

@@ -100,19 +100,19 @@ export function DialogContent({
       isOpen={open}
       onOpenChange={setOpen}
       isDismissable
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/75 p-16 sm:p-24 backdrop-blur-sm animate-in fade-in-0"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-16 sm:p-24 backdrop-blur-[2px] animate-in fade-in-0 duration-150"
     >
       <AriaModal
         style={{ maxWidth: resolvedMaxWidth }}
         className={cn(
-          "w-full mx-auto my-auto flex items-center justify-center outline-none animate-in zoom-in-95",
+          "w-full mx-auto my-auto flex items-center justify-center outline-none animate-in zoom-in-95 duration-150",
           normalizedWidth,
         )}
       >
         <AriaDialog
           role={role}
           className={cn(
-            "relative flex w-full max-h-[calc(100vh-48px)] flex-col rounded-xl border border-border bg-canvas p-24 shadow-2xl outline-none overflow-hidden",
+            "relative flex w-full max-h-[calc(100vh-48px)] flex-col rounded-xl border border-line bg-popover p-20 text-popover-foreground shadow-2xl outline-none overflow-hidden",
             className,
           )}
         >

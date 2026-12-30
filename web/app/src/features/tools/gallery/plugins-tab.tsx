@@ -194,7 +194,7 @@ export function PluginsTab({ searchQuery = "" }: PluginsTabProps) {
                     {dir.entries.slice(0, 12).map((entry) => (
                       <span
                         key={entry}
-                        className="text-[10px] font-mono px-6 py-1 rounded bg-subtle border border-line text-foreground"
+                        className="text-[11px] font-mono px-6 py-1 rounded bg-subtle border border-line text-foreground"
                       >
                         {entry}
                       </span>

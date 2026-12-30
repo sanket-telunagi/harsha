@@ -501,7 +501,7 @@ export function PropertyInspector({
               </div>
               <div className="grid grid-cols-2 gap-8">
                 <div className="flex flex-col gap-4">
-                  <label className="text-[10px] text-muted-foreground font-medium">
+                  <label className="text-[11px] text-muted-foreground font-medium">
                     Poll Interval (s)
                   </label>
                   <input
@@ -515,7 +515,7 @@ export function PropertyInspector({
                   />
                 </div>
                 <div className="flex flex-col gap-4">
-                  <label className="text-[10px] text-muted-foreground font-medium">Max Lines</label>
+                  <label className="text-[11px] text-muted-foreground font-medium">Max Lines</label>
                   <input
                     type="number"
                     min={50}
@@ -569,7 +569,7 @@ export function PropertyInspector({
                   spellCheck={false}
                   className="p-8 font-mono text-[11px] rounded-md border border-input bg-background focus:outline-none focus:ring-1 focus:ring-ring"
                 />
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-[11px] text-muted-foreground">
                   Uses Harsha theme tokens (<code className="font-mono">.card</code>,{" "}
                   <code className="font-mono">.btn-primary</code>,{" "}
                   <code className="font-mono">tester.run(action, params)</code>).
@@ -610,7 +610,7 @@ export function PropertyInspector({
               </div>
               <div className="grid grid-cols-2 gap-8">
                 <div className="flex flex-col gap-4">
-                  <label className="text-[10px] text-muted-foreground font-medium">Prefix</label>
+                  <label className="text-[11px] text-muted-foreground font-medium">Prefix</label>
                   <input
                     type="text"
                     value={String(widgetNode.config?.prefix ?? "")}
@@ -619,7 +619,7 @@ export function PropertyInspector({
                   />
                 </div>
                 <div className="flex flex-col gap-4">
-                  <label className="text-[10px] text-muted-foreground font-medium">Suffix</label>
+                  <label className="text-[11px] text-muted-foreground font-medium">Suffix</label>
                   <input
                     type="text"
                     value={String(widgetNode.config?.suffix ?? "")}
@@ -849,7 +849,7 @@ function FilterBarInspector({
           />
         </div>
         <div className="flex flex-col gap-4">
-          <label className="text-[10px] text-muted-foreground font-medium">Submit Label</label>
+          <label className="text-[11px] text-muted-foreground font-medium">Submit Label</label>
           <input
             type="text"
             value={String(config.submitLabel ?? "Apply")}

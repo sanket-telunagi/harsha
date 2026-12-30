@@ -1,9 +1,4 @@
-import {
-  SegmentedControl,
-  SegmentedControlIndicator,
-  SegmentedControlItem,
-} from "@ui-sdk/react/segmented-control";
-import { Separator } from "@ui-sdk/react/separator";
+import { Separator } from "@/components/ui/separator";
 import {
   ArrowDown,
   ArrowUp,
@@ -228,7 +223,7 @@ export function TableToolbar({
                   type="button"
                   onClick={() => setNewViewLayout(l.id)}
                   className={cn(
-                    "flex flex-col gap-2 rounded-lg border p-8 text-left transition-all cursor-pointer",
+                    "flex flex-col gap-2 rounded-lg border p-8 text-left transition-[color,background-color,border-color,opacity,transform] cursor-pointer",
                     newViewLayout === l.id
                       ? "border-[#2383e2] bg-[#2383e2]/10"
                       : "border-line hover:bg-subtle/60",
@@ -238,7 +233,7 @@ export function TableToolbar({
                     {getViewLayoutIcon(l.id)}
                     <span>{l.label}</span>
                   </div>
-                  <span className="text-[10px] text-secondary leading-tight">{l.desc}</span>
+                  <span className="text-[11px] text-secondary leading-tight">{l.desc}</span>
                 </button>
               ))}
             </div>
@@ -288,7 +283,7 @@ export function TableToolbar({
               <ArrowUpDown className="size-13" />
               <span>Sort</span>
               {sorts.length > 0 && (
-                <span className="rounded-full bg-[#2383e2] px-5 py-0.5 text-[10px] font-semibold text-white">
+                <span className="rounded-full bg-[#2383e2] px-5 py-0.5 text-[11px] font-semibold text-white">
                   {sorts.length}
                 </span>
               )}
@@ -323,7 +318,7 @@ export function TableToolbar({
                           type="button"
                           onClick={() => onSortsChange([{ columnId: c.id, direction: "asc" }])}
                           className={cn(
-                            "rounded px-5 py-2 text-[10px] font-medium cursor-pointer",
+                            "rounded px-5 py-2 text-[11px] font-medium cursor-pointer",
                             active?.direction === "asc"
                               ? "bg-[#2383e2] text-white"
                               : "bg-subtle text-secondary hover:text-primary",
@@ -335,7 +330,7 @@ export function TableToolbar({
                           type="button"
                           onClick={() => onSortsChange([{ columnId: c.id, direction: "desc" }])}
                           className={cn(
-                            "rounded px-5 py-2 text-[10px] font-medium cursor-pointer",
+                            "rounded px-5 py-2 text-[11px] font-medium cursor-pointer",
                             active?.direction === "desc"
                               ? "bg-[#2383e2] text-white"
                               : "bg-subtle text-secondary hover:text-primary",
@@ -428,7 +423,7 @@ export function TableToolbar({
             <div className="flex flex-col gap-6">
               <div>
                 <div className="mb-4 flex items-center justify-between px-8 py-2">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
                     Properties
                   </span>
                   {hiddenColumnIds.length > 0 && (
@@ -492,7 +487,7 @@ export function TableToolbar({
 
               {activeLayout === "table" && (
                 <div className="flex flex-col gap-1">
-                  <div className="mb-2 px-8 py-2 text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+                  <div className="mb-2 px-8 py-2 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                     Layout
                   </div>
                   <label className="flex items-center justify-between gap-12 rounded-md px-8 py-5 text-[12.5px] text-primary hover:bg-subtle/70 transition-colors cursor-pointer">
@@ -507,26 +502,34 @@ export function TableToolbar({
               )}
 
               {activeLayout === "gallery" && (
-                <div className="flex items-center justify-between gap-12 px-8 py-4 text-[12.5px] text-primary">
+                <div className="flex items-center justify-between gap-12 px-8 py-4 text-label text-primary">
                   <span>Card size</span>
-                  <SegmentedControl
-                    value={activeView.cardSize ?? "medium"}
-                    onValueChange={(val) =>
-                      onUpdateView({ cardSize: val as "small" | "medium" | "large" })
-                    }
-                    className="relative inline-flex items-center gap-2 rounded-md bg-subtle p-2"
+                  <div
+                    role="radiogroup"
+                    aria-label="Card size"
+                    className="inline-flex items-center gap-2 rounded-md border border-line bg-subtle p-2"
                   >
-                    <SegmentedControlIndicator className="rounded bg-canvas shadow-2xs" />
-                    {(["small", "medium", "large"] as const).map((sz) => (
-                      <SegmentedControlItem
-                        key={sz}
-                        value={sz}
-                        className="relative z-10 rounded px-7 py-2 text-[11px] font-medium capitalize text-secondary data-[checked]:text-primary cursor-pointer"
-                      >
-                        {sz}
-                      </SegmentedControlItem>
-                    ))}
-                  </SegmentedControl>
+                    {(["small", "medium", "large"] as const).map((sz) => {
+                      const active = (activeView.cardSize ?? "medium") === sz;
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => onUpdateView({ cardSize: sz })}
+                          className={cn(
+                            "rounded-[4px] px-7 py-2 text-[11px] font-medium capitalize transition-colors cursor-pointer",
+                            active
+                              ? "bg-field text-primary shadow-xs"
+                              : "text-secondary hover:text-primary",
+                          )}
+                        >
+                          {sz}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -540,7 +543,7 @@ export function TableToolbar({
                         type="button"
                         onClick={() => onUpdateView({ dateColumnId: dc.id })}
                         className={cn(
-                          "rounded-md px-8 py-3 text-[11.5px] font-medium transition-colors cursor-pointer",
+                          "rounded-md px-8 py-3 text-[12px] font-medium transition-colors cursor-pointer",
                           (activeView.dateColumnId ?? dateCols[0]?.id) === dc.id
                             ? "bg-[#2383e2] text-white"
                             : "bg-subtle text-secondary hover:text-primary",
@@ -584,7 +587,7 @@ export function TableToolbar({
         {/* Add a row to the active database view */}
         {headerRight}
         {activeLayout !== "page" && (
-          <div className="inline-flex h-26 items-center overflow-hidden rounded-md bg-[#2383e2] text-white shadow-2xs">
+          <div className="inline-flex h-26 items-center overflow-hidden rounded-md bg-[#2383e2] text-white">
             <button
               type="button"
               onClick={onAddRow}
@@ -614,7 +617,7 @@ export function TableToolbar({
                     (seqCols.length > 0 || sequences.length > 0) && (
                       <>
                         <div className="h-px bg-line/60" />
-                        <div className="px-4 text-[10px] font-semibold uppercase tracking-wider text-secondary">
+                        <div className="px-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                           Generate Sequence Rows
                         </div>
                         <div className="flex items-center gap-4 px-4">
@@ -648,7 +651,7 @@ export function TableToolbar({
                               <Sparkles className="size-12 shrink-0" />
                               <span className="truncate">{seqName}</span>
                             </span>
-                            <span className="font-mono text-[10px]">+{batchCount}</span>
+                            <span className="font-mono text-[11px]">+{batchCount}</span>
                           </button>
                         ))}
                       </>

@@ -65,7 +65,7 @@ function ProviderCard({
   return (
     <Card
       className={cn(
-        "rounded-xl border border-line shadow-2xs bg-canvas",
+        "rounded-xl border border-line bg-canvas",
         active && "border-primary/60",
       )}
     >

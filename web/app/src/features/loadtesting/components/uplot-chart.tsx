@@ -510,7 +510,7 @@ export function UPlotChart({
         )}
 
         {activeIdx != null && (
-          <span className="ml-auto text-[10px] text-secondary">
+          <span className="ml-auto text-[11px] text-secondary">
             at +{(data[0]?.[activeIdx] ?? 0).toFixed(1)}s
           </span>
         )}
@@ -534,7 +534,7 @@ export function UPlotChart({
               top: `${tooltip.top}px`,
             }}
           >
-            <div className="flex items-center justify-between gap-8 border-b border-line pb-2 text-[10px] text-secondary">
+            <div className="flex items-center justify-between gap-8 border-b border-line pb-2 text-[11px] text-secondary">
               <span>Snapshot</span>
               <span className="font-semibold text-primary">+{tooltip.timeSec.toFixed(1)}s</span>
             </div>

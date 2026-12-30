@@ -1,4 +1,10 @@
-import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import {
+  UiSdkTabs as Tabs,
+  UiSdkTabsIndicator as TabsIndicator,
+  UiSdkTabsList as TabsList,
+  UiSdkTabsPanel as TabsPanel,
+  UiSdkTabsTab as TabsTab,
+} from "@/components/ui-sdk/tabs";
 import {
   Activity,
   AlertTriangle,
@@ -257,7 +263,7 @@ export function RunPanel(props: RunPanelProps) {
             <TabsTab value="traces" className={PANEL_TAB_CLASS}>
               <span>Results Tree</span>
               {traceData && traceData.traces.length > 0 && (
-                <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full border border-line bg-subtle px-5 font-mono text-[10px] leading-none tabular-nums text-secondary">
+                <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full border border-line bg-subtle px-5 font-mono text-[11px] leading-none tabular-nums text-secondary">
                   {traceData.traces.length}
                 </span>
               )}
@@ -276,7 +282,7 @@ export function RunPanel(props: RunPanelProps) {
               {totalRules > 0 && (
                 <span
                   className={cn(
-                    "inline-flex items-center rounded border px-5 py-1 font-mono text-[10px] font-semibold tabular-nums leading-none",
+                    "inline-flex items-center rounded border px-5 py-1 font-mono text-[11px] font-semibold tabular-nums leading-none",
                     hasRuleFailure
                       ? "border-rose-500/30 bg-rose-500/15 text-rose-600 dark:text-rose-400"
                       : "border-emerald-500/30 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
@@ -402,7 +408,7 @@ export function RunPanel(props: RunPanelProps) {
           <div className="flex h-28 shrink-0 items-center gap-8 overflow-x-auto border-b border-line bg-canvas px-10 text-caption no-scrollbar">
             {run ? (
               <>
-                <RunStateBadge run={run} className="!px-6 !py-0.5 font-mono text-[10.5px]" />
+                <RunStateBadge run={run} className="!px-6 !py-0.5 font-mono text-[11px]" />
                 <span className="inline-flex shrink-0 items-center gap-4 text-secondary">
                   <Clock className="size-11" />
                   <span className="font-mono tabular-nums text-primary">
@@ -423,7 +429,7 @@ export function RunPanel(props: RunPanelProps) {
                     <span className="truncate">{run.runnerName}</span>
                   </span>
                 )}
-                <span className="hidden font-mono text-[10px] text-secondary/80 xl:inline">
+                <span className="hidden font-mono text-[11px] text-secondary/80 xl:inline">
                   {samples.length.toLocaleString()} pts
                 </span>
               </>
@@ -728,7 +734,7 @@ function ReadyCard({
       <div className="flex flex-col gap-8 rounded-lg border border-line bg-field p-12">
         <div className="flex items-center justify-between gap-8">
           <span className="text-caption font-medium text-primary">Results Tree Capture</span>
-          <span className="font-mono text-[10px] text-secondary">max 200 · 16 KB/body</span>
+          <span className="font-mono text-[11px] text-secondary">max 200 · 16 KB/body</span>
         </div>
         <div
           role="group"
@@ -750,12 +756,12 @@ function ReadyCard({
               className={cn(
                 "flex cursor-pointer flex-col items-center rounded px-6 py-5 text-center transition-colors",
                 traceMode === opt.id
-                  ? "border border-line bg-canvas text-primary shadow-2xs"
+                  ? "border border-line bg-canvas text-primary"
                   : "border border-transparent text-secondary hover:text-primary",
               )}
             >
               <span className="text-[11px] font-medium leading-tight">{opt.label}</span>
-              <span className="text-[9.5px] opacity-70">{opt.hint}</span>
+              <span className="text-[11px] opacity-70">{opt.hint}</span>
             </button>
           ))}
         </div>

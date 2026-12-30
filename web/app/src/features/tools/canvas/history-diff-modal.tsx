@@ -75,7 +75,7 @@ export function HistoryDiffModal({ toolId, open, onClose, onRestored }: HistoryD
       aria-label="Tool revision history and diff"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-[20px] font-[family-name:var(--font-geist)]"
     >
-      <div className="flex h-[82vh] w-full max-w-[1040px] flex-col overflow-hidden rounded-[8px] border border-[#e5e5e5] bg-white shadow-xl dark:border-white/15 dark:bg-[#09090b]">
+      <div className="flex h-[82vh] w-full max-w-[1040px] flex-col overflow-hidden rounded-lg border border-[#e5e5e5] bg-white shadow-xl dark:border-white/15 dark:bg-[#09090b]">
         <div className="flex items-center justify-between border-b border-[#e5e5e5] px-[16px] py-[12px] dark:border-white/15">
           <div className="flex items-center gap-[8px] text-[14px] font-semibold text-[#0a0a0a] dark:text-[#fafafa]">
             <History className="size-[16px]" />
@@ -97,7 +97,7 @@ export function HistoryDiffModal({ toolId, open, onClose, onRestored }: HistoryD
             <select
               value={fromVer}
               onChange={(e) => setFromVer(e.target.value)}
-              className="h-[30px] rounded-[6px] border border-[#e5e5e5] bg-transparent px-[8px] text-[#0a0a0a] dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa]"
+              className="h-[30px] rounded-md border border-[#e5e5e5] bg-transparent px-[8px] text-[#0a0a0a] dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa]"
             >
               {revisions.map((r) => (
                 <option key={r.id} value={String(r.version)}>
@@ -111,7 +111,7 @@ export function HistoryDiffModal({ toolId, open, onClose, onRestored }: HistoryD
             <select
               value={toVer}
               onChange={(e) => setToVer(e.target.value)}
-              className="h-[30px] rounded-[6px] border border-[#e5e5e5] bg-transparent px-[8px] text-[#0a0a0a] dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa]"
+              className="h-[30px] rounded-md border border-[#e5e5e5] bg-transparent px-[8px] text-[#0a0a0a] dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa]"
             >
               {revisions.map((r) => (
                 <option key={r.id} value={String(r.version)}>
@@ -125,7 +125,7 @@ export function HistoryDiffModal({ toolId, open, onClose, onRestored }: HistoryD
             <button
               type="button"
               onClick={() => setMode("script")}
-              className={`h-[30px] rounded-[6px] px-[10px] text-[12px] font-medium ${
+              className={`h-[30px] rounded-md px-[10px] text-[12px] font-medium ${
                 mode === "script"
                   ? "bg-[#171717] text-[#fafafa] dark:bg-[#e5e5e5] dark:text-[#171717]"
                   : "border border-[#e5e5e5] text-[#0a0a0a] dark:border-white/15 dark:text-[#fafafa]"
@@ -136,7 +136,7 @@ export function HistoryDiffModal({ toolId, open, onClose, onRestored }: HistoryD
             <button
               type="button"
               onClick={() => setMode("layout")}
-              className={`h-[30px] rounded-[6px] px-[10px] text-[12px] font-medium ${
+              className={`h-[30px] rounded-md px-[10px] text-[12px] font-medium ${
                 mode === "layout"
                   ? "bg-[#171717] text-[#fafafa] dark:bg-[#e5e5e5] dark:text-[#171717]"
                   : "border border-[#e5e5e5] text-[#0a0a0a] dark:border-white/15 dark:text-[#fafafa]"
@@ -148,7 +148,7 @@ export function HistoryDiffModal({ toolId, open, onClose, onRestored }: HistoryD
               type="button"
               onClick={() => void handleRestore()}
               disabled={!fromVer || restoring}
-              className="inline-flex h-[30px] cursor-pointer items-center gap-[6px] rounded-[6px] border border-[#e5e5e5] px-[10px] text-[12px] font-medium text-[#0a0a0a] hover:bg-[#f5f5f5] disabled:opacity-50 dark:border-white/15 dark:text-[#fafafa] dark:hover:bg-white/10"
+              className="inline-flex h-[30px] cursor-pointer items-center gap-[6px] rounded-md border border-[#e5e5e5] px-[10px] text-[12px] font-medium text-[#0a0a0a] hover:bg-[#f5f5f5] disabled:opacity-50 dark:border-white/15 dark:text-[#fafafa] dark:hover:bg-white/10"
             >
               {restoring ? (
                 <Loader2 className="size-[13px] animate-spin" />

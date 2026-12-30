@@ -20,7 +20,7 @@ import { navigateAfterFullSession } from "../navigate-after-auth";
 import { fetchAuthStatus, invalidateAuthStatus } from "../status";
 
 const inputClass =
-  "flex h-[36px] w-full min-w-0 rounded-[6px] border border-[#e5e5e5] bg-transparent px-[12px] py-[4px] text-[14px] leading-[20px] text-[#0a0a0a] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] transition-[color,box-shadow,border-color] outline-none placeholder:text-[#737373] focus-visible:border-[#a3a3a3] focus-visible:ring-[3px] focus-visible:ring-[#a3a3a3]/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-[#dc2626] aria-invalid:ring-[3px] aria-invalid:ring-[#dc2626]/20 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa] dark:placeholder:text-[#a3a3a3] dark:focus-visible:border-[#737373] dark:focus-visible:ring-[#737373]/50 dark:aria-invalid:border-[#ef4444] dark:aria-invalid:ring-[#ef4444]/30";
+  "flex h-[36px] w-full min-w-0 rounded-md border border-[#e5e5e5] bg-transparent px-[12px] py-[4px] text-[14px] leading-[20px] text-[#0a0a0a] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] transition-[color,box-shadow,border-color] outline-none placeholder:text-[#737373] focus-visible:border-[#a3a3a3] focus-visible:ring-[3px] focus-visible:ring-[#a3a3a3]/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-[#dc2626] aria-invalid:ring-[3px] aria-invalid:ring-[#dc2626]/20 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa] dark:placeholder:text-[#a3a3a3] dark:focus-visible:border-[#737373] dark:focus-visible:ring-[#737373]/50 dark:aria-invalid:border-[#ef4444] dark:aria-invalid:ring-[#ef4444]/30";
 
 const labelClass =
   "text-[14px] leading-none font-medium text-[#0a0a0a] select-none dark:text-[#fafafa]";
@@ -116,7 +116,7 @@ export function SignInScreen() {
           <form ref={formRef} onSubmit={handleSubmit} noValidate>
             <div className="flex flex-col gap-[20px]">
               <div className="flex flex-col items-center gap-[8px] text-center">
-                <div className="flex size-[32px] items-center justify-center rounded-[6px] text-[#0a0a0a] dark:text-[#fafafa]">
+                <div className="flex size-[32px] items-center justify-center rounded-md text-[#0a0a0a] dark:text-[#fafafa]">
                   <GalleryVerticalEnd className="size-[24px]" strokeWidth={1.75} />
                 </div>
                 <h1 className="text-[20px] leading-[28px] font-bold tracking-[-0.015em] text-[#0a0a0a] dark:text-[#fafafa]">
@@ -136,7 +136,7 @@ export function SignInScreen() {
               {formMessage && (
                 <div
                   role="alert"
-                  className="flex items-start gap-[8px] rounded-[6px] border border-[#dc2626]/25 bg-[#dc2626]/[0.06] px-[12px] py-[10px] text-[13px] leading-[18px] text-[#dc2626] dark:border-[#ef4444]/30 dark:bg-[#ef4444]/10 dark:text-[#fca5a5]"
+                  className="flex items-start gap-[8px] rounded-md border border-[#dc2626]/25 bg-[#dc2626]/[0.06] px-[12px] py-[10px] text-[13px] leading-[18px] text-[#dc2626] dark:border-[#ef4444]/30 dark:bg-[#ef4444]/10 dark:text-[#fca5a5]"
                 >
                   <AlertCircle className="mt-[1px] size-[15px] shrink-0" />
                   <span>{formMessage}</span>
@@ -228,7 +228,7 @@ export function SignInScreen() {
                 <button
                   type="submit"
                   disabled={pending}
-                  className="mt-[4px] inline-flex h-[36px] w-full shrink-0 cursor-pointer items-center justify-center gap-[8px] rounded-[6px] bg-[#171717] px-[16px] text-[14px] font-medium whitespace-nowrap text-[#fafafa] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] transition-colors outline-none hover:bg-[#171717]/90 focus-visible:ring-[3px] focus-visible:ring-[#a3a3a3]/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-[#e5e5e5] dark:text-[#171717] dark:hover:bg-[#e5e5e5]/90 dark:focus-visible:ring-[#737373]/50"
+                  className="mt-[4px] inline-flex h-[36px] w-full shrink-0 cursor-pointer items-center justify-center gap-[8px] rounded-md bg-[#171717] px-[16px] text-[14px] font-medium whitespace-nowrap text-[#fafafa] shadow-[0_1px_2px_0_rgb(0_0_0/0.05)] transition-colors outline-none hover:bg-[#171717]/90 focus-visible:ring-[3px] focus-visible:ring-[#a3a3a3]/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-[#e5e5e5] dark:text-[#171717] dark:hover:bg-[#e5e5e5]/90 dark:focus-visible:ring-[#737373]/50"
                 >
                   {pending && <Loader2 className="size-[15px] animate-spin" />}
                   {pending ? "Continuing…" : "Continue"}

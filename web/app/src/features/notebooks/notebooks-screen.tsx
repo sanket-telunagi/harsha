@@ -18,10 +18,11 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { useServerChanges } from "@/api/live-sync";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { type AuthStatus, fetchAuthStatus } from "@/features/auth";
 import { formatRelativeTime } from "@/lib/format";
 import { AppLayout } from "@/shell/app-layout";
@@ -65,6 +66,7 @@ export function NotebooksScreen() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<NotebookSummary | null>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(true);
 
   const loadList = useCallback(async () => {
@@ -240,8 +242,11 @@ export function NotebooksScreen() {
     }
   };
 
-  const handleDeleteNotebook = async (nb: NotebookSummary) => {
-    if (!window.confirm(`Delete notebook "${nb.title}" and its stored .py file?`)) return;
+  const handleDeleteNotebook = (nb: NotebookSummary) => {
+    setDeleteTarget(nb);
+  };
+
+  const executeDeleteNotebook = async (nb: NotebookSummary) => {
     try {
       await notebooksApi.remove(nb.id);
       toast.success(`Deleted "${nb.title}"`);
@@ -312,7 +317,7 @@ export function NotebooksScreen() {
                   onClick={() => setScope(tab.id)}
                   className={`h-24 rounded text-[11px] font-medium transition-colors ${
                     scope === tab.id
-                      ? "bg-field text-primary font-semibold shadow-2xs"
+                      ? "bg-field text-primary font-semibold"
                       : "text-secondary hover:text-primary"
                   }`}
                 >
@@ -336,9 +341,9 @@ export function NotebooksScreen() {
                   <div
                     key={nb.id}
                     onClick={() => selectNotebook(nb.id)}
-                    className={`group rounded-control border p-10 cursor-pointer transition-all ${
+                    className={`group rounded-control border p-10 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ${
                       isActive
-                        ? "border-indigo-500/45 bg-indigo-500/8 dark:bg-indigo-400/10 shadow-2xs"
+                        ? "border-indigo-500/45 bg-indigo-500/8 dark:bg-indigo-400/10"
                         : "border-line/70 bg-field/80 hover:bg-subtle/60 hover:border-line"
                     }`}
                   >
@@ -346,7 +351,7 @@ export function NotebooksScreen() {
                       <span className="text-xs font-semibold text-primary truncate">
                         {nb.title}
                       </span>
-                      <span className="shrink-0 flex items-center gap-4 text-[10px] text-secondary">
+                      <span className="shrink-0 flex items-center gap-4 text-[11px] text-secondary">
                         {nb.session?.running && (
                           <span
                             className="size-7 rounded-full bg-emerald-500 ring-2 ring-emerald-500/25"
@@ -367,7 +372,7 @@ export function NotebooksScreen() {
                       </p>
                     )}
 
-                    <div className="flex items-center justify-between mt-8 text-[10px] text-secondary">
+                    <div className="flex items-center justify-between mt-8 text-[11px] text-secondary">
                       <span>
                         {nb.isOwner ? "Owner" : nb.canEdit ? "Can edit" : "Can run"}
                         {nb.shareCount > 0 ? ` · ${nb.shareCount} shared` : ""}
@@ -401,7 +406,7 @@ export function NotebooksScreen() {
           {activeNotebook ? (
             <>
               {/* Workspace Top Toolbar */}
-              <div className="h-48 shrink-0 px-16 border-b border-line bg-field/85 backdrop-blur-sm flex items-center justify-between gap-12">
+              <div className="h-48 shrink-0 px-16 border-b border-line bg-field flex items-center justify-between gap-12">
                 <div className="flex items-center gap-10 min-w-0">
                   <h1 className="text-sm font-semibold text-primary truncate">
                     {activeNotebook.title}
@@ -422,7 +427,7 @@ export function NotebooksScreen() {
                       title="Run Marimo in-process inside Harsha server (default)"
                       className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors ${
                         runtimeMode === "inprocess"
-                          ? "bg-field text-indigo-600 dark:text-indigo-300 font-semibold shadow-2xs"
+                          ? "bg-field text-indigo-600 dark:text-indigo-300 font-semibold"
                           : "text-secondary hover:text-primary"
                       }`}
                     >
@@ -436,7 +441,7 @@ export function NotebooksScreen() {
                       title="Run Marimo as a dedicated external subprocess server"
                       className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors ${
                         runtimeMode === "external"
-                          ? "bg-field text-emerald-600 dark:text-emerald-300 font-semibold shadow-2xs"
+                          ? "bg-field text-emerald-600 dark:text-emerald-300 font-semibold"
                           : "text-secondary hover:text-primary"
                       }`}
                     >
@@ -458,7 +463,7 @@ export function NotebooksScreen() {
                       }
                       className={`h-24 px-10 rounded text-[11px] font-medium flex items-center gap-5 transition-colors disabled:opacity-45 ${
                         activeMode === "edit"
-                          ? "bg-field text-indigo-600 dark:text-indigo-300 font-semibold shadow-2xs"
+                          ? "bg-field text-indigo-600 dark:text-indigo-300 font-semibold"
                           : "text-secondary hover:text-primary"
                       }`}
                     >
@@ -471,7 +476,7 @@ export function NotebooksScreen() {
                       onClick={() => void handleModeSwitch("run")}
                       className={`h-24 px-10 rounded text-[11px] font-medium flex items-center gap-5 transition-colors ${
                         activeMode === "run"
-                          ? "bg-field text-emerald-600 dark:text-emerald-300 font-semibold shadow-2xs"
+                          ? "bg-field text-emerald-600 dark:text-emerald-300 font-semibold"
                           : "text-secondary hover:text-primary"
                       }`}
                     >
@@ -654,6 +659,20 @@ export function NotebooksScreen() {
         onUpdated={(updated) => {
           setActiveNotebook(updated);
           setNotebooks((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={deleteTarget ? `Delete notebook "${deleteTarget.title}"?` : "Delete notebook?"}
+        description="This deletes the notebook and its stored .py file."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          if (deleteTarget) void executeDeleteNotebook(deleteTarget);
         }}
       />
     </AppLayout>

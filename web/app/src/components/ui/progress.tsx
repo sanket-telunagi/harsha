@@ -21,7 +21,7 @@ export const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
         {...props}
       >
         <div
-          className="h-full bg-action transition-all duration-300 ease-in-out"
+          className="h-full bg-action transition-[width] duration-300 ease-out"
           style={{ width: `${percentage}%` }}
         />
       </div>

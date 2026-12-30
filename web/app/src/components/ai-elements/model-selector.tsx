@@ -58,7 +58,7 @@ export function ModelSelector({
       {providers.length > 0 ? (
         <>
           <Select value={provider ?? undefined} onValueChange={onProviderChange}>
-            <SelectTrigger className="h-26 w-auto max-w-[120px] rounded-lg border border-line/60 bg-subtle/60 px-8 py-0 text-xs font-medium text-secondary hover:text-primary hover:bg-subtle shadow-2xs focus:ring-0 transition-colors">
+            <SelectTrigger className="h-26 w-auto max-w-[120px] rounded-lg border border-line/60 bg-subtle/60 px-8 py-0 text-xs font-medium text-secondary hover:text-primary hover:bg-subtle focus:ring-0 transition-colors">
               <SelectValue placeholder="Provider" />
             </SelectTrigger>
             <SelectContent side="top" className="w-[180px]">
@@ -72,13 +72,13 @@ export function ModelSelector({
 
           {provider && (
             <Select value={selectedModel} onValueChange={onModelChange}>
-              <SelectTrigger className="h-26 w-auto max-w-[180px] rounded-lg border border-line/60 bg-subtle/60 px-8 py-0 text-xs font-medium text-secondary hover:text-primary hover:bg-subtle shadow-2xs focus:ring-0 transition-colors">
+              <SelectTrigger className="h-26 w-auto max-w-[180px] rounded-lg border border-line/60 bg-subtle/60 px-8 py-0 text-xs font-medium text-secondary hover:text-primary hover:bg-subtle focus:ring-0 transition-colors">
                 <div className="flex items-center gap-4 truncate">
                   <SelectValue placeholder="Model" />
                   {currentModelIsLowestCost && (
                     <Badge
                       variant="good"
-                      className="px-4 py-0 text-[10px] font-mono uppercase tracking-wider"
+                      className="px-4 py-0 text-[11px] font-mono uppercase tracking-wider"
                     >
                       Lowest cost
                     </Badge>
@@ -90,7 +90,7 @@ export function ModelSelector({
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-6">
                       <span className="font-semibold text-primary text-xs">Auto (Lowest Cost)</span>
-                      <Badge variant="good" className="px-4 py-0 text-[10px]">
+                      <Badge variant="good" className="px-4 py-0 text-[11px]">
                         Default
                       </Badge>
                     </div>
@@ -111,7 +111,7 @@ export function ModelSelector({
                       <div className="flex items-center justify-between w-full gap-6">
                         <span className="truncate text-xs">{m.label}</span>
                         {cheap && (
-                          <Badge variant="good" className="px-4 py-0 text-[10px] shrink-0">
+                          <Badge variant="good" className="px-4 py-0 text-[11px] shrink-0">
                             Low cost
                           </Badge>
                         )}

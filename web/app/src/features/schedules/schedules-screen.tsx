@@ -25,7 +25,9 @@ import * as React from "react";
 import { useServerChanges } from "@/api/live-sync";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/sonner";
 import { Switch } from "@/components/ui/switch";
 import { formatRelativeTime } from "@/lib/format";
@@ -102,6 +104,7 @@ export function SchedulesScreen() {
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
   const [jobToEdit, setJobToEdit] = React.useState<ScheduledJob | null>(null);
   const [historyJob, setHistoryJob] = React.useState<ScheduledJob | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<ScheduledJob | null>(null);
   const [triggeringJobId, setTriggeringJobId] = React.useState<string | null>(null);
 
   const loadJobs = React.useCallback(async () => {
@@ -146,14 +149,11 @@ export function SchedulesScreen() {
     }
   };
 
-  const handleDelete = async (job: ScheduledJob) => {
-    if (
-      !confirm(
-        `Are you sure you want to delete schedule "${job.name}"? This action cannot be undone.`,
-      )
-    ) {
-      return;
-    }
+  const handleDelete = (job: ScheduledJob) => {
+    setDeleteTarget(job);
+  };
+
+  const executeDelete = async (job: ScheduledJob) => {
     try {
       await deleteSchedule(job.id);
       setJobs((prev) => prev.filter((j) => j.id !== job.id));
@@ -188,7 +188,7 @@ export function SchedulesScreen() {
 
   return (
     <AppLayout>
-      <div className="flex-1 overflow-y-auto bg-canvas p-16 sm:p-24 space-y-20">
+      <div className="space-y-20">
         {/* Top Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-12 pb-16 border-b border-line">
           <div>
@@ -266,7 +266,7 @@ export function SchedulesScreen() {
           <div className="p-16 rounded-xl border border-line bg-canvas-subtle/40 space-y-4">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-secondary">
               <span>Execution Security</span>
-              <Badge variant="outline" className="text-[10px]">
+              <Badge variant="outline" className="text-[11px]">
                 Vault Sealed
               </Badge>
             </div>
@@ -334,12 +334,16 @@ export function SchedulesScreen() {
               </thead>
               <tbody className="divide-y divide-line/60">
                 {isLoading ? (
-                  <tr>
-                    <td colSpan={6} className="py-32 text-center text-secondary">
-                      <RefreshCw className="size-16 animate-spin mx-auto mb-6 text-action" />
-                      Loading schedules...
-                    </td>
-                  </tr>
+                  Array.from({ length: 5 }).map((_, i) => (
+                    <tr key={`skeleton-${i}`} aria-hidden="true">
+                      <td className="py-12 px-14"><Skeleton className="h-12 w-3/4" /></td>
+                      <td className="py-12 px-14"><Skeleton className="h-12 w-2/3" /></td>
+                      <td className="py-12 px-14"><Skeleton className="h-12 w-1/2" /></td>
+                      <td className="py-12 px-14"><Skeleton className="h-12 w-1/2" /></td>
+                      <td className="py-12 px-14"><Skeleton className="h-12 w-1/2" /></td>
+                      <td className="py-12 px-14"><Skeleton className="ml-auto h-12 w-48" /></td>
+                    </tr>
+                  ))
                 ) : filteredJobs.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-40 text-center text-secondary">
@@ -388,7 +392,7 @@ export function SchedulesScreen() {
                               <span>{job.name}</span>
                               <Badge
                                 variant="outline"
-                                className="text-[10px] uppercase font-mono px-5 py-1"
+                                className="text-[11px] uppercase font-mono px-5 py-1"
                               >
                                 {job.subsystem}
                               </Badge>
@@ -431,7 +435,7 @@ export function SchedulesScreen() {
                           <div className="space-y-2">
                             <Badge
                               variant={statusBadgeVariant(job.lastRunStatus)}
-                              className="text-[10px] py-1 px-6 capitalize"
+                              className="text-[11px] py-1 px-6 capitalize"
                             >
                               {job.lastRunStatus || "Unknown"}
                             </Badge>
@@ -536,6 +540,20 @@ export function SchedulesScreen() {
           open={!!historyJob}
           onOpenChange={(isOpen) => {
             if (!isOpen) setHistoryJob(null);
+          }}
+        />
+
+        <ConfirmDialog
+          open={deleteTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTarget(null);
+          }}
+          title={deleteTarget ? `Delete schedule "${deleteTarget.name}"?` : "Delete schedule?"}
+          description="This action cannot be undone."
+          confirmLabel="Delete"
+          destructive
+          onConfirm={() => {
+            if (deleteTarget) void executeDelete(deleteTarget);
           }}
         />
       </div>

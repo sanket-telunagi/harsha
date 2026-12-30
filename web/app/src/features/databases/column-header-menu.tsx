@@ -400,7 +400,7 @@ export function ColumnHeaderMenu({
       <DropdownMenu open={Boolean(position)} onOpenChange={(open) => !open && onClose()}>
         <DropdownMenuContent
           align="start"
-          className="w-264 select-none rounded-control border border-line bg-canvas p-4 text-[12px] shadow-2xl backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-100 overflow-visible"
+          className="w-264 select-none rounded-lg border border-line bg-popover p-4 text-[12px] shadow-lg animate-in fade-in-0 zoom-in-95 duration-100 overflow-visible"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-line px-6 pb-6 mb-3 text-[11px] font-semibold text-secondary">
@@ -409,7 +409,7 @@ export function ColumnHeaderMenu({
               <span className="truncate font-semibold text-primary" title={column.name}>
                 {column.name}
               </span>
-              <Badge variant="secondary" className="px-4 py-0.5 text-[9px] uppercase font-mono">
+              <Badge variant="secondary" className="px-4 py-0.5 text-[11px] uppercase font-mono">
                 {kind}
               </Badge>
             </div>
@@ -551,7 +551,7 @@ export function ColumnHeaderMenu({
                     : `${totalCount ?? 0} total rows`}
                 </span>
                 {hasFilter ? (
-                  <Badge variant="good" className="text-[9px] px-4 py-0.5">
+                  <Badge variant="good" className="text-[11px] px-4 py-0.5">
                     Active
                   </Badge>
                 ) : null}

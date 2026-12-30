@@ -31,7 +31,7 @@ export function Suggestion({
     <button
       type="button"
       className={cn(
-        "group flex w-full items-start gap-10 rounded-xl border border-line/70 bg-field p-12 text-left transition-all hover:border-line hover:bg-subtle/80 hover:shadow-2xs active:scale-[0.99] cursor-pointer",
+        "group flex w-full items-start gap-10 rounded-xl border border-line/70 bg-field p-12 text-left transition-[color,background-color,border-color,opacity,transform] hover:border-line hover:bg-subtle/80 hover: active:scale-[0.99] cursor-pointer",
         className,
       )}
       onClick={(e) => {

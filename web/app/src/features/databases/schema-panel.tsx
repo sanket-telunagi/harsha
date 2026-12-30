@@ -7,12 +7,12 @@ function ColumnBadges({ column }: { column: WorkbookTableColumn }) {
   return (
     <span className="flex shrink-0 items-center gap-4">
       {column.pk ? (
-        <span className="rounded-[2px] bg-subtle px-4 py-1 text-[10px] font-medium uppercase tracking-wide text-primary">
+        <span className="rounded-[2px] bg-subtle px-4 py-1 text-[11px] font-medium uppercase tracking-wide text-primary">
           PK
         </span>
       ) : null}
       {column.notNull && !column.pk ? (
-        <span className="rounded-[2px] border border-line px-4 py-1 text-[10px] font-medium uppercase tracking-wide text-secondary">
+        <span className="rounded-[2px] border border-line px-4 py-1 text-[11px] font-medium uppercase tracking-wide text-secondary">
           NN
         </span>
       ) : null}
@@ -68,7 +68,7 @@ function TableTreeItem({
         >
           {table.name}
         </button>
-        <span className="shrink-0 text-[10px] uppercase tracking-wide text-secondary">
+        <span className="shrink-0 text-[11px] uppercase tracking-wide text-secondary">
           {table.kind}
         </span>
         {hasColumns ? (
@@ -88,7 +88,7 @@ function TableTreeItem({
       </div>
       {expanded && hasColumns ? (
         <ul className="pb-6 pl-28 pr-6" role="group" aria-label={`Columns in ${table.name}`}>
-          <li className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] gap-6 border-b border-line/50 px-4 pb-4 pt-1 text-[10px] font-medium uppercase tracking-wide text-secondary">
+          <li className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] gap-6 border-b border-line/50 px-4 pb-4 pt-1 text-[11px] font-medium uppercase tracking-wide text-secondary">
             <span>Column</span>
             <span>Type</span>
             <span className="text-right">Keys</span>

@@ -7,6 +7,8 @@ export interface FontOption {
   category: "mono" | "sans";
   description: string;
   badge?: string;
+  /** True when the font is bundled locally in the app assets. */
+  bundled?: boolean;
 }
 
 export const MONO_FONTS: FontOption[] = [
@@ -17,6 +19,8 @@ export const MONO_FONTS: FontOption[] = [
       '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
     category: "mono",
     description: "Designed for developers — exceptional readability and character distinction",
+    badge: "Bundled",
+    bundled: true,
   },
   {
     id: "google-sans-code",
@@ -25,7 +29,7 @@ export const MONO_FONTS: FontOption[] = [
       '"Google Sans Code", "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
     category: "mono",
     description:
-      "Google's geometric monospaced typeface crafted for code readability and terminals",
+      "Google's geometric monospaced typeface (system only — falls back to JetBrains Mono if not installed)",
     badge: "Google",
   },
   {
@@ -34,7 +38,8 @@ export const MONO_FONTS: FontOption[] = [
     family:
       '"Atlassian Mono", "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
     category: "mono",
-    description: "Atlassian's developer monospace engineered for Jira, Confluence, and code blocks",
+    description:
+      "Atlassian's developer monospace (system only — falls back to JetBrains Mono if not installed)",
     badge: "Atlassian",
   },
   {
@@ -43,7 +48,7 @@ export const MONO_FONTS: FontOption[] = [
     family:
       '"SF Mono", SFMono-Regular, ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
     category: "mono",
-    description: "Apple's monospaced font engineered for Xcode, Terminal, and Swift Playgrounds",
+    description: "Apple's monospaced font for Xcode/Terminal (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -51,8 +56,7 @@ export const MONO_FONTS: FontOption[] = [
     name: "Menlo",
     family: 'Menlo, Monaco, "SF Mono", Consolas, "Courier New", monospace',
     category: "mono",
-    description:
-      "Apple's classic macOS monospace font standard (Snow Leopard through macOS Sierra)",
+    description: "Apple's classic macOS monospace font (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -60,7 +64,7 @@ export const MONO_FONTS: FontOption[] = [
     name: "Monaco",
     family: 'Monaco, Menlo, "SF Mono", Consolas, "Courier New", monospace',
     category: "mono",
-    description: "Iconic Apple Macintosh monospace typeface designed by Susan Kare & Kris Holmes",
+    description: "Iconic Apple Macintosh monospace typeface (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -69,6 +73,8 @@ export const MONO_FONTS: FontOption[] = [
     family: '"Geist Mono Variable", "Geist Mono", ui-monospace, monospace',
     category: "mono",
     description: "Modern geometric monospaced typeface by Vercel",
+    badge: "Bundled",
+    bundled: true,
   },
   {
     id: "fira-code",
@@ -76,7 +82,7 @@ export const MONO_FONTS: FontOption[] = [
     family:
       '"Fira Code", "Fira Code Variable", "Fira Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
     category: "mono",
-    description: "Renowned monospaced font with programming ligatures",
+    description: "Monospaced font with programming ligatures (system only — not bundled)",
     badge: "Google Fonts",
   },
   {
@@ -116,6 +122,8 @@ export const SANS_FONTS: FontOption[] = [
     family: '"Geist Variable", "Geist Sans", ui-sans-serif, system-ui, sans-serif',
     category: "sans",
     description: "Clean modern geometric typeface",
+    badge: "Bundled",
+    bundled: true,
   },
   {
     id: "sf-pro",
@@ -123,7 +131,7 @@ export const SANS_FONTS: FontOption[] = [
     family:
       '"SF Pro", "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif',
     category: "sans",
-    description: "Apple's flagship San Francisco system typography for macOS, iOS, and visionOS",
+    description: "Apple's San Francisco system typography (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -132,7 +140,7 @@ export const SANS_FONTS: FontOption[] = [
     family:
       '"SF Pro Rounded", ui-rounded, -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", Arial, sans-serif',
     category: "sans",
-    description: "Apple's soft rounded variant of SF Pro featured across watchOS and modern iOS",
+    description: "Apple's soft rounded variant of SF Pro (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -141,7 +149,7 @@ export const SANS_FONTS: FontOption[] = [
     family:
       '"SF Compact Display", "SF Compact Text", "SF Compact", -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
     category: "sans",
-    description: "Apple's high-efficiency condensed typeface engineered for compact UI",
+    description: "Apple's condensed typeface (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -150,7 +158,7 @@ export const SANS_FONTS: FontOption[] = [
     family:
       '"New York", -apple-system-ui-serif, ui-serif, "Iowan Old Style", "Apple Garamond", Charter, Georgia, serif',
     category: "sans",
-    description: "Apple's companion serif typeface designed to harmonize with SF Pro",
+    description: "Apple's companion serif typeface (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -158,7 +166,7 @@ export const SANS_FONTS: FontOption[] = [
     name: "Helvetica Neue",
     family: '"Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, Arial, sans-serif',
     category: "sans",
-    description: "Apple's classic Swiss neo-grotesque system typeface from OS X Yosemite & iOS 7",
+    description: "Classic Swiss neo-grotesque typeface (system only — macOS)",
     badge: "Apple",
   },
   {
@@ -167,6 +175,8 @@ export const SANS_FONTS: FontOption[] = [
     family: '"Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif',
     category: "sans",
     description: "Highly legible UI font crafted for screens",
+    badge: "Bundled",
+    bundled: true,
   },
   {
     id: "montserrat",
@@ -174,8 +184,7 @@ export const SANS_FONTS: FontOption[] = [
     family:
       '"Montserrat Variable", "Montserrat", "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif',
     category: "sans",
-    description:
-      "Geometric sans-serif typeface with balanced proportions and crisp display clarity",
+    description: "Geometric sans-serif (system only — falls back to Inter if not installed)",
     badge: "Google Fonts",
   },
   {
@@ -185,7 +194,7 @@ export const SANS_FONTS: FontOption[] = [
       '"Atlassian Sans", "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
     category: "sans",
     description:
-      "Atlassian's modern interface typeface crafted for clear hierarchy and cross-platform consistency",
+      "Atlassian's interface typeface (system only — falls back to Inter if not installed)",
     badge: "Atlassian",
   },
   {
@@ -215,7 +224,7 @@ export interface FontSettings {
 export const DEFAULT_FONT_SETTINGS: FontSettings = {
   monoFontId: "jetbrains-mono",
   sansFontId: "geist-sans",
-  editorFontSize: 11,
+  editorFontSize: 12,
   ligatures: true,
 };
 

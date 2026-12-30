@@ -86,7 +86,7 @@ export function ConfigMapCombobox({
         </div>
         <div className="flex items-center gap-6 shrink-0">
           {selectedItem && selectedItem.keysCount > 0 && (
-            <span className="px-6 py-1 rounded bg-subtle text-[10px] font-mono text-muted-foreground">
+            <span className="px-6 py-1 rounded bg-subtle text-[11px] font-mono text-muted-foreground">
               {selectedItem.keysCount} keys
             </span>
           )}
@@ -182,7 +182,7 @@ export function ConfigMapCombobox({
                       />
                       <span className="font-mono truncate">{item.name}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                    <span className="text-[11px] font-mono text-muted-foreground shrink-0">
                       {item.keysCount > 0
                         ? `${item.keysCount} keys`
                         : item.resourceVersion
@@ -195,7 +195,7 @@ export function ConfigMapCombobox({
             )}
           </div>
 
-          <div className="px-10 py-5 border-t border-border/60 bg-canvas/50 flex items-center justify-between text-[10px] text-muted-foreground">
+          <div className="px-10 py-5 border-t border-border/60 bg-canvas/50 flex items-center justify-between text-[11px] text-muted-foreground">
             <span>
               {filtered.length} of {items.length} ConfigMaps
             </span>

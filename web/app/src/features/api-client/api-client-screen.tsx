@@ -2593,7 +2593,7 @@ export function ApiClientScreen() {
                   onNew={() => openTab(newDraft())}
                 />
                 {activeTab.conflictUpdatedAt !== undefined && activeTab.requestId && (
-                  <div className="flex shrink-0 items-center justify-between gap-10 border-b border-amber-500/30 bg-amber-500/10 px-12 py-6 text-[11.5px] text-amber-800 dark:text-amber-200">
+                  <div className="flex shrink-0 items-center justify-between gap-10 border-b border-amber-500/30 bg-amber-500/10 px-12 py-6 text-[12px] text-amber-800 dark:text-amber-200">
                     <span>
                       This request was updated in another tab or session while you had unsaved
                       edits.
@@ -2772,7 +2772,7 @@ export function ApiClientScreen() {
                   render={
                     <button
                       type="button"
-                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                       onClick={toggleSidebarPanel}
                     >
                       {sidebarOpen ? (
@@ -2792,7 +2792,7 @@ export function ApiClientScreen() {
                   render={
                     <button
                       type="button"
-                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                       onClick={() => setEnvDialog(true)}
                     >
                       <ShieldCheck className="size-13 text-emerald-600 dark:text-emerald-400" />
@@ -2808,7 +2808,7 @@ export function ApiClientScreen() {
                   render={
                     <button
                       type="button"
-                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                       onClick={() => {
                         const el = document.querySelector(
                           '[data-tab="console"]',
@@ -2837,7 +2837,7 @@ export function ApiClientScreen() {
                     <button
                       type="button"
                       className={cn(
-                        "flex h-20 items-center gap-4 rounded-control px-6 text-caption font-medium transition-all duration-150 ease-out",
+                        "flex h-20 items-center gap-4 rounded-control px-6 text-caption font-medium transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out",
                         autoSave
                           ? "text-emerald-600 dark:text-emerald-400 hover:bg-subtle"
                           : "text-secondary hover:bg-subtle hover:text-foreground",
@@ -2868,7 +2868,7 @@ export function ApiClientScreen() {
                     render={
                       <button
                         type="button"
-                        className="flex h-20 items-center gap-4 rounded-control px-6 text-caption font-medium text-secondary hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                        className="flex h-20 items-center gap-4 rounded-control px-6 text-caption font-medium text-secondary hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                         onClick={() => {
                           updateCookieJar([]);
                           toast.info("Session cookies cleared");
@@ -2896,7 +2896,7 @@ export function ApiClientScreen() {
                   render={
                     <button
                       type="button"
-                      className="flex items-center gap-4 rounded-control px-4 py-2 hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      className="flex items-center gap-4 rounded-control px-4 py-2 hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                       onClick={() => {
                         window.open("https://github.com", "_blank", "noopener,noreferrer");
                       }}
@@ -2915,7 +2915,7 @@ export function ApiClientScreen() {
                   render={
                     <button
                       type="button"
-                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                       onClick={() => {
                         window.dispatchEvent(
                           new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
@@ -2935,7 +2935,7 @@ export function ApiClientScreen() {
                   render={
                     <button
                       type="button"
-                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out"
+                      className="flex size-20 items-center justify-center rounded-control hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                       onClick={() => onShowCode()}
                     >
                       <Code2 className="size-13" />
@@ -2951,7 +2951,7 @@ export function ApiClientScreen() {
                   render={
                     <button
                       type="button"
-                      className="flex size-20 items-center justify-center rounded-control text-secondary hover:bg-subtle hover:text-foreground transition-all duration-150 ease-out active:scale-90"
+                      className="flex size-20 items-center justify-center rounded-control text-secondary hover:bg-subtle hover:text-foreground transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out active:scale-90"
                       onClick={() =>
                         handleSetResponseLayout(
                           responseLayout === "horizontal" ? "vertical" : "horizontal",
@@ -3398,7 +3398,7 @@ function TabStrip({
           aria-hidden={!canScrollLeft}
           tabIndex={canScrollLeft ? 0 : -1}
           className={cn(
-            "absolute left-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-start pl-4 bg-gradient-to-r from-canvas via-canvas/95 to-transparent text-secondary transition-all duration-200 ease-out hover:text-primary",
+            "absolute left-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-start pl-4 bg-gradient-to-r from-canvas via-canvas/95 to-transparent text-secondary transition-[color,background-color,border-color,opacity,transform] duration-200 ease-out hover:text-primary",
             canScrollLeft
               ? "translate-x-0 opacity-100"
               : "-translate-x-4 pointer-events-none opacity-0",
@@ -3461,7 +3461,7 @@ function TabStrip({
                         e.stopPropagation();
                         onClose(t.key);
                       }}
-                      className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-all duration-150 ease-out"
+                      className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
                       title="Close tab"
                     >
                       {t.dirty && (
@@ -3469,7 +3469,7 @@ function TabStrip({
                       )}
                       <X
                         className={cn(
-                          "size-12 transition-all duration-150 ease-out",
+                          "size-12 transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out",
                           t.dirty
                             ? "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100"
                             : "opacity-0 group-hover:opacity-100",
@@ -3519,7 +3519,7 @@ function TabStrip({
           aria-hidden={!canScrollRight}
           tabIndex={canScrollRight ? 0 : -1}
           className={cn(
-            "absolute right-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-end pr-4 bg-gradient-to-l from-canvas via-canvas/95 to-transparent text-secondary transition-all duration-200 ease-out hover:text-primary",
+            "absolute right-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-end pr-4 bg-gradient-to-l from-canvas via-canvas/95 to-transparent text-secondary transition-[color,background-color,border-color,opacity,transform] duration-200 ease-out hover:text-primary",
             canScrollRight
               ? "translate-x-0 opacity-100"
               : "translate-x-4 pointer-events-none opacity-0",

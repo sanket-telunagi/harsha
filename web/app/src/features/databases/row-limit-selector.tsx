@@ -96,9 +96,9 @@ export function RowLimitSelector({
 
       <DropdownMenuContent
         align="start"
-        className="w-48 select-none rounded-control border border-line bg-canvas p-4 text-[12px] shadow-xl backdrop-blur-md z-50 animate-in fade-in-0 zoom-in-95"
+        className="w-48 select-none rounded-lg border border-line bg-popover p-4 text-[12px] shadow-lg z-50 animate-in fade-in-0 zoom-in-95"
       >
-        <DropdownMenuLabel className="px-6 py-2 text-[10px] uppercase font-semibold text-secondary tracking-wider">
+        <DropdownMenuLabel className="px-6 py-2 text-[11px] uppercase font-semibold text-secondary tracking-wider">
           Query Output Row Limit
         </DropdownMenuLabel>
 
@@ -133,7 +133,7 @@ export function RowLimitSelector({
 
         {/* Custom Limit Input */}
         <div className="px-6 py-2 flex flex-col gap-4" onClick={(e) => e.stopPropagation()}>
-          <span className="text-[10px] font-medium text-secondary">
+          <span className="text-[11px] font-medium text-secondary">
             Custom Limit (1 - {MAX_ROW_LIMIT.toLocaleString()}):
           </span>
           <form onSubmit={handleCustomSubmit} className="flex items-center gap-4">

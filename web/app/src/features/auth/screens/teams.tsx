@@ -363,7 +363,7 @@ function TeamHub({ initialTab, openCreateOnMount = false }: TeamHubProps) {
                   className={cn(
                     "h-28 rounded-control px-12 text-caption font-medium transition-colors cursor-pointer",
                     active
-                      ? "bg-canvas text-primary shadow-2xs border border-line"
+                      ? "bg-canvas text-primary border border-line"
                       : "text-secondary hover:text-primary hover:bg-subtle",
                   )}
                 >

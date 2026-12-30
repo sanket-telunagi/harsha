@@ -190,7 +190,7 @@ export function K6Dialog({
                           [field.key]: Number(event.target.value),
                         }))
                       }
-                      className="mt-2 h-30 w-full rounded-input border border-line bg-field px-8 text-caption text-primary outline-none focus:border-line-focus"
+                      className="mt-2 h-30 w-full rounded-md border border-line bg-field px-8 text-caption text-primary outline-none focus:border-line-focus"
                     />
                   </label>
                 ))}
@@ -205,7 +205,7 @@ export function K6Dialog({
                           [field.key]: event.target.value.trim(),
                         }))
                       }
-                      className="mt-2 h-30 w-full rounded-input border border-line bg-field px-8 font-mono text-caption text-primary outline-none focus:border-line-focus"
+                      className="mt-2 h-30 w-full rounded-md border border-line bg-field px-8 font-mono text-caption text-primary outline-none focus:border-line-focus"
                     />
                   </label>
                 ))}
@@ -229,7 +229,7 @@ export function K6Dialog({
                 value={
                   script?.code ?? (chosen.length === 0 ? "// Select at least one request." : "")
                 }
-                className="min-h-[220px] max-h-[46vh] flex-1 w-full resize-none rounded-input border border-line bg-subtle/40 p-10 font-mono text-caption text-primary outline-none focus:border-line-focus"
+                className="min-h-[220px] max-h-[46vh] flex-1 w-full resize-none rounded-md border border-line bg-subtle/40 p-10 font-mono text-caption text-primary outline-none focus:border-line-focus"
               />
             </div>
           </div>

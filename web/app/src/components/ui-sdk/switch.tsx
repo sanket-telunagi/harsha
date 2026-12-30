@@ -1,42 +1,54 @@
-import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
-import type * as React from "react";
+import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import { cn } from "@/lib/utils";
 
-export interface UiSdkSwitchProps
-  extends Omit<
-    React.ComponentPropsWithoutRef<typeof Switch>,
-    "children"
-  > {
+export interface UiSdkSwitchProps {
+  id?: string;
+  name?: string;
+  checked?: boolean;
+  defaultChecked?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  disabled?: boolean;
   className?: string;
   thumbClassName?: string;
+  "aria-label"?: string;
+  title?: string;
 }
 
-/**
- * Accessible toggle switch powered by Vercel Labs UI SDK (@ui-sdk/react/switch).
- */
 export function UiSdkSwitch({
+  id,
+  name,
+  checked,
+  defaultChecked,
+  onCheckedChange,
+  disabled,
   className,
   thumbClassName,
   ...props
 }: UiSdkSwitchProps) {
   return (
-    <Switch
+    <BaseSwitch.Root
+      id={id}
+      name={name}
+      checked={checked}
+      defaultChecked={defaultChecked}
+      onCheckedChange={(nextChecked) => onCheckedChange?.(nextChecked)}
+      disabled={disabled}
       className={cn(
-        "relative inline-flex h-16 w-28 shrink-0 items-center rounded-full p-2 transition-colors duration-150 cursor-pointer outline-none",
-        "bg-zinc-300 dark:bg-zinc-600 data-[checked]:bg-[#2383e2]",
-        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2383e2]",
+        "relative inline-flex h-16 w-28 shrink-0 items-center rounded-full border border-line-strong bg-subtle transition-colors duration-150 cursor-pointer outline-none",
+        "data-[checked]:border-transparent data-[checked]:bg-action",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus",
         "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45",
         className,
       )}
       {...props}
     >
-      <SwitchThumb
+      <BaseSwitch.Thumb
         className={cn(
-          "pointer-events-none block size-12 rounded-full bg-white shadow-xs transition-transform duration-150",
-          "translate-x-0 data-[checked]:translate-x-12",
+          "pointer-events-none block size-12 rounded-full bg-field border border-line/60 shadow-xs transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "translate-x-1 data-[checked]:translate-x-13 data-[checked]:bg-on-action data-[checked]:border-transparent",
           thumbClassName,
         )}
       />
-    </Switch>
+    </BaseSwitch.Root>
   );
 }

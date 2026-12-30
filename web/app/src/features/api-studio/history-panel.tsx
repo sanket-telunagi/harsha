@@ -209,7 +209,7 @@ export function HistoryPanel({
           aria-label="Filter by request"
           value={operation}
           onChange={(event) => setOperation(event.target.value)}
-          className="h-28 min-w-0 flex-1 rounded-input border border-line bg-field px-6 font-mono text-caption text-primary"
+          className="h-28 min-w-0 flex-1 rounded-md border border-line bg-field px-6 font-mono text-caption text-primary"
         >
           <option value="">All requests</option>
           {operations.map((op) => (

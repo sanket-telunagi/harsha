@@ -87,7 +87,7 @@ export function TemplatePickerModal({
               {STARTER_TEMPLATES.map((tpl) => (
                 <div
                   key={tpl.id}
-                  className="flex flex-col justify-between rounded-2xl border border-line bg-canvas p-16 shadow-2xs transition-colors hover:border-line-focus"
+                  className="flex flex-col justify-between rounded-2xl border border-line bg-canvas p-16 transition-colors hover:border-line-focus"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-8">
@@ -128,7 +128,7 @@ export function TemplatePickerModal({
                 {savedTemplates.map((tpl) => (
                   <div
                     key={tpl.id}
-                    className="flex flex-col justify-between rounded-2xl border border-line bg-canvas p-16 shadow-2xs"
+                    className="flex flex-col justify-between rounded-2xl border border-line bg-canvas p-16"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-8">

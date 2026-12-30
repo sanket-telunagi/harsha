@@ -236,7 +236,7 @@ export function CellToolbar({
           <button
             type="button"
             onClick={onCancelQuery}
-            className="flex h-24 items-center gap-5 rounded-[5px] border border-red-500/50 bg-red-500/10 px-8 text-[11px] font-medium text-red-600 shadow-xs hover:bg-red-500/20 active:bg-red-500/30 dark:border-red-400/50 dark:bg-red-500/20 dark:text-red-400"
+            className="flex h-24 items-center gap-5 rounded-md border border-red-500/50 bg-red-500/10 px-8 text-[11px] font-medium text-red-600 shadow-xs hover:bg-red-500/20 active:bg-red-500/30 dark:border-red-400/50 dark:bg-red-500/20 dark:text-red-400"
             title="Cancel running query (Esc)"
           >
             <StopSquareIcon className="size-10 fill-current animate-pulse text-red-500" />
@@ -244,7 +244,7 @@ export function CellToolbar({
           </button>
         ) : (
           <div
-            className={`inline-flex items-center overflow-hidden rounded-[5px] border transition-colors ${
+            className={`inline-flex items-center overflow-hidden rounded-md border transition-colors ${
               !selectedDatabaseId
                 ? "border-line bg-subtle text-secondary cursor-not-allowed"
                 : "border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:border-indigo-400/40 dark:bg-indigo-500/15 dark:text-indigo-400 hover:border-indigo-500/60 hover:bg-indigo-500/20"
@@ -297,7 +297,7 @@ export function CellToolbar({
                 <Play className="size-11 fill-current text-indigo-500" />
                 Run entire query
               </span>
-              <kbd className="font-mono text-[9px] text-secondary">Ctrl+↵</kbd>
+              <kbd className="font-mono text-[11px] text-secondary">Ctrl+↵</kbd>
             </button>
 
             {onRunSelection && (
@@ -314,7 +314,7 @@ export function CellToolbar({
                   <Play className="size-11 text-secondary" />
                   Run selected text
                 </span>
-                <span className="text-[10px] text-secondary">selection</span>
+                <span className="text-[11px] text-secondary">selection</span>
               </button>
             )}
 
@@ -358,7 +358,7 @@ export function CellToolbar({
           <button
             type="button"
             onClick={() => void ephemeralStore.downloadExport(activeEphemeralDb.id)}
-            className="flex h-24 items-center gap-4 rounded-control border border-indigo-500/30 bg-indigo-500/5 px-6 text-[10px] font-medium text-indigo-500 transition-colors hover:bg-indigo-500/15"
+            className="flex h-24 items-center gap-4 rounded-control border border-indigo-500/30 bg-indigo-500/5 px-6 text-[11px] font-medium text-indigo-500 transition-colors hover:bg-indigo-500/15"
             title="Download / Export current state of in-browser database"
           >
             <Download className="size-11" />
@@ -384,9 +384,9 @@ export function CellToolbar({
 
           {dialectMenuOpen && (
             <div className="absolute right-0 top-full z-50 mt-4 min-w-[250px] rounded-control border border-line bg-canvas p-4 shadow-lg">
-              <div className="flex items-center justify-between px-6 py-3 text-[10px] font-semibold uppercase tracking-wide text-secondary">
+              <div className="flex items-center justify-between px-6 py-3 text-[11px] font-semibold uppercase tracking-wide text-secondary">
                 <span>SQL Engine & Built-ins</span>
-                <span className="text-[9px] font-normal text-muted">Dialect Catalog</span>
+                <span className="text-[11px] font-normal text-muted">Dialect Catalog</span>
               </div>
               <div className="space-y-1">
                 {DIALECT_OPTIONS.map((opt) => {
@@ -406,11 +406,11 @@ export function CellToolbar({
                           <span className="font-mono text-[11px] font-semibold text-primary">
                             {opt.label}
                           </span>
-                          <span className="rounded bg-indigo-500/15 px-3 py-0.5 text-[9px] font-sans font-medium text-indigo-400">
+                          <span className="rounded bg-indigo-500/15 px-3 py-0.5 text-[11px] font-sans font-medium text-indigo-400">
                             {opt.tag}
                           </span>
                         </div>
-                        <p className="mt-1 text-[10px] text-secondary leading-tight line-clamp-1">
+                        <p className="mt-1 text-[11px] text-secondary leading-tight line-clamp-1">
                           {opt.desc}
                         </p>
                       </div>
@@ -451,33 +451,33 @@ export function CellToolbar({
               {activeDbName}
             </span>
             {activeEphemeralDb && (
-              <span className="rounded bg-indigo-500/20 px-3 py-0.5 text-[9px] font-sans font-semibold text-indigo-400">
+              <span className="rounded bg-indigo-500/20 px-3 py-0.5 text-[11px] font-sans font-semibold text-indigo-400">
                 RAM
               </span>
             )}
             {activeConnection?.engine === "postgres" && (
-              <span className="rounded bg-blue-500/20 px-3 py-0.5 text-[9px] font-sans font-semibold text-blue-500">
+              <span className="rounded bg-blue-500/20 px-3 py-0.5 text-[11px] font-sans font-semibold text-blue-500">
                 PGSQL
               </span>
             )}
             {activeConnection?.engine === "oracle" && (
-              <span className="rounded bg-red-500/20 px-3 py-0.5 text-[9px] font-sans font-semibold text-red-500">
+              <span className="rounded bg-red-500/20 px-3 py-0.5 text-[11px] font-sans font-semibold text-red-500">
                 PL/SQL
               </span>
             )}
             {activeConnection?.engine === "mysql" && (
-              <span className="rounded bg-[#00758F]/20 px-3 py-0.5 text-[9px] font-sans font-semibold text-[#00758F] dark:text-cyan-400">
+              <span className="rounded bg-[#00758F]/20 px-3 py-0.5 text-[11px] font-sans font-semibold text-[#00758F] dark:text-cyan-400">
                 MYSQL
               </span>
             )}
             {activeConnection?.engine === "mariadb" && (
-              <span className="rounded bg-teal-500/20 px-3 py-0.5 text-[9px] font-sans font-semibold text-teal-600 dark:text-teal-400">
+              <span className="rounded bg-teal-500/20 px-3 py-0.5 text-[11px] font-sans font-semibold text-teal-600 dark:text-teal-400">
                 MARIA
               </span>
             )}
             {(!activeConnection?.engine || activeConnection?.engine === "couchbase") &&
               activeConnection && (
-                <span className="rounded bg-amber-500/20 px-3 py-0.5 text-[9px] font-sans font-semibold text-amber-500">
+                <span className="rounded bg-amber-500/20 px-3 py-0.5 text-[11px] font-sans font-semibold text-amber-500">
                   N1QL
                 </span>
               )}
@@ -489,7 +489,7 @@ export function CellToolbar({
               {/* Ephemeral Databases List */}
               {ephemeralDbs.length > 0 && (
                 <>
-                  <div className="flex items-center gap-4 px-6 py-3 text-[10px] font-semibold uppercase tracking-wide text-indigo-400">
+                  <div className="flex items-center gap-4 px-6 py-3 text-[11px] font-semibold uppercase tracking-wide text-indigo-400">
                     <Zap className="size-10" />
                     <span>In-Browser (RAM)</span>
                   </div>
@@ -509,7 +509,7 @@ export function CellToolbar({
                           <span className="flex items-center gap-6 truncate font-mono">
                             <Zap className="size-11 text-indigo-400" />
                             <span className="truncate">{db.name}</span>
-                            <span className="rounded bg-indigo-500/15 px-3 py-0.5 text-[9px] font-sans text-indigo-400">
+                            <span className="rounded bg-indigo-500/15 px-3 py-0.5 text-[11px] font-sans text-indigo-400">
                               RAM
                             </span>
                           </span>
@@ -525,7 +525,7 @@ export function CellToolbar({
               {/* External Database Connections List */}
               {connections.length > 0 && (
                 <>
-                  <div className="flex items-center gap-4 px-6 py-3 text-[10px] font-semibold uppercase tracking-wide text-secondary">
+                  <div className="flex items-center gap-4 px-6 py-3 text-[11px] font-semibold uppercase tracking-wide text-secondary">
                     <Database className="size-10" />
                     <span>Database Connections</span>
                   </div>
@@ -560,7 +560,7 @@ export function CellToolbar({
                             )}
                             <span className="truncate">{conn.name}</span>
                             <span
-                              className={`rounded px-3 py-0.5 text-[9px] font-sans ${
+                              className={`rounded px-3 py-0.5 text-[11px] font-sans ${
                                 isPg
                                   ? "bg-blue-500/15 text-blue-500"
                                   : isOra
@@ -593,12 +593,12 @@ export function CellToolbar({
               )}
 
               {/* Server Databases List */}
-              <div className="px-6 py-3 text-[10px] font-medium uppercase tracking-wide text-secondary">
+              <div className="px-6 py-3 text-[11px] font-medium uppercase tracking-wide text-secondary">
                 Attached Databases
               </div>
               <div className="max-h-48 overflow-y-auto space-y-1">
                 {databases.length === 0 ? (
-                  <p className="px-6 py-3 text-[10px] text-secondary">No databases attached.</p>
+                  <p className="px-6 py-3 text-[11px] text-secondary">No databases attached.</p>
                 ) : (
                   databases.map((db) => {
                     const isCurrent = db.id === selectedDatabaseId;
@@ -789,7 +789,7 @@ export function CellToolbar({
 
               {scripts.length > 0 && onLoadScript && (
                 <div className="relative group">
-                  <div className="px-8 py-3 text-[10px] font-medium uppercase tracking-wide text-secondary">
+                  <div className="px-8 py-3 text-[11px] font-medium uppercase tracking-wide text-secondary">
                     Saved Scripts
                   </div>
                   {scripts.slice(0, 5).map((script) => (

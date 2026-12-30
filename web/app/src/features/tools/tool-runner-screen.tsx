@@ -73,7 +73,7 @@ export function ToolRunnerScreen() {
       className="flex-1 flex flex-col h-full bg-background overflow-hidden"
     >
       {/* Runner Top Bar */}
-      <div className="h-48 border-b border-border bg-card/60 backdrop-blur-sm px-20 flex items-center justify-between shrink-0">
+      <div className="h-48 border-b border-line bg-field px-20 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-12">
           {isStandalone ? (
             <button

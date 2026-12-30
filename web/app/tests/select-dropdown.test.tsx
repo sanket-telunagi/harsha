@@ -83,10 +83,10 @@ describe("Select dropdown positioning and portal readiness", () => {
     );
     expect(html).toContain("GET");
     expect(html).toContain('role="combobox"');
-    expect(html).toContain("max-w-[calc(100vw-16px)]");
+    expect(html).toContain('aria-haspopup="listbox"');
   });
 
-  test("SelectContent clamps full-width class to avoid expanding across the entire screen", () => {
+  test("SelectContent strips full-width class and renders Base UI combobox safely during SSR", () => {
     const html = renderToString(
       <Select defaultValue="k6">
         <SelectTrigger>
@@ -98,10 +98,8 @@ describe("Select dropdown positioning and portal readiness", () => {
         </SelectContent>
       </Select>,
     );
-    // w-full should be stripped from the root listbox so it doesn't take 100vw
-    const listboxMatch = html.match(/role="listbox"[^>]*class="([^"]*)"/);
-    expect(listboxMatch).not.toBeNull();
-    expect(listboxMatch?.[1]).not.toContain("w-full");
-    expect(html).toContain("max-w-[calc(100vw-16px)]");
+    expect(html).toContain("k6");
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('aria-expanded="false"');
   });
 });

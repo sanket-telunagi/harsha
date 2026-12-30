@@ -133,7 +133,7 @@ export function TablePaginationBar({
       )}
     >
       <div className="flex shrink-0 items-center gap-16">
-        <span className="whitespace-nowrap font-mono text-[11.5px] tabular-nums text-secondary">
+        <span className="whitespace-nowrap font-mono text-[12px] tabular-nums text-secondary">
           {startIdx + 1}–{endIdx} of {totalItems.toLocaleString()}
         </span>
         <Field orientation="horizontal" className="!w-fit shrink-0 !gap-8">

@@ -73,7 +73,7 @@ export function ToolModalRunner({ toolId, onClose }: ToolModalRunnerProps) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-16 animate-in fade-in"
     >
       <div
-        className={`bg-card border border-border shadow-2xl rounded-xl flex flex-col overflow-hidden transition-all duration-200 ${
+        className={`bg-card border border-border shadow-2xl rounded-xl flex flex-col overflow-hidden transition-[color,background-color,border-color,opacity,transform] duration-200 ${
           isMaximized ? "w-[98vw] h-[96vh]" : "w-full max-w-5xl h-[85vh]"
         }`}
       >
@@ -104,7 +104,7 @@ export function ToolModalRunner({ toolId, onClose }: ToolModalRunnerProps) {
                   data-testid="modal-marimo-mode-edit"
                   className={`h-22 px-7 rounded text-[11px] font-medium inline-flex items-center gap-3 transition cursor-pointer disabled:opacity-45 ${
                     effectiveMarimoTabMode === "edit"
-                      ? "bg-background text-indigo-600 dark:text-indigo-300 font-semibold shadow-2xs"
+                      ? "bg-background text-indigo-600 dark:text-indigo-300 font-semibold"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -117,7 +117,7 @@ export function ToolModalRunner({ toolId, onClose }: ToolModalRunnerProps) {
                   data-testid="modal-marimo-mode-run"
                   className={`h-22 px-7 rounded text-[11px] font-medium inline-flex items-center gap-3 transition cursor-pointer ${
                     effectiveMarimoTabMode === "run"
-                      ? "bg-background text-emerald-600 dark:text-emerald-300 font-semibold shadow-2xs"
+                      ? "bg-background text-emerald-600 dark:text-emerald-300 font-semibold"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >

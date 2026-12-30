@@ -76,8 +76,8 @@ export function MarimoNotebookPanel({ toolId, open, onClose }: MarimoNotebookPan
       <div
         className={
           view === "modal"
-            ? "flex h-[84vh] w-full max-w-[1120px] flex-col overflow-hidden rounded-[8px] border border-[#e5e5e5] bg-white shadow-xl dark:border-white/15 dark:bg-[#09090b]"
-            : "flex h-[460px] w-[620px] flex-col overflow-hidden rounded-[8px] border border-[#e5e5e5] bg-white shadow-2xl dark:border-white/15 dark:bg-[#09090b]"
+            ? "flex h-[84vh] w-full max-w-[1120px] flex-col overflow-hidden rounded-lg border border-[#e5e5e5] bg-white shadow-xl dark:border-white/15 dark:bg-[#09090b]"
+            : "flex h-[460px] w-[620px] flex-col overflow-hidden rounded-lg border border-[#e5e5e5] bg-white shadow-2xl dark:border-white/15 dark:bg-[#09090b]"
         }
       >
         <div className="flex flex-wrap items-center justify-between gap-[8px] border-b border-[#e5e5e5] px-[14px] py-[10px] dark:border-white/15">
@@ -88,7 +88,7 @@ export function MarimoNotebookPanel({ toolId, open, onClose }: MarimoNotebookPan
             <div
               role="radiogroup"
               aria-label="Marimo UI mode"
-              className="inline-flex items-center rounded-[6px] border border-[#e5e5e5] p-[2px] text-[12px] dark:border-white/15"
+              className="inline-flex items-center rounded-md border border-[#e5e5e5] p-[2px] text-[12px] dark:border-white/15"
             >
               <button
                 type="button"
@@ -122,7 +122,7 @@ export function MarimoNotebookPanel({ toolId, open, onClose }: MarimoNotebookPan
             <div
               role="radiogroup"
               aria-label="Notebook storage mode"
-              className="inline-flex items-center rounded-[6px] border border-[#e5e5e5] p-[2px] text-[12px] dark:border-white/15"
+              className="inline-flex items-center rounded-md border border-[#e5e5e5] p-[2px] text-[12px] dark:border-white/15"
             >
               <button
                 type="button"

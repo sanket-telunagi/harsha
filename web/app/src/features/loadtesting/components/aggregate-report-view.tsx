@@ -184,19 +184,19 @@ export function AggregateReportView({ rows, loading, runName, live }: AggregateR
       {summaryRow && (
         <div className="grid shrink-0 grid-cols-2 divide-x divide-line border-b border-line bg-subtle/20 sm:grid-cols-4">
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[10px] uppercase tracking-wider text-secondary">Samples</span>
+            <span className="text-[11px] uppercase tracking-wider text-secondary">Samples</span>
             <span className="font-mono text-[13px] font-semibold tabular-nums text-primary">
               {summaryRow.samples.toLocaleString()}
             </span>
           </div>
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[10px] uppercase tracking-wider text-secondary">Throughput</span>
+            <span className="text-[11px] uppercase tracking-wider text-secondary">Throughput</span>
             <span className="font-mono text-[13px] font-semibold tabular-nums text-sky-600 dark:text-sky-400">
               {summaryRow.rps.toFixed(1)}/s
             </span>
           </div>
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[10px] uppercase tracking-wider text-secondary">Error Rate</span>
+            <span className="text-[11px] uppercase tracking-wider text-secondary">Error Rate</span>
             <span
               className={cn(
                 "font-mono text-[13px] font-semibold tabular-nums",
@@ -209,7 +209,7 @@ export function AggregateReportView({ rows, loading, runName, live }: AggregateR
             </span>
           </div>
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[10px] uppercase tracking-wider text-secondary">p95 Latency</span>
+            <span className="text-[11px] uppercase tracking-wider text-secondary">p95 Latency</span>
             <span className="font-mono text-[13px] font-semibold tabular-nums text-orange-600 dark:text-orange-400">
               {summaryRow.p95Ms != null ? `${fmtMs(summaryRow.p95Ms)} ms` : "—"}
             </span>
@@ -241,12 +241,12 @@ export function AggregateReportView({ rows, loading, runName, live }: AggregateR
         </div>
         <div className="flex shrink-0 items-center gap-6">
           {live && (
-            <span className="inline-flex items-center gap-4 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-6 py-1 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-4 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-6 py-1 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
               <span className="loadtest-pulse size-5 rounded-full bg-emerald-500" />
               LIVE
             </span>
           )}
-          <span className="font-mono text-[10.5px] tabular-nums text-secondary">
+          <span className="font-mono text-[11px] tabular-nums text-secondary">
             {filtered.length} rows (ms)
           </span>
           <Button variant="outline" size="xs" className="h-22 border-line" onClick={exportCsv}>
@@ -257,8 +257,8 @@ export function AggregateReportView({ rows, loading, runName, live }: AggregateR
 
       {/* Minimal 1px-bordered table */}
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse text-left font-mono text-[11.5px] tabular-nums">
-          <thead className="sticky top-0 z-10 bg-subtle/80 backdrop-blur-xs">
+        <table className="w-full border-collapse text-left font-mono text-[12px] tabular-nums">
+          <thead className="sticky top-0 z-10 bg-subtle border-b border-line">
             <tr className="border-b border-line">
               {columns.map((col) => {
                 const active = sortKey === col.key;
@@ -353,7 +353,7 @@ export function AggregateReportView({ rows, loading, runName, live }: AggregateR
                   <td className="border-r border-line px-8 py-0 text-right text-secondary">
                     {fmtMs(row.maxMs)}
                   </td>
-                  <td className="whitespace-nowrap px-8 py-0 text-right text-[10.5px] text-secondary">
+                  <td className="whitespace-nowrap px-8 py-0 text-right text-[11px] text-secondary">
                     {formatBytes(row.bytesReceived)} / {formatBytes(row.bytesSent)}
                   </td>
                 </tr>

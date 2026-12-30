@@ -82,7 +82,7 @@ from server.api_client.schemas import (
 )
 from server.auth.actor import Actor
 from server.auth.repository import get_user_team_membership
-from server.database.connection import open_connection
+from server.database.connection import borrow_read_connection, open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.paths import get_db_path
@@ -371,7 +371,7 @@ class ApiClientService:
             return "owner", True
         if team_access == "none" or team_id is None or actor.team_id != team_id:
             return None
-        role = get_user_team_membership(conn, actor.user_id, team_id)
+        role = actor.team_role if actor.team_role is not None else get_user_team_membership(conn, actor.user_id, team_id)
         if role is None:
             return None
         if role == "owner":
@@ -411,8 +411,7 @@ class ApiClientService:
     # --- COLLECTIONS ---
 
     async def list_collections(self, actor: Actor) -> list[CollectionSummary]:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             rows = list_visible_collections(conn, actor.user_id, actor.team_id)
             summaries: list[CollectionSummary] = []
             for r in rows:
@@ -441,14 +440,11 @@ class ApiClientService:
                         )
                     )
             return summaries
-        finally:
-            conn.close()
 
     async def get_collection_detail(
         self, actor: Actor, collection_id: str
     ) -> CollectionDetail:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             row = get_collection(conn, collection_id)
             if not row:
                 raise _not_found("Collection")
@@ -505,8 +501,6 @@ class ApiClientService:
             return CollectionDetail(
                 summary=summary, content=content, requests=req_summaries
             )
-        finally:
-            conn.close()
 
     async def create_collection(
         self, actor: Actor, req: CreateCollectionRequest
@@ -641,8 +635,7 @@ class ApiClientService:
     # --- REQUESTS ---
 
     async def get_request_detail(self, actor: Actor, request_id: str) -> RequestDetail:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             req_row = get_request(conn, request_id)
             if not req_row:
                 raise _not_found("Request")
@@ -671,8 +664,6 @@ class ApiClientService:
                 updated_at=req_row.updated_at,
             )
             return RequestDetail(summary=summary, data=data)
-        finally:
-            conn.close()
 
     async def create_request(
         self, actor: Actor, collection_id: str, inp: CreateRequestInput
@@ -1082,8 +1073,7 @@ class ApiClientService:
     # --- ENVIRONMENTS ---
 
     async def list_environments(self, actor: Actor) -> list[EnvironmentSummary]:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             rows = list_visible_environments(conn, actor.user_id, actor.team_id)
             summaries: list[EnvironmentSummary] = []
             for r in rows:
@@ -1117,8 +1107,6 @@ class ApiClientService:
                         )
                     )
             return summaries
-        finally:
-            conn.close()
 
     def _user_secrets(
         self, conn: apsw.Connection, env_id: str, user_id: str
@@ -1860,8 +1848,7 @@ class ApiClientService:
     async def list_history(
         self, actor: Actor, limit: int = 50
     ) -> list[HistoryEntrySummary]:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             rows = list_history(conn, actor.user_id, limit=min(max(limit, 1), 200))
             return [
                 HistoryEntrySummary(
@@ -1876,8 +1863,6 @@ class ApiClientService:
                 )
                 for r in rows
             ]
-        finally:
-            conn.close()
 
     async def get_history_detail(
         self, actor: Actor, history_id: str

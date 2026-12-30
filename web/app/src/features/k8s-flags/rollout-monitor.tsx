@@ -159,7 +159,7 @@ export function RolloutMonitor({
                   <span className="font-mono">
                     {w.kind}/{w.name}
                   </span>
-                  <span className="text-[10px] font-mono opacity-80">
+                  <span className="text-[11px] font-mono opacity-80">
                     {w.readyReplicas}/{w.replicas}
                   </span>
                 </button>
@@ -297,7 +297,7 @@ export function RolloutMonitor({
           {desired > 0 && (
             <div className="h-6 w-full rounded-full bg-muted overflow-hidden">
               <div
-                className={`h-full transition-all duration-300 ${
+                className={`h-full transition-[color,background-color,border-color,opacity,transform] duration-300 ${
                   rolloutStatus?.allReady ? "bg-emerald-500" : "bg-primary"
                 }`}
                 style={{ width: `${pct}%` }}

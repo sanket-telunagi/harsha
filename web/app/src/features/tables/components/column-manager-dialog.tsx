@@ -168,7 +168,7 @@ export function ColumnManagerDialog({
                   key={item.type}
                   type="button"
                   onClick={() => handleTypeSelect(item.type)}
-                  className={`flex flex-col rounded-lg border p-8 text-left transition-all cursor-pointer ${
+                  className={`flex flex-col rounded-lg border p-8 text-left transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
                     type === item.type
                       ? "border-[#2383e2] bg-[#2383e2]/8 ring-1 ring-[#2383e2]/40"
                       : "border-line bg-canvas hover:bg-subtle/50"
@@ -181,7 +181,7 @@ export function ColumnManagerDialog({
                     />
                     <span>{item.label}</span>
                   </div>
-                  <span className="mt-3 text-[10px] text-secondary leading-tight">{item.desc}</span>
+                  <span className="mt-3 text-[11px] text-secondary leading-tight">{item.desc}</span>
                 </button>
               ))}
             </div>

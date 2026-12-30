@@ -30,7 +30,7 @@ from server.auth.repository import (
     get_platform_settings_from_db,
     update_platform_setting_in_db,
 )
-from server.database.connection import open_connection
+from server.database.connection import borrow_read_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.paths import get_db_path
@@ -260,6 +260,27 @@ def _enforce_policy(actor: Actor, path: str, policies: dict[str, CapabilityMode]
     )
 
 
+_CAPABILITY_CACHE_TTL_S = 2.0
+_capability_cache: dict[str, tuple[float, dict[str, CapabilityMode]]] = {}
+
+
+def _get_cached_capability_policies() -> dict[str, CapabilityMode]:
+    db_path = get_db_path()
+    key = str(db_path)
+    now = time.monotonic()
+    cached = _capability_cache.get(key)
+    if cached is not None and (now - cached[0]) < _CAPABILITY_CACHE_TTL_S:
+        return cached[1]
+    with borrow_read_connection(db_path) as conn:
+        policies = load_capability_policies(conn)
+    _capability_cache[key] = (now, policies)
+    return policies
+
+
+def invalidate_capability_cache() -> None:
+    _capability_cache.clear()
+
+
 class ModuleCapabilityMiddleware(ASGIMiddleware):
     """Single central enforcement seam for coarse module-level access control."""
 
@@ -277,11 +298,7 @@ class ModuleCapabilityMiddleware(ASGIMiddleware):
         if cap_key is not None:
             actor = scope.get("state", {}).get("actor")
             if isinstance(actor, Actor):
-                conn = open_connection(get_db_path())
-                try:
-                    policies = load_capability_policies(conn)
-                finally:
-                    conn.close()
+                policies = _get_cached_capability_policies()
                 _enforce_policy(actor, path, policies)
         await next_app(scope, receive, send)
 
@@ -328,11 +345,7 @@ def _build_response(policies: dict[str, CapabilityMode]) -> CapabilitiesResponse
 async def get_admin_capabilities_endpoint(
     request: Request[Any, Any, Any],
 ) -> CapabilitiesResponse:
-    conn = open_connection(get_db_path())
-    try:
-        return _build_response(load_capability_policies(conn))
-    finally:
-        conn.close()
+    return _build_response(_get_cached_capability_policies())
 
 
 @put(
@@ -374,6 +387,7 @@ async def update_admin_capabilities_endpoint(
         return policies
 
     updated = await writer.execute_write(_write)
+    invalidate_capability_cache()
     return _build_response(updated)
 
 

@@ -251,7 +251,7 @@ export function CouchbaseSchemaPanel({
                     >
                       {bucket.name}
                     </button>
-                    <span className="shrink-0 tabular-nums text-[10px] text-secondary">
+                    <span className="shrink-0 tabular-nums text-[11px] text-secondary">
                       {bucket.collectionCount || (bucket.bucketOnly ? "bucket" : "0")}
                     </span>
                     {bucket.bucketOnly ? (
@@ -283,7 +283,7 @@ export function CouchbaseSchemaPanel({
                                 >
                                   {scope.name}
                                 </button>
-                                <span className="shrink-0 tabular-nums text-[10px] text-secondary">
+                                <span className="shrink-0 tabular-nums text-[11px] text-secondary">
                                   {scope.collections.length}
                                 </span>
                               </div>
@@ -351,7 +351,7 @@ export function CouchbaseSchemaPanel({
                     >
                       {group.name}
                     </button>
-                    <span className="shrink-0 tabular-nums text-[10px] text-secondary">
+                    <span className="shrink-0 tabular-nums text-[11px] text-secondary">
                       {group.datasets.length}
                     </span>
                   </div>

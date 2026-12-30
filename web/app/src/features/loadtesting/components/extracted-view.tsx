@@ -108,7 +108,7 @@ export function ExtractedView({ runId, live }: ExtractedViewProps) {
               key={fmt}
               type="button"
               onClick={() => download(fmt)}
-              className="inline-flex h-22 cursor-pointer items-center gap-4 rounded-control border border-line bg-canvas px-6 font-mono text-[10.5px] text-secondary hover:bg-subtle hover:text-primary"
+              className="inline-flex h-22 cursor-pointer items-center gap-4 rounded-control border border-line bg-canvas px-6 font-mono text-[11px] text-secondary hover:bg-subtle hover:text-primary"
             >
               <Download className="size-10" />
               {fmt === "custom_template" ? "tpl" : fmt}
@@ -131,7 +131,7 @@ export function ExtractedView({ runId, live }: ExtractedViewProps) {
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full border-collapse text-left font-mono text-[11px]">
-            <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[10px] uppercase tracking-wider text-secondary">
+            <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[11px] uppercase tracking-wider text-secondary">
               <tr>
                 {columns.map((col) => (
                   <th

@@ -16,7 +16,7 @@ export function WidgetDensityToggle({
   return (
     <div
       data-testid="widget-density-toggle"
-      className={`inline-flex items-center rounded-lg border border-border/60 bg-muted/30 p-1.5 text-[10px] font-mono select-none ${className}`}
+      className={`inline-flex items-center rounded-lg border border-border/60 bg-muted/30 p-1.5 text-[11px] font-mono select-none ${className}`}
     >
       <button
         type="button"
@@ -25,7 +25,7 @@ export function WidgetDensityToggle({
         data-testid="toggle-density-small"
         className={`px-6 py-1 rounded transition cursor-pointer ${
           density === "small"
-            ? "bg-background text-foreground shadow-2xs font-bold border border-border/50"
+            ? "bg-background text-foreground font-bold border border-border/50"
             : "text-muted-foreground hover:text-foreground"
         }`}
       >
@@ -38,7 +38,7 @@ export function WidgetDensityToggle({
         data-testid="toggle-density-large"
         className={`px-6 py-1 rounded transition cursor-pointer ${
           density === "large"
-            ? "bg-background text-foreground shadow-2xs font-bold border border-border/50"
+            ? "bg-background text-foreground font-bold border border-border/50"
             : "text-muted-foreground hover:text-foreground"
         }`}
       >
@@ -51,7 +51,7 @@ export function WidgetDensityToggle({
         data-testid="toggle-density-expanded"
         className={`px-6 py-1 rounded transition cursor-pointer ${
           density === "expanded"
-            ? "bg-background text-foreground shadow-2xs font-bold border border-border/50"
+            ? "bg-background text-foreground font-bold border border-border/50"
             : "text-muted-foreground hover:text-foreground"
         }`}
       >

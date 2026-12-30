@@ -49,7 +49,7 @@ function DataTable({
 }) {
   const shown = rows.slice(0, max);
   return (
-    <div className="max-h-[320px] overflow-auto rounded-xl border border-line shadow-2xs">
+    <div className="max-h-[320px] overflow-auto rounded-xl border border-line">
       <Table className="text-sm">
         <TableHeader className="sticky top-0 bg-canvas border-b border-line">
           <TableRow>
@@ -282,7 +282,7 @@ function Block({ block, handlers }: { block: UiBlock; handlers: UiHandlers }) {
 
 export function GenerativeUi({ spec, handlers }: { spec: UiSpec; handlers: UiHandlers }) {
   return (
-    <Card className="rounded-xl border border-line shadow-2xs bg-canvas overflow-hidden">
+    <Card className="rounded-xl border border-line bg-canvas overflow-hidden">
       {spec.title && (
         <CardHeader className="p-14 pb-0">
           <CardTitle className="text-sm font-semibold text-primary">{spec.title}</CardTitle>
@@ -409,7 +409,7 @@ export function ToolCallCard({
     <Collapsible
       defaultOpen={Boolean(pending)}
       className={cn(
-        "rounded-xl border border-line bg-canvas shadow-2xs overflow-hidden",
+        "rounded-xl border border-line bg-canvas overflow-hidden",
         pending && "border-amber-500/40 bg-amber-500/5",
       )}
     >
@@ -420,7 +420,7 @@ export function ToolCallCard({
           {part.title ?? part.name}
         </span>
         {(part.destructive || part.writes) && (
-          <Badge variant={part.destructive ? "bad" : "warn"} className="text-[10px]">
+          <Badge variant={part.destructive ? "bad" : "warn"} className="text-[11px]">
             {part.destructive ? "destructive" : "writes"}
           </Badge>
         )}

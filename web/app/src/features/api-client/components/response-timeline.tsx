@@ -1,10 +1,10 @@
 import {
-  TabsIndicator as UiSdkTabsIndicator,
-  TabsList as UiSdkTabsList,
-  TabsPanel as UiSdkTabsPanel,
-  Tabs as UiSdkTabsRoot,
-  TabsTab as UiSdkTabsTab,
-} from "@ui-sdk/react/tabs";
+  UiSdkTabsIndicator,
+  UiSdkTabsList,
+  UiSdkTabsPanel,
+  UiSdkTabs as UiSdkTabsRoot,
+  UiSdkTabsTab,
+} from "@/components/ui-sdk/tabs";
 import { Check, ChevronDown, ChevronRight, Clock, Copy, Trash2 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -171,7 +171,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
         <Badge
           variant={failed ? "bad" : statusVariant(entry.status ?? 0)}
-          className="h-18 shrink-0 rounded-[4px] px-5 font-mono text-[10.5px] font-semibold leading-none tabular-nums"
+          className="h-18 shrink-0 rounded-[4px] px-5 font-mono text-[11px] font-semibold leading-none tabular-nums"
         >
           {failed ? entry.errorCode || "ERR" : entry.status}
         </Badge>
@@ -190,7 +190,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
         </span>
 
         <div className="ml-auto flex shrink-0 items-center gap-8">
-          <span className="hidden rounded-[4px] border border-emerald-500/30 bg-emerald-500/10 px-6 py-1.5 font-sans text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-300 sm:inline-flex">
+          <span className="hidden rounded-[4px] border border-emerald-500/30 bg-emerald-500/10 px-6 py-1.5 font-sans text-[11px] font-medium leading-none text-emerald-700 dark:text-emerald-300 sm:inline-flex">
             {entry.requestName ? "request" : entry.routeLabel}
           </span>
           <span className="font-sans text-[11px] text-secondary tabular-nums">
@@ -237,7 +237,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
                 variant="ghost"
                 size="xs"
                 onClick={() => void copyNetworkLog()}
-                className="h-20 gap-4 px-6 text-[10.5px] leading-none text-secondary"
+                className="h-20 gap-4 px-6 text-[11px] leading-none text-secondary"
               >
                 {copiedNetwork ? (
                   <Check className="size-10 text-emerald-500" />
@@ -251,13 +251,13 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
           <UiSdkTabsPanel value="request" className="space-y-10 outline-none">
             <div>
-              <div className="mb-4 text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+              <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                 Request Headers ({enabledReqHeaders.length})
               </div>
               {enabledReqHeaders.length === 0 ? (
-                <div className="text-[11.5px] text-secondary">No explicit request headers.</div>
+                <div className="text-[12px] text-secondary">No explicit request headers.</div>
               ) : (
-                <div className="divide-y divide-line/50 rounded-md border border-line/70 bg-canvas font-mono text-[11.5px]">
+                <div className="divide-y divide-line/50 rounded-md border border-line/70 bg-canvas font-mono text-[12px]">
                   {enabledReqHeaders.map((h, i) => (
                     <div key={`${h.name}-${i}`} className="flex gap-10 px-8 py-4">
                       <span className="w-[32%] shrink-0 break-all font-medium text-primary">
@@ -274,7 +274,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
             {entry.requestBody && (
               <div>
-                <div className="mb-4 text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                   Request Body ({entry.requestBodyType})
                 </div>
                 {parsedReqBody.ok ? (
@@ -282,7 +282,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
                     <MarimoJsonViewer data={parsedReqBody.value} compact />
                   </div>
                 ) : (
-                  <pre className="max-h-240 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line/70 bg-canvas p-8 font-mono text-[11.5px] leading-[1.45] text-primary">
+                  <pre className="max-h-240 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line/70 bg-canvas p-8 font-mono text-[12px] leading-[1.45] text-primary">
                     {entry.requestBody}
                   </pre>
                 )}
@@ -292,19 +292,19 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
           <UiSdkTabsPanel value="response" className="space-y-10 outline-none">
             {entry.error && (
-              <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-10 py-6 font-mono text-[11.5px] text-rose-600 dark:text-rose-400">
+              <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-10 py-6 font-mono text-[12px] text-rose-600 dark:text-rose-400">
                 {entry.errorCode ? `[${entry.errorCode}] ` : ""}
                 {entry.error}
               </div>
             )}
             <div>
-              <div className="mb-4 text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+              <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                 Response Headers ({entry.responseHeaders.length})
               </div>
               {entry.responseHeaders.length === 0 ? (
-                <div className="text-[11.5px] text-secondary">No response headers captured.</div>
+                <div className="text-[12px] text-secondary">No response headers captured.</div>
               ) : (
-                <div className="max-h-200 overflow-auto divide-y divide-line/50 rounded-md border border-line/70 bg-canvas font-mono text-[11.5px]">
+                <div className="max-h-200 overflow-auto divide-y divide-line/50 rounded-md border border-line/70 bg-canvas font-mono text-[12px]">
                   {entry.responseHeaders.map((h, i) => (
                     <div key={`${h.name}-${i}`} className="flex gap-10 px-8 py-4">
                       <span className="w-[32%] shrink-0 break-all font-medium text-primary">
@@ -319,7 +319,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
             {entry.responseBody && !entry.isBinary && (
               <div>
-                <div className="mb-4 text-[10.5px] font-semibold uppercase tracking-wider text-secondary">
+                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                   Response Body
                 </div>
                 {parsedRespBody.ok ? (
@@ -327,7 +327,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
                     <MarimoJsonViewer data={parsedRespBody.value} compact />
                   </div>
                 ) : (
-                  <pre className="max-h-260 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line/70 bg-canvas p-8 font-mono text-[11.5px] leading-[1.45] text-primary">
+                  <pre className="max-h-260 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line/70 bg-canvas p-8 font-mono text-[12px] leading-[1.45] text-primary">
                     {entry.responseBody.slice(0, 8000)}
                   </pre>
                 )}
@@ -336,7 +336,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
           </UiSdkTabsPanel>
 
           <UiSdkTabsPanel value="network" className="outline-none">
-            <div className="space-y-8 rounded-md border border-line/70 bg-canvas p-12 font-mono text-[11.5px] leading-[1.55] select-text">
+            <div className="space-y-8 rounded-md border border-line/70 bg-canvas p-12 font-mono text-[12px] leading-[1.55] select-text">
               {/* Preparation timestamps */}
               <div className="text-[#b45309] dark:text-[#fbbf24]">
                 <div>Preparing request to {entry.resolvedUrl || entry.url}</div>

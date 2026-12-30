@@ -2,13 +2,6 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "@fontsource-variable/jetbrains-mono";
-@import "@fontsource-variable/fira-code";
-@import "@fontsource-variable/montserrat";
-@import "@fontsource/fira-code/300.css";
-@import "@fontsource/fira-code/400.css";
-@import "@fontsource/fira-code/500.css";
-@import "@fontsource/fira-code/600.css";
-@import "@fontsource/fira-code/700.css";
 
 /*
  * Apple & San Francisco Typography Local Mappings
@@ -143,46 +136,48 @@
  * controlled by the design system.
  */
 @theme {
-  --color-canvas: #f8fafc;
+  /* Precision Neutral Workbench — Light Mode (Zinc Ladder, Flat Hairlines, Stark Monochrome) */
+  --color-canvas: #f6f6f7;
   --color-field: #ffffff;
-  --color-subtle: #eff3f8;
+  --color-subtle: #f0f0f2;
   --color-field-disabled: var(--color-subtle);
-  --color-primary: #0f172a;
-  --color-secondary: #5a6578;
-  --color-placeholder: #737e91;
-  --color-disabled: #94a3b8;
+  --color-primary: #09090b;
+  --color-secondary: #52525b;
+  --color-placeholder: #71717a;
+  --color-disabled: #a1a1aa;
   --color-error: var(--color-line-error);
-  --color-line: #dfe5ef;
-  --color-line-focus: #4f6ef7;
-  --color-line-selected: #4f6ef7;
+  --color-line: rgb(9 9 11 / 0.1);
+  --color-line-strong: #cbd5e1;
+  --color-line-focus: #09090b;
+  --color-line-selected: #09090b;
   --color-line-error: #dc2626;
-  --color-action: #1e293b;
-  --color-on-action: #ffffff;
-  --color-action-hover: #334155;
-  --color-action-disabled: var(--color-line);
-  --color-on-action-disabled: #64748b;
-  --color-accent-primary: #4f46e5;
-  --color-accent-soft: #eef2ff;
+  --color-action: #09090b;
+  --color-on-action: #fafafa;
+  --color-action-hover: #27272a;
+  --color-action-disabled: #e4e4e7;
+  --color-on-action-disabled: #71717a;
+  --color-accent-primary: #09090b;
+  --color-accent-soft: #f0f0f2;
 
-  /* Subtle Pastel Design Palette (Light Mode) */
-  --color-pastel-lavender: #f3effe;
-  --color-pastel-lavender-border: #ddd4fc;
-  --color-pastel-lavender-text: #5b38a6;
-  --color-pastel-sage: #ebf7f0;
-  --color-pastel-sage-border: #c9ead5;
-  --color-pastel-sage-text: #1e663d;
-  --color-pastel-cyan: #e9f6fb;
-  --color-pastel-cyan-border: #c2e8f5;
-  --color-pastel-cyan-text: #125f78;
-  --color-pastel-blush: #fdf0f1;
-  --color-pastel-blush-border: #f8d2d6;
-  --color-pastel-blush-text: #9f2531;
-  --color-pastel-amber: #fef7e8;
-  --color-pastel-amber-border: #f7e2b5;
-  --color-pastel-amber-text: #8c550e;
-  --color-pastel-cream: #f8f6f2;
-  --color-pastel-cream-border: #e9e3d8;
-  --color-pastel-cream-text: #5d5347;
+  /* Quiet Semantic Status Pills (Light Mode) — legacy pastel-* names preserved as aliases */
+  --color-pastel-lavender: #f4f4f5;
+  --color-pastel-lavender-border: #d4d4d8;
+  --color-pastel-lavender-text: #18181b;
+  --color-pastel-sage: #ecfdf5;
+  --color-pastel-sage-border: #a7f3d0;
+  --color-pastel-sage-text: #047857;
+  --color-pastel-cyan: #f0f9ff;
+  --color-pastel-cyan-border: #bae6fd;
+  --color-pastel-cyan-text: #0369a1;
+  --color-pastel-blush: #fef2f2;
+  --color-pastel-blush-border: #fecaca;
+  --color-pastel-blush-text: #b91c1c;
+  --color-pastel-amber: #fffbeb;
+  --color-pastel-amber-border: #fde68a;
+  --color-pastel-amber-text: #b45309;
+  --color-pastel-cream: #f4f4f5;
+  --color-pastel-cream-border: #e4e4e7;
+  --color-pastel-cream-text: #52525b;
 
   /* Standard shadcn semantic token aliases */
   --color-background: var(--color-canvas);
@@ -206,86 +201,78 @@
   --font-*: initial;
   --font-sans: var(
     --user-font-sans,
-    "Inter Variable",
     "Geist Variable",
-    "Atlassian Sans",
-    "SF Pro",
-    "SF Pro Text",
+    "Inter Variable",
     -apple-system,
     BlinkMacSystemFont,
     ui-sans-serif,
     system-ui,
     sans-serif
   );
-  --font-geist: "Geist Variable", "Geist Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-geist: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(
     --user-font-mono,
-    "Google Sans Code",
-    "Atlassian Mono",
-    "Fira Code",
-    "Fira Code Variable",
     "JetBrains Mono Variable",
-    "JetBrains Mono",
-    "SF Mono",
-    "SFMono-Regular",
     "Geist Mono Variable",
-    "Geist Mono",
     ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
     monospace
   );
 
   --text-*: initial;
   /* Standard Tailwind / Shadcn optical type scales */
-  --text-2xs: 10px;
+  --text-2xs: 11px;
   --text-2xs--line-height: 14px;
   --text-xs: 12px;
   --text-xs--line-height: 16px;
-  --text-sm: 14px;
-  --text-sm--line-height: 20px;
-  --text-base: 16px;
-  --text-base--line-height: 24px;
-  --text-lg: 18px;
-  --text-lg--line-height: 28px;
-  --text-xl: 20px;
-  --text-xl--line-height: 28px;
-  --text-2xl: 24px;
-  --text-2xl--line-height: 32px;
-  --text-3xl: 30px;
-  --text-3xl--line-height: 36px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 18px;
+  --text-xl--line-height: 26px;
+  --text-2xl: 22px;
+  --text-2xl--line-height: 28px;
+  --text-3xl: 28px;
+  --text-3xl--line-height: 34px;
 
-  /* Custom design system semantic typography */
-  --text-heading: 32px;
-  --text-heading--line-height: 1.21;
+  /* Precision Neutral Workbench semantic typography */
+  --text-heading: 24px;
+  --text-heading--line-height: 1.2;
   --text-heading--font-weight: 600;
-  --text-brand: 22px;
-  --text-brand--line-height: 1.21;
+  --text-brand: 18px;
+  --text-brand--line-height: 1.2;
   --text-brand--font-weight: 600;
-  --text-body: 14px;
-  --text-body--line-height: 1.21;
+  --text-body: 13px;
+  --text-body--line-height: 1.4;
   --text-body--font-weight: 400;
-  --text-label-strong: 14px;
-  --text-label-strong--line-height: 1.21;
-  --text-label-strong--font-weight: 500;
-  --text-button: 14px;
-  --text-button--line-height: 1.21;
-  --text-button--font-weight: 600;
-  --text-body-small: 13px;
-  --text-body-small--line-height: 1.21;
+  --text-label-strong: 13px;
+  --text-label-strong--line-height: 1.35;
+  --text-label-strong--font-weight: 600;
+  --text-button: 13px;
+  --text-button--line-height: 1.2;
+  --text-button--font-weight: 500;
+  --text-body-small: 12px;
+  --text-body-small--line-height: 1.4;
   --text-body-small--font-weight: 400;
-  --text-label: 13px;
-  --text-label--line-height: 1.21;
+  --text-label: 12px;
+  --text-label--line-height: 1.35;
   --text-label--font-weight: 500;
   --text-caption: 12px;
-  --text-caption--line-height: 1.21;
+  --text-caption--line-height: 1.35;
   --text-caption--font-weight: 400;
   --text-label-small: 12px;
-  --text-label-small--line-height: 1.21;
+  --text-label-small--line-height: 1.3;
   --text-label-small--font-weight: 500;
   --text-footer: 11px;
-  --text-footer--line-height: 1.21;
+  --text-footer--line-height: 1.3;
   --text-footer--font-weight: 400;
-  --text-eyebrow: 10px;
-  --text-eyebrow--line-height: 1.21;
+  --text-eyebrow: 11px;
+  --text-eyebrow--line-height: 1.25;
   --text-eyebrow--font-weight: 600;
 
   --spacing: 1px;
@@ -321,6 +308,7 @@
 :root {
   --layout-page-x: clamp(20px, 8.333vw, 120px);
   --layout-content-top: clamp(32px, 20vh, 200px);
+  --shell-topbar-h: 40px;
 
   /* Fallback CSS variables for standard shadcn tokens */
   --background: var(--color-canvas);
@@ -349,132 +337,61 @@
   border-width: 1.5px;
 }
 
+/* Flat precision neutralization of legacy glass/gloss utilities (zero blur, zero gradient bevels) */
 @utility glass-panel {
-  background: color-mix(in srgb, var(--color-field) 82%, transparent);
-  backdrop-filter: blur(16px) saturate(165%);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
-  border: 1px solid color-mix(in srgb, var(--color-line) 75%, transparent);
-  box-shadow:
-    0 4px 20px -2px rgb(15 23 42 / 0.06),
-    0 1px 2px rgb(15 23 42 / 0.03),
-    inset 0 1px 0 rgb(255 255 255 / 0.55);
-  html.dark & {
-    box-shadow:
-      0 8px 28px -4px rgb(0 0 0 / 0.45),
-      inset 0 1px 0 rgb(255 255 255 / 0.06);
-  }
+  background: var(--color-field);
+  border: 1px solid var(--color-line);
 }
 
 @utility glass-card {
-  background: color-mix(in srgb, var(--color-field) 88%, transparent);
-  backdrop-filter: blur(12px) saturate(155%);
-  -webkit-backdrop-filter: blur(12px) saturate(155%);
-  border: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent);
-  box-shadow:
-    0 4px 16px -2px rgb(15 23 42 / 0.05),
-    0 1px 3px rgb(15 23 42 / 0.02),
-    inset 0 1px 0 rgb(255 255 255 / 0.6);
-  html.dark & {
-    box-shadow:
-      0 6px 20px -4px rgb(0 0 0 / 0.4),
-      inset 0 1px 0 rgb(255 255 255 / 0.05);
-  }
+  background: var(--color-field);
+  border: 1px solid var(--color-line);
 }
 
 @utility glass-card-hover {
-  transition: all 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
   &:hover {
     background: var(--color-field);
-    border-color: color-mix(in srgb, var(--color-accent-primary) 28%, var(--color-line));
-    box-shadow:
-      0 10px 25px -4px rgb(15 23 42 / 0.08),
-      0 2px 6px -1px rgb(15 23 42 / 0.04),
-      inset 0 1px 0 rgb(255 255 255 / 0.75);
-    transform: translateY(-1px);
-  }
-  html.dark &:hover {
-    box-shadow:
-      0 12px 28px -6px rgb(0 0 0 / 0.55),
-      inset 0 1px 0 rgb(255 255 255 / 0.08);
+    border-color: var(--color-line-strong);
   }
 }
 
 @utility btn-gloss-primary {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-action) 92%, #ffffff) 0%,
-    var(--color-action) 100%
-  );
+  background: var(--color-action);
   color: var(--color-on-action);
-  border: 1px solid color-mix(in srgb, var(--color-action) 85%, var(--color-line));
-  box-shadow:
-    0 1px 2px rgb(15 23 42 / 0.14),
-    inset 0 1px 0.5px rgb(255 255 255 / 0.22);
-  transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  border: 1px solid transparent;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
   &:hover {
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-action-hover) 92%, #ffffff) 0%,
-      var(--color-action-hover) 100%
-    );
-    box-shadow:
-      0 2px 6px rgb(15 23 42 / 0.18),
-      inset 0 1px 0.5px rgb(255 255 255 / 0.28);
+    background: var(--color-action-hover);
   }
   &:active {
-    background: var(--color-action);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25);
+    transform: scale(0.98);
   }
 }
 
 @utility btn-gloss-subtle {
-  background: linear-gradient(180deg, var(--color-field) 0%, var(--color-subtle) 100%);
+  background: var(--color-subtle);
   color: var(--color-primary);
   border: 1px solid var(--color-line);
-  box-shadow:
-    0 1px 2px rgb(15 23 42 / 0.04),
-    inset 0 1px 0 rgb(255 255 255 / 0.6);
-  transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
   &:hover {
-    background: var(--color-subtle);
-    border-color: color-mix(in srgb, var(--color-primary) 22%, var(--color-line));
-    box-shadow:
-      0 2px 5px rgb(15 23 42 / 0.06),
-      inset 0 1px 0 rgb(255 255 255 / 0.7);
+    background: color-mix(in srgb, var(--color-primary) 6%, var(--color-subtle));
+    border-color: var(--color-line-strong);
   }
-  html.dark & {
-    box-shadow:
-      0 1px 2px rgb(0 0 0 / 0.25),
-      inset 0 1px 0 rgb(255 255 255 / 0.05);
-  }
-  html.dark &:hover {
-    box-shadow:
-      0 2px 6px rgb(0 0 0 / 0.35),
-      inset 0 1px 0 rgb(255 255 255 / 0.08);
+  &:active {
+    transform: scale(0.98);
   }
 }
 
 @utility gloss-specular {
   position: relative;
-  overflow: hidden;
-  &::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 1px;
-    background: linear-gradient(
-      90deg,
-      transparent,
-      color-mix(in srgb, #ffffff 70%, transparent) 50%,
-      transparent
-    );
-    pointer-events: none;
-  }
-  html.dark &::before {
-    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.14) 50%, transparent);
-  }
 }
 
 @utility pastel-pill-lavender {
@@ -523,49 +440,52 @@
 
   html.dark {
     color-scheme: dark;
-    --color-canvas: #0b0f17;
-    --color-field: #121824;
-    --color-subtle: #192131;
-    --color-primary: #eef2f8;
-    --color-secondary: #94a3b8;
-    --color-placeholder: #64748b;
-    --color-disabled: #475569;
-    --color-line: #232d40;
-    --color-line-focus: #7c93ff;
-    --color-line-selected: #7c93ff;
+    /* Precision Neutral Workbench — Dark Mode (Zinc Ladder, Flat Hairlines, Stark Monochrome) */
+    --color-canvas: #09090b;
+    --color-field: #111113;
+    --color-subtle: #18181b;
+    --color-primary: #fafafa;
+    --color-secondary: #a1a1aa;
+    --color-placeholder: #71717a;
+    --color-disabled: #52525b;
+    --color-line: rgb(255 255 255 / 0.09);
+    --color-line-strong: rgb(255 255 255 / 0.16);
+    --color-line-focus: #e4e4e7;
+    --color-line-selected: #e4e4e7;
     --color-line-error: #f87171;
-    --color-action: #eef2ff;
-    --color-on-action: #0f172a;
-    --color-action-hover: #dce4ff;
-    --color-on-action-disabled: #64748b;
-    --color-accent-primary: #818cf8;
-    --color-accent-soft: #1e2444;
+    --color-action: #fafafa;
+    --color-on-action: #09090b;
+    --color-action-hover: #e4e4e7;
+    --color-action-disabled: #27272a;
+    --color-on-action-disabled: #71717a;
+    --color-accent-primary: #fafafa;
+    --color-accent-soft: #18181b;
 
-    --color-pastel-lavender: #221a38;
-    --color-pastel-lavender-border: #3d2e63;
-    --color-pastel-lavender-text: #d1c1f7;
-    --color-pastel-sage: #13281f;
-    --color-pastel-sage-border: #224a38;
-    --color-pastel-sage-text: #a2e2bc;
-    --color-pastel-cyan: #102633;
-    --color-pastel-cyan-border: #1d465c;
-    --color-pastel-cyan-text: #94def2;
-    --color-pastel-blush: #2e161b;
-    --color-pastel-blush-border: #562731;
-    --color-pastel-blush-text: #f6b5be;
-    --color-pastel-amber: #2a2011;
-    --color-pastel-amber-border: #4e3b1b;
-    --color-pastel-amber-text: #f0d290;
-    --color-pastel-cream: #201f1d;
-    --color-pastel-cream-border: #383530;
-    --color-pastel-cream-text: #ddd8cf;
+    --color-pastel-lavender: #18181b;
+    --color-pastel-lavender-border: rgb(255 255 255 / 0.14);
+    --color-pastel-lavender-text: #fafafa;
+    --color-pastel-sage: #052e1e;
+    --color-pastel-sage-border: #065f46;
+    --color-pastel-sage-text: #6ee7b7;
+    --color-pastel-cyan: #082436;
+    --color-pastel-cyan-border: #075985;
+    --color-pastel-cyan-text: #7dd3fc;
+    --color-pastel-blush: #2f0d10;
+    --color-pastel-blush-border: #7f1d1d;
+    --color-pastel-blush-text: #fca5a5;
+    --color-pastel-amber: #2e1e05;
+    --color-pastel-amber-border: #78350f;
+    --color-pastel-amber-text: #fcd34d;
+    --color-pastel-cream: #18181b;
+    --color-pastel-cream-border: rgb(255 255 255 / 0.1);
+    --color-pastel-cream-text: #d4d4d8;
 
     --color-background: var(--color-canvas);
     --color-foreground: var(--color-primary);
     --color-card: var(--color-field);
     --color-card-foreground: var(--color-primary);
-    --color-popover: #1a1a1e;
-    --color-popover-foreground: #f4f4f5;
+    --color-popover: #18181b;
+    --color-popover-foreground: #fafafa;
     --color-border: var(--color-line);
     --color-input: var(--color-line);
     --color-ring: var(--color-line-focus);

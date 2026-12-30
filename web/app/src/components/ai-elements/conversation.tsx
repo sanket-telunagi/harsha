@@ -111,7 +111,7 @@ export function ConversationScrollButton({ className, ...props }: ConversationSc
       size="icon-xs"
       variant="secondary"
       className={cn(
-        "absolute bottom-16 right-16 z-20 size-32 rounded-full border border-line bg-canvas shadow-md transition-all hover:bg-subtle",
+        "absolute bottom-16 right-16 z-20 size-32 rounded-full border border-line bg-canvas shadow-md transition-[color,background-color,border-color,opacity,transform] hover:bg-subtle",
         className,
       )}
       onClick={() => scrollToBottom("smooth")}
@@ -146,7 +146,7 @@ export function ConversationEmpty({
       {...props}
     >
       <div className="flex flex-col items-center gap-12">
-        <div className="size-48 rounded-2xl bg-subtle border border-line/60 flex items-center justify-center text-primary shadow-2xs">
+        <div className="size-48 rounded-2xl bg-subtle border border-line/60 flex items-center justify-center text-primary">
           {icon ?? <Sparkles className="size-22" />}
         </div>
         <div className="space-y-6">

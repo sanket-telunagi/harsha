@@ -180,7 +180,7 @@ export function NotionIconPicker({
             (c) => !filter.trim() || c.label.toLowerCase().includes(filter.toLowerCase()),
           ).map((cat) => (
             <div key={cat.label}>
-              <div className="mb-4 text-[10px] font-semibold uppercase tracking-wider text-secondary">
+              <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
                 {cat.label}
               </div>
               <div className="grid grid-cols-8 gap-2">
@@ -291,7 +291,7 @@ export function NotionCoverPicker({
                   onSelect(preset.id);
                   setOpen(false);
                 }}
-                className={`group relative h-44 overflow-hidden rounded-md border transition-all cursor-pointer ${
+                className={`group relative h-44 overflow-hidden rounded-md border transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
                   cover === preset.id
                     ? "ring-2 ring-line-focus border-transparent"
                     : "border-line/60 hover:scale-[1.03]"
@@ -299,7 +299,7 @@ export function NotionCoverPicker({
                 style={{ background: preset.css }}
                 title={preset.label}
               >
-                <span className="absolute inset-x-0 bottom-0 bg-black/45 px-4 py-2 text-[10px] font-medium text-white truncate">
+                <span className="absolute inset-x-0 bottom-0 bg-black/45 px-4 py-2 text-[11px] font-medium text-white truncate">
                   {preset.label}
                 </span>
               </button>
@@ -315,7 +315,7 @@ export function NotionCoverPicker({
                   onSelect(preset.id);
                   setOpen(false);
                 }}
-                className={`group relative h-44 overflow-hidden rounded-md border transition-all cursor-pointer ${
+                className={`group relative h-44 overflow-hidden rounded-md border transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
                   cover === preset.id
                     ? "ring-2 ring-line-focus border-transparent"
                     : "border-line/60 hover:scale-[1.03]"
@@ -323,7 +323,7 @@ export function NotionCoverPicker({
                 style={{ background: preset.css }}
                 title={preset.label}
               >
-                <span className="absolute inset-x-0 bottom-0 bg-black/40 px-4 py-2 text-[10px] font-medium text-white truncate">
+                <span className="absolute inset-x-0 bottom-0 bg-black/40 px-4 py-2 text-[11px] font-medium text-white truncate">
                   {preset.label}
                 </span>
               </button>
@@ -339,7 +339,7 @@ export function NotionCoverPicker({
                   onSelect(preset.id);
                   setOpen(false);
                 }}
-                className={`h-36 rounded-md border transition-all cursor-pointer ${
+                className={`h-36 rounded-md border transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${
                   cover === preset.id
                     ? "ring-2 ring-line-focus border-transparent"
                     : "border-line/60 hover:scale-[1.04]"

@@ -80,11 +80,11 @@ function ResultToolbar({
   return (
     <div
       className="grid h-36 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-8 border-b border-line px-10"
-      style={{ fontFamily: GEIST_SANS_STACK }}
+      
     >
       <label
         className="flex min-w-0 max-w-[200px] cursor-text items-center gap-6 text-secondary"
-        style={{ fontFamily: GEIST_SANS_STACK }}
+        
       >
         <Search aria-hidden className="size-14 shrink-0" />
         <span className="sr-only">Filter table and JSON results</span>
@@ -95,7 +95,7 @@ function ResultToolbar({
           placeholder="Filter"
           aria-label="Filter results"
           className="min-w-0 flex-1 border-0 bg-transparent p-0 text-label-small text-primary outline-none placeholder:text-secondary"
-          style={{ fontFamily: GEIST_SANS_STACK }}
+          
         />
       </label>
 
@@ -141,7 +141,7 @@ function ResultToolbar({
 
       <div
         className="flex items-center justify-end gap-8 text-caption tabular-nums text-secondary"
-        style={{ fontFamily: GEIST_SANS_STACK }}
+        
       >
         {truncated && (
           <span
@@ -175,7 +175,7 @@ function ResultToolbar({
             </span>
             {!isDuplicateServerTime(durationMs, serverElapsed) && serverElapsed && (
               <span
-                className="text-[10px] text-muted-foreground/80 font-mono"
+                className="text-[11px] text-muted-foreground/80 font-mono"
                 title={`Database server execution time: ${serverElapsed}${routeLabel ? ` via ${routeLabel}` : ""}`}
               >
                 (server: {serverElapsed})
@@ -192,7 +192,7 @@ function ResultToolbar({
             <span>{formatDuration(durationMs)}</span>
             {!isDuplicateServerTime(durationMs, serverElapsed) && serverElapsed && (
               <span
-                className="text-[10px] text-muted-foreground/80 font-mono"
+                className="text-[11px] text-muted-foreground/80 font-mono"
                 title={`Database server execution time: ${serverElapsed}${routeLabel ? ` via ${routeLabel}` : ""}`}
               >
                 (server: {serverElapsed})
@@ -262,7 +262,7 @@ export function WorkbookResultsPanel({
     return (
       <div
         className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas"
-        style={{ fontFamily: GEIST_SANS_STACK }}
+        
       >
         <div className="flex h-36 shrink-0 items-center justify-between border-b border-line px-10">
           <div className="flex items-center gap-8">
@@ -308,7 +308,7 @@ export function WorkbookResultsPanel({
   if (error) {
     return (
       <OverlayScrollArea className="h-full bg-canvas">
-        <div className="p-12" style={{ fontFamily: GEIST_SANS_STACK }}>
+        <div className="p-12" >
           <FormMessage>{error}</FormMessage>
         </div>
       </OverlayScrollArea>
@@ -326,7 +326,7 @@ export function WorkbookResultsPanel({
     return (
       <div
         className="flex h-full min-h-0 flex-col bg-canvas"
-        style={{ fontFamily: GEIST_SANS_STACK }}
+        
       >
         <ResultToolbar
           view="table"
@@ -350,7 +350,7 @@ export function WorkbookResultsPanel({
   return (
     <div
       className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas"
-      style={{ fontFamily: GEIST_SANS_STACK }}
+      
     >
       <ResultToolbar
         view={view}
@@ -402,7 +402,7 @@ export function WorkbookResultsPanel({
                   onRowLimitChange?.(nextLimit);
                   onRerunQuery(nextLimit);
                 }}
-                className="flex items-center gap-4 rounded-control border border-amber-500/40 bg-canvas px-8 py-2 text-[11px] font-medium text-amber-800 hover:bg-amber-500/15 dark:text-amber-200 transition-colors cursor-pointer shadow-2xs"
+                className="flex items-center gap-4 rounded-control border border-amber-500/40 bg-canvas px-8 py-2 text-[11px] font-medium text-amber-800 hover:bg-amber-500/15 dark:text-amber-200 transition-colors cursor-pointer"
               >
                 <span>
                   Increase to{" "}

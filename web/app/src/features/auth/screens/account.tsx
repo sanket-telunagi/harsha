@@ -92,9 +92,9 @@ export function AccountScreen() {
           <Notice title="Avatar updated">Your avatar preference is saved on this device.</Notice>
         )}
 
-        <section className="flex flex-col gap-12 rounded-[14px] border border-line bg-canvas p-16">
+        <section className="flex flex-col gap-12 rounded-xl border border-line bg-canvas p-16">
           <div className="flex items-center gap-16">
-            <div className="size-48 shrink-0 overflow-hidden rounded-[10px] border border-line bg-subtle">
+            <div className="size-48 shrink-0 overflow-hidden rounded-lg border border-line bg-subtle">
               <UserAvatar profile={profile} size={48} className="h-full w-full object-cover" />
             </div>
             <div className="min-w-0 flex flex-col gap-4">
@@ -115,7 +115,7 @@ export function AccountScreen() {
         </section>
 
         {/* Team Membership & Permissions Card */}
-        <section className="flex flex-col gap-14 rounded-[14px] border border-line bg-canvas p-16">
+        <section className="flex flex-col gap-14 rounded-xl border border-line bg-canvas p-16">
           <div className="flex flex-col gap-8 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex flex-col gap-4">
               <div className="flex items-center gap-8">
@@ -226,7 +226,7 @@ export function AccountScreen() {
           )}
         </section>
 
-        <section className="flex flex-col gap-14 rounded-[14px] border border-line bg-canvas p-16">
+        <section className="flex flex-col gap-14 rounded-xl border border-line bg-canvas p-16">
           <div className="flex flex-col gap-8 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h3 className="text-label-strong text-primary">Avatar</h3>
@@ -248,7 +248,7 @@ export function AccountScreen() {
           {profile.avatarType === "identicon" ? (
             <div className="flex flex-col gap-14 border-t border-line pt-12 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-16">
-                <div className="size-54 shrink-0 overflow-hidden rounded-[10px] border border-line bg-subtle">
+                <div className="size-54 shrink-0 overflow-hidden rounded-lg border border-line bg-subtle">
                   <UserAvatar profile={profile} size={54} className="h-full w-full" />
                 </div>
                 <div className="flex flex-col gap-4">
@@ -284,7 +284,7 @@ export function AccountScreen() {
           ) : (
             <div className="flex flex-col gap-12 border-t border-line pt-12 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-16">
-                <div className="size-54 shrink-0 overflow-hidden rounded-[10px] border border-line bg-subtle">
+                <div className="size-54 shrink-0 overflow-hidden rounded-lg border border-line bg-subtle">
                   {profile.avatarImageData ? (
                     <img
                       src={profile.avatarImageData}
@@ -329,7 +329,7 @@ export function AccountScreen() {
         </section>
 
         {email && (
-          <section className="flex flex-col gap-10 rounded-[14px] border border-line bg-canvas p-16">
+          <section className="flex flex-col gap-10 rounded-xl border border-line bg-canvas p-16">
             <h3 className="text-label-strong text-primary">Sign-in</h3>
             <TextField
               name="email"

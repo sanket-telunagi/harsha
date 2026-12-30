@@ -93,17 +93,17 @@ export function JsonTreeNode({
           type="button"
           onClick={handleCopyPath}
           title={`Copy JSONPath: ${currentPath}`}
-          className="ml-auto inline-flex items-center gap-2 rounded px-4 py-1 text-[10px] text-secondary/40 opacity-0 group-hover/leaf:opacity-100 hover:bg-subtle hover:text-primary transition-opacity"
+          className="ml-auto inline-flex items-center gap-2 rounded px-4 py-1 text-[11px] text-secondary/40 opacity-0 group-hover/leaf:opacity-100 hover:bg-subtle hover:text-primary transition-opacity"
         >
           {copiedPath ? (
             <>
               <Check className="size-10 text-emerald-500" />
-              <span className="text-emerald-500 font-mono text-[9px]">Copied!</span>
+              <span className="text-emerald-500 font-mono text-[11px]">Copied!</span>
             </>
           ) : (
             <>
               <Copy className="size-10" />
-              <span className="font-mono text-[9px]">{currentPath}</span>
+              <span className="font-mono text-[11px]">{currentPath}</span>
             </>
           )}
         </button>
@@ -142,17 +142,17 @@ export function JsonTreeNode({
           type="button"
           onClick={handleCopyPath}
           title={`Copy JSONPath: ${currentPath}`}
-          className="inline-flex items-center gap-2 rounded px-4 py-1 text-[10px] text-secondary/40 opacity-0 group-hover/branch:opacity-100 hover:bg-subtle hover:text-primary transition-opacity"
+          className="inline-flex items-center gap-2 rounded px-4 py-1 text-[11px] text-secondary/40 opacity-0 group-hover/branch:opacity-100 hover:bg-subtle hover:text-primary transition-opacity"
         >
           {copiedPath ? (
             <>
               <Check className="size-10 text-emerald-500" />
-              <span className="text-emerald-500 font-mono text-[9px]">Copied!</span>
+              <span className="text-emerald-500 font-mono text-[11px]">Copied!</span>
             </>
           ) : (
             <>
               <Copy className="size-10" />
-              <span className="font-mono text-[9px]">{currentPath}</span>
+              <span className="font-mono text-[11px]">{currentPath}</span>
             </>
           )}
         </button>
@@ -197,8 +197,8 @@ export function JsonTreeView({
   return (
     <OverlayScrollArea className={`flex-1 ${className}`} nativeScrollbars>
       <div
-        className="min-w-max py-6 px-4 text-[12px] leading-relaxed select-text"
-        style={{ fontFamily: GEIST_MONO_STACK }}
+        className="font-mono min-w-max py-6 px-4 text-[12px] leading-relaxed select-text"
+        
       >
         <JsonTreeNode
           key={query}

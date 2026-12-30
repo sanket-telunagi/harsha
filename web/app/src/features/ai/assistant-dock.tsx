@@ -1,3 +1,4 @@
+import "./openui.css";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ChevronRight,
@@ -483,8 +484,8 @@ export function AssistantDock({ onClose, userLabel }: { onClose: () => void; use
 
   return (
     <aside ref={dockRef} className="flex h-full min-h-0 w-full flex-col bg-canvas">
-      <header className="flex h-44 shrink-0 items-center gap-6 border-b border-line px-14 bg-canvas/80 backdrop-blur">
-        <div className="size-24 rounded-lg bg-subtle border border-line/60 flex items-center justify-center text-primary shadow-2xs shrink-0">
+      <header className="flex h-44 shrink-0 items-center gap-6 border-b border-line px-14 bg-canvas">
+        <div className="size-24 rounded-lg bg-subtle border border-line/60 flex items-center justify-center text-primary shrink-0">
           <Sparkles aria-hidden="true" className="size-13" />
         </div>
         <p className="min-w-0 flex-1 truncate text-sm font-semibold text-primary" title={title}>
@@ -676,7 +677,7 @@ export function AssistantDock({ onClose, userLabel }: { onClose: () => void; use
             <ConversationScrollButton />
           </Conversation>
 
-          <div className="shrink-0 border-t border-line/60 p-14 bg-canvas/80 backdrop-blur">
+          <div className="shrink-0 border-t border-line/60 p-14 bg-canvas">
             {error && (
               <Alert variant="destructive" className="mb-8 p-10">
                 <AlertDescription>{error}</AlertDescription>

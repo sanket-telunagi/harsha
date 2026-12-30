@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PromptDialog } from "@/components/ui/prompt-dialog";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import {
   Select,
@@ -272,6 +274,8 @@ export function Workbench({
   const [copiedResponse, setCopiedResponse] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [runnerOpen, setRunnerOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<{ key: string; current: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ key: string; label: string } | null>(null);
 
   useEffect(() => {
     if (externalRequest) {
@@ -835,7 +839,7 @@ export function Workbench({
                     className="flex min-w-0 flex-1 items-center gap-6 text-left"
                   >
                     <span
-                      className={`w-38 shrink-0 font-mono text-[10px] font-bold ${methodColorClass(op.method)}`}
+                      className={`w-38 shrink-0 font-mono text-[11px] font-bold ${methodColorClass(op.method)}`}
                     >
                       {op.method.toUpperCase()}
                     </span>
@@ -846,7 +850,7 @@ export function Workbench({
                       (scripts[op.key]?.preRequest?.trim() ||
                         scripts[op.key]?.postResponse?.trim()) && (
                         <span
-                          className="rounded bg-line/60 px-3 py-0.5 font-mono text-[9px] font-semibold text-secondary"
+                          className="rounded bg-line/60 px-3 py-0.5 font-mono text-[11px] font-semibold text-secondary"
                           title="Has pre/post scripts"
                         >
                           JS
@@ -858,8 +862,7 @@ export function Workbench({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        const next = window.prompt("Rename endpoint:", op.summary || op.path);
-                        if (next && next.trim()) onRenameOperation(op.key, next.trim());
+                        setRenameTarget({ key: op.key, current: op.summary || op.path });
                       }}
                       className="rounded p-1 text-secondary opacity-0 transition-opacity group-hover:opacity-100 hover:bg-canvas hover:text-primary"
                       title="Rename endpoint"
@@ -872,13 +875,10 @@ export function Workbench({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (
-                          window.confirm(
-                            `Delete ${op.method.toUpperCase()} ${op.path} from collection?`,
-                          )
-                        ) {
-                          onDeleteOperation(op.key);
-                        }
+                        setDeleteTarget({
+                          key: op.key,
+                          label: `${op.method.toUpperCase()} ${op.path}`,
+                        });
                       }}
                       className="rounded p-1 text-secondary opacity-0 transition-opacity group-hover:opacity-100 hover:bg-error/10 hover:text-error"
                       title="Delete endpoint"
@@ -911,7 +911,7 @@ export function Workbench({
                 onClick={() => setActiveTabId(tab.id)}
                 className="flex items-center gap-6"
               >
-                <span className={`font-mono text-[10px] font-bold ${methodColorClass(tab.method)}`}>
+                <span className={`font-mono text-[11px] font-bold ${methodColorClass(tab.method)}`}>
                   {tab.method}
                 </span>
                 <span className="max-w-140 truncate">{tab.title}</span>
@@ -966,14 +966,14 @@ export function Workbench({
               title="Click to rename request"
             />
             {activeRequest.operationKey && (
-              <span className="hidden font-mono text-[10px] text-secondary lg:inline">
+              <span className="hidden font-mono text-[11px] text-secondary lg:inline">
                 ID: {activeRequest.operationKey}
               </span>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-8">
             {activeRequest.isDirty && (
-              <Badge variant="warn" className="text-[10px]">
+              <Badge variant="warn" className="text-[11px]">
                 Unsaved
               </Badge>
             )}
@@ -1004,7 +1004,7 @@ export function Workbench({
           </div>
         </div>
         {/* Omnibar Address Bar */}
-        <div className="flex shrink-0 items-center gap-10 border-b border-line/70 bg-canvas/80 p-12 backdrop-blur-xs">
+        <div className="flex shrink-0 items-center gap-10 border-b border-line/70 bg-canvas p-12">
           {/* HTTP Method Dropdown (shadcn) */}
           <Select
             value={activeRequest.method}
@@ -1012,7 +1012,7 @@ export function Workbench({
           >
             <SelectTrigger
               className={cn(
-                "h-38 w-auto min-w-[110px] shrink-0 font-mono text-label font-bold rounded-xl border border-line/80 focus:border-line-focus shadow-2xs",
+                "h-38 w-auto min-w-[110px] shrink-0 font-mono text-label font-bold rounded-xl border border-line/80 focus:border-line-focus",
                 methodColorClass(activeRequest.method),
               )}
             >
@@ -1040,7 +1040,7 @@ export function Workbench({
               }
             >
               <SelectTrigger
-                className="relative h-38 max-w-180 sm:max-w-220 truncate rounded-xl border border-line/80 pl-28 pr-10 text-caption font-medium text-primary focus:border-line-focus shadow-2xs"
+                className="relative h-38 max-w-180 sm:max-w-220 truncate rounded-xl border border-line/80 pl-28 pr-10 text-caption font-medium text-primary focus:border-line-focus"
                 title="Select routing: Direct Egress Proxy or SSH Tunnel Target"
               >
                 <Waypoints
@@ -1103,7 +1103,7 @@ export function Workbench({
             {activeRequest.selectedRoute && activeRequest.selectedRoute !== "default" && (
               <Badge
                 variant="good"
-                className="hidden xl:inline-flex items-center gap-4 text-[10px]"
+                className="hidden xl:inline-flex items-center gap-4 text-[11px]"
               >
                 <span className="size-6 rounded-full bg-emerald-500 animate-pulse" />
                 <span>
@@ -1125,7 +1125,7 @@ export function Workbench({
                 void handleSend();
               }
             }}
-            className="h-38 min-w-0 flex-1 rounded-xl border border-line/80 bg-field/90 px-14 font-mono text-caption text-primary placeholder:text-secondary focus:border-line-focus focus:ring-2 focus:ring-line-focus/20 shadow-2xs focus:outline-none"
+            className="h-38 min-w-0 flex-1 rounded-xl border border-line/80 bg-field/90 px-14 font-mono text-caption text-primary placeholder:text-secondary focus:border-line-focus focus:ring-2 focus:ring-line-focus/20 focus:outline-none"
           />
 
           {isLoading ? (
@@ -1141,7 +1141,7 @@ export function Workbench({
             <button
               type="button"
               onClick={() => void handleSend()}
-              className="btn-gloss-primary flex h-38 items-center gap-6 rounded-xl px-18 text-label font-medium text-on-action shadow-xs focus:outline-none"
+              className="bg-action hover:bg-action-hover flex h-36 items-center gap-6 rounded-md px-16 text-label font-medium text-on-action transition-colors focus-visible:outline-2 focus-visible:outline-line-focus cursor-pointer"
             >
               <Send className="size-14" />
               Send
@@ -1152,7 +1152,7 @@ export function Workbench({
             <button
               type="button"
               onClick={handleSaveActiveRequest}
-              className={`flex h-36 items-center gap-6 rounded-input px-12 text-label font-medium transition-colors ${
+              className={`flex h-36 items-center gap-6 rounded-md px-12 text-label font-medium transition-colors ${
                 saveSuccess
                   ? "border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                   : secondaryButton
@@ -1182,7 +1182,7 @@ export function Workbench({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-8">
-            <span className="text-[10px]">
+            <span className="text-[11px]">
               Route:{" "}
               <strong className="font-medium text-primary">
                 {activeRequest.selectedRoute && activeRequest.selectedRoute !== "default"
@@ -1955,6 +1955,38 @@ export function Workbench({
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
+
+      <PromptDialog
+        open={renameTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null);
+        }}
+        title="Rename endpoint"
+        defaultValue={renameTarget?.current ?? ""}
+        placeholder="Endpoint name"
+        confirmLabel="Rename"
+        onSubmit={(next) => {
+          if (renameTarget && next.trim() && onRenameOperation) {
+            onRenameOperation(renameTarget.key, next.trim());
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={deleteTarget ? `Delete ${deleteTarget.label}?` : "Delete endpoint?"}
+        description="This removes the endpoint from the collection."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          if (deleteTarget && onDeleteOperation) {
+            onDeleteOperation(deleteTarget.key);
+          }
+        }}
+      />
 
       <RunnerDialog
         isOpen={runnerOpen}

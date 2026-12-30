@@ -36,7 +36,7 @@ export function CodeBlock({
   return (
     <div
       className={cn(
-        "my-12 overflow-hidden rounded-xl border border-line bg-subtle/40 shadow-2xs",
+        "my-12 overflow-hidden rounded-xl border border-line bg-subtle/40",
         className,
       )}
       {...props}

@@ -239,7 +239,7 @@ export function HttpRequesterWidget({
             </div>
             <div>
               <h4 className="font-semibold text-xs text-foreground leading-none">HTTP Requester</h4>
-              <p className="text-[10px] text-muted-foreground font-mono mt-2">{method} / REST</p>
+              <p className="text-[11px] text-muted-foreground font-mono mt-2">{method} / REST</p>
             </div>
           </div>
           <div className="flex items-center gap-6">
@@ -254,7 +254,7 @@ export function HttpRequesterWidget({
         </div>
 
         <div className="flex items-center justify-between gap-8">
-          <span className="text-[10px] font-mono text-muted-foreground">
+          <span className="text-[11px] font-mono text-muted-foreground">
             {response ? `${response.status} (${response.elapsedMs}ms)` : "Ready to send"}
           </span>
           <button
@@ -294,7 +294,7 @@ export function HttpRequesterWidget({
             <div>
               <div className="flex items-center gap-8">
                 <h3 className="font-bold text-sm text-foreground">API Client & Proxy Studio</h3>
-                <span className="px-6 py-0.5 rounded-full text-[10px] font-mono bg-blue-500/10 text-blue-600 border border-blue-500/20">
+                <span className="px-6 py-0.5 rounded-full text-[11px] font-mono bg-blue-500/10 text-blue-600 border border-blue-500/20">
                   Zero-CORS Proxy Active
                 </span>
               </div>

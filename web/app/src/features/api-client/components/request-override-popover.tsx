@@ -155,7 +155,7 @@ export function RequestOverridePopover({
         aria-label={`Configure retries and delay for ${request.name}`}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          "inline-flex h-20 shrink-0 items-center gap-4 rounded-control px-5 text-[10px] font-mono transition-all",
+          "inline-flex h-20 shrink-0 items-center gap-4 rounded-control px-5 text-[11px] font-mono transition-[color,background-color,border-color,opacity,transform]",
           hasOverride
             ? "border border-action/30 bg-action/10 text-action"
             : "text-secondary opacity-55 group-hover/row:opacity-100 focus-visible:opacity-100 hover:bg-subtle hover:text-primary",
@@ -179,7 +179,7 @@ export function RequestOverridePopover({
           <div className="flex min-w-0 items-center gap-6">
             <span
               className={cn(
-                "shrink-0 font-mono text-[10px] font-semibold",
+                "shrink-0 font-mono text-[11px] font-semibold",
                 METHOD_COLORS[request.method],
               )}
             >
@@ -191,7 +191,7 @@ export function RequestOverridePopover({
             <button
               type="button"
               onClick={() => onChange(request.id, null)}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-3 text-[10.5px] text-secondary hover:text-primary"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-3 text-[11px] text-secondary hover:text-primary"
             >
               <RotateCcw className="size-10" />
               Reset
@@ -203,7 +203,7 @@ export function RequestOverridePopover({
           <div className="space-y-4">
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-secondary">Retries on failure</span>
-              <span className="font-mono text-[10px] text-secondary/80">
+              <span className="font-mono text-[11px] text-secondary/80">
                 Global: {globalRetries}
               </span>
             </div>
@@ -229,7 +229,7 @@ export function RequestOverridePopover({
                       })
                     }
                     className={cn(
-                      "cursor-pointer rounded-control border px-6 py-3 font-mono text-[10px] transition-colors",
+                      "cursor-pointer rounded-control border px-6 py-3 font-mono text-[11px] transition-colors",
                       override?.retries === preset
                         ? "border-action/50 bg-action/10 font-semibold text-action"
                         : "border-line bg-field text-secondary hover:text-primary",
@@ -245,7 +245,7 @@ export function RequestOverridePopover({
           <div className="space-y-4">
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-secondary">Delay before request (ms)</span>
-              <span className="font-mono text-[10px] text-secondary/80">
+              <span className="font-mono text-[11px] text-secondary/80">
                 Global: {globalDelayMs}ms
               </span>
             </div>
@@ -276,7 +276,7 @@ export function RequestOverridePopover({
                       })
                     }
                     className={cn(
-                      "cursor-pointer rounded-control border px-6 py-3 font-mono text-[10px] transition-colors",
+                      "cursor-pointer rounded-control border px-6 py-3 font-mono text-[11px] transition-colors",
                       override?.delayMs === preset.value
                         ? "border-action/50 bg-action/10 font-semibold text-action"
                         : "border-line bg-field text-secondary hover:text-primary",
@@ -292,7 +292,7 @@ export function RequestOverridePopover({
           <label className="block space-y-4">
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-secondary">Retry backoff wait (ms)</span>
-              <span className="font-mono text-[10px] text-secondary/80">
+              <span className="font-mono text-[11px] text-secondary/80">
                 Global: {globalRetryDelayMs}ms
               </span>
             </div>

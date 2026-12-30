@@ -181,16 +181,16 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
       <div className="flex shrink-0 flex-wrap items-center gap-6 border-b border-white/10 bg-[#0f1624] px-10 py-6 text-caption">
         <div className="flex items-center gap-6">
           {live ? (
-            <span className="inline-flex items-center gap-5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-8 py-2 text-[10px] font-semibold text-emerald-300">
+            <span className="inline-flex items-center gap-5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-8 py-2 text-[11px] font-semibold text-emerald-300">
               <span className="loadtest-pulse size-6 rounded-full bg-emerald-400" />
               {paused ? "PAUSED" : "LIVE"}
             </span>
           ) : (
-            <span className="rounded-full border border-white/15 bg-white/5 px-8 py-2 text-[10px] font-semibold uppercase text-slate-300">
+            <span className="rounded-full border border-white/15 bg-white/5 px-8 py-2 text-[11px] font-semibold uppercase text-slate-300">
               {detail.run.state}
             </span>
           )}
-          <span className="font-mono text-[10.5px] tabular-nums text-slate-400">
+          <span className="font-mono text-[11px] tabular-nums text-slate-400">
             {filteredLines.length.toLocaleString()} / {lines.length.toLocaleString()}
           </span>
         </div>
@@ -211,7 +211,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
               aria-pressed={level === item.id}
               onClick={() => setLevel(item.id)}
               className={cn(
-                "cursor-pointer rounded border px-6 py-2 font-mono text-[10px] transition-colors",
+                "cursor-pointer rounded border px-6 py-2 font-mono text-[11px] transition-colors",
                 level === item.id
                   ? item.id === "err"
                     ? "border-rose-500/40 bg-rose-500/20 text-rose-200"
@@ -258,7 +258,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
               size="xs"
               aria-label={paused ? "Resume live log stream" : "Pause live log stream"}
               onClick={() => setPaused((p) => !p)}
-              className="h-22 border border-white/10 px-6 text-[10px] text-slate-300 hover:bg-white/10 hover:text-white"
+              className="h-22 border border-white/10 px-6 text-[11px] text-slate-300 hover:bg-white/10 hover:text-white"
             >
               {paused ? <Play className="size-10" /> : <Pause className="size-10" />}
               {paused ? "Resume" : "Pause"}
@@ -271,7 +271,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
             onClick={() => setWrap((w) => !w)}
             title="Toggle word wrap"
             className={cn(
-              "inline-flex h-22 cursor-pointer items-center gap-4 rounded border px-6 text-[10px] transition-colors",
+              "inline-flex h-22 cursor-pointer items-center gap-4 rounded border px-6 text-[11px] transition-colors",
               wrap
                 ? "border-white/20 bg-white/12 text-white"
                 : "border-transparent text-slate-400 hover:bg-white/8 hover:text-slate-200",
@@ -289,7 +289,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
             }}
             title="Follow newest output"
             className={cn(
-              "inline-flex h-22 cursor-pointer items-center gap-4 rounded border px-6 text-[10px] transition-colors",
+              "inline-flex h-22 cursor-pointer items-center gap-4 rounded border px-6 text-[11px] transition-colors",
               autoScroll
                 ? "border-emerald-500/35 bg-emerald-500/18 text-emerald-200"
                 : "border-transparent text-slate-400 hover:bg-white/8 hover:text-slate-200",
@@ -302,7 +302,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
             <Button
               variant="outline"
               size="xs"
-              className="h-22 border-white/15 bg-white/5 px-8 text-[10px] text-slate-200 hover:bg-white/10 hover:text-white"
+              className="h-22 border-white/15 bg-white/5 px-8 text-[11px] text-slate-200 hover:bg-white/10 hover:text-white"
               onClick={async () => {
                 await navigator.clipboard.writeText(rawText);
                 setCopied(true);
@@ -358,7 +358,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
                     style={{ height: `${ROW_HEIGHT}px`, lineHeight: `${ROW_HEIGHT}px` }}
                     className={cn("flex gap-10 hover:bg-white/[0.04]", lineClass(line))}
                   >
-                    <span className="w-36 shrink-0 select-none text-right text-[10px] tabular-nums text-slate-600">
+                    <span className="w-36 shrink-0 select-none text-right text-[11px] tabular-nums text-slate-600">
                       {idx + 1}
                     </span>
                     <span className="min-w-0 flex-1">{line || "\u00A0"}</span>
@@ -374,7 +374,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
         <button
           type="button"
           onClick={jumpToBottom}
-          className="absolute bottom-12 right-16 flex cursor-pointer items-center gap-5 rounded-full border border-sky-400/40 bg-sky-600/90 px-10 py-4 text-[10px] font-semibold text-white shadow-lg backdrop-blur-xs transition-colors hover:bg-sky-500"
+          className="absolute bottom-12 right-16 flex cursor-pointer items-center gap-5 rounded-full border border-sky-400/40 bg-sky-600/90 px-10 py-4 text-[11px] font-semibold text-white shadow-lg backdrop-blur-xs transition-colors hover:bg-sky-500"
         >
           <ArrowDown className="size-11" />
           Jump to latest

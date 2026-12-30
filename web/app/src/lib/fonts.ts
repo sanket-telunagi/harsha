@@ -91,7 +91,7 @@ export const FIRA_CODE_STACK =
   'var(--user-font-mono, "Fira Code", "Fira Code Variable", "Fira Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)';
 
 /**
- * Montserrat stack (geometric sans-serif bundled via @fontsource-variable/montserrat).
+ * Montserrat stack (geometric sans-serif; falls back to Inter when not locally installed).
  */
 export const MONTSERRAT_STACK =
   'var(--user-font-sans, "Montserrat Variable", "Montserrat", "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif)';

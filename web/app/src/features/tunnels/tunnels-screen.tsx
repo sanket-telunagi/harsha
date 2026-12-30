@@ -101,7 +101,7 @@ export function TunnelsScreen() {
       <div className="flex min-w-0 w-full flex-col gap-12 font-sans text-body text-primary antialiased">
         <header className="flex items-center justify-between gap-12">
           <div className="min-w-0">
-            <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-secondary">
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-secondary">
               Network <span className="px-3 text-cyan-600">/</span> Tunnels & Routing
             </p>
             <h1 className="mt-2 text-xl font-semibold tracking-tight text-primary">Tunnels</h1>
@@ -119,7 +119,7 @@ export function TunnelsScreen() {
             <TabsTrigger value="routing" className="gap-8">
               <span>Routing & Topology</span>
               {currentManaged.tunnels.length > 0 && (
-                <span className="inline-flex items-center justify-center rounded-full pastel-pill-cyan px-7 py-0.5 font-mono text-[10px] font-medium shadow-2xs">
+                <span className="inline-flex items-center justify-center rounded-full pastel-pill-cyan px-7 py-0.5 font-mono text-[11px] font-medium">
                   {currentManaged.tunnels.length}
                 </span>
               )}
@@ -128,7 +128,7 @@ export function TunnelsScreen() {
             <TabsTrigger value="requests" className="gap-8">
               <span>Requests</span>
               {pendingReviews > 0 && (
-                <span className="inline-flex items-center justify-center rounded-full pastel-pill-lavender px-7 py-0.5 font-mono text-[10px] font-medium shadow-2xs">
+                <span className="inline-flex items-center justify-center rounded-full pastel-pill-lavender px-7 py-0.5 font-mono text-[11px] font-medium">
                   {pendingReviews}
                 </span>
               )}

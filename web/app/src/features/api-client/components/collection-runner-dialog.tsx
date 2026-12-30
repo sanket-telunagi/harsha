@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -233,9 +234,9 @@ export function CollectionRunnerDialog({
                           disabled={runner.running}
                           onClick={() => runner.setMode(m.id)}
                           className={cn(
-                            "flex cursor-pointer items-center justify-center gap-5 rounded-control px-6 py-5 text-[11px] font-medium transition-all disabled:opacity-50",
+                            "flex cursor-pointer items-center justify-center gap-5 rounded-control px-6 py-5 text-[11px] font-medium transition-[color,background-color,border-color,opacity,transform] disabled:opacity-50",
                             active
-                              ? "bg-canvas text-primary shadow-2xs ring-1 ring-line/70"
+                              ? "bg-canvas text-primary ring-1 ring-line/70"
                               : "text-secondary hover:text-primary",
                           )}
                         >
@@ -275,7 +276,7 @@ export function CollectionRunnerDialog({
                       onClick={() => runner.setAdaptiveConcurrency(!runner.adaptiveConcurrency)}
                       title="Automatically tune concurrency in real time based on server latency and errors for fastest clean completion"
                       className={cn(
-                        "cursor-pointer rounded px-4 font-mono text-[9.5px] transition-colors disabled:opacity-40",
+                        "cursor-pointer rounded px-4 font-mono text-[11px] transition-colors disabled:opacity-40",
                         runner.adaptiveConcurrency && isParallel
                           ? "bg-action/12 font-semibold text-action"
                           : "text-secondary hover:text-primary",
@@ -314,7 +315,7 @@ export function CollectionRunnerDialog({
                     disabled={runner.running}
                     onClick={() => runner.setIterations(preset)}
                     className={cn(
-                      "flex-1 cursor-pointer rounded-control border py-2 font-mono text-[10px] transition-colors disabled:opacity-50",
+                      "flex-1 cursor-pointer rounded-control border py-2 font-mono text-[11px] transition-colors disabled:opacity-50",
                       runner.iterations === preset
                         ? "border-action/50 bg-action/10 font-semibold text-action"
                         : "border-line/80 bg-canvas text-secondary hover:text-primary",
@@ -376,7 +377,7 @@ export function CollectionRunnerDialog({
                   <div className="mt-8 space-y-8 text-[11px]">
                     <div className="grid grid-cols-2 gap-6">
                       <label className="space-y-3">
-                        <span className="text-[10.5px] text-secondary">Retry wait (ms)</span>
+                        <span className="text-[11px] text-secondary">Retry wait (ms)</span>
                         <RunnerNumberInput
                           min={0}
                           max={60000}
@@ -389,7 +390,7 @@ export function CollectionRunnerDialog({
                         />
                       </label>
                       <label className="space-y-3">
-                        <span className="text-[10.5px] text-secondary">Rate limit (req/s)</span>
+                        <span className="text-[11px] text-secondary">Rate limit (req/s)</span>
                         <RunnerNumberInput
                           min={0}
                           max={100000}
@@ -401,7 +402,7 @@ export function CollectionRunnerDialog({
                         />
                       </label>
                       <label className="space-y-3">
-                        <span className="text-[10.5px] text-secondary">Run delay (ms)</span>
+                        <span className="text-[11px] text-secondary">Run delay (ms)</span>
                         <RunnerNumberInput
                           min={0}
                           max={60000}
@@ -414,7 +415,7 @@ export function CollectionRunnerDialog({
                         />
                       </label>
                       <label className="space-y-3">
-                        <span className="text-[10.5px] text-secondary">Script timeout (ms)</span>
+                        <span className="text-[11px] text-secondary">Script timeout (ms)</span>
                         <RunnerNumberInput
                           min={500}
                           max={120000}
@@ -427,7 +428,7 @@ export function CollectionRunnerDialog({
                         />
                       </label>
                       <label className="space-y-3">
-                        <span className="text-[10.5px] text-secondary">Max iterations</span>
+                        <span className="text-[11px] text-secondary">Max iterations</span>
                         <RunnerNumberInput
                           min={1}
                           max={10_000_000}
@@ -440,7 +441,7 @@ export function CollectionRunnerDialog({
                         />
                       </label>
                       <label className="space-y-3">
-                        <span className="text-[10.5px] text-secondary">Max concurrency</span>
+                        <span className="text-[11px] text-secondary">Max concurrency</span>
                         <RunnerNumberInput
                           min={1}
                           max={5000}
@@ -458,7 +459,7 @@ export function CollectionRunnerDialog({
                       <div className="flex items-center justify-between gap-8">
                         <div>
                           <div className="text-primary">Stop iteration on failure</div>
-                          <div className="text-[10px] text-secondary">
+                          <div className="text-[11px] text-secondary">
                             Skip remaining steps in the failing iteration only
                           </div>
                         </div>
@@ -471,7 +472,7 @@ export function CollectionRunnerDialog({
                       <div className="flex items-center justify-between gap-8">
                         <div>
                           <div className="text-primary">Stop all runs on failure</div>
-                          <div className="text-[10px] text-secondary">
+                          <div className="text-[11px] text-secondary">
                             Global: abort entire runner across all iterations
                           </div>
                         </div>
@@ -536,7 +537,7 @@ export function CollectionRunnerDialog({
                         }}
                       />
                       {runner.dataFileName && (
-                        <div className="mt-4 truncate font-mono text-[10.5px] text-primary">
+                        <div className="mt-4 truncate font-mono text-[11px] text-primary">
                           {runner.dataFileName} ({runner.iterationData.length} rows)
                         </div>
                       )}
@@ -560,7 +561,7 @@ export function CollectionRunnerDialog({
                     <button
                       type="button"
                       onClick={runner.clearRequestOverrides}
-                      className="cursor-pointer font-mono text-[10px] text-action hover:underline"
+                      className="cursor-pointer font-mono text-[11px] text-action hover:underline"
                     >
                       {overrideCount} custom
                     </button>
@@ -597,7 +598,7 @@ export function CollectionRunnerDialog({
                         />
                         <span
                           className={cn(
-                            "w-32 shrink-0 font-mono text-[10px] font-semibold",
+                            "w-32 shrink-0 font-mono text-[11px] font-semibold",
                             METHOD_COLORS[req.method],
                           )}
                         >
@@ -727,7 +728,7 @@ export function CollectionRunnerDialog({
 
             {runner.runs.length > 0 && (
               <div className="flex items-center gap-6 overflow-x-auto border-b border-line/70 bg-subtle/15 px-14 py-5 [scrollbar-width:thin]">
-                <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-secondary">
+                <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-secondary">
                   Runs ({runner.runs.length})
                 </span>
                 {runner.runs.map((job) => {
@@ -758,7 +759,7 @@ export function CollectionRunnerDialog({
                         )}
                       />
                       <span className="max-w-[160px] truncate">{job.label}</span>
-                      <span className="font-mono text-[10px] tabular-nums opacity-80">
+                      <span className="font-mono text-[11px] tabular-nums opacity-80">
                         {job.completedCount}/{job.totalScheduled}
                       </span>
                     </button>
@@ -817,7 +818,7 @@ export function CollectionRunnerDialog({
                 <div className="h-3 w-full overflow-hidden rounded-full bg-subtle">
                   <div
                     className={cn(
-                      "h-full transition-all duration-150 ease-out",
+                      "h-full transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out",
                       runner.summary.failed > 0 ? "bg-rose-500" : "bg-emerald-500",
                     )}
                     style={{ width: `${runner.progressPct}%` }}
@@ -845,7 +846,7 @@ export function CollectionRunnerDialog({
                   >
                     <span>Runs</span>
                     {runner.completedCount > 0 && (
-                      <span className="font-mono text-[10px] text-secondary">
+                      <span className="font-mono text-[11px] text-secondary">
                         {runner.completedCount}
                       </span>
                     )}
@@ -856,7 +857,7 @@ export function CollectionRunnerDialog({
                   >
                     <span>Console</span>
                     {consoleCount > 0 && (
-                      <span className="font-mono text-[10px] text-secondary">{consoleCount}</span>
+                      <span className="font-mono text-[11px] text-secondary">{consoleCount}</span>
                     )}
                   </UiSdkTabsTab>
                   <UiSdkTabsTab
@@ -865,10 +866,10 @@ export function CollectionRunnerDialog({
                   >
                     <span>Variables</span>
                     {varChangesCount > 0 && (
-                      <span className="font-mono text-[10px] text-action">{varChangesCount}</span>
+                      <span className="font-mono text-[11px] text-action">{varChangesCount}</span>
                     )}
                   </UiSdkTabsTab>
-                  <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-all duration-150" />
+                  <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-[color,background-color,border-color,opacity,transform] duration-150" />
                 </UiSdkTabsList>
               </div>
 
@@ -878,7 +879,7 @@ export function CollectionRunnerDialog({
               >
                 {runner.summary.requests.length > 0 && (
                   <div className="mb-12 overflow-hidden rounded-control border border-line/80 bg-canvas">
-                    <div className="grid grid-cols-[1fr_54px_54px_54px_70px_70px] gap-6 border-b border-line/70 bg-subtle/30 px-10 py-5 text-[10.5px] font-medium text-secondary">
+                    <div className="grid grid-cols-[1fr_54px_54px_54px_70px_70px] gap-6 border-b border-line/70 bg-subtle/30 px-10 py-5 text-[11px] font-medium text-secondary">
                       <span>Endpoint</span>
                       <span className="text-right">Runs</span>
                       <span className="text-right">Pass</span>
@@ -895,7 +896,7 @@ export function CollectionRunnerDialog({
                           <div className="flex min-w-0 items-center gap-6">
                             <span
                               className={cn(
-                                "w-30 shrink-0 font-mono text-[10px] font-semibold",
+                                "w-30 shrink-0 font-mono text-[11px] font-semibold",
                                 METHOD_COLORS[stat.method],
                               )}
                             >
@@ -977,12 +978,12 @@ export function CollectionRunnerDialog({
               <div className="flex shrink-0 items-center justify-between gap-8 border-b border-line px-10 py-8">
                 <div className="min-w-0">
                   <div className="flex items-center gap-6 text-caption font-medium text-primary">
-                    <span className="font-mono text-[10px] text-secondary">
+                    <span className="font-mono text-[11px] text-secondary">
                       #{selectedResult.iteration}
                     </span>
                     <span
                       className={cn(
-                        "font-mono text-[10px] font-semibold",
+                        "font-mono text-[11px] font-semibold",
                         METHOD_COLORS[selectedResult.request.method],
                       )}
                     >
@@ -1007,6 +1008,16 @@ export function CollectionRunnerDialog({
           )}
         </div>
       </DialogContent>
+      <ConfirmDialog
+        open={Boolean(runner.pendingTrustPrompt)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) runner.resolveTrustPrompt(false);
+        }}
+        title="Trust shared collection scripts?"
+        description={`Collection "${runner.pendingTrustPrompt?.collectionName ?? ""}" is shared by another user and contains scripts. Grant this run access to vault secrets and pm.sendRequest?`}
+        confirmLabel="Trust & Run"
+        onConfirm={() => runner.resolveTrustPrompt(true)}
+      />
     </Dialog>
   );
 }

@@ -1,5 +1,4 @@
 import { fileURLToPath, URL } from "node:url";
-import stylex from "@stylexjs/unplugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -19,57 +18,6 @@ function sandboxWorkerCsp(): Plugin {
       });
     },
   };
-}
-
-function fixStylexWindowsPaths(): Plugin {
-  return {
-    name: "tester-fix-stylex-windows-paths",
-    transformIndexHtml: {
-      order: "post",
-      handler(html) {
-        return html
-          .replaceAll("\\@id\\virtual:stylex:runtime", "/@id/virtual:stylex:runtime")
-          .replaceAll("\\virtual:stylex.css", "/virtual:stylex.css");
-      },
-    },
-  };
-}
-
-function scopedStylexPlugin(): Plugin | Plugin[] {
-  const raw = stylex.vite();
-  const list = Array.isArray(raw) ? raw : [raw];
-  const transformFilter = {
-    id: {
-      include: /\.(?:[cm]?[jt]sx?|svelte)(?:\?.*)?$/,
-      exclude:
-        /node_modules[\\/](@tabler|lucide-react|@heroicons|monaco-editor|@duckdb|@sqlite\.org|@scalar|@blocknote|@puckeditor|@react-pdf|@fontsource|@codemirror|@lezer|@tanstack|uplot|yaml)/,
-    },
-    code: /@stylexjs\/stylex|['"]stylex['"]/,
-  };
-  const virtualFilter = { id: /virtual:stylex:/ };
-  return list.map((plugin) => {
-    if (!plugin) return plugin;
-    const wrapped: Plugin = { ...plugin };
-    if (typeof plugin.transform === "function") {
-      wrapped.transform = {
-        filter: transformFilter,
-        handler: plugin.transform,
-      };
-    }
-    if (typeof plugin.resolveId === "function") {
-      wrapped.resolveId = {
-        filter: virtualFilter,
-        handler: plugin.resolveId,
-      };
-    }
-    if (typeof plugin.load === "function") {
-      wrapped.load = {
-        filter: virtualFilter,
-        handler: plugin.load,
-      };
-    }
-    return wrapped;
-  });
 }
 
 function scopedTailwindPlugin(): Plugin | Plugin[] {
@@ -99,8 +47,6 @@ function scopedTailwindPlugin(): Plugin | Plugin[] {
 
 export default defineConfig({
   plugins: [
-    scopedStylexPlugin(),
-    fixStylexWindowsPaths(),
     react(),
     scopedTailwindPlugin(),
     sandboxWorkerCsp(),

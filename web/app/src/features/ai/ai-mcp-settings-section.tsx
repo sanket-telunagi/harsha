@@ -287,12 +287,12 @@ function AccessTokensPanel() {
                   <TableCell>
                     <div className="flex max-w-[280px] flex-wrap gap-4">
                       {t.scopes.slice(0, 4).map((s) => (
-                        <Badge key={s} variant="outline" className="text-[10px]">
+                        <Badge key={s} variant="outline" className="text-[11px]">
                           {s}
                         </Badge>
                       ))}
                       {t.scopes.length > 4 && (
-                        <Badge variant="secondary" className="text-[10px]">
+                        <Badge variant="secondary" className="text-[11px]">
                           +{t.scopes.length - 4}
                         </Badge>
                       )}
@@ -504,7 +504,7 @@ function InAppAssistantPanel({
               <CardTitle className="text-base">In-app assistant</CardTitle>
               <CardDescription>
                 Global agent across Tester. Open with{" "}
-                <kbd className="rounded border border-line bg-canvas px-4 py-1 font-mono text-[10px]">
+                <kbd className="rounded border border-line bg-canvas px-4 py-1 font-mono text-[11px]">
                   Ctrl+J
                 </kbd>{" "}
                 from any page. Drag the panel edge to resize on desktop.

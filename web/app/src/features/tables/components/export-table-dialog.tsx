@@ -144,7 +144,7 @@ export function ExportTableDialog({
                 }`}
               >
                 <span>{f.label}</span>
-                <span className="font-mono text-[10px] opacity-70">{f.ext}</span>
+                <span className="font-mono text-[11px] opacity-70">{f.ext}</span>
               </button>
             ))}
           </div>

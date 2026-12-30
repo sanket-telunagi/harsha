@@ -117,7 +117,7 @@ function renderNode(
       const maxHeight = typeof comp.args[2] === "number" ? comp.args[2] : 320;
 
       return (
-        <div key={key} style={{ maxHeight }} className="openui-table-container shadow-2xs">
+        <div key={key} style={{ maxHeight }} className="openui-table-container">
           <table className="openui-table">
             <thead>
               <tr>
@@ -190,7 +190,7 @@ function renderNode(
             {value}
           </div>
           {hint && (
-            <div className="text-[10px] text-[var(--openui-text-muted)] mt-3 truncate">{hint}</div>
+            <div className="text-[11px] text-[var(--openui-text-muted)] mt-3 truncate">{hint}</div>
           )}
         </div>
       );
@@ -291,7 +291,7 @@ function renderNode(
           key={key}
           type="button"
           className={cn(
-            "inline-flex items-center gap-6 rounded-lg px-12 py-7 text-xs font-semibold cursor-pointer transition-all active:scale-[0.98]",
+            "inline-flex items-center gap-6 rounded-lg px-12 py-7 text-xs font-semibold cursor-pointer transition-[color,background-color,border-color,opacity,transform] active:scale-[0.98]",
             btnClass,
           )}
           onClick={handleClick}
@@ -328,7 +328,7 @@ function renderNode(
           key={key}
           className="rounded-xl border border-[var(--openui-border)] bg-[var(--openui-subtle)] p-12 font-mono text-xs"
         >
-          <div className="text-[10px] text-[var(--openui-text-muted)] mb-6 font-semibold uppercase tracking-wider">
+          <div className="text-[11px] text-[var(--openui-text-muted)] mb-6 font-semibold uppercase tracking-wider">
             {language}
           </div>
           <pre className="overflow-x-auto whitespace-pre-wrap leading-relaxed text-[var(--openui-text)]">
@@ -540,7 +540,7 @@ function OpenUIInteractiveForm({
               type="submit"
               disabled={submitted}
               className={cn(
-                "openui-btn-primary rounded-lg px-14 py-7 text-xs font-semibold cursor-pointer transition-all",
+                "openui-btn-primary rounded-lg px-14 py-7 text-xs font-semibold cursor-pointer transition-[color,background-color,border-color,opacity,transform]",
                 submitted && "opacity-60 cursor-not-allowed",
               )}
             >

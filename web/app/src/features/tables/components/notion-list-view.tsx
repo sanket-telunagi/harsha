@@ -63,7 +63,7 @@ export function NotionListView({
                 <span className="truncate text-[13px] font-medium text-primary">
                   {title || <span className="text-secondary/50 italic">Untitled</span>}
                 </span>
-                <span className="opacity-0 group-hover:opacity-100 rounded border border-[var(--notion-border-strong)] bg-canvas px-6 py-1 text-[10px] font-semibold text-secondary transition-opacity">
+                <span className="opacity-0 group-hover:opacity-100 rounded border border-[var(--notion-border-strong)] bg-canvas px-6 py-1 text-[11px] font-semibold text-secondary transition-opacity">
                   OPEN ROW
                 </span>
               </div>

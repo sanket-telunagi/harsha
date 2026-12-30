@@ -136,7 +136,7 @@ export const AccordionTrigger = React.forwardRef<HTMLButtonElement, AccordionTri
           aria-expanded={itemContext.isOpen}
           onClick={handleClick}
           className={cn(
-            "flex flex-1 items-center justify-between py-16 text-label-strong font-medium text-primary transition-all hover:underline cursor-pointer [&[aria-expanded=true]>svg]:rotate-180",
+            "flex flex-1 items-center justify-between py-16 text-label-strong font-medium text-primary transition-colors hover:underline cursor-pointer [&[aria-expanded=true]>svg]:rotate-180",
             className,
           )}
           {...props}

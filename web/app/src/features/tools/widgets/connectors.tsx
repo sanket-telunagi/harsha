@@ -7,6 +7,7 @@
 import { AlertCircle, Check, Copy, Loader2, Pause, Play, Search } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { type ActionSpec, executeCustomTool, type JsonSchema } from "../api";
 import type { WidgetInstanceNode } from "../ast";
 import { useCurrentTool } from "../engine/current-tool";
@@ -236,19 +237,27 @@ export function ActionButtonWidget({ node }: ConnectorProps) {
   const spec = tool ? findSpec(tool.actionSpecs, action) : undefined;
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
   const [copied, setCopied] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const autoRanRef = useRef<string | null>(null);
   const label = String(node.config?.label ?? spec?.title ?? `Run ${action}`);
   const missing = tool !== null && action !== "run" && !tool.actions.includes(action);
   const autoRun = Boolean(node.config?.autoRun) && !spec?.destructive;
 
-  const onRun = useCallback(() => {
-    if (spec?.destructive && !window.confirm(`Run "${label}"? This action changes data.`)) return;
+  const executeRun = useCallback(() => {
     void run(action, {
       ...asObject(node.config?.parameters),
       ...collectParameters(spec?.inputSchema, formValues),
       ...boundParameters(inputs),
     });
-  }, [spec, label, run, action, node.config?.parameters, formValues, inputs]);
+  }, [spec, run, action, node.config?.parameters, formValues, inputs]);
+
+  const onRun = useCallback(() => {
+    if (spec?.destructive) {
+      setConfirmOpen(true);
+      return;
+    }
+    executeRun();
+  }, [spec, executeRun]);
 
   useEffect(() => {
     if (!autoRun || !tool || missing) return;
@@ -270,7 +279,7 @@ export function ActionButtonWidget({ node }: ConnectorProps) {
       node={node}
       title={label}
       badge={
-        <span className="text-[10px] font-mono px-6 py-1 rounded-full bg-subtle border border-line/70 text-muted-foreground">
+        <span className="text-[11px] font-mono px-6 py-1 rounded-full bg-subtle border border-line/70 text-muted-foreground">
           {action}
         </span>
       }
@@ -291,7 +300,7 @@ export function ActionButtonWidget({ node }: ConnectorProps) {
               onClick={onRun}
               disabled={state.running}
               data-testid={`action-button-${node.id}`}
-              className="inline-flex items-center gap-6 h-32 px-14 rounded-control bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 disabled:opacity-60 transition shadow-2xs"
+              className="inline-flex items-center gap-6 h-32 px-14 rounded-control bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 disabled:opacity-60 transition"
             >
               {state.running ? (
                 <Loader2 className="size-13 animate-spin" />
@@ -320,7 +329,7 @@ export function ActionButtonWidget({ node }: ConnectorProps) {
             type="button"
             onClick={handleCopyResult}
             title="Copy JSON result"
-            className="absolute right-6 top-6 inline-flex items-center gap-4 px-6 py-2 rounded border border-line bg-background text-[10px] text-muted-foreground hover:text-foreground transition"
+            className="absolute right-6 top-6 inline-flex items-center gap-4 px-6 py-2 rounded border border-line bg-background text-[11px] text-muted-foreground hover:text-foreground transition"
           >
             {copied ? <Check className="size-10 text-emerald-500" /> : <Copy className="size-10" />}
             {copied ? "Copied" : "Copy"}
@@ -330,6 +339,15 @@ export function ActionButtonWidget({ node }: ConnectorProps) {
           </pre>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={`Run "${label}"?`}
+        description="This action changes data."
+        confirmLabel="Run action"
+        destructive
+        onConfirm={executeRun}
+      />
     </Card>
   );
 }

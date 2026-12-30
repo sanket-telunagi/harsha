@@ -77,7 +77,7 @@ from server.auth.schemas import (
 )
 from server.auth.service import AuthService
 from server.auth.throttle import anonymize_client_ip
-from server.database.connection import open_connection
+from server.database.connection import borrow_read_connection, open_connection
 from server.errors import TesterError
 from server.paths import get_db_path
 
@@ -665,39 +665,39 @@ async def select_team_endpoint(
 @get("/api/auth/me", guards=[require_actor, require_scope("auth.me")])
 async def me_endpoint(request: Request[Any, Any, Any]) -> MeResponse:
     actor: Actor = request.scope["state"]["actor"]
-    conn = open_connection(get_db_path())
-    try:
-        teams = get_user_teams(conn, actor.user_id)
-        current_team = next(
-            (
-                TeamInfo(
-                    id=t["id"],
-                    name=t["name"],
-                    description=t["description"],
-                    role=t["role"],
-                )
-                for t in teams
-                if t["id"] == actor.team_id
-            ),
-            None,
-        )
-        from server.capabilities import effective_capabilities, load_capability_policies
+    from server.capabilities import (
+        _get_cached_capability_policies,
+        effective_capabilities,
+    )
 
-        policies = load_capability_policies(conn)
-        return MeResponse(
-            user=UserInfo(
-                id=actor.user_id,
-                email=actor.email,
-                full_name=actor.full_name,
-                platform_role=actor.platform_role,
-            ),
-            team=current_team,
-            credential=actor.credential,
-            scopes=sorted(actor.scopes),
-            capabilities=effective_capabilities(actor, policies),
-        )
-    finally:
-        conn.close()
+    with borrow_read_connection(get_db_path()) as conn:
+        teams = get_user_teams(conn, actor.user_id)
+    current_team = next(
+        (
+            TeamInfo(
+                id=t["id"],
+                name=t["name"],
+                description=t["description"],
+                role=t["role"],
+            )
+            for t in teams
+            if t["id"] == actor.team_id
+        ),
+        None,
+    )
+    policies = _get_cached_capability_policies()
+    return MeResponse(
+        user=UserInfo(
+            id=actor.user_id,
+            email=actor.email,
+            full_name=actor.full_name,
+            platform_role=actor.platform_role,
+        ),
+        team=current_team,
+        credential=actor.credential,
+        scopes=sorted(actor.scopes),
+        capabilities=effective_capabilities(actor, policies),
+    )
 
 
 @post("/api/access-tokens", guards=[web_client_guard, require_session_actor])

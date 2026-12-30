@@ -1,3 +1,4 @@
+import type * as monacoNs from "monaco-editor";
 import { useFontSettings } from "../../../lib/font-settings";
 import "@/features/databases/monaco-setup";
 import Editor, { type OnMount } from "@monaco-editor/react";
@@ -107,7 +108,7 @@ function attachVariables(
     refreshTimer = window.setTimeout(runRefresh, DECORATION_DEBOUNCE_MS);
   };
   const hover = monaco.languages.registerHoverProvider("*", {
-    provideHover: (model, position) => {
+    provideHover: (model: monacoNs.editor.ITextModel, position: monacoNs.Position) => {
       const resolve = resolver.current;
       if (!resolve || model !== editor.getModel()) return null;
       const offset = model.getOffsetAt(position);
@@ -148,7 +149,7 @@ function attachVariables(
   const change = editor.onDidChangeModelContent(scheduleRefresh);
   const completion = monaco.languages.registerCompletionItemProvider("*", {
     triggerCharacters: ["{"],
-    provideCompletionItems(model, position) {
+    provideCompletionItems(model: monacoNs.editor.ITextModel, position: monacoNs.Position) {
       if (model !== editor.getModel() || !resolver.current) return { suggestions: [] };
       const lineBefore = model.getValueInRange({
         startLineNumber: position.lineNumber,
@@ -190,7 +191,7 @@ function attachVariables(
   });
   const scriptCompletion = monaco.languages.registerCompletionItemProvider("javascript", {
     triggerCharacters: ['"', "'"],
-    provideCompletionItems(model, position) {
+    provideCompletionItems(model: monacoNs.editor.ITextModel, position: monacoNs.Position) {
       if (model !== editor.getModel()) return { suggestions: [] };
       const lineBefore = model.getValueInRange({
         startLineNumber: position.lineNumber,
@@ -387,7 +388,7 @@ function completionKind(monaco: Monaco, kind: "method" | "property" | "snippet")
 
   const scriptApiCompletion = monaco.languages.registerCompletionItemProvider("javascript", {
     triggerCharacters: ["."],
-    provideCompletionItems(model, position) {
+    provideCompletionItems(model: monacoNs.editor.ITextModel, position: monacoNs.Position) {
       if (model !== editor.getModel()) return { suggestions: [] };
       const lineBefore = model.getValueInRange({
         startLineNumber: position.lineNumber,

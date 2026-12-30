@@ -1,112 +1,11 @@
-import { Badge } from "@astryxdesign/core/Badge";
-import { Button } from "@astryxdesign/core/Button";
-import { Icon } from "@astryxdesign/core/Icon";
-import { Stack, StackItem } from "@astryxdesign/core/Layout";
-import { List, ListItem } from "@astryxdesign/core/List";
-import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import {
-  ExclamationTriangleIcon,
-  InformationCircleIcon,
-  XCircleIcon,
-} from "@heroicons/react/24/outline";
-import * as stylex from "@stylexjs/stylex";
+import { AlertTriangle, Info, XCircle } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { IdeFile, IdeFileMetrics, IdeProblem, IdeTerminalLine } from "./workspace-files";
 
 export type BottomPanelTab = "terminal" | "problems" | "output" | "debug";
-
-const styles = stylex.create({
-  root: {
-    display: "flex",
-    flexDirection: "column",
-    height: "100%",
-    minHeight: 0,
-    backgroundColor: colorVars["--color-background-surface"],
-  },
-  header: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingInlineEnd: spacingVars["--spacing-3"],
-    borderBottomWidth: "1px",
-    borderBottomStyle: "solid",
-    borderBottomColor: colorVars["--color-border"],
-    flexShrink: 0,
-  },
-  headerActions: {
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-  },
-  body: {
-    flex: 1,
-    minHeight: 0,
-    overflowY: "auto",
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-3"],
-  },
-  terminalLog: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "2px",
-    fontFamily: "var(--font-family-code)",
-    fontSize: "12px",
-    lineHeight: 1.5,
-  },
-  terminalPromptRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    marginTop: spacingVars["--spacing-1"],
-    fontFamily: "var(--font-family-code)",
-    fontSize: "12px",
-  },
-  promptSymbol: {
-    color: colorVars["--color-text-accent"],
-    fontWeight: 600,
-    userSelect: "none",
-  },
-  promptInput: {
-    flex: 1,
-    minWidth: 0,
-    backgroundColor: "transparent",
-    borderWidth: 0,
-    outline: "none",
-    color: colorVars["--color-text-primary"],
-    fontFamily: "var(--font-family-code)",
-    fontSize: "12px",
-  },
-  lineCommand: {
-    color: colorVars["--color-text-primary"],
-    fontWeight: 600,
-  },
-  lineStdout: {
-    color: colorVars["--color-text-primary"],
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-word",
-  },
-  lineStderr: {
-    color: colorVars["--color-text-error"],
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-word",
-  },
-  lineInfo: {
-    color: colorVars["--color-text-secondary"],
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-word",
-  },
-  lineSuccess: {
-    color: colorVars["--color-text-success"],
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-word",
-  },
-  emptyState: {
-    paddingBlock: spacingVars["--spacing-3"],
-  },
-});
 
 export interface IdeBottomPanelProps {
   activeTab: BottomPanelTab;
@@ -125,6 +24,14 @@ export interface IdeBottomPanelProps {
   onSelectProblem: (problem: IdeProblem) => void;
   onRunActiveFile: () => void;
 }
+
+const LINE_COLORS: Record<IdeTerminalLine["kind"], string> = {
+  command: "font-semibold text-primary",
+  stdout: "text-primary",
+  stderr: "text-line-error",
+  info: "text-secondary",
+  success: "text-emerald-600 dark:text-emerald-400",
+};
 
 export function IdeBottomPanel({
   activeTab,
@@ -193,75 +100,102 @@ export function IdeBottomPanel({
     }
   };
 
-  const lineStyleFor = (kind: IdeTerminalLine["kind"]) => {
-    switch (kind) {
-      case "command":
-        return styles.lineCommand;
-      case "stderr":
-        return styles.lineStderr;
-      case "info":
-        return styles.lineInfo;
-      case "success":
-        return styles.lineSuccess;
-      default:
-        return styles.lineStdout;
-    }
-  };
-
   const errorCount = problems.filter((p) => p.severity === "error").length;
 
-  return (
-    <div {...stylex.props(styles.root)}>
-      <div {...stylex.props(styles.header)}>
-        <TabList
-          value={activeTab}
-          onChange={(val) => onTabChange(val as BottomPanelTab)}
-          size="sm"
-          hasDivider={false}
-        >
-          <Tab label="Terminal" value="terminal" />
-          <Tab
-            label={problems.length > 0 ? `Problems (${problems.length})` : "Problems"}
-            value="problems"
-          />
-          <Tab label="Output" value="output" />
-          <Tab label="Debug" value="debug" />
-        </TabList>
+  const tabs: Array<{ id: BottomPanelTab; label: string }> = [
+    { id: "terminal", label: "Terminal" },
+    { id: "problems", label: problems.length > 0 ? `Problems (${problems.length})` : "Problems" },
+    { id: "output", label: "Output" },
+    { id: "debug", label: "Debug" },
+  ];
 
-        <div {...stylex.props(styles.headerActions)}>
-          {errorCount > 0 ? (
-            <Badge label={`${errorCount} error${errorCount === 1 ? "" : "s"}`} variant="error" />
-          ) : null}
-          {activeTab === "terminal" ? (
+  const metaItems: Array<{ label: string; value: string }> = [
+    { label: "Active File", value: activeFile ? activeFile.path : "None" },
+    { label: "Cursor", value: `Ln ${cursor.line}, Col ${cursor.column}` },
+    { label: "Language", value: activeMetrics ? activeMetrics.languageLabel : "—" },
+    { label: "Open Tabs", value: String(openTabsCount) },
+    { label: "Unsaved Files", value: String(dirtyCount) },
+    { label: "Diagnostics", value: String(problems.length) },
+    { label: "Hooks Detected", value: activeMetrics ? activeMetrics.hooksSummary : "None" },
+    {
+      label: "Module State",
+      value: activeFile
+        ? activeFile.content !== activeFile.savedContent
+          ? "Modified (Unsaved)"
+          : "Clean (Saved)"
+        : "Idle",
+    },
+  ];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-field">
+      <div className="flex h-32 shrink-0 items-center justify-between border-b border-line px-10">
+        <div role="tablist" className="flex h-full items-center gap-12">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onTabChange(tab.id)}
+                className={cn(
+                  "inline-flex h-full items-center border-b-2 px-2 text-label transition-colors cursor-pointer",
+                  active
+                    ? "border-primary font-semibold text-primary"
+                    : "border-transparent text-secondary hover:text-primary",
+                )}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-6">
+          {errorCount > 0 && (
+            <Badge variant="bad">
+              {errorCount} error{errorCount === 1 ? "" : "s"}
+            </Badge>
+          )}
+          {activeTab === "terminal" && (
             <>
-              <Button label="Run File" size="sm" variant="secondary" onClick={onRunActiveFile} />
-              <Button label="Clear" size="sm" variant="ghost" onClick={onClearTerminal} />
+              <Button size="xs" variant="secondary" onClick={onRunActiveFile}>
+                Run File
+              </Button>
+              <Button size="xs" variant="ghost" onClick={onClearTerminal}>
+                Clear
+              </Button>
             </>
-          ) : null}
-          {activeTab === "output" ? (
-            <Button label="Clear" size="sm" variant="ghost" onClick={onClearOutput} />
-          ) : null}
+          )}
+          {activeTab === "output" && (
+            <Button size="xs" variant="ghost" onClick={onClearOutput}>
+              Clear
+            </Button>
+          )}
         </div>
       </div>
 
       <div
         ref={bodyRef}
-        {...stylex.props(styles.body)}
+        className="min-h-0 flex-1 overflow-y-auto px-12 py-8"
         onClick={() => {
-          if (activeTab === "terminal") {
-            inputRef.current?.focus();
-          }
+          if (activeTab === "terminal") inputRef.current?.focus();
         }}
       >
-        {activeTab === "terminal" ? (
-          <div {...stylex.props(styles.terminalLog)}>
+        {activeTab === "terminal" && (
+          <div className="flex flex-col gap-2 font-mono text-[12px] leading-[18px]">
             {terminalLines.map((line) => (
-              <div key={line.id} {...stylex.props(lineStyleFor(line.kind))}>
+              <div
+                key={line.id}
+                className={cn("whitespace-pre-wrap break-words", LINE_COLORS[line.kind])}
+              >
                 {line.text}
               </div>
             ))}
-            <div {...stylex.props(styles.terminalPromptRow)}>
-              <span {...stylex.props(styles.promptSymbol)}>$</span>
+            <div className="mt-4 flex items-center gap-6 font-mono text-[12px]">
+              <span className="select-none font-semibold text-primary">$</span>
               <input
                 ref={inputRef}
                 aria-label="IDE terminal command input"
@@ -272,100 +206,72 @@ export function IdeBottomPanel({
                 placeholder="Type a command (help, ls, cat, run, open, status, clear)…"
                 spellCheck={false}
                 autoComplete="off"
-                {...stylex.props(styles.promptInput)}
+                className="min-w-0 flex-1 border-0 bg-transparent font-mono text-[12px] text-primary placeholder:text-placeholder outline-none"
               />
             </div>
           </div>
-        ) : null}
+        )}
 
-        {activeTab === "problems" ? (
-          problems.length === 0 ? (
-            <div {...stylex.props(styles.emptyState)}>
-              <Text type="supporting" color="secondary">
-                No problems have been detected in the workspace.
-              </Text>
-            </div>
+        {activeTab === "problems" &&
+          (problems.length === 0 ? (
+            <p className="py-8 text-caption text-secondary">
+              No problems have been detected in the workspace.
+            </p>
           ) : (
-            <List density="compact" edge="flush">
-              {problems.map((problem, idx) => {
-                const icon =
-                  problem.severity === "error"
-                    ? XCircleIcon
-                    : problem.severity === "warning"
-                      ? ExclamationTriangleIcon
-                      : InformationCircleIcon;
-                const color =
-                  problem.severity === "error"
-                    ? "error"
-                    : problem.severity === "warning"
-                      ? "warning"
-                      : "secondary";
-                return (
-                  <ListItem
-                    key={`${problem.filePath}:${problem.line}:${problem.column}:${idx}`}
-                    label={problem.message}
-                    startContent={<Icon icon={icon} size="xsm" color={color} />}
-                    endContent={
-                      <Text type="supporting" color="secondary" maxLines={1}>
-                        {problem.filePath}:{problem.line}:{problem.column}
-                      </Text>
-                    }
-                    onClick={() => onSelectProblem(problem)}
-                  />
-                );
-              })}
-            </List>
-          )
-        ) : null}
+            <div className="flex flex-col">
+              {problems.map((problem, idx) => (
+                <button
+                  key={`${problem.filePath}:${problem.line}:${problem.column}:${idx}`}
+                  type="button"
+                  onClick={() => onSelectProblem(problem)}
+                  className="flex items-center gap-8 rounded-md px-6 py-4 text-left text-caption hover:bg-subtle cursor-pointer"
+                >
+                  {problem.severity === "error" ? (
+                    <XCircle className="size-13 shrink-0 text-line-error" />
+                  ) : problem.severity === "warning" ? (
+                    <AlertTriangle className="size-13 shrink-0 text-amber-500" />
+                  ) : (
+                    <Info className="size-13 shrink-0 text-secondary" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-primary">{problem.message}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-secondary tabular-nums">
+                    {problem.filePath}:{problem.line}:{problem.column}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ))}
 
-        {activeTab === "output" ? (
-          outputLines.length === 0 ? (
-            <div {...stylex.props(styles.emptyState)}>
-              <Text type="supporting" color="secondary">
-                No IDE output logged yet.
-              </Text>
-            </div>
+        {activeTab === "output" &&
+          (outputLines.length === 0 ? (
+            <p className="py-8 text-caption text-secondary">No IDE output logged yet.</p>
           ) : (
-            <div {...stylex.props(styles.terminalLog)}>
+            <div className="flex flex-col gap-2 font-mono text-[12px] leading-[18px]">
               {outputLines.map((line) => (
-                <div key={line.id} {...stylex.props(lineStyleFor(line.kind))}>
+                <div
+                  key={line.id}
+                  className={cn("whitespace-pre-wrap break-words", LINE_COLORS[line.kind])}
+                >
                   {line.text}
                 </div>
               ))}
             </div>
-          )
-        ) : null}
+          ))}
 
-        {activeTab === "debug" ? (
-          <Stack direction="vertical" gap={2}>
-            <StackItem>
-              <MetadataList columns="multi">
-                <MetadataListItem label="Active File">
-                  {activeFile ? activeFile.path : "None"}
-                </MetadataListItem>
-                <MetadataListItem label="Cursor">
-                  Ln {cursor.line}, Col {cursor.column}
-                </MetadataListItem>
-                <MetadataListItem label="Language">
-                  {activeMetrics ? activeMetrics.languageLabel : "—"}
-                </MetadataListItem>
-                <MetadataListItem label="Open Tabs">{String(openTabsCount)}</MetadataListItem>
-                <MetadataListItem label="Unsaved Files">{String(dirtyCount)}</MetadataListItem>
-                <MetadataListItem label="Diagnostics">{String(problems.length)}</MetadataListItem>
-                <MetadataListItem label="Hooks Detected">
-                  {activeMetrics ? activeMetrics.hooksSummary : "None"}
-                </MetadataListItem>
-                <MetadataListItem label="Module State">
-                  {activeFile
-                    ? activeFile.content !== activeFile.savedContent
-                      ? "Modified (Unsaved)"
-                      : "Clean (Saved)"
-                    : "Idle"}
-                </MetadataListItem>
-              </MetadataList>
-            </StackItem>
-          </Stack>
-        ) : null}
+        {activeTab === "debug" && (
+          <dl className="grid grid-cols-2 gap-x-20 gap-y-8 sm:grid-cols-4">
+            {metaItems.map((item) => (
+              <div key={item.label} className="min-w-0">
+                <dt className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+                  {item.label}
+                </dt>
+                <dd className="mt-2 truncate font-mono text-[12px] text-primary tabular-nums">
+                  {item.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
       </div>
     </div>
   );

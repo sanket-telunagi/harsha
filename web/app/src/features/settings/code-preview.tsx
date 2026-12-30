@@ -203,7 +203,7 @@ export function CodePreview({
   };
 
   return (
-    <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden transition-all duration-150">
+    <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden transition-[color,background-color,border-color,opacity,transform] duration-150">
       {/* Editor Window Header */}
       <div className="flex items-center justify-between px-16 py-8 border-b border-border bg-subtle/40">
         <div className="flex items-center gap-10">

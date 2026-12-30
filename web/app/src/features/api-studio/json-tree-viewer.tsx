@@ -228,17 +228,17 @@ export function JsonTreeNode({
             type="button"
             onClick={handleCopyPath}
             title={`Copy JSONPath: ${currentPath}`}
-            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[10px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
+            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[11px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
           >
             {copiedPath ? (
               <>
                 <Check className="size-10 text-emerald-500" />
-                <span className="text-emerald-500 font-mono text-[9px]">Copied!</span>
+                <span className="text-emerald-500 font-mono text-[11px]">Copied!</span>
               </>
             ) : (
               <>
                 <Copy className="size-10" />
-                <span className="font-mono text-[9px]">{currentPath}</span>
+                <span className="font-mono text-[11px]">{currentPath}</span>
               </>
             )}
           </button>
@@ -246,17 +246,17 @@ export function JsonTreeNode({
             type="button"
             onClick={handleCopyValue}
             title="Copy value"
-            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[10px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
+            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[11px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
           >
             {copiedVal ? (
               <>
                 <Check className="size-10 text-emerald-500" />
-                <span className="text-emerald-500 font-mono text-[9px]">Copied!</span>
+                <span className="text-emerald-500 font-mono text-[11px]">Copied!</span>
               </>
             ) : (
               <>
                 <Copy className="size-10" />
-                <span className="font-mono text-[9px]">val</span>
+                <span className="font-mono text-[11px]">val</span>
               </>
             )}
           </button>
@@ -305,17 +305,17 @@ export function JsonTreeNode({
             type="button"
             onClick={handleCopyPath}
             title={`Copy JSONPath: ${currentPath}`}
-            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[10px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
+            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[11px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
           >
             {copiedPath ? (
               <>
                 <Check className="size-10 text-emerald-500" />
-                <span className="text-emerald-500 font-mono text-[9px]">Copied!</span>
+                <span className="text-emerald-500 font-mono text-[11px]">Copied!</span>
               </>
             ) : (
               <>
                 <Copy className="size-10" />
-                <span className="font-mono text-[9px]">{currentPath}</span>
+                <span className="font-mono text-[11px]">{currentPath}</span>
               </>
             )}
           </button>
@@ -323,17 +323,17 @@ export function JsonTreeNode({
             type="button"
             onClick={handleCopyValue}
             title="Copy JSON"
-            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[10px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
+            className="inline-flex items-center gap-2 rounded px-4 py-1 text-[11px] text-secondary/60 hover:text-primary bg-canvas border border-line hover:bg-subtle transition-colors"
           >
             {copiedVal ? (
               <>
                 <Check className="size-10 text-emerald-500" />
-                <span className="text-emerald-500 font-mono text-[9px]">Copied!</span>
+                <span className="text-emerald-500 font-mono text-[11px]">Copied!</span>
               </>
             ) : (
               <>
                 <Copy className="size-10" />
-                <span className="font-mono text-[9px]">json</span>
+                <span className="font-mono text-[11px]">json</span>
               </>
             )}
           </button>
@@ -461,7 +461,7 @@ function VirtualizedJsonArrayView({
       ref={scrollContainerRef}
       onScroll={handleScroll}
       className="flex-1 overflow-auto p-8 leading-relaxed font-mono select-text"
-      style={{ fontFamily: GEIST_MONO_STACK }}
+      
     >
       <div className="text-[12px] font-medium text-secondary/70">
         <span className="text-secondary">[</span>
@@ -648,10 +648,10 @@ function JsonTableView({
     if (isArrayOfObjects) {
       return (
         <OverlayScrollArea className="flex-1" nativeScrollbars>
-          <div className="min-w-max p-8 text-[11px]" style={{ fontFamily: GEIST_MONO_STACK }}>
+          <div className="min-w-max p-8 font-mono text-[12px]">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-line bg-subtle/50 text-[10px] font-semibold text-secondary uppercase tracking-wider">
+                <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
                   <th className="p-4 w-32 text-center text-secondary/60">#</th>
                   {columns.map((col) => (
                     <th key={col} className={`p-6 ${KEY_CLASS}`}>
@@ -663,7 +663,7 @@ function JsonTableView({
               <tbody className="divide-y divide-line/40">
                 {arrayRows.map(({ index, row }) => (
                   <tr key={index} className="hover:bg-subtle/40 transition-colors">
-                    <td className="p-4 text-center text-secondary/50 font-mono text-[10px]">
+                    <td className="p-4 text-center text-secondary/50 font-mono text-[11px]">
                       {index}
                     </td>
                     {columns.map((col) => {
@@ -687,10 +687,10 @@ function JsonTableView({
   if (isObj) {
     return (
       <OverlayScrollArea className="flex-1" nativeScrollbars>
-        <div className="p-8 text-[11px]" style={{ fontFamily: GEIST_MONO_STACK }}>
+        <div className="p-8 font-mono text-[12px]">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="border-b border-line bg-subtle/50 text-[10px] font-semibold text-secondary uppercase tracking-wider">
+              <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
                 <th className="p-6 w-160 font-medium text-primary">Key</th>
                 <th className="p-6 font-medium text-primary">Value</th>
               </tr>
@@ -793,13 +793,13 @@ function SyntaxHighlightedJson({ text, query }: { text: string; query: string })
     <OverlayScrollArea className="flex-1" nativeScrollbars>
       <div
         className="p-8 font-mono text-[11px] leading-relaxed select-text"
-        style={{ fontFamily: GEIST_MONO_STACK }}
+        
       >
         <table className="border-collapse">
           <tbody>
             {lines.map((line, idx) => (
               <tr key={idx} className="hover:bg-subtle/30">
-                <td className="select-none pr-12 text-secondary/40 text-right w-36 font-mono text-[10px] tabular-nums">
+                <td className="select-none pr-12 text-secondary/40 text-right w-36 font-mono text-[11px] tabular-nums">
                   {idx + 1}
                 </td>
                 <td className="whitespace-pre break-all">{renderTokenizedLine(line)}</td>
@@ -983,7 +983,7 @@ export function JsonTreeViewer({
   return (
     <div
       className={`flex flex-col h-full min-h-0 bg-canvas border border-line rounded-control ${className}`}
-      style={{ fontFamily: GEIST_SANS_STACK }}
+      
     >
       {/* Top Action Header Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-6 border-b border-line px-8 py-5 bg-subtle/30 text-caption">
@@ -996,7 +996,7 @@ export function JsonTreeViewer({
               placeholder="Fuzzy search keys, values, or JSONPath…"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              className="w-full h-24 pl-22 pr-20 text-[11px] rounded-input border border-line bg-field text-primary placeholder:text-secondary/60 focus-visible:outline-2 focus-visible:outline-line-focus font-sans"
+              className="w-full h-24 pl-22 pr-20 text-[11px] rounded-md border border-line bg-field text-primary placeholder:text-secondary/60 focus-visible:outline-2 focus-visible:outline-line-focus font-sans"
             />
             {filter && (
               <button
@@ -1015,7 +1015,7 @@ export function JsonTreeViewer({
               role="status"
               aria-live="polite"
               title={searchError ?? "Fuzzy matches allow gaps between query characters."}
-              className={`rounded px-4 py-1 font-mono text-[9px] font-medium shrink-0 ${
+              className={`rounded px-4 py-1 font-mono text-[11px] font-medium shrink-0 ${
                 searchError
                   ? "bg-error/10 text-error"
                   : "bg-indigo-500/10 text-indigo-500 dark:bg-indigo-500/20 dark:text-indigo-400"
@@ -1033,7 +1033,7 @@ export function JsonTreeViewer({
         </div>
 
         {/* Center: View Mode Toggles (Tree | Table | Raw) */}
-        <div className="flex items-center rounded-control border border-line bg-subtle/40 p-1 text-[10px]">
+        <div className="flex items-center rounded-control border border-line bg-subtle/40 p-1 text-[11px]">
           <button
             type="button"
             onClick={() => setViewMode("tree")}
@@ -1081,7 +1081,7 @@ export function JsonTreeViewer({
 
         {/* Right: Expand / Collapse / Copy Controls */}
         <div className="flex items-center gap-4">
-          <span className="font-mono text-[10px] text-secondary shrink-0 hidden sm:inline">
+          <span className="font-mono text-[11px] text-secondary shrink-0 hidden sm:inline">
             {metaSummary}
           </span>
 
@@ -1091,7 +1091,7 @@ export function JsonTreeViewer({
                 type="button"
                 onClick={expandAll}
                 title="Expand All"
-                className="h-24 px-6 text-[10px] text-secondary hover:text-primary rounded border border-line bg-canvas flex items-center gap-3 hover:bg-subtle transition-colors"
+                className="h-24 px-6 text-[11px] text-secondary hover:text-primary rounded border border-line bg-canvas flex items-center gap-3 hover:bg-subtle transition-colors"
               >
                 <Maximize2 className="size-11" />
                 <span>Expand</span>
@@ -1100,7 +1100,7 @@ export function JsonTreeViewer({
                 type="button"
                 onClick={collapseAll}
                 title="Collapse All"
-                className="h-24 px-6 text-[10px] text-secondary hover:text-primary rounded border border-line bg-canvas flex items-center gap-3 hover:bg-subtle transition-colors"
+                className="h-24 px-6 text-[11px] text-secondary hover:text-primary rounded border border-line bg-canvas flex items-center gap-3 hover:bg-subtle transition-colors"
               >
                 <Minimize2 className="size-11" />
                 <span>Collapse</span>
@@ -1112,7 +1112,7 @@ export function JsonTreeViewer({
             type="button"
             onClick={() => void copyAllJson()}
             title="Copy entire JSON formatted"
-            className="h-24 px-6 text-[10px] font-medium text-primary rounded border border-line bg-canvas flex items-center gap-3 hover:bg-subtle shadow-xs transition-colors"
+            className="h-24 px-6 text-[11px] font-medium text-primary rounded border border-line bg-canvas flex items-center gap-3 hover:bg-subtle shadow-xs transition-colors"
           >
             {copiedAll ? (
               <>
@@ -1163,7 +1163,7 @@ export function JsonTreeViewer({
             <OverlayScrollArea className="flex-1" nativeScrollbars>
               <div
                 className="min-w-max p-8 text-[12px] leading-relaxed select-text font-mono"
-                style={{ fontFamily: GEIST_MONO_STACK }}
+                
               >
                 <JsonTreeNode
                   value={data}

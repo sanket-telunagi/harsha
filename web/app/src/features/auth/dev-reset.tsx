@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TextAction } from "ui";
 import { post } from "@/api/client";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { DevResetResponse, SetupTokenResponse } from "./api";
 import { clearSessionClientStorage, invalidateAuthStatus } from "./status";
 
@@ -17,6 +18,7 @@ export function DevResetButton({
   const navigate = useNavigate();
   const [devMode, setDevMode] = useState(false);
   const [pending, setPending] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -28,12 +30,8 @@ export function DevResetButton({
 
   if (!import.meta.env.DEV || !devMode) return null;
 
-  const reset = () => {
+  const executeReset = () => {
     if (pending) return;
-    const ok = window.confirm(
-      "Reset all local Tester data on this machine? This cannot be undone.",
-    );
-    if (!ok) return;
     setPending(true);
     void post<DevResetResponse>("/api/dev/reset", {})
       .then(async (data) => {
@@ -54,8 +52,19 @@ export function DevResetButton({
   };
 
   return (
-    <TextAction prompt={prompt} onPress={reset}>
-      {pending ? "Resetting…" : label}
-    </TextAction>
+    <>
+      <TextAction prompt={prompt} onPress={() => !pending && setConfirmOpen(true)}>
+        {pending ? "Resetting…" : label}
+      </TextAction>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="Reset local Tester data?"
+        description="This deletes all local Tester data on this machine and cannot be undone."
+        confirmLabel="Reset data"
+        destructive
+        onConfirm={executeReset}
+      />
+    </>
   );
 }

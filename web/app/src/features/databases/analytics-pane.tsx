@@ -61,7 +61,7 @@ export function AnalyticsPane({
       {/* Header */}
       <div className="flex h-34 shrink-0 items-center justify-between border-b border-line px-10">
         <div className="flex items-center gap-6">
-          <BarChart3 className="size-13 text-indigo-500" aria-hidden="true" />
+          <BarChart3 className="size-13 text-secondary" aria-hidden="true" />
           <span className="text-label-small font-medium text-primary">Query Analytics</span>
         </div>
         <button
@@ -78,7 +78,7 @@ export function AnalyticsPane({
       <OverlayScrollArea className="flex-1 p-10 space-y-12">
         {running ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
-            <Clock className="size-20 animate-spin text-indigo-500" aria-hidden="true" />
+            <Clock className="size-20 animate-spin text-secondary" aria-hidden="true" />
             <p className="mt-8 text-label-small font-medium text-primary">Executing query…</p>
             <p className="mt-2 text-caption text-secondary">Gathering execution profile</p>
           </div>
@@ -100,14 +100,14 @@ export function AnalyticsPane({
           <>
             {/* Quick Metrics Grid */}
             <div>
-              <p className="text-[10px] font-medium uppercase tracking-wide text-secondary mb-6">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-secondary mb-6">
                 Execution Performance
               </p>
               <div className="grid grid-cols-2 gap-6">
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <Clock className="size-11" />
-                    <span className="text-[10px] uppercase tracking-wide">Duration</span>
+                    <span className="text-[11px] uppercase tracking-wide">Duration</span>
                   </div>
                   <p className="mt-3 font-mono text-[16px] font-semibold text-primary">
                     {formatDuration(result.durationMs)}
@@ -117,12 +117,12 @@ export function AnalyticsPane({
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <Rows className="size-11" />
-                    <span className="text-[10px] uppercase tracking-wide">Rows</span>
+                    <span className="text-[11px] uppercase tracking-wide">Rows</span>
                   </div>
                   <p className="mt-3 font-mono text-[16px] font-semibold text-primary">
                     {formatRowCount(result.rows ? result.rows.length : (result.rowsAffected ?? 0))}
                     {result.truncated && (
-                      <span className="text-[10px] text-amber-500 font-normal ml-2">truncated</span>
+                      <span className="text-[11px] text-amber-500 font-normal ml-2">truncated</span>
                     )}
                   </p>
                 </div>
@@ -130,7 +130,7 @@ export function AnalyticsPane({
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <FileText className="size-11" />
-                    <span className="text-[10px] uppercase tracking-wide">Columns</span>
+                    <span className="text-[11px] uppercase tracking-wide">Columns</span>
                   </div>
                   <p className="mt-3 font-mono text-[16px] font-semibold text-primary">
                     {result.columns ? result.columns.length : 0}
@@ -140,7 +140,7 @@ export function AnalyticsPane({
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <Database className="size-11" />
-                    <span className="text-[10px] uppercase tracking-wide">Engine</span>
+                    <span className="text-[11px] uppercase tracking-wide">Engine</span>
                   </div>
                   <p
                     className="mt-3 font-mono text-[13px] font-medium text-primary truncate"
@@ -177,11 +177,11 @@ export function AnalyticsPane({
             {/* Column Profiling */}
             <div>
               <div className="flex items-center justify-between mb-6">
-                <p className="text-[10px] font-medium uppercase tracking-wide text-secondary">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-secondary">
                   Data Profiling {profiling ? `(${profiling.length} columns)` : ""}
                 </p>
                 {isProfiling && (
-                  <span className="flex items-center gap-4 text-[10px] text-indigo-500 animate-pulse">
+                  <span className="flex items-center gap-4 text-[11px] text-secondary animate-pulse">
                     <Loader2 className="size-10 animate-spin" />
                     Worker computing…
                   </span>
@@ -189,7 +189,7 @@ export function AnalyticsPane({
               </div>
               {profiling && profiling.length > 0 ? (
                 <div className="rounded-control border border-line overflow-hidden">
-                  <div className="grid grid-cols-[minmax(0,1.2fr)_auto_auto] gap-6 border-b border-line bg-subtle/60 px-8 py-4 text-[10px] font-medium uppercase tracking-wide text-secondary">
+                  <div className="grid grid-cols-[minmax(0,1.2fr)_auto_auto] gap-6 border-b border-line bg-subtle/60 px-8 py-4 text-[11px] font-medium uppercase tracking-wide text-secondary">
                     <span>Column</span>
                     <span>Type</span>
                     <span className="text-right">Nulls</span>
@@ -203,10 +203,10 @@ export function AnalyticsPane({
                         <span className="truncate font-mono text-primary" title={item.name}>
                           {item.name}
                         </span>
-                        <span className="font-mono text-[10px] text-secondary">{item.type}</span>
+                        <span className="font-mono text-[11px] text-secondary">{item.type}</span>
                         <div className="text-right">
                           <span
-                            className={`font-mono text-[10px] ${
+                            className={`font-mono text-[11px] ${
                               item.nullPct > 0 ? "text-amber-500 font-medium" : "text-secondary"
                             }`}
                           >
@@ -219,7 +219,7 @@ export function AnalyticsPane({
                 </div>
               ) : isProfiling ? (
                 <div className="rounded-control border border-line p-12 text-center">
-                  <Loader2 className="size-16 animate-spin text-indigo-500 mx-auto" />
+                  <Loader2 className="size-16 animate-spin text-secondary mx-auto" />
                   <p className="mt-6 text-[11px] text-secondary">
                     Analyzing column metrics in background worker…
                   </p>
@@ -229,7 +229,7 @@ export function AnalyticsPane({
 
             {/* Export & Sharing */}
             <div>
-              <p className="text-[10px] font-medium uppercase tracking-wide text-secondary mb-6">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-secondary mb-6">
                 Exports & Sharing
               </p>
               <div className="flex flex-col gap-4">
@@ -244,7 +244,7 @@ export function AnalyticsPane({
                     Export as CSV
                   </span>
                   {isExporting === "csv" ? (
-                    <Loader2 className="size-12 animate-spin text-indigo-500" />
+                    <Loader2 className="size-12 animate-spin text-secondary" />
                   ) : (
                     <Download className="size-12 text-secondary" />
                   )}
@@ -261,7 +261,7 @@ export function AnalyticsPane({
                     Export as JSON
                   </span>
                   {isExporting === "json" ? (
-                    <Loader2 className="size-12 animate-spin text-indigo-500" />
+                    <Loader2 className="size-12 animate-spin text-secondary" />
                   ) : (
                     <Download className="size-12 text-secondary" />
                   )}
@@ -282,7 +282,7 @@ export function AnalyticsPane({
                     {copiedMd ? "Copied Markdown!" : "Copy as Markdown"}
                   </span>
                   {isExporting === "markdown" && (
-                    <Loader2 className="size-12 animate-spin text-indigo-500" />
+                    <Loader2 className="size-12 animate-spin text-secondary" />
                   )}
                 </button>
               </div>

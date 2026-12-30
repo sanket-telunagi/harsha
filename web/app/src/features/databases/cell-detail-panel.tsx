@@ -240,7 +240,7 @@ export function CellDetailPanel({
     <aside
       aria-label={`Inspector for ${columnName}, row ${rowNumber}`}
       className="relative flex h-full shrink-0 flex-col border-l border-line bg-canvas shadow-xl"
-      style={{ width, fontFamily: GEIST_SANS_STACK }}
+      style={{ width }}
     >
       {/* Drag Resize Handle */}
       <span
@@ -248,7 +248,7 @@ export function CellDetailPanel({
         aria-orientation="vertical"
         aria-label="Resize value panel"
         onMouseDown={startResize}
-        className="group absolute inset-y-0 -left-[3px] z-20 w-[6px] cursor-col-resize hover:bg-indigo-500/30"
+        className="group absolute inset-y-0 -left-[3px] z-20 w-[6px] cursor-col-resize hover:bg-line-focus/30"
       >
         <span className="absolute inset-y-0 left-[2px] w-[2px] bg-transparent transition-colors group-hover:bg-indigo-500" />
       </span>
@@ -265,7 +265,7 @@ export function CellDetailPanel({
               {columnName}
             </p>
           </div>
-          <span className="shrink-0 rounded bg-subtle px-5 py-1 text-[10px] font-medium uppercase tracking-wider text-secondary">
+          <span className="shrink-0 rounded bg-subtle px-5 py-1 text-[11px] font-medium uppercase tracking-wider text-secondary">
             {kind}
           </span>
         </div>
@@ -284,7 +284,7 @@ export function CellDetailPanel({
             >
               <ChevronLeft className="size-13" />
             </button>
-            <span className="px-5 font-mono text-[10px] tabular-nums text-secondary">
+            <span className="px-5 font-mono text-[11px] tabular-nums text-secondary">
               {rowNumber} / {totalRows}
             </span>
             <button
@@ -365,7 +365,7 @@ export function CellDetailPanel({
                 <button
                   type="button"
                   onClick={() => setView("tree")}
-                  className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[10px] transition-colors ${
+                  className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[11px] transition-colors ${
                     view === "tree"
                       ? "bg-canvas font-medium text-primary shadow-xs"
                       : "text-secondary hover:text-primary"
@@ -380,7 +380,7 @@ export function CellDetailPanel({
                   <button
                     type="button"
                     onClick={() => setView("table")}
-                    className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[10px] transition-colors ${
+                    className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[11px] transition-colors ${
                       view === "table"
                         ? "bg-canvas font-medium text-primary shadow-xs"
                         : "text-secondary hover:text-primary"
@@ -395,7 +395,7 @@ export function CellDetailPanel({
                 <button
                   type="button"
                   onClick={() => setView("raw")}
-                  className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[10px] transition-colors ${
+                  className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[11px] transition-colors ${
                     view === "raw"
                       ? "bg-canvas font-medium text-primary shadow-xs"
                       : "text-secondary hover:text-primary"
@@ -411,7 +411,7 @@ export function CellDetailPanel({
                 type="button"
                 onClick={() => setWrapText((w) => !w)}
                 title={wrapText ? "Disable wrap" : "Enable wrap"}
-                className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[10px] transition-colors ${
+                className={`inline-flex items-center gap-3 rounded px-5 py-1 text-[11px] transition-colors ${
                   wrapText
                     ? "bg-canvas font-medium text-primary"
                     : "text-secondary hover:text-primary"
@@ -422,7 +422,7 @@ export function CellDetailPanel({
               </button>
             )}
 
-            <span className="font-mono text-[9px] tabular-nums text-secondary">
+            <span className="font-mono text-[11px] tabular-nums text-secondary">
               {value !== null ? `${rawText.length.toLocaleString()} chars` : ""}
             </span>
           </div>
@@ -442,7 +442,7 @@ export function CellDetailPanel({
           />
           {matchCount !== null && (
             <span
-              className={`rounded px-4 py-1 font-mono text-[9px] font-medium ${
+              className={`rounded px-4 py-1 font-mono text-[11px] font-medium ${
                 matchCount > 0
                   ? "bg-indigo-500/10 text-indigo-500 dark:bg-indigo-500/20 dark:text-indigo-400"
                   : "bg-subtle text-secondary"
@@ -455,7 +455,7 @@ export function CellDetailPanel({
             <button
               type="button"
               onClick={() => setCellSearch("")}
-              className="text-[10px] text-secondary hover:text-primary"
+              className="text-[11px] text-secondary hover:text-primary"
             >
               Clear
             </button>
@@ -486,10 +486,10 @@ export function CellDetailPanel({
           ) : view === "table" && isArrayOfObjects ? (
             /* Searchable Sub-Table for Array of Objects */
             <OverlayScrollArea className="flex-1">
-              <div className="min-w-max p-8 text-[11px]" style={{ fontFamily: GEIST_MONO_STACK }}>
+              <div className="min-w-max p-8 font-mono text-[12px]">
                 <table className="w-full border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-line bg-subtle/50 text-[10px] font-semibold text-secondary uppercase tracking-wider">
+                    <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
                       <th className="p-4 w-32 text-center text-secondary/60">#</th>
                       {subTableColumns.map((col) => (
                         <th key={col} className="p-6 font-medium text-primary">
@@ -502,7 +502,7 @@ export function CellDetailPanel({
                     {(filteredSubTableRows as Array<Record<string, unknown>>).map(
                       (rowObj, rIdx) => (
                         <tr key={rIdx} className="hover:bg-subtle/40 transition-colors">
-                          <td className="p-4 text-center text-secondary/50 font-mono text-[10px]">
+                          <td className="p-4 text-center text-secondary/50 font-mono text-[11px]">
                             {rIdx}
                           </td>
                           {subTableColumns.map((col) => {
@@ -529,10 +529,10 @@ export function CellDetailPanel({
           ) : view === "table" && isObject ? (
             /* Searchable Key-Value Table for Object */
             <OverlayScrollArea className="flex-1">
-              <div className="p-8 text-[11px]" style={{ fontFamily: GEIST_MONO_STACK }}>
+              <div className="p-8 font-mono text-[12px]">
                 <table className="w-full border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-line bg-subtle/50 text-[10px] font-semibold text-secondary uppercase tracking-wider">
+                    <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
                       <th className="p-6 w-140 font-medium text-primary">Key</th>
                       <th className="p-6 font-medium text-primary">Value</th>
                     </tr>
@@ -563,7 +563,7 @@ export function CellDetailPanel({
                 className={`p-12 text-[12px] leading-relaxed text-primary ${
                   wrapText ? "whitespace-pre-wrap break-all" : "whitespace-pre overflow-x-auto"
                 }`}
-                style={{ fontFamily: GEIST_MONO_STACK }}
+                
               >
                 <HighlightedText text={JSON.stringify(parsed, null, 2)} query={cellSearch} />
               </pre>
@@ -576,7 +576,7 @@ export function CellDetailPanel({
               className={`p-12 text-[12px] leading-relaxed text-primary ${
                 wrapText ? "whitespace-pre-wrap break-all" : "whitespace-pre overflow-x-auto"
               }`}
-              style={{ fontFamily: GEIST_MONO_STACK }}
+              
             >
               {rawText}
             </pre>
@@ -599,7 +599,7 @@ export function CellDetailPanel({
               <button
                 type="button"
                 onClick={() => setRowSearch("")}
-                className="text-[10px] text-secondary hover:text-primary"
+                className="text-[11px] text-secondary hover:text-primary"
               >
                 Clear
               </button>
@@ -635,7 +635,7 @@ export function CellDetailPanel({
                         >
                           {col.name}
                         </span>
-                        <span className="text-[9px] uppercase tracking-wider text-secondary">
+                        <span className="text-[11px] uppercase tracking-wider text-secondary">
                           {k}
                         </span>
                       </div>
@@ -643,7 +643,7 @@ export function CellDetailPanel({
                         className={`mt-2 truncate font-mono text-[11px] ${
                           val === null ? "italic text-placeholder" : "text-secondary"
                         }`}
-                        style={{ fontFamily: GEIST_MONO_STACK }}
+                        
                       >
                         {valText}
                       </p>

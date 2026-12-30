@@ -1,12 +1,4 @@
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@ui-sdk/react/dialog";
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import type React from "react";
 
 export interface UiSdkModalProps {
@@ -20,11 +12,6 @@ export interface UiSdkModalProps {
   modalTestId?: string;
 }
 
-/**
- * Accessible Modal Window powered by Vercel Labs UI SDK (@ui-sdk/react/dialog)
- * with backdrop blur, smooth entrance animation, accessible title/description bindings,
- * and seamless fallback for headless SSR / unit test environments.
- */
 export function UiSdkModal({
   open,
   onOpenChange,
@@ -37,8 +24,6 @@ export function UiSdkModal({
 }: UiSdkModalProps) {
   if (!open) return null;
 
-  // In test / pure SSR environments without a DOM window, render the clean accessible modal container
-  // to avoid headless hook resolution conflicts with legacy server renderers:
   if (typeof window === "undefined") {
     return (
       <div
@@ -47,7 +32,7 @@ export function UiSdkModal({
       >
         <div
           data-slot="dialog-backdrop"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-150"
         />
         <div
           data-slot="dialog-content"
@@ -55,7 +40,7 @@ export function UiSdkModal({
           aria-modal="true"
           data-open=""
           data-testid={modalTestId}
-          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-card border border-border/80 shadow-2xl rounded-2xl flex flex-col overflow-hidden transition-all duration-200 outline-none ${
+          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-popover border border-line shadow-2xl rounded-xl flex flex-col overflow-hidden transition-[opacity,transform] duration-150 outline-none ${
             isMaximized ? "w-[98vw] h-[96vh]" : "w-full max-w-6xl h-[88vh]"
           } ${className}`}
         >
@@ -68,28 +53,30 @@ export function UiSdkModal({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogBackdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150" />
-      <DialogContent
-        data-testid={modalTestId}
-        className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-card border border-border/80 shadow-2xl rounded-2xl flex flex-col overflow-hidden transition-all duration-200 outline-none ${
-          isMaximized ? "w-[98vw] h-[96vh]" : "w-full max-w-6xl h-[88vh]"
-        } ${className}`}
-      >
-        {title && <DialogTitle className="sr-only">{title}</DialogTitle>}
-        {description && <DialogDescription className="sr-only">{description}</DialogDescription>}
-        {children}
-      </DialogContent>
-    </Dialog>
+    <BaseDialog.Root open={open} onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}>
+      <BaseDialog.Portal>
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+        <BaseDialog.Popup
+          data-testid={modalTestId}
+          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-popover border border-line shadow-2xl rounded-xl flex flex-col overflow-hidden transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95 outline-none ${
+            isMaximized ? "w-[98vw] h-[96vh]" : "w-full max-w-6xl h-[88vh]"
+          } ${className}`}
+        >
+          {title && <BaseDialog.Title className="sr-only">{title}</BaseDialog.Title>}
+          {description && (
+            <BaseDialog.Description className="sr-only">{description}</BaseDialog.Description>
+          )}
+          {children}
+        </BaseDialog.Popup>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
   );
 }
 
-export {
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-};
+export const Dialog = BaseDialog.Root;
+export const DialogBackdrop = BaseDialog.Backdrop;
+export const DialogClose = BaseDialog.Close;
+export const DialogContent = BaseDialog.Popup;
+export const DialogDescription = BaseDialog.Description;
+export const DialogTitle = BaseDialog.Title;
+export const DialogTrigger = BaseDialog.Trigger;

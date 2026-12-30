@@ -120,7 +120,7 @@ export function UserStorageDialog({
           {/* Header */}
           <div className="flex shrink-0 items-center justify-between border-b border-line px-18 py-14">
             <div className="flex items-center gap-10">
-              <div className="flex size-32 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-500 dark:bg-indigo-500/20">
+              <div className="flex size-32 items-center justify-center rounded-lg border border-line bg-subtle text-primary">
                 <HardDrive className="size-16" />
               </div>
               <div>
@@ -192,7 +192,7 @@ export function UserStorageDialog({
               {quotaBytes ? (
                 <div className="h-2 w-full overflow-hidden rounded-full bg-line">
                   <div
-                    className={`h-full transition-all duration-300 ${
+                    className={`h-full transition-[color,background-color,border-color,opacity,transform] duration-300 ${
                       isExceeded ? "bg-red-500" : isWarning ? "bg-amber-500" : "bg-indigo-500"
                     }`}
                     style={{ width: `${percent}%` }}
@@ -246,7 +246,7 @@ export function UserStorageDialog({
                             <p className="truncate text-[12px] font-medium text-primary font-mono">
                               {db.name}
                             </p>
-                            <p className="text-[10px] text-secondary">
+                            <p className="text-[11px] text-secondary">
                               Created {new Date(db.createdAt).toLocaleDateString()}
                             </p>
                           </div>

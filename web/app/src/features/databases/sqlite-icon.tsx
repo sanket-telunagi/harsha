@@ -20,7 +20,7 @@ export function SqliteIcon({ className }: { className?: string }) {
         x="24"
         y="27"
         textAnchor="middle"
-        className="fill-[#97D9F5] text-[9px] font-semibold"
+        className="fill-[#97D9F5] text-[11px] font-semibold"
         style={{ fontFamily: "system-ui, sans-serif" }}
       >
         SQL

@@ -73,7 +73,7 @@ export function NotionGalleryView({
             <div
               key={row.id}
               onClick={() => onOpenRow(row)}
-              className="group flex flex-col overflow-hidden rounded-xl border border-[var(--notion-border,var(--color-line))] bg-[var(--notion-surface,var(--color-field))] shadow-2xs hover:shadow-md hover:border-[var(--notion-border-strong)] transition-all cursor-pointer"
+              className="group flex flex-col overflow-hidden rounded-xl border border-[var(--notion-border,var(--color-line))] bg-[var(--notion-surface,var(--color-field))] hover:shadow-md hover:border-[var(--notion-border-strong)] transition-[color,background-color,border-color,opacity,transform] cursor-pointer"
             >
               {/* Notion Gallery Card Cover / Notes Preview */}
               <div

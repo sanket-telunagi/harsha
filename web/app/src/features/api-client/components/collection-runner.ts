@@ -120,7 +120,10 @@ export interface CollectionRequestStats {
   total: number;
   passed: number;
   failed: number;
+  skipped?: number;
   averageDurationMs: number;
+  minDurationMs?: number;
+  maxDurationMs?: number;
   p95DurationMs: number;
   latestStatus: number | null;
 }
@@ -129,8 +132,12 @@ export interface CollectionRunSummary {
   total: number;
   passed: number;
   failed: number;
+  skipped?: number;
   totalAssertions: number;
   passedAssertions: number;
+  totalTests?: number;
+  passedTests?: number;
+  totalDurationMs?: number;
   averageDurationMs: number;
   p50DurationMs: number;
   p95DurationMs: number;
@@ -219,6 +226,7 @@ export interface CollectionRunOptions {
   onControllerReady?: (controller: CollectionRunController) => void;
   onPauseChange?: (paused: boolean) => void;
   onConcurrencyChange?: (concurrency: number) => void;
+  confirmScriptTrust?: (collectionName: string) => Promise<boolean>;
 }
 
 export function isResultPassed(result: CollectionRunResult): boolean {
@@ -617,12 +625,9 @@ async function executeRequestOnce(
         trustConfirmed = false;
       }
       if (!trustConfirmed) {
-        const confirmed =
-          typeof window !== "undefined" &&
-          typeof window.confirm === "function" &&
-          window.confirm(
-            `Collection "${options.collection.summary.name}" is shared by another user and contains scripts. Grant this run access to vault secrets and pm.sendRequest?`,
-          );
+        const confirmed = options.confirmScriptTrust
+          ? await options.confirmScriptTrust(options.collection.summary.name)
+          : false;
         if (confirmed) {
           trustConfirmed = true;
           try {

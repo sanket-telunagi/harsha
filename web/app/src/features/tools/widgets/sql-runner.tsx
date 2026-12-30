@@ -225,7 +225,7 @@ export function SqlRunnerWidget({
               <h4 className="font-semibold text-xs text-foreground leading-none">
                 Database Workbench
               </h4>
-              <p className="text-[10px] text-muted-foreground font-mono mt-2">
+              <p className="text-[11px] text-muted-foreground font-mono mt-2">
                 Connected (42 conns)
               </p>
             </div>
@@ -241,7 +241,7 @@ export function SqlRunnerWidget({
         </div>
 
         <div className="flex items-center justify-between gap-8">
-          <span className="text-[10px] font-mono text-muted-foreground">
+          <span className="text-[11px] font-mono text-muted-foreground">
             {results ? `${results.rows.length} rows` : "Ready to execute"}
           </span>
           <button
@@ -283,7 +283,7 @@ export function SqlRunnerWidget({
                 <h3 className="font-bold text-sm text-foreground">
                   Database & SQL Query Workbench
                 </h3>
-                <span className="px-6 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                <span className="px-6 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
                   PostgreSQL Active (Pool: 42)
                 </span>
               </div>
@@ -331,7 +331,7 @@ export function SqlRunnerWidget({
                 <Table className="size-13 text-primary" />
                 Schema Explorer
               </span>
-              <span className="text-[10px] font-mono">public</span>
+              <span className="text-[11px] font-mono">public</span>
             </div>
 
             <div className="flex flex-col gap-6">
@@ -343,11 +343,11 @@ export function SqlRunnerWidget({
                 >
                   <div className="flex items-center justify-between font-mono font-semibold text-foreground">
                     <span>{tbl.name}</span>
-                    <span className="text-[10px] text-muted-foreground font-normal">
+                    <span className="text-[11px] text-muted-foreground font-normal">
                       {tbl.rows} rows
                     </span>
                   </div>
-                  <div className="text-[10px] text-muted-foreground font-mono flex flex-wrap gap-4">
+                  <div className="text-[11px] text-muted-foreground font-mono flex flex-wrap gap-4">
                     {tbl.columns.map((c) => (
                       <span
                         key={c.name}
@@ -376,7 +376,7 @@ export function SqlRunnerWidget({
                       key={preset}
                       type="button"
                       onClick={() => setQuery(preset)}
-                      className="px-6 py-1 rounded bg-muted hover:bg-muted/80 text-[10px] font-mono transition"
+                      className="px-6 py-1 rounded bg-muted hover:bg-muted/80 text-[11px] font-mono transition"
                     >
                       {preset}
                     </button>

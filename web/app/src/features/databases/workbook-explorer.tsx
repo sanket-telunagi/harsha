@@ -361,7 +361,7 @@ export function WorkbookExplorer({
             <span className="truncate font-mono text-[11px]">{table.name}</span>
           </button>
 
-          <span className="shrink-0 text-[9px] font-mono uppercase tracking-wider text-secondary/50">
+          <span className="shrink-0 text-[11px] font-mono uppercase tracking-wider text-secondary/50">
             {table.kind || "table"}
           </span>
 
@@ -390,7 +390,7 @@ export function WorkbookExplorer({
         {tableExpanded ? (
           <ul className="ml-16 border-l border-line/40 py-2 pl-6">
             {table.columns.length === 0 ? (
-              <li className="px-6 py-4 text-[10px] text-secondary/70">No columns in this table.</li>
+              <li className="px-6 py-4 text-[11px] text-secondary/70">No columns in this table.</li>
             ) : (
               table.columns.map((column) => (
                 <li key={column.name}>
@@ -406,13 +406,13 @@ export function WorkbookExplorer({
                       ) : (
                         <span className="size-4 shrink-0 rounded-full bg-secondary/30 group-hover/col:bg-primary/50" />
                       )}
-                      <span className="truncate font-mono text-[10px] text-secondary group-hover/col:text-primary">
+                      <span className="truncate font-mono text-[11px] text-secondary group-hover/col:text-primary">
                         {column.name}
                       </span>
                     </span>
 
                     <span className="flex shrink-0 items-center gap-4">
-                      <span className="font-mono text-[9px] text-secondary/60 group-hover/col:text-secondary">
+                      <span className="font-mono text-[11px] text-secondary/60 group-hover/col:text-secondary">
                         {column.type || "ANY"}
                       </span>
                       {column.pk ? (
@@ -458,7 +458,7 @@ export function WorkbookExplorer({
             <span id="workbooks-heading">Workbooks</span>
             <Badge
               variant="secondary"
-              className="ml-auto px-5 py-0.5 text-[9px] font-mono tabular-nums"
+              className="ml-auto px-5 py-0.5 text-[11px] font-mono tabular-nums"
             >
               {tabs.length}
             </Badge>
@@ -505,14 +505,14 @@ export function WorkbookExplorer({
                 })}
               </ul>
             ) : tabs.length > 0 ? (
-              <p className="px-16 py-6 text-[10px] text-secondary/60">No matching workbooks.</p>
+              <p className="px-16 py-6 text-[11px] text-secondary/60">No matching workbooks.</p>
             ) : (
-              <p className="px-16 py-6 text-[10px] text-secondary/60">No open workbooks.</p>
+              <p className="px-16 py-6 text-[11px] text-secondary/60">No open workbooks.</p>
             )}
 
             {visibleScripts.length > 0 ? (
               <div className="px-6 pt-6">
-                <p className="px-8 pb-4 text-[9px] font-semibold uppercase tracking-wider text-secondary/60">
+                <p className="px-8 pb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/60">
                   Saved Queries
                 </p>
                 <ul className="space-y-2" aria-label="Saved queries">
@@ -528,7 +528,7 @@ export function WorkbookExplorer({
                           className="size-12 shrink-0 text-secondary/70"
                           aria-hidden="true"
                         />
-                        <span className="truncate font-mono text-[10px]">{script.title}</span>
+                        <span className="truncate font-mono text-[11px]">{script.title}</span>
                       </button>
                     </li>
                   ))}
@@ -559,7 +559,7 @@ export function WorkbookExplorer({
             <span id="ephemeral-databases-heading">In-Browser (RAM)</span>
             <Badge
               variant="secondary"
-              className="ml-auto px-5 py-0.5 text-[9px] font-mono tabular-nums"
+              className="ml-auto px-5 py-0.5 text-[11px] font-mono tabular-nums"
             >
               {ephemeralDbs.length}
             </Badge>
@@ -588,7 +588,7 @@ export function WorkbookExplorer({
                   <span className="text-[11px] font-medium text-primary">
                     Drop local database file…
                   </span>
-                  <span className="text-[9px] text-secondary/70">
+                  <span className="text-[11px] text-secondary/70">
                     SQLite, DuckDB, Parquet or CSV
                   </span>
                 </button>
@@ -677,7 +677,7 @@ export function WorkbookExplorer({
                       {isExpanded ? (
                         <div className="ml-14 border-l border-line/40 pl-6 py-2">
                           {tables.length === 0 ? (
-                            <p className="px-8 py-4 text-[10px] text-secondary/60">
+                            <p className="px-8 py-4 text-[11px] text-secondary/60">
                               {searchTerm ? "No matching tables." : "No tables in this file."}
                             </p>
                           ) : (
@@ -714,7 +714,7 @@ export function WorkbookExplorer({
             <span id="attached-databases-heading">Attached Databases</span>
             <Badge
               variant="secondary"
-              className="ml-auto px-5 py-0.5 text-[9px] font-mono tabular-nums"
+              className="ml-auto px-5 py-0.5 text-[11px] font-mono tabular-nums"
             >
               {databases.length}
             </Badge>
@@ -736,7 +736,7 @@ export function WorkbookExplorer({
               <Database className="size-16 text-secondary/60" />
               <div className="flex flex-col gap-2">
                 <p className="text-[11px] font-medium text-primary">No databases attached</p>
-                <p className="text-[9px] text-secondary/70">
+                <p className="text-[11px] text-secondary/70">
                   Attach or create a persistent SQLite dataset
                 </p>
               </div>
@@ -794,7 +794,7 @@ export function WorkbookExplorer({
                         <SqliteIcon className="size-15 shrink-0" />
                         <span className="truncate text-[11px] font-medium">{database.name}</span>
                         {database.sizeBytes ? (
-                          <span className="shrink-0 font-mono text-[9px] text-secondary/70">
+                          <span className="shrink-0 font-mono text-[11px] text-secondary/70">
                             {formatBytes(database.sizeBytes)}
                           </span>
                         ) : null}
@@ -834,23 +834,23 @@ export function WorkbookExplorer({
                       <div className="ml-14 border-l border-line/40 pl-6 py-2">
                         {error ? (
                           <div className="px-8 py-4">
-                            <p role="alert" className="text-[10px] leading-relaxed text-red-500">
+                            <p role="alert" className="text-[11px] leading-relaxed text-red-500">
                               {error}
                             </p>
                             <button
                               type="button"
                               onClick={() => void loadSchema(database.id, true)}
-                              className="mt-2 text-[10px] text-secondary underline underline-offset-2 hover:text-primary"
+                              className="mt-2 text-[11px] text-secondary underline underline-offset-2 hover:text-primary"
                             >
                               Retry
                             </button>
                           </div>
                         ) : null}
                         {isLoading && !currentSchema ? (
-                          <p className="px-8 py-4 text-[10px] text-secondary/60">Loading tables…</p>
+                          <p className="px-8 py-4 text-[11px] text-secondary/60">Loading tables…</p>
                         ) : null}
                         {!isLoading && !error && currentSchema && tables.length === 0 ? (
-                          <p className="px-8 py-4 text-[10px] text-secondary/60">
+                          <p className="px-8 py-4 text-[11px] text-secondary/60">
                             {searchTerm ? "No matching tables." : "No tables in this database."}
                           </p>
                         ) : null}
@@ -868,7 +868,7 @@ export function WorkbookExplorer({
                                 [database.id]: tableLimit + INITIAL_TREE_ITEMS,
                               }))
                             }
-                            className="ml-12 mt-4 rounded-control px-6 py-4 text-[10px] text-secondary hover:bg-subtle hover:text-primary"
+                            className="ml-12 mt-4 rounded-control px-6 py-4 text-[11px] text-secondary hover:bg-subtle hover:text-primary"
                           >
                             Show {Math.min(INITIAL_TREE_ITEMS, tables.length - tableLimit)} more
                             tables ({tables.length - tableLimit} remaining)
@@ -884,7 +884,7 @@ export function WorkbookExplorer({
               <button
                 type="button"
                 onClick={() => setDatabaseLimit((limit) => limit + INITIAL_TREE_ITEMS)}
-                className="mx-8 mb-8 rounded-control px-6 py-4 text-[10px] text-secondary hover:bg-subtle hover:text-primary"
+                className="mx-8 mb-8 rounded-control px-6 py-4 text-[11px] text-secondary hover:bg-subtle hover:text-primary"
               >
                 Show {Math.min(INITIAL_TREE_ITEMS, visibleDatabases.length - databaseLimit)} more
                 databases ({visibleDatabases.length - databaseLimit} remaining)
@@ -914,7 +914,7 @@ export function WorkbookExplorer({
             <span id="database-connections-heading">Data Sources</span>
             <Badge
               variant="secondary"
-              className="ml-auto px-5 py-0.5 text-[9px] font-mono tabular-nums"
+              className="ml-auto px-5 py-0.5 text-[11px] font-mono tabular-nums"
             >
               {connections.length}
             </Badge>
@@ -925,7 +925,7 @@ export function WorkbookExplorer({
               <Plus className="size-13" aria-hidden="true" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-180 p-4">
-              <DropdownMenuLabel className="px-8 py-4 text-[10px] font-semibold uppercase tracking-wider text-secondary/70">
+              <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/70">
                 Add Connection
               </DropdownMenuLabel>
               <DropdownMenuItem
@@ -980,7 +980,7 @@ export function WorkbookExplorer({
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-[11px] font-medium text-primary">No remote connections</p>
-                  <p className="text-[9px] text-secondary/70">
+                  <p className="text-[11px] text-secondary/70">
                     Connect to external database clusters
                   </p>
                 </div>
@@ -991,55 +991,55 @@ export function WorkbookExplorer({
                 <button
                   type="button"
                   onClick={() => onOpenPostgresDialog?.()}
-                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-all hover:border-blue-500/50 hover:bg-blue-500/10 hover:text-primary"
+                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-[color,background-color,border-color,opacity,transform] hover:border-blue-500/50 hover:bg-blue-500/10 hover:text-primary"
                 >
                   <PostgresIcon className="size-14 shrink-0" />
-                  <span className="truncate text-[10px] font-medium text-primary">PostgreSQL</span>
+                  <span className="truncate text-[11px] font-medium text-primary">PostgreSQL</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenMysqlDialog?.()}
-                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-all hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-primary"
+                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-[color,background-color,border-color,opacity,transform] hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-primary"
                 >
                   <MysqlIcon className="size-14 shrink-0" />
-                  <span className="truncate text-[10px] font-medium text-primary">MySQL</span>
+                  <span className="truncate text-[11px] font-medium text-primary">MySQL</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenMariadbDialog?.()}
-                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-all hover:border-teal-500/50 hover:bg-teal-500/10 hover:text-primary"
+                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-[color,background-color,border-color,opacity,transform] hover:border-teal-500/50 hover:bg-teal-500/10 hover:text-primary"
                 >
                   <MariadbIcon className="size-14 shrink-0" />
-                  <span className="truncate text-[10px] font-medium text-primary">MariaDB</span>
+                  <span className="truncate text-[11px] font-medium text-primary">MariaDB</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenOracleDialog?.()}
-                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-all hover:border-red-500/50 hover:bg-red-500/10 hover:text-primary"
+                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-[color,background-color,border-color,opacity,transform] hover:border-red-500/50 hover:bg-red-500/10 hover:text-primary"
                 >
                   <OracleIcon className="size-14 shrink-0" />
-                  <span className="truncate text-[10px] font-medium text-primary">Oracle DB</span>
+                  <span className="truncate text-[11px] font-medium text-primary">Oracle DB</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenMssqlDialog?.()}
-                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-all hover:border-[#CC292B]/50 hover:bg-[#CC292B]/10 hover:text-primary"
+                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-[color,background-color,border-color,opacity,transform] hover:border-[#CC292B]/50 hover:bg-[#CC292B]/10 hover:text-primary"
                 >
                   <MssqlIcon className="size-14 shrink-0" />
-                  <span className="truncate text-[10px] font-medium text-primary">SQL Server</span>
+                  <span className="truncate text-[11px] font-medium text-primary">SQL Server</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenCouchbaseDialog?.()}
-                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-all hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-primary"
+                  className="flex items-center gap-6 rounded-control border border-line/80 bg-canvas px-8 py-6 text-left transition-[color,background-color,border-color,opacity,transform] hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-primary"
                 >
                   <CouchbaseIcon className="size-14 shrink-0" />
-                  <span className="truncate text-[10px] font-medium text-primary">Couchbase</span>
+                  <span className="truncate text-[11px] font-medium text-primary">Couchbase</span>
                 </button>
               </div>
             </div>
@@ -1248,25 +1248,25 @@ export function WorkbookExplorer({
                       <div className="ml-14 border-l border-line/40 pl-6 py-2">
                         {error ? (
                           <div className="px-8 py-4">
-                            <p role="alert" className="text-[10px] leading-relaxed text-red-500">
+                            <p role="alert" className="text-[11px] leading-relaxed text-red-500">
                               {error}
                             </p>
                             <button
                               type="button"
                               onClick={() => void loadSchema(conn.id, true)}
-                              className="mt-2 text-[10px] text-secondary underline underline-offset-2 hover:text-primary"
+                              className="mt-2 text-[11px] text-secondary underline underline-offset-2 hover:text-primary"
                             >
                               Retry
                             </button>
                           </div>
                         ) : null}
                         {isLoading && !currentSchema ? (
-                          <p className="px-8 py-4 text-[10px] text-secondary/60">
+                          <p className="px-8 py-4 text-[11px] text-secondary/60">
                             Loading collections…
                           </p>
                         ) : null}
                         {!isLoading && !error && currentSchema && tables.length === 0 ? (
-                          <p className="px-8 py-4 text-[10px] text-secondary/60">
+                          <p className="px-8 py-4 text-[11px] text-secondary/60">
                             {searchTerm
                               ? "No matching collections."
                               : "No collections in this cluster."}
@@ -1330,7 +1330,7 @@ export function WorkbookExplorer({
                 <Plus className="size-14" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-190 p-4">
-                <DropdownMenuLabel className="px-8 py-4 text-[10px] font-semibold uppercase tracking-wider text-secondary/70">
+                <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/70">
                   New Object
                 </DropdownMenuLabel>
                 <DropdownMenuItem
@@ -1356,7 +1356,7 @@ export function WorkbookExplorer({
                 </DropdownMenuItem>
 
                 <DropdownMenuSeparator className="my-4 bg-line" />
-                <DropdownMenuLabel className="px-8 py-4 text-[10px] font-semibold uppercase tracking-wider text-secondary/70">
+                <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/70">
                   Data Sources
                 </DropdownMenuLabel>
                 <DropdownMenuItem
@@ -1437,7 +1437,7 @@ export function WorkbookExplorer({
             const isWarning = quotaBytes !== null && usedBytes >= quotaBytes * 0.8;
             return (
               <div
-                className="group/quota flex items-center justify-between border-b border-line bg-subtle/25 px-10 py-5 text-[10px] text-secondary"
+                className="group/quota flex items-center justify-between border-b border-line bg-subtle/25 px-10 py-5 text-[11px] text-secondary"
                 title="Personal database storage quota"
               >
                 <div className="flex min-w-0 items-center gap-6">
@@ -1449,7 +1449,7 @@ export function WorkbookExplorer({
                   {quotaBytes ? (
                     <div className="h-4 w-40 overflow-hidden rounded-full bg-line/80">
                       <div
-                        className={`h-full transition-all duration-300 ${
+                        className={`h-full transition-[color,background-color,border-color,opacity,transform] duration-300 ${
                           isExceeded ? "bg-red-500" : isWarning ? "bg-amber-500" : "bg-indigo-500"
                         }`}
                         style={{ width: `${percent}%` }}
@@ -1461,7 +1461,7 @@ export function WorkbookExplorer({
                   <button
                     type="button"
                     onClick={onOpenStorageManager}
-                    className="shrink-0 text-[10px] font-medium text-secondary hover:text-primary hover:underline"
+                    className="shrink-0 text-[11px] font-medium text-secondary hover:text-primary hover:underline"
                   >
                     Manage
                   </button>

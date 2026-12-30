@@ -42,7 +42,7 @@ export function HopChainView({
             <span className="text-secondary">
               {hop.username}@{hop.host}:{hop.port}
             </span>
-            <Badge variant="outline" className="text-[10px] uppercase font-sans">
+            <Badge variant="outline" className="text-[11px] uppercase font-sans">
               {hop.authMethod === "key" ? "SSH Key" : hop.authMethod}
             </Badge>
           </button>

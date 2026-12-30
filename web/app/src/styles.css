@@ -1,20 +1,41 @@
-@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+@layer reset, theme, base, components, utilities;
 
 @import "tailwindcss";
-@import "@astryxdesign/core/reset.css";
-@import "@astryxdesign/core/astryx.css";
-@import "@astryxdesign/theme-neutral/theme.css";
-@import "@astryxdesign/theme-neutral/fonts.css";
+@import "tw-animate-css";
 @import "ui/theme.css";
-@import "./features/ai/openui.css";
 @import "./features/tables/notion-theme.css";
 @source "../../ui/src";
 @source "../../../node_modules/@blocknote/shadcn";
 
+@layer base {
+  :where(button, a[href], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], summary):focus-visible {
+    outline: 2px solid var(--color-line-focus);
+    outline-offset: 2px;
+  }
+}
+
 @layer components {
-  :root:not([data-astryx-theme]) {
+  :root {
     --color-border: var(--color-line);
     --color-error: var(--color-line-error);
+    --density-row-h: 32px;
+    --density-control-h: 32px;
+    --density-pad-x: 12px;
+    --density-pad-y: 8px;
+  }
+
+  :root[data-density="compact"] {
+    --density-row-h: 28px;
+    --density-control-h: 28px;
+    --density-pad-x: 10px;
+    --density-pad-y: 6px;
+  }
+
+  :root[data-density="comfortable"] {
+    --density-row-h: 38px;
+    --density-control-h: 36px;
+    --density-pad-x: 14px;
+    --density-pad-y: 10px;
   }
 }
 
@@ -27,7 +48,7 @@
 .loadtesting {
   --text-body: 12px;
   --text-body--line-height: 1.35;
-  --text-body-small: 11.5px;
+  --text-body-small: 12px;
   --text-body-small--line-height: 1.35;
   --text-label: 12px;
   --text-label--line-height: 1.35;
@@ -51,8 +72,8 @@
   padding: 2px 0;
 }
 .api-var-dynamic {
-  background: color-mix(in srgb, #7c3aed 12%, var(--color-canvas, #ffffff));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, #7c3aed 28%, transparent);
+  background: color-mix(in srgb, #b45309 12%, var(--color-canvas, #ffffff));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #b45309 28%, transparent);
   border-radius: 4px;
   padding: 2px 0;
 }
@@ -232,9 +253,13 @@ input::-ms-clear {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="stack"] > [data-slot="tabs-panel"],
-  [data-slot="tabs-indicator"] {
-    transition: none !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

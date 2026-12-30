@@ -62,11 +62,11 @@ export function ScriptDiffView({
             {currentLabel}
           </span>
           {identical ? (
-            <Badge variant="good" className="font-mono text-[10px]">
+            <Badge variant="good" className="font-mono text-[11px]">
               Identical
             </Badge>
           ) : (
-            <span className="inline-flex items-center gap-6 font-mono text-[10.5px] tabular-nums">
+            <span className="inline-flex items-center gap-6 font-mono text-[11px] tabular-nums">
               <span className="rounded bg-emerald-500/12 px-5 py-1 font-semibold text-emerald-700 dark:text-emerald-300">
                 +{stats.added}
               </span>
@@ -112,7 +112,7 @@ export function ScriptDiffView({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-[1.6]">
+      <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-[1.6]">
         {displayed.map((line, i) => (
           <div
             key={i}

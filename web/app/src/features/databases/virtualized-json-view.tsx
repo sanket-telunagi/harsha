@@ -198,7 +198,7 @@ export function VirtualizedJsonResultView({
   return (
     <div
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-canvas"
-      style={{ fontFamily: GEIST_SANS_STACK }}
+      
     >
       {/* Top Action Header Bar */}
       <div className="flex h-32 shrink-0 items-center justify-between border-b border-line bg-subtle/25 px-10 text-[11px]">
@@ -208,7 +208,7 @@ export function VirtualizedJsonResultView({
             items]
           </span>
           <span className="text-secondary/40">•</span>
-          <span className="text-[10px] text-secondary">
+          <span className="text-[11px] text-secondary">
             {columns.length} keys per record • Virtualized 60 FPS
           </span>
         </div>
@@ -217,7 +217,7 @@ export function VirtualizedJsonResultView({
           <button
             type="button"
             onClick={expandVisible}
-            className="inline-flex items-center gap-4 rounded px-6 py-2 text-[10px] text-secondary hover:bg-subtle hover:text-primary transition-colors"
+            className="inline-flex items-center gap-4 rounded px-6 py-2 text-[11px] text-secondary hover:bg-subtle hover:text-primary transition-colors"
             title="Expand rows currently in view"
           >
             <FolderOpen className="size-11" />
@@ -228,7 +228,7 @@ export function VirtualizedJsonResultView({
             type="button"
             onClick={collapseAll}
             disabled={expandedRows.size === 0}
-            className="inline-flex items-center gap-4 rounded px-6 py-2 text-[10px] text-secondary hover:bg-subtle hover:text-primary disabled:opacity-30 transition-colors"
+            className="inline-flex items-center gap-4 rounded px-6 py-2 text-[11px] text-secondary hover:bg-subtle hover:text-primary disabled:opacity-30 transition-colors"
             title="Collapse all rows"
           >
             <Minimize2 className="size-11" />
@@ -241,7 +241,7 @@ export function VirtualizedJsonResultView({
             type="button"
             onClick={() => void copyAllJson()}
             disabled={isExportingAll}
-            className="inline-flex items-center gap-4 rounded border border-line bg-canvas px-8 py-2 text-[10px] font-medium text-primary shadow-xs hover:bg-subtle transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-4 rounded border border-line bg-canvas px-8 py-2 text-[11px] font-medium text-primary shadow-xs hover:bg-subtle transition-colors disabled:opacity-50"
             title="Copy entire result set as formatted JSON"
           >
             {copiedAll ? (
@@ -265,13 +265,13 @@ export function VirtualizedJsonResultView({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto overflow-x-auto p-8 leading-relaxed"
-        style={{ fontFamily: GEIST_MONO_STACK }}
+        className="font-mono flex-1 overflow-y-auto overflow-x-auto p-8 leading-relaxed"
+        
       >
         {/* Opening Array Bracket */}
         <div className="text-[12px] font-medium text-secondary/70">
           <span className="text-secondary">[</span>
-          <span className="ml-8 text-[10px] italic text-placeholder">{/* Array of objects */}</span>
+          <span className="ml-8 text-[11px] italic text-placeholder">{/* Array of objects */}</span>
         </div>
 
         {/* Rock-solid Virtual Container preventing scroll jitter/blinking */}

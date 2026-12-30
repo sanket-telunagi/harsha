@@ -1,11 +1,11 @@
 import {
-  IconCheck,
-  IconChevronDown,
-  IconExternalLink,
-  IconPalette,
-  IconPlus,
-  IconX,
-} from "@tabler/icons-react";
+  Check as IconCheck,
+  ChevronDown as IconChevronDown,
+  ExternalLink as IconExternalLink,
+  Palette as IconPalette,
+  Plus as IconPlus,
+  X as IconX,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -117,7 +117,7 @@ function OptionColorPicker({
                 onChangeColor(nc.name);
               }}
               style={{ backgroundColor: nc.lightBg, color: nc.lightFg }}
-              className={`h-20 rounded px-4 text-eyebrow font-medium transition-all cursor-pointer border ${
+              className={`h-20 rounded px-4 text-eyebrow font-medium transition-[color,background-color,border-color,opacity,transform] cursor-pointer border ${
                 color === nc.name
                   ? "ring-1 ring-primary scale-105"
                   : "hover:scale-105 opacity-90 hover:opacity-100"
@@ -141,7 +141,7 @@ function OptionColorPicker({
                   e.stopPropagation();
                   onChangeColor(c.id);
                 }}
-                className={`size-16 rounded-full transition-all cursor-pointer ${c.dotColor} ${
+                className={`size-16 rounded-full transition-[color,background-color,border-color,opacity,transform] cursor-pointer ${c.dotColor} ${
                   color === c.id
                     ? "ring-2 ring-primary scale-110"
                     : "hover:scale-110 opacity-80 hover:opacity-100"
@@ -267,7 +267,7 @@ export function CellRenderer({
         <DropdownMenu>
           <DropdownMenuTrigger
             disabled={readOnly}
-            className={`inline-flex items-center gap-4 rounded-full px-8 py-1 text-eyebrow font-semibold border transition-all cursor-pointer outline-none hover:opacity-85 ${
+            className={`inline-flex items-center gap-4 rounded-full px-8 py-1 text-eyebrow font-semibold border transition-[color,background-color,border-color,opacity,transform] cursor-pointer outline-none hover:opacity-85 ${
               isActive
                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
                 : isInactive
@@ -504,7 +504,7 @@ export function CellRenderer({
             <span
               key={t}
               style={notionStyle}
-              className={`inline-flex items-center gap-4 rounded-full border px-8 py-1 text-eyebrow font-medium transition-all ${notionStyle ? "" : colorDef.pillClasses}`}
+              className={`inline-flex items-center gap-4 rounded-full border px-8 py-1 text-eyebrow font-medium transition-[color,background-color,border-color,opacity,transform] ${notionStyle ? "" : colorDef.pillClasses}`}
             >
               <span
                 className={`size-6 rounded-full ${notionStyle ? "" : colorDef.dotColor}`}

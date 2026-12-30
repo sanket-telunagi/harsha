@@ -1,4 +1,6 @@
-import { IconPlus } from "@tabler/icons-react";
+import {
+  Plus as IconPlus,
+} from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";

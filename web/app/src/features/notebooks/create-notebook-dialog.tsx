@@ -192,9 +192,9 @@ export function CreateNotebookDialog({
                       />
                       <Database className="size-13 text-secondary shrink-0" />
                       <span className="font-medium text-primary truncate">{conn.name}</span>
-                      <span className="text-[10px] uppercase text-secondary">{conn.engine}</span>
+                      <span className="text-[11px] uppercase text-secondary">{conn.engine}</span>
                     </span>
-                    <span className="text-[10px] px-6 py-1 rounded bg-subtle text-secondary shrink-0">
+                    <span className="text-[11px] px-6 py-1 rounded bg-subtle text-secondary shrink-0">
                       {conn.visibility === "team"
                         ? conn.teamAccess === "write"
                           ? "Team · R/W"

@@ -167,7 +167,7 @@ export function ResultsTreeView({ traceMode, traces, loading }: ResultsTreeViewP
                 setSelectedIdx(0);
               }}
               className={cn(
-                "cursor-pointer rounded-control border px-6 py-2 font-mono text-[10px] transition-colors",
+                "cursor-pointer rounded-control border px-6 py-2 font-mono text-[11px] transition-colors",
                 filter === item.id
                   ? item.id === "failed"
                     ? "border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300"
@@ -236,7 +236,7 @@ export function ResultsTreeView({ traceMode, traces, loading }: ResultsTreeViewP
                     )}
                     <span
                       className={cn(
-                        "shrink-0 font-mono text-[10px] font-bold",
+                        "shrink-0 font-mono text-[11px] font-bold",
                         METHOD_COLOR[entry.method] ?? "text-secondary",
                       )}
                     >
@@ -246,7 +246,7 @@ export function ResultsTreeView({ traceMode, traces, loading }: ResultsTreeViewP
                       {entry.label}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-6 font-mono text-[10px] tabular-nums text-secondary">
+                  <div className="flex items-center justify-between gap-6 font-mono text-[11px] tabular-nums text-secondary">
                     <span
                       className={cn(
                         "rounded border px-4 py-0.5 font-semibold leading-none",
@@ -326,7 +326,7 @@ export function ResultsTreeView({ traceMode, traces, loading }: ResultsTreeViewP
                 <HeadersTable
                   headers={tab === "response" ? active.resHeaders : active.reqHeaders}
                 />
-                <div className="flex shrink-0 items-center justify-between border-b border-line bg-subtle/20 px-10 py-4 text-[10.5px] text-secondary">
+                <div className="flex shrink-0 items-center justify-between border-b border-line bg-subtle/20 px-10 py-4 text-[11px] text-secondary">
                   <span>Body</span>
                   {(tab === "response" ? active.resBodyTruncated : active.reqBodyTruncated) && (
                     <span className="text-amber-600 dark:text-amber-400">Truncated at 16 KB</span>
@@ -369,7 +369,7 @@ function HeadersTable({ headers }: { headers: Record<string, string> }) {
   };
   return (
     <div className="max-h-140 shrink-0 overflow-y-auto border-b border-line">
-      <div className="border-b border-line bg-subtle/20 px-10 py-3 text-[10.5px] font-medium text-secondary">
+      <div className="border-b border-line bg-subtle/20 px-10 py-3 text-[11px] font-medium text-secondary">
         Headers ({entries.length})
       </div>
       {entries.length === 0 ? (

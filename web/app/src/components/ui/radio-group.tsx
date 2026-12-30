@@ -108,7 +108,7 @@ export const RadioGroupItem = React.forwardRef<HTMLButtonElement, RadioGroupItem
         onClick={handleClick}
         onKeyDown={handleKeyDown}
         className={cn(
-          "aspect-square size-16 rounded-full border border-line bg-card text-primary transition-all cursor-pointer",
+          "aspect-square size-16 rounded-full border border-line-strong bg-field text-primary transition-[border-color,background-color] cursor-pointer",
           "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-line-focus",
           "disabled:cursor-not-allowed disabled:opacity-50",
           isSelected && "border-action",

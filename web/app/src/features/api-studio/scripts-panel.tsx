@@ -114,7 +114,7 @@ export function ScriptsPanel({
                 <select
                   value={key ?? ""}
                   onChange={(event) => onSelect(event.target.value)}
-                  className="mt-4 h-32 w-full rounded-input border border-line bg-field px-8 font-mono text-caption text-primary"
+                  className="mt-4 h-32 w-full rounded-md border border-line bg-field px-8 font-mono text-caption text-primary"
                 >
                   {operations.map((op) => (
                     <option key={op.key} value={op.key}>
@@ -149,7 +149,7 @@ export function ScriptsPanel({
                             : `${snippet.code}\n`,
                         );
                     }}
-                    className="ml-auto h-28 max-w-160 rounded-input border border-line bg-field px-6 text-caption text-secondary"
+                    className="ml-auto h-28 max-w-160 rounded-md border border-line bg-field px-6 text-caption text-secondary"
                   >
                     <option value="">Insert snippet…</option>
                     {SNIPPETS[phase].map((snippet, index) => (

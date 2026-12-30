@@ -16,7 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { ApiError, del, get, post } from "@/api/client";
 import { useServerChanges } from "@/api/live-sync";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -1484,7 +1484,7 @@ export function WorkbookScreen() {
 
   return (
     <AppLayout activeTeamId={teamIdFromSearch} wide flush>
-      <div className="flex min-h-0 flex-1 flex-col" style={{ fontFamily: GEIST_SANS_STACK }}>
+      <div className="flex min-h-0 flex-1 flex-col" >
         {/* Modern Studio-Style Tab Strip (matching API Client) */}
         <WorkbookTabStrip
           tabs={tabs}
@@ -1637,7 +1637,7 @@ export function WorkbookScreen() {
                             WebAssembly RAM. Zero server upload.
                           </span>
                         </span>
-                        <span className="text-[10px] text-secondary">
+                        <span className="text-[11px] text-secondary">
                           Auto-cleared on browser tab close
                         </span>
                       </div>
@@ -2012,7 +2012,7 @@ function WorkbookTabStrip({
         <button
           type="button"
           onClick={() => scrollBy(-180)}
-          className="absolute left-0 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas/90 backdrop-blur-xs text-secondary hover:text-primary border-r border-line shadow-xs"
+          className="absolute left-0 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas text-secondary hover:text-primary border-r border-line"
           title="Scroll left"
         >
           <ChevronLeft className="size-13" />
@@ -2065,7 +2065,7 @@ function WorkbookTabStrip({
             >
               <span
                 className={cn(
-                  "font-mono text-[10px] font-bold shrink-0",
+                  "font-mono text-[11px] font-bold shrink-0",
                   isActive ? "text-indigo-400" : "text-secondary/60",
                 )}
               >
@@ -2159,7 +2159,7 @@ function WorkbookTabStrip({
         <button
           type="button"
           onClick={() => scrollBy(180)}
-          className="absolute right-32 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas/90 backdrop-blur-xs text-secondary hover:text-primary border-l border-line shadow-xs"
+          className="absolute right-32 top-0 bottom-0 z-10 flex w-22 items-center justify-center bg-canvas text-secondary hover:text-primary border-l border-line"
           title="Scroll right"
         >
           <ChevronRight className="size-13" />

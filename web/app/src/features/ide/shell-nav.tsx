@@ -1,30 +1,26 @@
-import { AppShell } from "@astryxdesign/core/AppShell";
-import { Button } from "@astryxdesign/core/Button";
-import { CommandPalette } from "@astryxdesign/core/CommandPalette";
-import { Divider } from "@astryxdesign/core/Divider";
-import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
-import { useHotkeys } from "@astryxdesign/core/hooks";
-import { Icon } from "@astryxdesign/core/Icon";
-import { IconButton } from "@astryxdesign/core/IconButton";
-import { Kbd } from "@astryxdesign/core/Kbd";
-import { SideNav } from "@astryxdesign/core/SideNav";
-import { StackItem } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { TopNav } from "@astryxdesign/core/TopNav";
-import { TreeList, type TreeListItemData } from "@astryxdesign/core/TreeList";
-import { createStaticSource } from "@astryxdesign/core/Typeahead";
-import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import {
-  ArrowPathIcon,
-  DocumentTextIcon as DocumentIcon,
-  DocumentPlusIcon,
-  FolderIcon,
-  PlayIcon,
-  MagnifyingGlassIcon as SearchIcon,
-} from "@heroicons/react/24/outline";
-import * as stylex from "@stylexjs/stylex";
-import { Fragment, type ReactNode, useMemo, useState } from "react";
+  ChevronRight,
+  FilePlus,
+  FileText,
+  Folder,
+  Play,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
 import type { IdeFile } from "./workspace-files";
 
 type MenuEntry = {
@@ -33,65 +29,17 @@ type MenuEntry = {
   shortcut?: string;
 };
 
-const MENU_WIDTH = 268;
-
-const styles = stylex.create({
-  shellRoot: {
-    height: "100%",
-    minHeight: 0,
-    width: "100%",
-  },
-  searchField: {
-    width: 240,
-  },
-  explorerWrap: {
-    display: "flex",
-    flexDirection: "column",
-    gap: spacingVars["--spacing-2"],
-    padding: spacingVars["--spacing-3"],
-    minWidth: 0,
-    height: "100%",
-  },
-  explorerHeader: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacingVars["--spacing-2"],
-  },
-  explorerActions: {
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-1"],
-  },
-  explorerTree: {
-    flex: 1,
-    minHeight: 0,
-    overflowY: "auto",
-  },
-  dirtyMark: {
-    color: colorVars["--color-text-accent"],
-    fontWeight: 700,
-  },
-});
-
 interface TreeFolderAcc {
   folders: Map<string, TreeFolderAcc>;
   files: IdeFile[];
 }
 
-function buildWorkspaceTree(
-  files: IdeFile[],
-  activeFilePath: string | null,
-  filterQuery: string,
-  onSelectFile: (path: string) => void,
-): TreeListItemData[] {
+function buildFolderTree(files: IdeFile[], filterQuery: string): TreeFolderAcc {
   const q = filterQuery.trim().toLowerCase();
   const visibleFiles = q
     ? files.filter((f) => f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
     : files;
-
   const root: TreeFolderAcc = { folders: new Map(), files: [] };
-
   for (const file of visibleFiles) {
     const parts = file.path.split("/");
     let curr = root;
@@ -105,39 +53,89 @@ function buildWorkspaceTree(
     }
     curr.files.push(file);
   }
+  return root;
+}
 
-  const toItems = (acc: TreeFolderAcc, prefix: string): TreeListItemData[] => {
-    const folderNodes: TreeListItemData[] = Array.from(acc.folders.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([folderName, childAcc]) => {
-        const folderId = prefix ? `${prefix}/${folderName}` : folderName;
-        return {
-          id: `folder:${folderId}`,
-          label: <Text maxLines={1}>{folderName}</Text>,
-          startContent: <Icon icon={FolderIcon} size="xsm" />,
-          isExpanded: true,
-          children: toItems(childAcc, folderId),
-        };
-      });
+function TreeBranch({
+  acc,
+  prefix,
+  depth,
+  activeFilePath,
+  onSelectFile,
+}: {
+  acc: TreeFolderAcc;
+  prefix: string;
+  depth: number;
+  activeFilePath: string | null;
+  onSelectFile: (path: string) => void;
+}) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const folders = Array.from(acc.folders.entries()).sort(([a], [b]) => a.localeCompare(b));
+  const files = [...acc.files].sort((a, b) => a.name.localeCompare(b.name));
 
-    const fileNodes: TreeListItemData[] = [...acc.files]
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map((file) => {
+  return (
+    <>
+      {folders.map(([name, child]) => {
+        const key = prefix ? `${prefix}/${name}` : name;
+        const isCollapsed = Boolean(collapsed[key]);
+        return (
+          <div key={`dir:${key}`}>
+            <button
+              type="button"
+              onClick={() => setCollapsed((p) => ({ ...p, [key]: !p[key] }))}
+              style={{ paddingLeft: 6 + depth * 12 }}
+              className="flex h-26 w-full items-center gap-6 rounded-md pr-8 text-left text-[12px] text-secondary hover:bg-subtle hover:text-primary cursor-pointer"
+            >
+              <ChevronRight
+                className={cn(
+                  "size-12 shrink-0 transition-transform duration-120",
+                  !isCollapsed && "rotate-90",
+                )}
+              />
+              <Folder className="size-13 shrink-0" />
+              <span className="min-w-0 truncate">{name}</span>
+            </button>
+            {!isCollapsed && (
+              <TreeBranch
+                acc={child}
+                prefix={key}
+                depth={depth + 1}
+                activeFilePath={activeFilePath}
+                onSelectFile={onSelectFile}
+              />
+            )}
+          </div>
+        );
+      })}
+      {files.map((file) => {
         const isDirty = file.content !== file.savedContent;
-        return {
-          id: file.path,
-          label: <Text maxLines={1}>{file.name}</Text>,
-          startContent: <Icon icon={DocumentIcon} size="xsm" />,
-          endContent: isDirty ? <span {...stylex.props(styles.dirtyMark)}>•</span> : undefined,
-          isSelected: file.path === activeFilePath,
-          onClick: () => onSelectFile(file.path),
-        };
-      });
-
-    return [...folderNodes, ...fileNodes];
-  };
-
-  return toItems(root, "");
+        const isSelected = file.path === activeFilePath;
+        return (
+          <button
+            key={file.path}
+            type="button"
+            onClick={() => onSelectFile(file.path)}
+            style={{ paddingLeft: 20 + depth * 12 }}
+            className={cn(
+              "flex h-26 w-full items-center gap-6 rounded-md pr-8 text-left text-[12px] cursor-pointer",
+              isSelected
+                ? "bg-subtle font-medium text-primary"
+                : "text-secondary hover:bg-subtle/70 hover:text-primary",
+            )}
+          >
+            <FileText className="size-13 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{file.name}</span>
+            {isDirty && (
+              <span
+                aria-label="Unsaved changes"
+                className="size-6 shrink-0 rounded-full bg-primary"
+              />
+            )}
+          </button>
+        );
+      })}
+    </>
+  );
 }
 
 export interface IdeShellNavProps {
@@ -158,13 +156,30 @@ export function IdeShellNav({
   children,
 }: IdeShellNavProps) {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteIdx, setPaletteIdx] = useState(0);
   const [treeFilter, setTreeFilter] = useState("");
+  const paletteInputRef = useRef<HTMLInputElement>(null);
 
-  useHotkeys([
-    { keys: "mod+shift+p", onPress: () => setIsPaletteOpen(true), allowInInputs: true },
-    { keys: "mod+p", onPress: () => setIsPaletteOpen(true), allowInInputs: true },
-    { keys: "F1", onPress: () => setIsPaletteOpen(true), allowInInputs: true },
-  ]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if ((mod && e.key.toLowerCase() === "p") || e.key === "F1") {
+        e.preventDefault();
+        setIsPaletteOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (isPaletteOpen) {
+      setPaletteQuery("");
+      setPaletteIdx(0);
+      requestAnimationFrame(() => paletteInputRef.current?.focus());
+    }
+  }, [isPaletteOpen]);
 
   const menus: { label: string; groups: MenuEntry[][] }[] = useMemo(
     () => [
@@ -242,13 +257,11 @@ export function IdeShellNav({
     [],
   );
 
-  const fileTree = useMemo(
-    () => buildWorkspaceTree(files, activeFilePath, treeFilter, onSelectFile),
-    [files, activeFilePath, treeFilter, onSelectFile],
-  );
+  const tree = useMemo(() => buildFolderTree(files, treeFilter), [files, treeFilter]);
+  const hasVisibleFiles = tree.files.length > 0 || tree.folders.size > 0;
 
-  const searchSource = useMemo(() => {
-    const commandEntries = [
+  const paletteEntries = useMemo(() => {
+    const commands = [
       { id: "cmd:new-file", label: "File: New File" },
       { id: "cmd:save", label: "File: Save Active File" },
       { id: "cmd:save-all", label: "File: Save All Files" },
@@ -262,22 +275,15 @@ export function IdeShellNav({
       { id: "cmd:toggle-zen", label: "View: Toggle Zen Mode" },
       { id: "cmd:reset-workspace", label: "Workspace: Reset Demo Files" },
     ];
-    const fileEntries = files.map((file) => ({
-      id: `file:${file.path}`,
-      label: file.path,
-    }));
-    return createStaticSource([...fileEntries, ...commandEntries]);
-  }, [files]);
+    const all = [...files.map((f) => ({ id: `file:${f.path}`, label: f.path })), ...commands];
+    const q = paletteQuery.trim().toLowerCase();
+    return q ? all.filter((e) => e.label.toLowerCase().includes(q)) : all;
+  }, [files, paletteQuery]);
 
-  const handlePaletteSelect = (value: string) => {
+  const selectPalette = (id: string) => {
     setIsPaletteOpen(false);
-    if (value.startsWith("file:")) {
-      onSelectFile(value.slice("file:".length));
-      return;
-    }
-    if (value.startsWith("cmd:")) {
-      onAction(value.slice("cmd:".length));
-    }
+    if (id.startsWith("file:")) onSelectFile(id.slice("file:".length));
+    else if (id.startsWith("cmd:")) onAction(id.slice("cmd:".length));
   };
 
   const handleMenuAction = (id: string) => {
@@ -289,147 +295,202 @@ export function IdeShellNav({
   };
 
   return (
-    <>
-      <AppShell
-        contentPadding={0}
-        variant="elevated"
-        xstyle={styles.shellRoot}
-        topNav={
-          <TopNav
-            label="IDE shell menu bar"
-            startContent={
-              <>
-                {menus.map((menu) => (
-                  <DropdownMenu
-                    key={menu.label}
-                    button={{ label: menu.label, variant: "ghost", size: "sm" }}
-                    hasChevron={false}
-                    menuWidth={MENU_WIDTH}
-                  >
-                    {menu.groups.map((group, gi) => (
-                      <Fragment key={group[0]?.id ?? gi}>
-                        {gi > 0 && <Divider />}
-                        {group.map((entry) => (
-                          <DropdownMenuItem
-                            key={entry.id}
-                            label={entry.label}
-                            onClick={() => handleMenuAction(entry.id)}
-                            endContent={entry.shortcut ? <Kbd keys={entry.shortcut} /> : undefined}
-                          />
-                        ))}
-                      </Fragment>
-                    ))}
-                  </DropdownMenu>
-                ))}
-              </>
-            }
-            endContent={
-              <>
-                <StackItem
-                  size="fill"
-                  xstyle={styles.searchField}
-                  onClick={() => setIsPaletteOpen(true)}
-                >
-                  <TextInput
-                    label="Search files and commands"
-                    isLabelHidden
-                    size="sm"
-                    width="100%"
-                    startIcon={SearchIcon}
-                    placeholder="Search files and commands…"
-                    value=""
-                    isReadOnly
-                    onChange={() => {}}
-                  />
-                </StackItem>
-                <IconButton
-                  label="Run active file"
-                  tooltip="Run (Ctrl/Cmd+Enter)"
-                  variant="ghost"
-                  icon={<Icon icon={PlayIcon} size="sm" />}
-                  onClick={() => onAction("run-active")}
-                />
-                <StackItem>
-                  <Button
-                    label="Save All"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onAction("save-all")}
-                  />
-                </StackItem>
-              </>
-            }
-          />
-        }
-        sideNav={
-          showExplorer ? (
-            <SideNav
-              resizable={{
-                defaultWidth: 248,
-                minWidth: 180,
-                maxWidth: 420,
-                autoSaveId: "harsha-ide-sidenav",
-              }}
-            >
-              <div {...stylex.props(styles.explorerWrap)}>
-                <div {...stylex.props(styles.explorerHeader)}>
-                  <Text type="label" maxLines={1}>
-                    Explorer
-                  </Text>
-                  <div {...stylex.props(styles.explorerActions)}>
-                    <IconButton
-                      label="New file"
-                      tooltip="New File"
-                      variant="ghost"
-                      size="sm"
-                      icon={<Icon icon={DocumentPlusIcon} size="xsm" />}
-                      onClick={() => onAction("new-file")}
-                    />
-                    <IconButton
-                      label="Reset workspace"
-                      tooltip="Reset Demo Files"
-                      variant="ghost"
-                      size="sm"
-                      icon={<Icon icon={ArrowPathIcon} size="xsm" />}
-                      onClick={() => onAction("reset-workspace")}
-                    />
-                  </div>
-                </div>
-                <TextInput
-                  label="Filter files"
-                  isLabelHidden
-                  size="sm"
-                  width="100%"
-                  startIcon={SearchIcon}
-                  hasClear
-                  placeholder="Filter files…"
-                  value={treeFilter}
-                  onChange={setTreeFilter}
-                />
-                <div {...stylex.props(styles.explorerTree)}>
-                  {fileTree.length > 0 ? (
-                    <TreeList items={fileTree} density="compact" />
-                  ) : (
-                    <Text type="supporting" color="secondary">
-                      No matching files
-                    </Text>
-                  )}
-                </div>
-              </div>
-            </SideNav>
-          ) : undefined
-        }
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-canvas">
+      {/* Menu Bar */}
+      <div
+        role="menubar"
+        aria-label="IDE menu bar"
+        className="flex h-36 shrink-0 items-center justify-between border-b border-line bg-canvas px-10"
       >
-        {children}
-      </AppShell>
+        <div className="flex items-center gap-2">
+          {menus.map((menu) => (
+            <DropdownMenu key={menu.label}>
+              <DropdownMenuTrigger className="inline-flex h-26 items-center rounded-md px-8 text-label text-secondary hover:bg-subtle hover:text-primary cursor-pointer">
+                {menu.label}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-[240px]">
+                {menu.groups.map((group, gi) => (
+                  <Fragment key={group[0]?.id ?? gi}>
+                    {gi > 0 && <DropdownMenuSeparator />}
+                    {group.map((entry) => (
+                      <DropdownMenuItem key={entry.id} onClick={() => handleMenuAction(entry.id)}>
+                        <span>{entry.label}</span>
+                        {entry.shortcut && (
+                          <DropdownMenuShortcut>{entry.shortcut}</DropdownMenuShortcut>
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </Fragment>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ))}
+        </div>
 
-      <CommandPalette
-        isOpen={isPaletteOpen}
-        onOpenChange={setIsPaletteOpen}
-        searchSource={searchSource}
-        label="Search files and commands"
-        onValueChange={handlePaletteSelect}
-      />
-    </>
+        <div className="flex items-center gap-6">
+          <button
+            type="button"
+            onClick={() => setIsPaletteOpen(true)}
+            className="hidden h-26 w-[220px] items-center gap-6 rounded-md border border-line bg-field px-8 text-caption text-placeholder hover:border-line-strong sm:inline-flex cursor-pointer"
+          >
+            <Search className="size-12 shrink-0" />
+            <span className="flex-1 truncate text-left">Search files & commands…</span>
+            <Kbd>⌘P</Kbd>
+          </button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Run active file"
+            title="Run (Ctrl/Cmd+Enter)"
+            onClick={() => onAction("run-active")}
+          >
+            <Play className="size-13" />
+          </Button>
+          <Button variant="secondary" size="xs" onClick={() => onAction("save-all")}>
+            Save All
+          </Button>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {showExplorer && (
+          <aside className="flex h-full w-[240px] shrink-0 flex-col gap-8 border-r border-line bg-field p-10 overflow-hidden">
+            <div className="flex items-center justify-between gap-6">
+              <span className="text-eyebrow uppercase tracking-[0.06em] text-secondary">
+                Explorer
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="New file"
+                  title="New File"
+                  onClick={() => onAction("new-file")}
+                >
+                  <FilePlus className="size-13" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Reset workspace"
+                  title="Reset Demo Files"
+                  onClick={() => onAction("reset-workspace")}
+                >
+                  <RefreshCw className="size-13" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-8 size-12 text-placeholder" />
+              <Input
+                value={treeFilter}
+                onChange={(e) => setTreeFilter(e.target.value)}
+                placeholder="Filter files…"
+                aria-label="Filter files"
+                className="h-26 pl-26 pr-22 text-[12px]"
+              />
+              {treeFilter && (
+                <button
+                  type="button"
+                  aria-label="Clear filter"
+                  onClick={() => setTreeFilter("")}
+                  className="absolute right-6 flex size-16 items-center justify-center rounded text-secondary hover:text-primary cursor-pointer"
+                >
+                  <X className="size-11" />
+                </button>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {hasVisibleFiles ? (
+                <TreeBranch
+                  acc={tree}
+                  prefix=""
+                  depth={0}
+                  activeFilePath={activeFilePath}
+                  onSelectFile={onSelectFile}
+                />
+              ) : (
+                <p className="px-6 py-8 text-caption text-secondary">No matching files</p>
+              )}
+            </div>
+          </aside>
+        )}
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+      </div>
+
+      {/* Quick Open / Command Palette */}
+      {isPaletteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[14vh] px-16 backdrop-blur-[2px]"
+          onClick={() => setIsPaletteOpen(false)}
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search files and commands"
+            className="w-full max-w-[480px] overflow-hidden rounded-xl border border-line bg-popover shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-40 items-center gap-8 border-b border-line px-12">
+              <Search className="size-14 shrink-0 text-secondary" />
+              <input
+                ref={paletteInputRef}
+                value={paletteQuery}
+                onChange={(e) => {
+                  setPaletteQuery(e.target.value);
+                  setPaletteIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setIsPaletteOpen(false);
+                  else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setPaletteIdx((p) => (p + 1) % Math.max(1, paletteEntries.length));
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPaletteIdx(
+                      (p) =>
+                        (p - 1 + Math.max(1, paletteEntries.length)) %
+                        Math.max(1, paletteEntries.length),
+                    );
+                  } else if (e.key === "Enter" && paletteEntries[paletteIdx]) {
+                    selectPalette(paletteEntries[paletteIdx].id);
+                  }
+                }}
+                placeholder="Search files and commands…"
+                className="flex-1 bg-transparent text-body text-primary placeholder:text-placeholder outline-none"
+              />
+              <Kbd>Esc</Kbd>
+            </div>
+            <div className="max-h-[300px] overflow-y-auto p-6">
+              {paletteEntries.length === 0 ? (
+                <p className="py-16 text-center text-caption text-secondary">No matches found</p>
+              ) : (
+                paletteEntries.map((entry, idx) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => selectPalette(entry.id)}
+                    onMouseEnter={() => setPaletteIdx(idx)}
+                    className={cn(
+                      "flex h-30 w-full items-center rounded-md px-10 text-left font-mono text-[12px] cursor-pointer",
+                      idx === paletteIdx
+                        ? "bg-subtle text-primary font-medium"
+                        : "text-secondary hover:bg-subtle/60 hover:text-primary",
+                    )}
+                  >
+                    <span className="truncate">{entry.label}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

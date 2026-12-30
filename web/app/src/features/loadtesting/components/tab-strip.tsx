@@ -198,7 +198,7 @@ export function LoadTestTabStrip({
           aria-hidden={!canScrollLeft}
           tabIndex={canScrollLeft ? 0 : -1}
           className={cn(
-            "absolute left-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-start pl-4 bg-gradient-to-r from-canvas via-canvas/95 to-transparent text-secondary transition-all duration-200 ease-out hover:text-primary",
+            "absolute left-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-start pl-4 bg-gradient-to-r from-canvas via-canvas/95 to-transparent text-secondary transition-[color,background-color,border-color,opacity,transform] duration-200 ease-out hover:text-primary",
             canScrollLeft
               ? "translate-x-0 opacity-100"
               : "-translate-x-4 pointer-events-none opacity-0",
@@ -252,7 +252,7 @@ export function LoadTestTabStrip({
                 >
                   <span
                     className={cn(
-                      "shrink-0 font-mono text-[10.5px] font-semibold transition-opacity duration-200",
+                      "shrink-0 font-mono text-[11px] font-semibold transition-opacity duration-200",
                       badge.color,
                       selected ? "opacity-100" : "opacity-80 group-hover:opacity-100",
                     )}
@@ -272,7 +272,7 @@ export function LoadTestTabStrip({
                       e.stopPropagation();
                       onClose(b.id);
                     }}
-                    className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-all duration-150 ease-out cursor-pointer"
+                    className="relative flex size-18 shrink-0 items-center justify-center rounded-control hover:bg-subtle hover:text-primary text-secondary transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer"
                     title={`Close ${name}`}
                     aria-label={`Close ${name}`}
                   >
@@ -281,7 +281,7 @@ export function LoadTestTabStrip({
                     )}
                     <X
                       className={cn(
-                        "size-12 transition-all duration-150 ease-out",
+                        "size-12 transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out",
                         dirty
                           ? "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100"
                           : "opacity-0 group-hover:opacity-100",
@@ -311,7 +311,7 @@ export function LoadTestTabStrip({
           aria-hidden={!canScrollRight}
           tabIndex={canScrollRight ? 0 : -1}
           className={cn(
-            "absolute right-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-end pr-4 bg-gradient-to-l from-canvas via-canvas/95 to-transparent text-secondary transition-all duration-200 ease-out hover:text-primary",
+            "absolute right-0 top-0 bottom-0 z-10 flex w-26 cursor-pointer items-center justify-end pr-4 bg-gradient-to-l from-canvas via-canvas/95 to-transparent text-secondary transition-[color,background-color,border-color,opacity,transform] duration-200 ease-out hover:text-primary",
             canScrollRight
               ? "translate-x-0 opacity-100"
               : "translate-x-4 pointer-events-none opacity-0",

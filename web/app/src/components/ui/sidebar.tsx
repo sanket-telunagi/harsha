@@ -40,7 +40,7 @@ export function SidebarGroupLabel({
   return (
     <p
       className={cn(
-        "px-6 text-eyebrow font-semibold uppercase tracking-wider text-secondary transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)] select-none whitespace-nowrap",
+        "px-6 text-eyebrow font-semibold uppercase tracking-[0.06em] text-secondary transition-[opacity,max-height,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] select-none whitespace-nowrap",
         isExpanded
           ? "opacity-100 max-h-20 mb-4 translate-x-0"
           : "opacity-0 max-h-0 -translate-x-2 overflow-hidden my-0 py-0 pointer-events-none",
@@ -88,22 +88,22 @@ export function SidebarMenuButton({
       title={computedTitle}
       aria-label={computedTitle}
       className={cn(
-        "group/btn relative flex w-full h-36 items-center rounded-control outline-none transition-colors duration-150",
+        "group/btn relative flex w-full h-32 items-center rounded-md outline-none transition-colors duration-150",
         isExpanded ? "px-10 justify-start" : "justify-center px-0",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus",
         isActive
-          ? "border border-pastel-lavender-border/80 bg-pastel-lavender/50 font-medium text-primary shadow-2xs"
-          : "border border-transparent text-secondary hover:bg-subtle/80 hover:text-primary",
+          ? "border border-line bg-subtle font-medium text-primary"
+          : "border border-transparent text-secondary hover:bg-subtle/70 hover:text-primary",
         className,
       )}
       {...props}
     >
-      {/* Icon: exactly centered in 36px width when collapsed */}
+      {/* Icon: exactly centered when collapsed */}
       {icon && (
         <span
           className={cn(
-            "flex size-16 shrink-0 items-center justify-center transition-transform duration-150 group-hover/btn:scale-110",
-            isActive ? "text-pastel-lavender-text font-semibold" : "text-secondary",
+            "flex size-16 shrink-0 items-center justify-center transition-colors duration-150",
+            isActive ? "text-primary" : "text-secondary group-hover/btn:text-primary",
           )}
         >
           {icon}
@@ -113,7 +113,7 @@ export function SidebarMenuButton({
       {/* Label: smoothly transitions on both entry and exit */}
       <span
         className={cn(
-          "min-w-0 text-label text-left whitespace-nowrap overflow-hidden transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+          "min-w-0 text-label text-left whitespace-nowrap overflow-hidden transition-[opacity,transform,max-width] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
           isExpanded
             ? "flex-1 pl-10 opacity-100 max-w-160 translate-x-0"
             : "w-0 max-w-0 opacity-0 -translate-x-2 pl-0 pointer-events-none",
@@ -126,10 +126,10 @@ export function SidebarMenuButton({
       {badge !== undefined && badge !== null && (
         <span
           className={cn(
-            "overflow-hidden transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+            "overflow-hidden transition-[opacity,max-width] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
             isExpanded
-              ? "shrink-0 rounded-full pastel-pill-cyan px-6 py-0.5 text-eyebrow font-semibold tabular-nums ml-auto opacity-100 max-w-40 shadow-2xs"
-              : "absolute top-6 right-6 flex size-6 rounded-full bg-pastel-cyan-text ring-2 ring-canvas p-0 border-0",
+              ? "shrink-0 rounded-full bg-subtle border border-line px-6 py-0.5 text-[11px] leading-[14px] font-medium text-primary tabular-nums ml-auto opacity-100 max-w-40"
+              : "absolute top-5 right-5 flex size-6 rounded-full bg-primary ring-2 ring-canvas p-0 border-0",
           )}
         >
           {isExpanded ? badge : null}
@@ -187,10 +187,10 @@ export function SidebarTeamSwitcher({
       title={title}
       aria-label={title}
       className={cn(
-        "group flex w-full items-center rounded-control border border-line bg-canvas transition-all duration-280 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)] outline-none",
+        "group flex w-full items-center rounded-md border border-line bg-field transition-[background-color,border-color] duration-150 outline-none",
         isExpanded
-          ? "h-48 px-10 gap-10 hover:border-line-focus hover:bg-subtle hover:shadow-xs justify-start"
-          : "h-36 justify-center p-0 hover:bg-subtle hover:border-line-focus",
+          ? "h-44 px-10 gap-10 hover:border-line-strong hover:bg-subtle justify-start"
+          : "h-34 justify-center p-0 hover:bg-subtle hover:border-line-strong",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus",
         className,
       )}
@@ -199,7 +199,7 @@ export function SidebarTeamSwitcher({
       {/* Initial: size-28 in collapsed 36px button, size-32 in expanded 48px button */}
       <span
         className={cn(
-          "flex shrink-0 items-center justify-center rounded-control bg-subtle font-semibold text-primary shadow-xs transition-all duration-280 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+          "flex shrink-0 items-center justify-center rounded-md bg-subtle font-semibold text-primary transition-[width,height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
           isExpanded ? "size-32 text-label-strong group-hover:scale-105" : "size-28 text-caption",
         )}
       >
@@ -209,7 +209,7 @@ export function SidebarTeamSwitcher({
       {/* Team Info: smoothly animates width and opacity on both open and close */}
       <div
         className={cn(
-          "text-left whitespace-nowrap overflow-hidden flex flex-col justify-center transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+          "text-left whitespace-nowrap overflow-hidden flex flex-col justify-center transition-[opacity,max-width,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
           isExpanded
             ? "min-w-0 flex-1 opacity-100 max-w-160 translate-x-0"
             : "w-0 max-w-0 opacity-0 -translate-x-2 pointer-events-none",
@@ -223,7 +223,7 @@ export function SidebarTeamSwitcher({
 
       <ChevronsUpDown
         className={cn(
-          "size-14 shrink-0 text-secondary transition-all duration-200 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]",
+          "size-14 shrink-0 text-secondary transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
           isExpanded
             ? "opacity-60 scale-100 ml-auto group-hover:opacity-100"
             : "opacity-0 scale-75 w-0 pointer-events-none",

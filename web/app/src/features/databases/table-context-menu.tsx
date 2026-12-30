@@ -120,7 +120,7 @@ export function TableContextMenu({
       <DropdownMenu open={Boolean(position)} onOpenChange={(open) => !open && onClose()}>
         <DropdownMenuContent
           align="start"
-          className="w-230 select-none rounded-control border border-line bg-canvas p-4 text-[12px] shadow-2xl backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-100 overflow-visible"
+          className="w-230 select-none rounded-lg border border-line bg-popover p-4 text-[12px] shadow-lg animate-in fade-in-0 zoom-in-95 duration-100 overflow-visible"
         >
           {/* Header with selection info */}
           <div className="flex items-center justify-between border-b border-line px-6 pb-4 mb-3 text-[11px] font-semibold text-secondary">
@@ -168,7 +168,7 @@ export function TableContextMenu({
                 side={submenuSide}
                 className="w-190 bg-canvas border border-line shadow-2xl p-4"
               >
-                <DropdownMenuLabel className="text-[10px] text-secondary">
+                <DropdownMenuLabel className="text-[11px] text-secondary">
                   SQL Clauses
                 </DropdownMenuLabel>
                 <DropdownMenuItem
@@ -240,7 +240,7 @@ export function TableContextMenu({
                 side={submenuSide}
                 className="w-190 bg-canvas border border-line shadow-2xl p-4"
               >
-                <DropdownMenuLabel className="text-[10px] text-secondary">
+                <DropdownMenuLabel className="text-[11px] text-secondary">
                   JSON Structure
                 </DropdownMenuLabel>
                 <DropdownMenuItem
@@ -319,7 +319,7 @@ export function TableContextMenu({
               <>
                 <DropdownMenuSeparator className="my-2" />
                 {currentColName && (
-                  <DropdownMenuLabel className="px-6 py-2 text-[10px] uppercase font-semibold text-secondary truncate">
+                  <DropdownMenuLabel className="px-6 py-2 text-[11px] uppercase font-semibold text-secondary truncate">
                     Column: {currentColName}
                   </DropdownMenuLabel>
                 )}

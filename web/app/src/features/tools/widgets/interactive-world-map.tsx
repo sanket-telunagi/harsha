@@ -125,7 +125,7 @@ export function InteractiveWorldMap({
           <span className="font-semibold text-[11px] text-foreground tracking-wide">
             GLOBAL TIME MAP
           </span>
-          <span className="text-[10px] font-mono px-6 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+          <span className="text-[11px] font-mono px-6 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
             {markerItems.length} active {markerItems.length === 1 ? "zone" : "zones"}
           </span>
         </div>
@@ -139,7 +139,7 @@ export function InteractiveWorldMap({
               {activeFocusItem.conversion.formattedTime}
             </span>
             <span
-              className={`text-[10px] px-4 py-0.5 rounded font-semibold ${
+              className={`text-[11px] px-4 py-0.5 rounded font-semibold ${
                 activeFocusItem.isSource
                   ? "bg-amber-500/10 text-amber-500"
                   : "bg-primary/10 text-primary"
@@ -235,7 +235,7 @@ export function InteractiveWorldMap({
                   }
                   strokeWidth={targetItem.isFocused ? "2" : "1.25"}
                   strokeDasharray="3 3"
-                  className="transition-all duration-300"
+                  className="transition-[color,background-color,border-color,opacity,transform] duration-300"
                 />
               );
             })}
@@ -311,7 +311,7 @@ export function InteractiveWorldMap({
                     x="0"
                     y="3"
                     textAnchor="middle"
-                    className="font-mono text-[9px] font-semibold fill-white"
+                    className="font-mono text-[11px] font-semibold fill-white"
                   >
                     {item.conversion.city.split(" ")[0]} {item.conversion.formattedTime}
                   </text>
@@ -322,7 +322,7 @@ export function InteractiveWorldMap({
         </svg>
 
         {/* Legend Overlay at Map Bottom */}
-        <div className="absolute bottom-6 left-10 flex items-center gap-12 bg-black/70 backdrop-blur-md px-10 py-4 rounded-md border border-white/10 text-[10px] text-white/80">
+        <div className="absolute bottom-6 left-10 flex items-center gap-12 bg-black/70 backdrop-blur-md px-10 py-4 rounded-md border border-white/10 text-[11px] text-white/80">
           <div className="flex items-center gap-4">
             <span className="size-6 rounded-full bg-amber-400" />
             <span>Source</span>

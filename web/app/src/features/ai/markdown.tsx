@@ -104,7 +104,7 @@ function renderBlockTokens(tokens: Token[]): ReactNode[] {
         return (
           <div
             key={key}
-            className="my-12 max-w-full overflow-x-auto rounded-xl border border-line bg-canvas shadow-2xs"
+            className="my-12 max-w-full overflow-x-auto rounded-xl border border-line bg-canvas"
           >
             <Table className="text-sm">
               <TableHeader className="bg-subtle/70 border-b border-line">

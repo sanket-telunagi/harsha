@@ -233,7 +233,7 @@ function AppearanceSection() {
             type="button"
             onClick={() => toggleThemeMode(false)}
             className={cn(
-              "flex flex-col items-center gap-8 rounded-xl border-2 p-10 text-left transition-all outline-none cursor-pointer",
+              "flex flex-col items-center gap-8 rounded-xl border-2 p-10 text-left transition-[color,background-color,border-color,opacity,transform] outline-none cursor-pointer",
               !isDark
                 ? "border-primary bg-card shadow-sm ring-2 ring-primary/20"
                 : "border-border hover:border-line bg-card/50 opacity-70 hover:opacity-100",
@@ -261,7 +261,7 @@ function AppearanceSection() {
             type="button"
             onClick={() => toggleThemeMode(true)}
             className={cn(
-              "flex flex-col items-center gap-8 rounded-xl border-2 p-10 text-left transition-all outline-none cursor-pointer",
+              "flex flex-col items-center gap-8 rounded-xl border-2 p-10 text-left transition-[color,background-color,border-color,opacity,transform] outline-none cursor-pointer",
               isDark
                 ? "border-primary bg-card shadow-sm ring-2 ring-primary/20"
                 : "border-border hover:border-line bg-card/50 opacity-70 hover:opacity-100",
@@ -314,7 +314,7 @@ function AppearanceSection() {
                         {font.name}
                       </span>
                       {font.badge && (
-                        <span className="rounded bg-subtle px-4 py-0.5 text-[10px] text-secondary border border-line/60">
+                        <span className="rounded bg-subtle px-4 py-0.5 text-[11px] text-secondary border border-line/60">
                           {font.badge}
                         </span>
                       )}
@@ -353,7 +353,7 @@ function AppearanceSection() {
                         {font.name}
                       </span>
                       {font.badge && (
-                        <span className="rounded bg-subtle px-4 py-0.5 text-[10px] text-secondary border border-line/60">
+                        <span className="rounded bg-subtle px-4 py-0.5 text-[11px] text-secondary border border-line/60">
                           {font.badge}
                         </span>
                       )}

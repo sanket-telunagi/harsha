@@ -10,7 +10,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { Action, DialogShell, ErrorLine } from "@/features/tunnels/controls";
 import { getInitials } from "@/lib/format";
 import {
@@ -217,7 +217,7 @@ export function ShareNotebookDialog({
                   className="w-full flex items-center justify-between px-10 py-8 text-left hover:bg-subtle/60 transition-colors"
                 >
                   <div className="flex items-center gap-8 min-w-0">
-                    <span className="size-24 rounded-full bg-sky-500/12 border border-sky-500/25 text-sky-700 dark:text-sky-300 text-[10px] font-semibold flex items-center justify-center shrink-0">
+                    <span className="size-24 rounded-full bg-sky-500/12 border border-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-semibold flex items-center justify-center shrink-0">
                       {getInitials(u.fullName, u.email)}
                     </span>
                     <div className="min-w-0">
@@ -225,7 +225,7 @@ export function ShareNotebookDialog({
                       <div className="text-[11px] text-secondary truncate">{u.email}</div>
                     </div>
                   </div>
-                  <span className="text-[10px] px-6 py-2 rounded bg-subtle text-secondary shrink-0">
+                  <span className="text-[11px] px-6 py-2 rounded bg-subtle text-secondary shrink-0">
                     {u.inActiveTeam ? `Team ${u.teamRole ?? "member"}` : "Platform user"}
                   </span>
                 </button>

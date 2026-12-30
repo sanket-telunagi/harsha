@@ -183,7 +183,7 @@ export function VariablesEditor({
                     <div className="flex items-center gap-6">
                       {isSecret && <Lock className="size-12 text-amber-500" />}
                       <span className="font-mono text-xs font-semibold text-foreground">{key}</span>
-                      <span className="text-[10px] px-6 py-1 rounded bg-muted text-muted-foreground uppercase font-mono">
+                      <span className="text-[11px] px-6 py-1 rounded bg-muted text-muted-foreground uppercase font-mono">
                         {def.type}
                       </span>
                     </div>

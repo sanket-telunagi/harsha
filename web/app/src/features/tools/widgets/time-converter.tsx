@@ -287,7 +287,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
             </div>
             <div>
               <h4 className="font-semibold text-xs text-foreground leading-none">Time Converter</h4>
-              <p className="text-[10px] text-muted-foreground font-mono mt-2">
+              <p className="text-[11px] text-muted-foreground font-mono mt-2">
                 {sourceConversion.city} → {primaryConversion.city}
               </p>
             </div>
@@ -297,7 +297,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
 
         <div className="grid grid-cols-2 gap-8 py-8 my-4 border-y border-border/50 text-center font-mono">
           <div className="p-4 rounded bg-muted/20">
-            <div className="text-[10px] text-muted-foreground truncate">
+            <div className="text-[11px] text-muted-foreground truncate">
               {sourceConversion.city}
             </div>
             <div className="text-xs font-bold text-foreground mt-2">
@@ -305,7 +305,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
             </div>
           </div>
           <div className="p-4 rounded bg-primary/5 border border-primary/20">
-            <div className="text-[10px] text-primary truncate">{primaryConversion.city}</div>
+            <div className="text-[11px] text-primary truncate">{primaryConversion.city}</div>
             <div className="text-xs font-bold text-primary mt-2">
               {primaryConversion.formattedTime}
             </div>
@@ -313,7 +313,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
         </div>
 
         <div className="flex items-center justify-between gap-8">
-          <span className="text-[10px] font-mono text-muted-foreground">
+          <span className="text-[11px] font-mono text-muted-foreground">
             {diffH >= 0 ? `+${diffH}h` : `${diffH}h`} diff
           </span>
           <button
@@ -349,7 +349,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                 <h3 className="font-bold text-sm text-foreground">
                   Global Timezone Conversion Studio
                 </h3>
-                <span className="px-6 py-0.5 rounded-full text-[10px] font-mono bg-primary/10 text-primary border border-primary/20">
+                <span className="px-6 py-0.5 rounded-full text-[11px] font-mono bg-primary/10 text-primary border border-primary/20">
                   {targetZones.length} World Hubs Active
                 </span>
               </div>
@@ -366,7 +366,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                 type="button"
                 onClick={() => setIs24Hour(false)}
                 className={`px-8 py-2 rounded font-medium transition cursor-pointer ${
-                  !is24Hour ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground"
+                  !is24Hour ? "bg-background text-foreground" : "text-muted-foreground"
                 }`}
               >
                 12H
@@ -375,7 +375,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                 type="button"
                 onClick={() => setIs24Hour(true)}
                 className={`px-8 py-2 rounded font-medium transition cursor-pointer ${
-                  is24Hour ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground"
+                  is24Hour ? "bg-background text-foreground" : "text-muted-foreground"
                 }`}
               >
                 24H
@@ -439,7 +439,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
             </span>
           </div>
           <div className="flex items-center gap-12">
-            <span className="font-mono text-[10px] text-muted-foreground">00:00</span>
+            <span className="font-mono text-[11px] text-muted-foreground">00:00</span>
             <input
               type="range"
               min="0"
@@ -455,7 +455,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
               }}
               className="flex-1 accent-primary cursor-pointer"
             />
-            <span className="font-mono text-[10px] text-muted-foreground">23:59</span>
+            <span className="font-mono text-[11px] text-muted-foreground">23:59</span>
           </div>
         </div>
 
@@ -485,7 +485,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                       </div>
                       <span className="font-bold text-xs text-foreground">{conv.city}</span>
                     </div>
-                    <span className="font-mono text-[10px] text-muted-foreground px-4 py-0.5 rounded bg-muted">
+                    <span className="font-mono text-[11px] text-muted-foreground px-4 py-0.5 rounded bg-muted">
                       {conv.offsetString}
                     </span>
                   </div>
@@ -496,7 +496,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                   <div className="text-[11px] text-muted-foreground mt-2">{conv.formattedDate}</div>
                 </div>
 
-                <div className="flex items-center justify-between gap-6 pt-8 border-t border-border/40 text-[10px]">
+                <div className="flex items-center justify-between gap-6 pt-8 border-t border-border/40 text-[11px]">
                   <span className="text-muted-foreground font-mono">
                     {isWork ? "💼 Working" : "🌙 Off-hours"}
                   </span>
@@ -523,7 +523,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
   return (
     <div
       data-testid="time-converter-widget"
-      className="w-full max-w-[480px] mx-auto flex flex-col bg-card/90 backdrop-blur-md border border-border/80 rounded-2xl shadow-sm overflow-hidden select-none"
+      className="w-full max-w-[480px] mx-auto flex flex-col bg-card border border-line rounded-lg overflow-hidden select-none"
     >
       {/* ==================================================================== */}
       {/* SECTION 1 (ABOVE): INTERACTIVE WORLD MAP VIEW                        */}
@@ -553,7 +553,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
             <div>
               <h3 className="font-semibold text-sm leading-tight text-foreground flex items-center gap-6">
                 Timezone Converter
-                <span className="text-[10px] font-mono px-5 py-0.5 rounded bg-muted text-muted-foreground">
+                <span className="text-[11px] font-mono px-5 py-0.5 rounded bg-muted text-muted-foreground">
                   {targetZones.length} hubs
                 </span>
               </h3>
@@ -568,7 +568,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                 data-testid="toggle-12h"
                 onClick={() => setIs24Hour(false)}
                 className={`px-7 py-1.5 rounded font-medium transition cursor-pointer ${
-                  !is24Hour ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground"
+                  !is24Hour ? "bg-background text-foreground" : "text-muted-foreground"
                 }`}
               >
                 12H
@@ -578,7 +578,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                 data-testid="toggle-24h"
                 onClick={() => setIs24Hour(true)}
                 className={`px-7 py-1.5 rounded font-medium transition cursor-pointer ${
-                  is24Hour ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground"
+                  is24Hour ? "bg-background text-foreground" : "text-muted-foreground"
                 }`}
               >
                 24H
@@ -647,7 +647,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
         <div className="flex flex-col gap-6">
           <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
             <span>From Timezone (Base)</span>
-            <span className="font-mono text-[10px] text-primary">{sourceZone}</span>
+            <span className="font-mono text-[11px] text-primary">{sourceZone}</span>
           </label>
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -676,7 +676,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                     <DropdownMenuRadioItem key={tz.value} value={tz.value} closeOnClick>
                       <div className="flex items-center justify-between w-full">
                         <span className="font-medium text-xs">{tz.city}</span>
-                        <span className="font-mono text-[10px] text-muted-foreground ml-8">
+                        <span className="font-mono text-[11px] text-muted-foreground ml-8">
                           {tz.value}
                         </span>
                       </div>
@@ -728,7 +728,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                 data-testid={`target-card-${conv.timezone}`}
                 className={`flex flex-col gap-8 p-12 rounded-xl border transition ${
                   isFirst
-                    ? "bg-primary/5 border-primary/30 shadow-2xs"
+                    ? "bg-primary/5 border-primary/30"
                     : "bg-muted/20 border-border/60 hover:border-border"
                 }`}
               >
@@ -748,14 +748,14 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                         <span className="font-semibold text-xs text-foreground truncate">
                           {conv.city}
                         </span>
-                        <span className="font-mono text-[9px] px-4 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                        <span className="font-mono text-[11px] px-4 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
                           {conv.offsetString}
                         </span>
                       </div>
-                      <div className="flex items-center gap-6 text-[10px] text-muted-foreground font-mono mt-2">
+                      <div className="flex items-center gap-6 text-[11px] text-muted-foreground font-mono mt-2">
                         <span>{conv.formattedDate}</span>
                         <span
-                          className={`px-4 py-0.5 rounded text-[9px] font-semibold ${
+                          className={`px-4 py-0.5 rounded text-[11px] font-semibold ${
                             conv.dayDifference === 0
                               ? "bg-muted text-muted-foreground"
                               : conv.dayDifference > 0
@@ -781,7 +781,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                       >
                         {conv.formattedTime}
                       </div>
-                      <span className="text-[10px] font-mono text-muted-foreground">
+                      <span className="text-[11px] font-mono text-muted-foreground">
                         {diffH >= 0 ? `+${diffH}h` : `${diffH}h`}
                       </span>
                     </div>
@@ -800,7 +800,7 @@ export function TimeConverterWidget(props: TimeConverterWidgetProps) {
                 </div>
 
                 {/* Formatted Copy Actions */}
-                <div className="flex items-center justify-between gap-6 pt-6 border-t border-border/40 text-[10px]">
+                <div className="flex items-center justify-between gap-6 pt-6 border-t border-border/40 text-[11px]">
                   <span className="text-muted-foreground font-mono truncate">
                     {isWork ? "💼 Work hours" : "🌙 Sleep / Off-hours"}
                   </span>

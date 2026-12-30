@@ -63,20 +63,20 @@ export class ErrorBoundary extends Component<Props, State> {
 
       return (
         <div className={containerClass}>
-          <div className="flex h-52 w-52 items-center justify-center rounded-full bg-danger/10 text-danger mb-16 shadow-sm">
-            <AlertCircle className="h-26 w-26" />
+          <div className="flex h-48 w-48 items-center justify-center rounded-full border border-line-error/30 bg-line-error/10 text-line-error mb-16">
+            <AlertCircle className="size-24" />
           </div>
 
           {isApi && (
-            <div className="mb-8 inline-flex items-center rounded-md border border-line bg-field px-10 py-3 font-mono text-12 text-secondary">
+            <div className="mb-8 inline-flex items-center rounded-md border border-line bg-field px-10 py-3 font-mono text-caption text-secondary tabular-nums">
               {error.status} · {error.code}
             </div>
           )}
 
-          <h3 className="text-18 font-semibold text-primary">
+          <h3 className="text-lg font-semibold text-primary">
             {this.props.fallbackTitle || "Something went wrong"}
           </h3>
-          <p className="mt-8 max-w-520 text-13 text-secondary leading-relaxed">
+          <p className="mt-8 max-w-520 text-body-small text-secondary leading-relaxed">
             {error?.message || "An unexpected error occurred while rendering this component."}
           </p>
 
@@ -84,24 +84,24 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={this.reset}
-              className="inline-flex h-34 items-center gap-6 rounded-input bg-primary px-16 text-13 font-medium text-on-primary hover:opacity-90 transition active:scale-95 cursor-pointer"
+              className="inline-flex h-34 items-center gap-6 rounded-md bg-action px-16 text-button text-on-action hover:bg-action-hover transition-colors active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
             >
-              <RefreshCw className="h-14 w-14" />
+              <RefreshCw className="size-14" />
               Try again
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex h-34 items-center gap-6 rounded-input border border-line bg-field px-14 text-13 text-primary hover:bg-canvas transition active:scale-95 cursor-pointer"
+              className="inline-flex h-34 items-center gap-6 rounded-md border border-line bg-field px-14 text-button text-primary hover:bg-subtle transition-colors active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
             >
-              <RefreshCw className="h-14 w-14" />
+              <RefreshCw className="size-14" />
               Reload page
             </button>
             <a
               href="/"
-              className="inline-flex h-34 items-center gap-6 rounded-input border border-line bg-field px-14 text-13 text-primary hover:bg-canvas transition active:scale-95 cursor-pointer"
+              className="inline-flex h-34 items-center gap-6 rounded-md border border-line bg-field px-14 text-button text-primary hover:bg-subtle transition-colors active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
             >
-              <Home className="h-14 w-14" />
+              <Home className="size-14" />
               Return to home
             </a>
           </div>
@@ -111,7 +111,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <button
                 type="button"
                 onClick={this.toggleDetails}
-                className="inline-flex items-center gap-4 text-12 text-secondary hover:text-primary transition cursor-pointer"
+                className="inline-flex items-center gap-4 text-caption text-secondary hover:text-primary transition-colors cursor-pointer"
               >
                 {this.state.showDetails ? (
                   <ChevronDown className="h-14 w-14" />

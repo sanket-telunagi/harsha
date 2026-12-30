@@ -493,7 +493,7 @@ export function ImportCollectionsDialog({
                   </div>
                   <div className="h-4 w-full overflow-hidden rounded-full bg-primary/15">
                     <div
-                      className="h-full bg-primary transition-all duration-300 ease-out"
+                      className="h-full bg-primary transition-[color,background-color,border-color,opacity,transform] duration-300 ease-out"
                       style={{ width: `${importProgress?.percent ?? 15}%` }}
                     />
                   </div>
@@ -582,7 +582,7 @@ export function ImportCollectionsDialog({
                           key={c.id}
                           onClick={() => setSelectedWorkspaceColId(c.id)}
                           className={cn(
-                            "flex items-center justify-between p-10 rounded-lg border cursor-pointer transition-all text-caption",
+                            "flex items-center justify-between p-10 rounded-lg border cursor-pointer transition-[color,background-color,border-color,opacity,transform] text-caption",
                             selectedWorkspaceColId === c.id
                               ? "border-primary bg-primary/5 text-primary font-medium shadow-xs"
                               : "border-line hover:bg-subtle text-primary",
@@ -666,7 +666,7 @@ export function ImportCollectionsDialog({
                       onDragLeave={() => setDragActive(false)}
                       onDrop={(e) => handleDrop(e, selectedType as ImportSourceType)}
                       className={cn(
-                        "group relative flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-28 cursor-pointer transition-all duration-200",
+                        "group relative flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-28 cursor-pointer transition-[color,background-color,border-color,opacity,transform] duration-200",
                         dragActive
                           ? "border-primary bg-primary/10 scale-[1.01]"
                           : "border-line/80 hover:border-primary/50 hover:bg-subtle/50",

@@ -372,7 +372,7 @@ export function CreateScheduleDialog({
                       key={sub.id}
                       type="button"
                       onClick={() => setSubsystem(sub.id)}
-                      className={`flex flex-col items-start p-12 rounded-lg border text-left transition-all ${
+                      className={`flex flex-col items-start p-12 rounded-lg border text-left transition-[color,background-color,border-color,opacity,transform] ${
                         isSelected
                           ? "bg-action/10 border-action ring-1 ring-action"
                           : "bg-canvas-subtle/60 border-line hover:border-line-focus hover:bg-subtle/50"

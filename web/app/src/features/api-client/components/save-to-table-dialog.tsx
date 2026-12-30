@@ -296,7 +296,7 @@ export function SaveToTableDialog({
                       )
                     }
                     placeholder="Column name"
-                    className="h-26 text-[11.5px] font-mono"
+                    className="h-26 text-[12px] font-mono"
                   />
                   {field.path === "$manual" ? (
                     <Input
@@ -309,11 +309,11 @@ export function SaveToTableDialog({
                         )
                       }
                       placeholder="Value"
-                      className="h-26 text-[11.5px] font-mono"
+                      className="h-26 text-[12px] font-mono"
                     />
                   ) : (
                     <span
-                      className="truncate font-mono text-[11.5px] text-secondary px-4"
+                      className="truncate font-mono text-[12px] text-secondary px-4"
                       title={`${field.path}: ${previewValue(field.value)}`}
                     >
                       {previewValue(field.value)}

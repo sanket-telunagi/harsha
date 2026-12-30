@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Switch } from "@/components/ui/switch";
 import {
   UiSdkPopover,
@@ -99,7 +100,7 @@ const MODE_OPTIONS: {
 ];
 
 const PANEL_TAB_CLASS =
-  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-5 text-[10.5px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold whitespace-nowrap";
+  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-5 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold whitespace-nowrap";
 
 export function SidebarRunnerPanel({
   collections,
@@ -260,7 +261,7 @@ export function SidebarRunnerPanel({
           <UiSdkTabsList className="relative flex items-center gap-2 overflow-x-auto no-scrollbar">
             <UiSdkTabsTab value="setup" className={PANEL_TAB_CLASS}>
               <span>Setup</span>
-              <span className="font-mono text-[9.5px] text-secondary">
+              <span className="font-mono text-[11px] text-secondary">
                 {runner.selectedRequests.length}
               </span>
             </UiSdkTabsTab>
@@ -271,7 +272,7 @@ export function SidebarRunnerPanel({
               ) : runner.results.length > 0 ? (
                 <span
                   className={cn(
-                    "font-mono text-[9.5px]",
+                    "font-mono text-[11px]",
                     runner.summary.failed > 0 ? "text-rose-500" : "text-emerald-500",
                   )}
                 >
@@ -282,16 +283,16 @@ export function SidebarRunnerPanel({
             <UiSdkTabsTab value="console" className={PANEL_TAB_CLASS}>
               <span>Console</span>
               {consoleCount > 0 && (
-                <span className="font-mono text-[9.5px] text-secondary">{consoleCount}</span>
+                <span className="font-mono text-[11px] text-secondary">{consoleCount}</span>
               )}
             </UiSdkTabsTab>
             <UiSdkTabsTab value="vars" className={PANEL_TAB_CLASS}>
               <span>Vars</span>
               {varsActivityCount > 0 && (
-                <span className="font-mono text-[9.5px] text-action">{varsActivityCount}</span>
+                <span className="font-mono text-[11px] text-action">{varsActivityCount}</span>
               )}
             </UiSdkTabsTab>
-            <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-all duration-150" />
+            <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-[color,background-color,border-color,opacity,transform] duration-150" />
           </UiSdkTabsList>
 
           {/* Advanced Global Options Popover */}
@@ -327,7 +328,7 @@ export function SidebarRunnerPanel({
               <div className="space-y-10 text-[11px]">
                 <div className="grid grid-cols-2 gap-8">
                   <label className="space-y-3">
-                    <span className="text-[10.5px] text-secondary">Rate limit (req/s)</span>
+                    <span className="text-[11px] text-secondary">Rate limit (req/s)</span>
                     <RunnerNumberInput
                       min={0}
                       max={1000}
@@ -339,7 +340,7 @@ export function SidebarRunnerPanel({
                     />
                   </label>
                   <label className="space-y-3">
-                    <span className="text-[10.5px] text-secondary">Retry wait (ms)</span>
+                    <span className="text-[11px] text-secondary">Retry wait (ms)</span>
                     <RunnerNumberInput
                       min={0}
                       max={60000}
@@ -352,7 +353,7 @@ export function SidebarRunnerPanel({
                     />
                   </label>
                   <label className="space-y-3">
-                    <span className="text-[10.5px] text-secondary">Run delay (ms)</span>
+                    <span className="text-[11px] text-secondary">Run delay (ms)</span>
                     <RunnerNumberInput
                       min={0}
                       max={60000}
@@ -365,7 +366,7 @@ export function SidebarRunnerPanel({
                     />
                   </label>
                   <label className="space-y-3">
-                    <span className="text-[10.5px] text-secondary">Script timeout (ms)</span>
+                    <span className="text-[11px] text-secondary">Script timeout (ms)</span>
                     <RunnerNumberInput
                       min={1000}
                       max={120000}
@@ -378,7 +379,7 @@ export function SidebarRunnerPanel({
                     />
                   </label>
                   <label className="space-y-3">
-                    <span className="text-[10.5px] text-secondary">Max iterations</span>
+                    <span className="text-[11px] text-secondary">Max iterations</span>
                     <RunnerNumberInput
                       min={1}
                       max={10_000_000}
@@ -391,7 +392,7 @@ export function SidebarRunnerPanel({
                     />
                   </label>
                   <label className="space-y-3">
-                    <span className="text-[10.5px] text-secondary">Max concurrency</span>
+                    <span className="text-[11px] text-secondary">Max concurrency</span>
                     <RunnerNumberInput
                       min={1}
                       max={5000}
@@ -409,7 +410,7 @@ export function SidebarRunnerPanel({
                   <div className="flex items-center justify-between gap-6">
                     <div>
                       <div className="text-primary">Stop iteration on failure</div>
-                      <div className="text-[10px] text-secondary">
+                      <div className="text-[11px] text-secondary">
                         Skip remaining steps in failing iteration only
                       </div>
                     </div>
@@ -422,7 +423,7 @@ export function SidebarRunnerPanel({
                   <div className="flex items-center justify-between gap-6">
                     <div>
                       <div className="text-primary">Stop all runs on failure</div>
-                      <div className="text-[10px] text-secondary">
+                      <div className="text-[11px] text-secondary">
                         Global: abort entire runner across all iterations
                       </div>
                     </div>
@@ -468,7 +469,7 @@ export function SidebarRunnerPanel({
                         type="button"
                         disabled={runner.running}
                         onClick={runner.clearData}
-                        className="inline-flex cursor-pointer items-center gap-3 text-[10.5px] text-secondary hover:text-primary"
+                        className="inline-flex cursor-pointer items-center gap-3 text-[11px] text-secondary hover:text-primary"
                       >
                         <X className="size-11" /> Clear
                       </button>
@@ -477,19 +478,19 @@ export function SidebarRunnerPanel({
                         type="button"
                         disabled={runner.running}
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex cursor-pointer items-center gap-4 rounded border border-line px-6 py-2 text-[10.5px] text-primary hover:bg-subtle"
+                        className="inline-flex cursor-pointer items-center gap-4 rounded border border-line px-6 py-2 text-[11px] text-primary hover:bg-subtle"
                       >
                         <Upload className="size-10" /> Upload
                       </button>
                     )}
                   </div>
                   {runner.dataFileName && (
-                    <div className="truncate font-mono text-[10.5px] text-secondary">
+                    <div className="truncate font-mono text-[11px] text-secondary">
                       {runner.dataFileName} · {runner.iterationData.length} rows
                     </div>
                   )}
                   {runner.dataError && (
-                    <div className="text-[10.5px] text-rose-500">{runner.dataError}</div>
+                    <div className="text-[11px] text-rose-500">{runner.dataError}</div>
                   )}
                 </div>
               </div>
@@ -519,7 +520,7 @@ export function SidebarRunnerPanel({
                           className={cn(
                             "flex cursor-pointer items-center justify-center gap-4 rounded-control px-4 py-4 text-[11px] font-medium transition-colors disabled:opacity-50",
                             active
-                              ? "bg-canvas text-primary shadow-2xs ring-1 ring-line/70"
+                              ? "bg-canvas text-primary ring-1 ring-line/70"
                               : "text-secondary hover:text-primary",
                           )}
                         >
@@ -537,7 +538,7 @@ export function SidebarRunnerPanel({
             {/* Clean 2x2 Global Parameters: Runs, Workers, All Delay, All Retries */}
             <div className="grid grid-cols-2 gap-6">
               <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between text-[10.5px]">
+                <div className="flex items-center justify-between text-[11px]">
                   <span className="text-secondary">Iterations</span>
                   <div className="flex items-center gap-2">
                     {[1, 5, 10].map((preset) => (
@@ -547,7 +548,7 @@ export function SidebarRunnerPanel({
                         disabled={runner.running}
                         onClick={() => runner.setIterations(preset)}
                         className={cn(
-                          "cursor-pointer rounded px-4 font-mono text-[9.5px] transition-colors",
+                          "cursor-pointer rounded px-4 font-mono text-[11px] transition-colors",
                           runner.iterations === preset
                             ? "bg-action/12 font-semibold text-action"
                             : "text-secondary hover:text-primary",
@@ -565,21 +566,21 @@ export function SidebarRunnerPanel({
                   fallbackValue={1}
                   disabled={runner.running}
                   onValueChange={(v) => runner.setIterations(v ?? 1)}
-                  className="h-26 px-8 font-mono text-[11.5px] tabular-nums"
+                  className="h-26 px-8 font-mono text-[12px] tabular-nums"
                   aria-label="Run iterations"
                 />
               </div>
 
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-4">
-                  <span className="text-[10.5px] text-secondary">Concurrency</span>
+                  <span className="text-[11px] text-secondary">Concurrency</span>
                   <button
                     type="button"
                     disabled={runner.mode === "sequential" || runner.running}
                     onClick={() => runner.setAdaptiveConcurrency(!runner.adaptiveConcurrency)}
                     title="Automatically tune concurrency in real time based on server latency and errors for fastest clean completion"
                     className={cn(
-                      "cursor-pointer rounded px-4 font-mono text-[9.5px] transition-colors disabled:opacity-40",
+                      "cursor-pointer rounded px-4 font-mono text-[11px] transition-colors disabled:opacity-40",
                       runner.adaptiveConcurrency && runner.mode !== "sequential"
                         ? "bg-action/12 font-semibold text-action"
                         : "text-secondary hover:text-primary",
@@ -605,13 +606,13 @@ export function SidebarRunnerPanel({
                   fallbackValue={1}
                   disabled={runner.mode === "sequential"}
                   onValueChange={(v) => runner.setParallelConcurrency(v ?? 1)}
-                  className="h-26 px-8 font-mono text-[11.5px] tabular-nums"
+                  className="h-26 px-8 font-mono text-[12px] tabular-nums"
                   aria-label="Parallel concurrency"
                 />
               </div>
 
               <label className="flex flex-col gap-3">
-                <span className="text-[10.5px] text-secondary">All delay (ms)</span>
+                <span className="text-[11px] text-secondary">All delay (ms)</span>
                 <RunnerNumberInput
                   min={0}
                   max={120000}
@@ -620,13 +621,13 @@ export function SidebarRunnerPanel({
                   fallbackValue={0}
                   disabled={runner.running}
                   onValueChange={(v) => runner.setDelayMs(v ?? 0)}
-                  className="h-26 px-8 font-mono text-[11.5px] tabular-nums"
+                  className="h-26 px-8 font-mono text-[12px] tabular-nums"
                   aria-label="Global delay ms"
                 />
               </label>
 
               <label className="flex flex-col gap-3">
-                <span className="text-[10.5px] text-secondary">All retries</span>
+                <span className="text-[11px] text-secondary">All retries</span>
                 <RunnerNumberInput
                   min={0}
                   max={MAX_REQUEST_RETRIES}
@@ -634,7 +635,7 @@ export function SidebarRunnerPanel({
                   fallbackValue={0}
                   disabled={runner.running}
                   onValueChange={(v) => runner.setRetries(v ?? 0)}
-                  className="h-26 px-8 font-mono text-[11.5px] tabular-nums"
+                  className="h-26 px-8 font-mono text-[12px] tabular-nums"
                   aria-label="Global retries"
                 />
               </label>
@@ -652,7 +653,7 @@ export function SidebarRunnerPanel({
                   <button
                     type="button"
                     onClick={runner.clearRequestOverrides}
-                    className="cursor-pointer font-mono text-[10px] text-action hover:underline"
+                    className="cursor-pointer font-mono text-[11px] text-action hover:underline"
                     title="Clear all per-request retry/delay overrides"
                   >
                     {overrideCount} custom
@@ -681,7 +682,7 @@ export function SidebarRunnerPanel({
                     <div
                       key={req.id}
                       className={cn(
-                        "group/row flex items-center justify-between gap-4 rounded-control px-6 py-4 text-[11.5px] transition-colors",
+                        "group/row flex items-center justify-between gap-4 rounded-control px-6 py-4 text-[12px] transition-colors",
                         checked ? "hover:bg-subtle/60" : "opacity-50 hover:bg-subtle/30",
                       )}
                     >
@@ -695,7 +696,7 @@ export function SidebarRunnerPanel({
                         />
                         <span
                           className={cn(
-                            "w-30 shrink-0 font-mono text-[10px] font-semibold",
+                            "w-30 shrink-0 font-mono text-[11px] font-semibold",
                             METHOD_COLORS[req.method],
                           )}
                         >
@@ -773,25 +774,25 @@ export function SidebarRunnerPanel({
               </div>
               <div className="grid grid-cols-4 gap-4 text-center">
                 <div>
-                  <div className="text-[10px] text-secondary">Passed</div>
+                  <div className="text-[11px] text-secondary">Passed</div>
                   <div className="font-mono text-caption font-semibold tabular-nums text-emerald-500">
                     {runner.summary.passed}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-secondary">Failed</div>
+                  <div className="text-[11px] text-secondary">Failed</div>
                   <div className="font-mono text-caption font-semibold tabular-nums text-rose-500">
                     {runner.summary.failed}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-secondary">Avg</div>
+                  <div className="text-[11px] text-secondary">Avg</div>
                   <div className="font-mono text-caption font-semibold tabular-nums text-primary">
                     {formatDuration(runner.summary.averageDurationMs)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-secondary">P95</div>
+                  <div className="text-[11px] text-secondary">P95</div>
                   <div className="font-mono text-caption font-semibold tabular-nums text-primary">
                     {formatDuration(runner.summary.p95DurationMs)}
                   </div>
@@ -817,7 +818,7 @@ export function SidebarRunnerPanel({
                     type="button"
                     onClick={() => runner.selectRun(job.runId)}
                     className={cn(
-                      "flex shrink-0 cursor-pointer items-center gap-4 rounded-control border px-6 py-3 text-[10.5px] transition-colors",
+                      "flex shrink-0 cursor-pointer items-center gap-4 rounded-control border px-6 py-3 text-[11px] transition-colors",
                       isSelected
                         ? "border-action/60 bg-action/10 font-medium text-primary"
                         : "border-line/70 bg-canvas text-secondary hover:text-primary",
@@ -835,7 +836,7 @@ export function SidebarRunnerPanel({
                       )}
                     />
                     <span className="max-w-[110px] truncate">{job.label}</span>
-                    <span className="font-mono text-[9.5px] tabular-nums opacity-80">
+                    <span className="font-mono text-[11px] tabular-nums opacity-80">
                       {job.completedCount}/{job.totalScheduled}
                     </span>
                   </button>
@@ -845,7 +846,7 @@ export function SidebarRunnerPanel({
           )}
 
           {runner.hasOlderOnServer && (
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-control border border-line/70 bg-subtle/20 px-8 py-5 text-[10.5px] text-secondary">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-control border border-line/70 bg-subtle/20 px-8 py-5 text-[11px] text-secondary">
               <span className="font-mono tabular-nums">
                 Latest {runner.results.length} of {runner.completedCount}
                 {runner.storageBytes > 0 ? ` · ${formatBytes(runner.storageBytes)} saved` : ""}
@@ -971,6 +972,16 @@ export function SidebarRunnerPanel({
           </>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(runner.pendingTrustPrompt)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) runner.resolveTrustPrompt(false);
+        }}
+        title="Trust shared collection scripts?"
+        description={`Collection "${runner.pendingTrustPrompt?.collectionName ?? ""}" is shared by another user and contains scripts. Grant this run access to vault secrets and pm.sendRequest?`}
+        confirmLabel="Trust & Run"
+        onConfirm={() => runner.resolveTrustPrompt(true)}
+      />
     </div>
   );
 }

@@ -262,7 +262,7 @@ export function FilterBuilder({ columns, filters, onChange }: FilterBuilderProps
         <Filter className="size-13" />
         <span>Filter</span>
         {filters.length > 0 && (
-          <span className="rounded-full bg-[#2383e2] px-5 py-0.5 text-[10px] font-semibold text-white">
+          <span className="rounded-full bg-[#2383e2] px-5 py-0.5 text-[11px] font-semibold text-white">
             {filters.length}
           </span>
         )}

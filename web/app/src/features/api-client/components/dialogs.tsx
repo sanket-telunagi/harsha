@@ -464,9 +464,9 @@ export function CreateRequestDialog({
                   <label
                     key={item.value}
                     className={cn(
-                      "flex cursor-pointer items-center gap-8 rounded-lg border px-10 py-7 text-[12px] font-medium transition-all select-none",
+                      "flex cursor-pointer items-center gap-8 rounded-lg border px-10 py-7 text-[12px] font-medium transition-[color,background-color,border-color,opacity,transform] select-none",
                       active
-                        ? cn(item.ring, item.color, "font-semibold shadow-2xs")
+                        ? cn(item.ring, item.color, "font-semibold")
                         : "border-line bg-canvas text-secondary hover:bg-subtle/60 hover:text-primary",
                     )}
                   >
@@ -506,7 +506,7 @@ export function CreateRequestDialog({
                   <Badge
                     variant="secondary"
                     className={cn(
-                      "font-mono text-[10.5px] font-semibold",
+                      "font-mono text-[11px] font-semibold",
                       METHOD_COLORS[parsedCurl.method ?? "GET"],
                     )}
                   >
@@ -514,7 +514,7 @@ export function CreateRequestDialog({
                   </Badge>
                 )}
               </div>
-              <div className="h-[180px] w-full overflow-hidden rounded-lg border border-line bg-canvas shadow-2xs focus-within:border-line-focus">
+              <div className="h-[180px] w-full overflow-hidden rounded-lg border border-line bg-canvas focus-within:border-line-focus">
                 <CodeEditor
                   value={curlText}
                   language="shell"
@@ -1812,7 +1812,7 @@ export function CodeDialog({
               </span>
             )}
           </div>
-          <DialogDescription className="mt-2 flex flex-wrap items-center gap-6 text-[11.5px]">
+          <DialogDescription className="mt-2 flex flex-wrap items-center gap-6 text-[12px]">
             {resolveVariables ? (
               <>
                 <span className="text-secondary">
@@ -1820,7 +1820,7 @@ export function CodeDialog({
                   {varSummary.resolvedCount === 1 ? "variable" : "variables"}.
                 </span>
                 {varSummary.maskedSecrets.length > 0 ? (
-                  <span className="inline-flex items-center gap-4 rounded-control border border-amber-500/30 bg-amber-500/10 px-6 py-1 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-4 rounded-control border border-amber-500/30 bg-amber-500/10 px-6 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                     <Lock className="size-10 shrink-0" />
                     <span>
                       Kept {varSummary.maskedSecrets.length}{" "}
@@ -1829,7 +1829,7 @@ export function CodeDialog({
                     </span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-4 rounded-control border border-emerald-500/30 bg-emerald-500/10 px-6 py-1 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-4 rounded-control border border-emerald-500/30 bg-emerald-500/10 px-6 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                     <ShieldCheck className="size-10 shrink-0" />
                     <span>Secrets stay masked</span>
                   </span>
@@ -1851,7 +1851,7 @@ export function CodeDialog({
                 <TabsTrigger
                   key={l.value}
                   value={l.value}
-                  className="h-22 px-8 py-0 text-[11.5px] font-medium"
+                  className="h-22 px-8 py-0 text-[12px] font-medium"
                 >
                   {l.label}
                 </TabsTrigger>
@@ -1863,7 +1863,7 @@ export function CodeDialog({
             <Button
               variant="outline"
               size="xs"
-              className="h-26 gap-5 px-8 text-[11.5px]"
+              className="h-26 gap-5 px-8 text-[12px]"
               onClick={download}
               disabled={!code}
               title={`Download .${langSpec.ext}`}
@@ -1874,7 +1874,7 @@ export function CodeDialog({
             <Button
               variant="default"
               size="xs"
-              className="h-26 gap-5 px-10 text-[11.5px]"
+              className="h-26 gap-5 px-10 text-[12px]"
               onClick={() => void copy()}
               disabled={!code}
             >
@@ -1992,7 +1992,7 @@ export function CodeDialog({
         </div>
 
         {/* Minimal status footer */}
-        <div className="flex h-24 shrink-0 items-center justify-between border-t border-line bg-subtle/25 px-12 font-mono text-[10.5px] text-secondary tabular-nums">
+        <div className="flex h-24 shrink-0 items-center justify-between border-t border-line bg-subtle/25 px-12 font-mono text-[11px] text-secondary tabular-nums">
           <span>
             {langSpec.label} · {lineCount} {lineCount === 1 ? "line" : "lines"} ·{" "}
             {formatBytes(byteSize)}

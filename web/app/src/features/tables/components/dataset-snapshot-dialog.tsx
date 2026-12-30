@@ -1,4 +1,7 @@
-import { IconCopy, IconSparkles } from "@tabler/icons-react";
+import {
+  Copy as IconCopy,
+  Sparkles as IconSparkles,
+} from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {

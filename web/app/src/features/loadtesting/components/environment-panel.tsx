@@ -513,7 +513,7 @@ export function EnvironmentPanel({
                 className={cn(
                   "flex h-28 cursor-pointer items-center gap-6 rounded-control border px-8 text-left text-caption transition-colors",
                   selected
-                    ? "border-line bg-canvas font-medium text-primary shadow-2xs"
+                    ? "border-line bg-canvas font-medium text-primary"
                     : "border-transparent text-secondary hover:bg-canvas/60 hover:text-primary",
                 )}
               >
@@ -521,7 +521,7 @@ export function EnvironmentPanel({
                 {env.variables.some((v) => v.secret) && (
                   <Lock className="size-10 shrink-0 text-amber-600/80 dark:text-amber-400/80" />
                 )}
-                <span className="shrink-0 font-mono text-[10px] tabular-nums text-secondary/70">
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-secondary/70">
                   {env.variables.length}
                 </span>
               </button>
@@ -568,7 +568,7 @@ export function EnvironmentPanel({
               aria-label="Environment name"
               className="h-22 min-w-80 max-w-200 rounded-control border border-transparent bg-transparent px-4 text-[12.5px] font-semibold text-primary outline-none hover:border-line focus:border-line-focus focus:bg-field"
             />
-            <span className="hidden whitespace-nowrap font-mono text-[10.5px] text-secondary sm:inline">
+            <span className="hidden whitespace-nowrap font-mono text-[11px] text-secondary sm:inline">
               __ENV.KEY
             </span>
 
@@ -642,7 +642,7 @@ export function EnvironmentPanel({
           </div>
 
           {error && (
-            <div className="border-b border-destructive/25 bg-destructive/10 px-10 py-4 text-[11.5px] text-destructive">
+            <div className="border-b border-destructive/25 bg-destructive/10 px-10 py-4 text-[12px] text-destructive">
               {error}
             </div>
           )}

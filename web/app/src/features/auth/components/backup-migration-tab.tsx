@@ -336,7 +336,7 @@ export function BackupMigrationTab() {
             <button
               type="button"
               onClick={() => void loadStatus()}
-              className="rounded-button border border-line bg-canvas px-10 py-4 text-caption font-medium text-primary hover:bg-line/40"
+              className="rounded-md border border-line bg-field px-10 py-4 text-caption font-medium text-primary hover:bg-subtle transition-colors"
             >
               Refresh
             </button>

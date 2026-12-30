@@ -53,7 +53,7 @@ export interface CompactTopBarProps {
 }
 
 const iconButton =
-  "inline-flex size-28 shrink-0 items-center justify-center rounded-lg border border-line/60 text-secondary outline-none transition-all hover:bg-subtle/80 hover:text-primary hover:border-line hover:shadow-2xs focus-visible:outline-2 focus-visible:outline-line-focus";
+  "inline-flex size-28 shrink-0 items-center justify-center rounded-md border border-transparent text-secondary outline-none transition-colors duration-150 hover:bg-subtle hover:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
 
 export function CompactTopBar({
   toggleButtonRef,
@@ -76,6 +76,7 @@ export function CompactTopBar({
   const [profile] = useUserProfile(userEmail ?? undefined);
   const [isDark, setIsDark] = useState(false);
 
+  const isWorkbook = location.pathname.startsWith("/databases/workbook");
   const isSettings =
     location.pathname === "/settings" || location.pathname.startsWith("/settings/");
 
@@ -94,14 +95,14 @@ export function CompactTopBar({
   };
 
   return (
-    <header className="sticky top-0 z-40 flex h-42 w-full items-center justify-between border-b border-line/70 bg-canvas/80 px-14 backdrop-blur-md gloss-specular shadow-2xs transition-colors supports-backdrop-filter:bg-canvas/75">
+    <header className="sticky top-0 z-40 flex h-40 w-full items-center justify-between border-b border-line bg-canvas px-12">
       {/* Brand & Global Search */}
       <div className="flex min-w-0 items-center gap-8">
         <button
           type="button"
-          onClick={() => void navigate({ to: "/account" })}
-          className="inline-flex h-30 shrink-0 items-center rounded-control px-6 text-label-strong text-primary outline-none hover:bg-subtle focus-visible:outline-2 focus-visible:outline-line-focus"
-          aria-label="harsha"
+          onClick={() => void navigate({ to: "/workspace" })}
+          className="inline-flex h-28 shrink-0 items-center rounded-md px-6 text-label-strong text-primary outline-none hover:bg-subtle transition-colors focus-visible:outline-2 focus-visible:outline-line-focus"
+          aria-label="harsha home"
           title="harsha"
         >
           harsha
@@ -146,29 +147,29 @@ export function CompactTopBar({
           <PanelLeft aria-hidden="true" className="size-16" />
         </button>
 
-        {/* Workbook Explorer Schema Toggle */}
-        <button
-          type="button"
-          onClick={() => window.dispatchEvent(new Event("tester:toggle-schema-panel"))}
-          className={cn(
-            iconButton,
-            schemaPanelOpen ? "border-line bg-subtle text-primary" : "border-transparent",
-          )}
-          aria-label="Toggle workbook explorer"
-          title="Toggle workbook explorer"
-          aria-pressed={schemaPanelOpen}
-        >
-          <PanelRight aria-hidden="true" className="size-16" />
-        </button>
+        {/* Workbook Explorer Schema Toggle (contextual to Workbook route only) */}
+        {isWorkbook && (
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("tester:toggle-schema-panel"))}
+            className={cn(
+              iconButton,
+              schemaPanelOpen ? "border-line bg-subtle text-primary" : "border-transparent",
+            )}
+            aria-label="Toggle workbook explorer"
+            title="Toggle workbook explorer"
+            aria-pressed={schemaPanelOpen}
+          >
+            <PanelRight aria-hidden="true" className="size-16" />
+          </button>
+        )}
 
         <button
           type="button"
           onClick={onToggleAssistant}
           className={cn(
             iconButton,
-            assistantOpen
-              ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
-              : "border-transparent",
+            assistantOpen ? "border-line bg-subtle text-primary" : "border-transparent",
           )}
           aria-label={assistantOpen ? "Close assistant" : "Open assistant"}
           title={assistantOpen ? "Close assistant (Ctrl+J)" : "Open assistant (Ctrl+J)"}
@@ -181,14 +182,14 @@ export function CompactTopBar({
         <button
           type="button"
           onClick={toggleTheme}
-          className={cn(iconButton, "border-transparent")}
+          className={iconButton}
           aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
           title={isDark ? "Switch to light mode" : "Switch to dark mode"}
         >
           {isDark ? (
-            <Sun aria-hidden="true" className="size-16 text-amber-400 transition-transform" />
+            <Sun aria-hidden="true" className="size-16" />
           ) : (
-            <Moon aria-hidden="true" className="size-16 text-indigo-500 transition-transform" />
+            <Moon aria-hidden="true" className="size-16" />
           )}
         </button>
 
@@ -212,7 +213,7 @@ export function CompactTopBar({
         {/* shadcn Dropdown Menu for User Account */}
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="inline-flex size-28 shrink-0 items-center justify-center rounded-full p-2 outline-none ring-offset-canvas transition-all hover:ring-2 hover:ring-line focus-visible:outline-2 focus-visible:outline-line-focus"
+            className="inline-flex size-28 shrink-0 items-center justify-center rounded-full p-2 outline-none ring-offset-canvas transition-[box-shadow] hover:ring-2 hover:ring-line focus-visible:outline-2 focus-visible:outline-line-focus"
             aria-label="Account menu"
             title={userName || userEmail || "Account menu"}
           >
@@ -225,7 +226,7 @@ export function CompactTopBar({
               />
             </div>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-240 p-4 shadow-xl">
+          <DropdownMenuContent align="end" className="w-240 p-4 shadow-lg">
             <DropdownMenuLabel className="px-8 py-6 font-normal">
               <div className="flex flex-col gap-2">
                 <p className="truncate text-label-strong text-primary">{userName || "Account"}</p>
@@ -254,7 +255,7 @@ export function CompactTopBar({
                     <Inbox className="size-14 text-primary" />
                     <span>Pending Requests</span>
                   </span>
-                  <span className="rounded-full pastel-pill-cyan px-7 py-1 text-eyebrow font-semibold tabular-nums shadow-2xs">
+                  <span className="rounded-full pastel-pill-cyan px-7 py-1 text-eyebrow font-semibold tabular-nums">
                     {pendingRequestsCount}
                   </span>
                 </DropdownMenuItem>

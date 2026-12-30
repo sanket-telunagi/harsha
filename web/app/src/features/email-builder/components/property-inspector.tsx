@@ -135,7 +135,7 @@ export function CustomPropertyInspector({ children }: { children: ReactNode }) {
               key={token}
               type="button"
               onClick={() => void copyVariable(token)}
-              className="inline-flex items-center gap-4 rounded-md border border-line bg-subtle/60 px-6 py-2 font-mono text-[10px] text-primary hover:border-line-focus hover:bg-subtle"
+              className="inline-flex items-center gap-4 rounded-md border border-line bg-subtle/60 px-6 py-2 font-mono text-[11px] text-primary hover:border-line-focus hover:bg-subtle"
             >
               {copiedVar === token ? (
                 <Check className="size-10 text-emerald-500" />

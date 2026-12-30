@@ -82,7 +82,7 @@ const CONSISTENCY_OPTIONS: { value: ScanConsistency; label: string }[] = [
 ];
 
 const smallInput =
-  "h-32 w-full min-w-0 rounded-input border border-line bg-field px-8 text-label-small text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus aria-invalid:border-error";
+  "h-32 w-full min-w-0 rounded-md border border-line bg-field px-8 text-label-small text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus aria-invalid:border-error";
 
 function emptyForm(): FormState {
   return {
@@ -202,12 +202,12 @@ function Segmented<T extends string>({
 }) {
   const name = useId();
   return (
-    <fieldset className="inline-flex h-32 shrink-0 rounded-input border border-line bg-subtle/60 p-2">
+    <fieldset className="inline-flex h-32 shrink-0 rounded-md border border-line bg-subtle/60 p-2">
       <legend className="sr-only">{label}</legend>
       {options.map((option) => (
         <label
           key={option.value}
-          className={`inline-flex cursor-pointer items-center rounded-[5px] px-10 text-caption has-focus-visible:outline-2 has-focus-visible:outline-line-focus ${
+          className={`inline-flex cursor-pointer items-center rounded-md px-10 text-caption has-focus-visible:outline-2 has-focus-visible:outline-line-focus ${
             value === option.value
               ? "bg-canvas font-medium text-primary shadow-sm"
               : "text-secondary hover:text-primary"

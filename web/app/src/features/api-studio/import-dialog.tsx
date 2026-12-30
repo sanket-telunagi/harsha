@@ -154,7 +154,7 @@ export function ImportDialog({ isOpen, onOpenChange, onImport }: ImportDialogPro
                 onChange={(event) => setPasted(event.target.value)}
                 spellCheck={false}
                 rows={12}
-                className="w-full rounded-input border border-line bg-field p-10 font-mono text-caption text-primary outline-none focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                className="w-full rounded-md border border-line bg-field p-10 font-mono text-caption text-primary outline-none focus:border-line-focus focus:ring-1 focus:ring-line-focus"
               />
             </div>
           )}

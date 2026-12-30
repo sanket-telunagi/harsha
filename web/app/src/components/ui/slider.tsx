@@ -132,7 +132,7 @@ export const Slider = React.forwardRef<HTMLDivElement, SliderProps>(
           className="relative h-6 w-full grow overflow-hidden rounded-full bg-subtle cursor-pointer"
         >
           <div
-            className="h-full bg-action transition-all duration-75"
+            className="h-full bg-action transition-[width] duration-75"
             style={{ width: `${percentage}%` }}
           />
         </div>

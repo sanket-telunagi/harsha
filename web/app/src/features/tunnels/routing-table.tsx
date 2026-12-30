@@ -188,7 +188,7 @@ function RttSparkline({ label, samples }: { label: string; samples: number[] }) 
           <span className={`font-mono text-label-strong tabular-nums ${latencyTone}`}>
             {latest} ms
           </span>
-          <span className="font-mono text-[10px] text-secondary">{samples.length} samples</span>
+          <span className="font-mono text-[11px] text-secondary">{samples.length} samples</span>
         </span>
       </div>
       <div className="grid grid-cols-3 gap-4 border-t border-border/50 pt-4">
@@ -198,8 +198,8 @@ function RttSparkline({ label, samples }: { label: string; samples: number[] }) 
           { title: "Expected (P95)", value: summary.expectedP95 },
         ].map(({ title, value }) => (
           <div key={title} className="flex min-w-0 flex-col">
-            <span className="truncate text-[9px] text-secondary">{title}</span>
-            <span className="font-mono text-[10px] font-medium tabular-nums text-primary">
+            <span className="truncate text-[11px] text-secondary">{title}</span>
+            <span className="font-mono text-[11px] font-medium tabular-nums text-primary">
               {value === null ? "—" : `${Math.round(value)} ms`}
             </span>
           </div>
@@ -568,7 +568,7 @@ export function RoutingTable({
           <caption id="tunnel-routing-caption" className="sr-only">
             Tunnel routes and live latency monitors
           </caption>
-            <TableHeader className="sticky top-0 z-10 bg-muted/80 backdrop-blur-md">
+            <TableHeader className="sticky top-0 z-10 bg-subtle border-b border-line">
               <TableRow className="border-b border-border/80 hover:bg-transparent">
                 <TableHead scope="col" className="h-34 w-36 px-8 py-6">
                   <span className="sr-only">Details</span>
@@ -717,7 +717,7 @@ export function RoutingTable({
                                       ? "sage"
                                       : "amber"
                                 }
-                                className="max-w-full truncate font-mono text-[10px]"
+                                className="max-w-full truncate font-mono text-[11px]"
                               >
                                 {tgt.name}
                               </Badge>
@@ -738,7 +738,7 @@ export function RoutingTable({
                             <Layers aria-hidden="true" className="size-12 text-cyan-600" />
                             {status.connections}/{tunnel.maxConnections} conns
                           </span>
-                          <span className="font-mono text-[10px] text-secondary">
+                          <span className="font-mono text-[11px] text-secondary">
                             {status.channels} channels · {status.leases} leases
                           </span>
                         </div>
@@ -752,7 +752,7 @@ export function RoutingTable({
                         {hasSelectedEndpoint || isMonitoring ? (
                           <div className="flex flex-col gap-3">
                             <RttSparkline label={measurementLabel} samples={rttSamples} />
-                            <span className="flex items-center gap-5 text-[10px] text-secondary">
+                            <span className="flex items-center gap-5 text-[11px] text-secondary">
                               <span
                                 className={`size-6 rounded-full ${
                                   isMonitoring && !activeMonitor.stopping
@@ -769,7 +769,7 @@ export function RoutingTable({
                               )}
                             </span>
                             {rttError && (
-                              <span role="alert" className="max-w-180 text-[10px] text-error">
+                              <span role="alert" className="max-w-180 text-[11px] text-error">
                                 {rttError}
                               </span>
                             )}
@@ -881,7 +881,7 @@ export function RoutingTable({
                                       <span className="font-semibold text-primary">
                                         Hop {hop.position}
                                       </span>
-                                      <Badge variant="outline" className="text-[10px]">
+                                      <Badge variant="outline" className="text-[11px]">
                                         {hop.authMethod}
                                       </Badge>
                                     </div>

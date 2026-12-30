@@ -220,7 +220,7 @@ const MarimoNode = memo(function MarimoNode({
           </span>
         )}
         {arrayIndex !== undefined && label === undefined && (
-          <span className="shrink-0 select-none text-[10.5px] text-secondary/80">
+          <span className="shrink-0 select-none text-[11px] text-secondary/80">
             {arrayIndex}:
           </span>
         )}
@@ -250,7 +250,7 @@ const MarimoNode = memo(function MarimoNode({
             >
               "{renderHighlighted(shownStr, query)}"
               {truncated && (
-                <span className="ml-4 rounded bg-subtle px-4 py-0.5 font-sans text-[10px] text-secondary">
+                <span className="ml-4 rounded bg-subtle px-4 py-0.5 font-sans text-[11px] text-secondary">
                   +{strVal.length - STRING_PREVIEW_LIMIT} chars
                 </span>
               )}
@@ -280,7 +280,7 @@ const MarimoNode = memo(function MarimoNode({
           <button
             type="button"
             onClick={(e) => void copyText(e, "path")}
-            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] italic leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
+            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[11px] italic leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
           >
             {copiedMode === "path" ? (
               <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
@@ -320,7 +320,7 @@ const MarimoNode = memo(function MarimoNode({
           </span>
         )}
         {arrayIndex !== undefined && label === undefined && (
-          <span className="shrink-0 select-none text-[10.5px] text-secondary/55">
+          <span className="shrink-0 select-none text-[11px] text-secondary/55">
             {arrayIndex}:
           </span>
         )}
@@ -361,7 +361,7 @@ const MarimoNode = memo(function MarimoNode({
           <button
             type="button"
             onClick={(e) => void copyText(e, "path")}
-            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[10px] italic leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
+            className="inline-flex h-18 max-w-[220px] cursor-pointer items-center truncate rounded-[3px] border border-line/70 bg-canvas px-5 font-mono text-[11px] italic leading-none text-secondary transition-colors hover:border-line-focus/60 hover:text-primary"
           >
             {copiedMode === "path" ? (
               <span className="text-emerald-600 dark:text-emerald-400">Copied path</span>
@@ -408,7 +408,7 @@ const MarimoNode = memo(function MarimoNode({
                   e.stopPropagation();
                   setVisibleLimit((prev) => prev + INITIAL_VISIBLE_CHILDREN);
                 }}
-                className="cursor-pointer rounded border border-line/70 bg-subtle/40 px-8 py-2 text-[10.5px] font-medium text-primary hover:bg-subtle"
+                className="cursor-pointer rounded border border-line/70 bg-subtle/40 px-8 py-2 text-[11px] font-medium text-primary hover:bg-subtle"
               >
                 Show {Math.min(INITIAL_VISIBLE_CHILDREN, visibleEntries.length - visibleLimit)} more (
                 {visibleEntries.length - visibleLimit} remaining)
@@ -419,7 +419,7 @@ const MarimoNode = memo(function MarimoNode({
                   e.stopPropagation();
                   setVisibleLimit(visibleEntries.length);
                 }}
-                className="cursor-pointer text-[10.5px] text-action hover:underline"
+                className="cursor-pointer text-[11px] text-action hover:underline"
               >
                 Show all ({visibleEntries.length})
               </button>
@@ -522,7 +522,7 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
             />
             {query && (
               <>
-                <span className="shrink-0 font-mono text-[10px] text-secondary">
+                <span className="shrink-0 font-mono text-[11px] text-secondary">
                   {isFiltering
                     ? "Filtering…"
                     : `${directHits}${truncated ? "+" : ""} match${directHits === 1 ? "" : "es"}`}
@@ -547,7 +547,7 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
               <button
                 type="button"
                 onClick={() => void copyHoveredPath()}
-                className="hidden max-w-[260px] cursor-pointer items-center gap-4 truncate rounded border border-line/70 bg-canvas px-6 py-2 font-mono text-[10px] leading-none text-secondary hover:text-primary sm:inline-flex"
+                className="hidden max-w-[260px] cursor-pointer items-center gap-4 truncate rounded border border-line/70 bg-canvas px-6 py-2 font-mono text-[11px] leading-none text-secondary hover:text-primary sm:inline-flex"
               >
                 {copiedHoverPath ? (
                   <Check className="size-10 shrink-0 text-emerald-500" />
@@ -563,7 +563,7 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
                 variant="ghost"
                 size="xs"
                 onClick={expandAll}
-                className="h-20 gap-3 px-6 text-[10.5px] leading-none text-secondary"
+                className="h-20 gap-3 px-6 text-[11px] leading-none text-secondary"
               >
                 <Expand className="size-10" />
                 <span>Expand</span>
@@ -573,7 +573,7 @@ export const MarimoJsonViewer = memo(function MarimoJsonViewer({
                 variant="ghost"
                 size="xs"
                 onClick={collapseAll}
-                className="h-20 gap-3 px-6 text-[10.5px] leading-none text-secondary"
+                className="h-20 gap-3 px-6 text-[11px] leading-none text-secondary"
               >
                 <Minimize2 className="size-10" />
                 <span>Collapse</span>

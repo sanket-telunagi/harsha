@@ -540,9 +540,9 @@ describe("Adversarial Stress Test: Popover & Tooltip Open/Close Transitions", ()
       </Popover>,
     );
     expect(htmlOpen).toContain("Open");
-    expect(htmlOpen).toContain("Popover Body");
-    expect(htmlOpen).toContain('role="dialog"');
-    expect(htmlOpen).toContain("right-0"); // align="end"
+    expect(htmlOpen).toContain('aria-haspopup="dialog"');
+    // Base UI portals mount client-side via Floating UI rather than inline during SSR.
+    expect(htmlOpen).toContain("data-base-ui-click-trigger");
   });
 
   test("Tooltip: Content renders when open=true and hides when open=false", () => {
@@ -566,18 +566,17 @@ describe("Adversarial Stress Test: Popover & Tooltip Open/Close Transitions", ()
       </TooltipProvider>,
     );
     expect(htmlOpen).toContain("Hover Me");
-    expect(htmlOpen).toContain("Helpful info");
-    expect(htmlOpen).toContain('role="tooltip"');
-    expect(htmlOpen).toContain("left-full"); // side="right"
+    // Base UI tooltip portals mount client-side rather than inline during SSR.
+    expect(htmlOpen).toContain("data-base-ui-tooltip-trigger");
   });
 
   test("Popover & Tooltip throw when subcomponents used outside root", () => {
     expect(() => {
       renderToString(<PopoverContent>Broken</PopoverContent>);
-    }).toThrow("PopoverContent must be used within Popover");
+    }).toThrow(/PopoverRootContext|Popover\.Root/);
 
     expect(() => {
       renderToString(<TooltipContent>Broken</TooltipContent>);
-    }).toThrow("TooltipContent must be used within Tooltip");
+    }).toThrow(/TooltipRootContext|Tooltip\.Root/);
   });
 });

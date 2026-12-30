@@ -19,7 +19,7 @@ import uuid_utils
 
 from server.auth.actor import Actor
 from server.auth.throttle import record_audit
-from server.database.connection import open_connection
+from server.database.connection import borrow_read_connection, open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.loadtest import extract as lt_extract
@@ -592,22 +592,16 @@ class LoadTestService:
     # Runners
 
     def runners(self, actor: Actor) -> list[RunnerView]:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             return [
                 self._view(conn, actor, row)
                 for row in list_runners(conn)
                 if self._visible(actor, row)
             ]
-        finally:
-            conn.close()
 
     def runner(self, actor: Actor, runner_id: str) -> RunnerView:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             return self._view(conn, actor, self._runner(conn, actor, runner_id))
-        finally:
-            conn.close()
 
     @staticmethod
     def _address_fields(
@@ -1406,8 +1400,7 @@ class LoadTestService:
         limit: int = 50,
     ) -> list[RunView]:
         limit = max(1, min(limit, 200))
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             runners = {row.id: row for row in list_runners(conn)}
             if actor.platform_role == "admin":
                 rows = list_runs(
@@ -1439,25 +1432,17 @@ class LoadTestService:
                 )
                 for run in rows
             ]
-        finally:
-            conn.close()
 
     def run(self, actor: Actor, run_id: str) -> RunView:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             run, runner = self._visible_run(conn, actor, run_id)
             latest = latest_samples(conn, [run.id]).get(run.id)
             return self._run_view(actor, run, runner, latest)
-        finally:
-            conn.close()
 
     def run_detail(self, actor: Actor, run_id: str) -> RunDetailResponse:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             run, runner = self._visible_run(conn, actor, run_id)
             latest = latest_samples(conn, [run.id]).get(run.id)
-        finally:
-            conn.close()
         summary: dict[str, Any] | None = None
         if run.summary_json:
             with contextlib.suppress(msgspec.DecodeError, msgspec.ValidationError):
@@ -2831,8 +2816,7 @@ class LoadTestService:
     # Schedules
 
     def schedules(self, actor: Actor) -> list[ScheduleView]:
-        conn = self._conn()
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             runners = {row.id: row for row in list_runners(conn)}
             rows = list_schedules(conn)
             out: list[ScheduleView] = []
@@ -2866,8 +2850,6 @@ class LoadTestService:
                         )
                     )
             return out
-        finally:
-            conn.close()
 
     async def create_schedule(
         self, actor: Actor, data: CreateScheduleRequest, request_id: str

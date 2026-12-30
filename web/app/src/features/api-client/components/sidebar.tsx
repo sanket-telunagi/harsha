@@ -310,7 +310,7 @@ export const Sidebar = memo(function Sidebar({
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search"
                   aria-label="Search collections and history"
-                  className="h-22 border-0 bg-transparent pl-18 pr-4 text-[11.5px] shadow-none focus-visible:ring-0"
+                  className="h-22 border-0 bg-transparent pl-18 pr-4 text-[12px] shadow-none focus-visible:ring-0"
                 />
               </div>
             )}
@@ -478,7 +478,7 @@ function SidebarSettingsPanel() {
         <div className="flex items-center justify-between gap-8 rounded-control border border-line/70 bg-subtle/30 px-10 py-8">
           <div className="flex flex-col gap-1">
             <span className="text-caption font-medium text-primary">Ligatures</span>
-            <span className="font-mono text-[10.5px] text-secondary">!= &gt;= =&gt; ===</span>
+            <span className="font-mono text-[11px] text-secondary">!= &gt;= =&gt; ===</span>
           </div>
           <Switch
             checked={settings.ligatures}
@@ -851,7 +851,7 @@ const CollectionNode = memo(function CollectionNode({
             <DropdownMenuItem onClick={() => actions.newRequest(summary.id, null)}>
               <FilePlus className="mr-8 size-13 text-secondary" />
               <span>New Request</span>
-              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
                 R
               </kbd>
             </DropdownMenuItem>
@@ -862,7 +862,7 @@ const CollectionNode = memo(function CollectionNode({
             >
               <Hexagon className="mr-8 size-13 text-pink-500" />
               <span>New GraphQL Request</span>
-              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
                 G
               </kbd>
             </DropdownMenuItem>
@@ -871,7 +871,7 @@ const CollectionNode = memo(function CollectionNode({
             <DropdownMenuItem onClick={() => actions.newFolder(summary.id)}>
               <FolderPlus className="mr-8 size-13 text-secondary" />
               <span>New Folder</span>
-              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
                 N
               </kbd>
             </DropdownMenuItem>
@@ -879,21 +879,21 @@ const CollectionNode = memo(function CollectionNode({
           <DropdownMenuItem onClick={() => actions.runCollection?.(summary)}>
             <Play className="mr-8 size-13 text-emerald-500" />
             <span>Run collection</span>
-            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
               T
             </kbd>
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => actions.openDocumentation?.(summary)}>
             <BookOpen className="mr-8 size-13 text-secondary" />
             <span>Documentation</span>
-            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
               I
             </kbd>
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => actions.configureMockServer?.(summary)}>
             <Server className="mr-8 size-13 text-secondary" />
             <span>Configure Mock Server</span>
-            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
               M
             </kbd>
           </DropdownMenuItem>
@@ -902,7 +902,7 @@ const CollectionNode = memo(function CollectionNode({
             <DropdownMenuItem onClick={() => actions.renameCollection?.(summary)}>
               <Pencil className="mr-8 size-13 text-secondary" />
               <span>Edit</span>
-              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+              <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
                 E
               </kbd>
             </DropdownMenuItem>
@@ -910,7 +910,7 @@ const CollectionNode = memo(function CollectionNode({
           <DropdownMenuItem onClick={() => actions.duplicateCollection?.(summary)}>
             <Copy className="mr-8 size-13 text-secondary" />
             <span>Duplicate</span>
-            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
               D
             </kbd>
           </DropdownMenuItem>
@@ -964,7 +964,7 @@ const CollectionNode = memo(function CollectionNode({
           <DropdownMenuItem onClick={() => actions.collectionSettings(summary.id)}>
             <SlidersHorizontal className="mr-8 size-13 text-secondary" />
             <span>Properties</span>
-            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+            <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
               P
             </kbd>
           </DropdownMenuItem>
@@ -977,7 +977,7 @@ const CollectionNode = memo(function CollectionNode({
               >
                 <Trash2 className="mr-8 size-13" />
                 <span>Delete</span>
-                <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[10px] text-secondary">
+                <kbd className="ml-auto flex h-16 min-w-16 items-center justify-center rounded border border-line bg-subtle/60 px-4 font-mono text-[11px] text-secondary">
                   ⌫
                 </kbd>
               </DropdownMenuItem>

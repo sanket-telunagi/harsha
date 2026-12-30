@@ -117,7 +117,7 @@ export function NotionPagePeek({
       {/* Peek Surface */}
       <div
         className={cn(
-          "fixed z-10 flex flex-col bg-[var(--notion-bg,var(--color-canvas))] text-primary overflow-hidden transition-all duration-200",
+          "fixed z-10 flex flex-col bg-[var(--notion-bg,var(--color-canvas))] text-primary overflow-hidden transition-[color,background-color,border-color,opacity,transform] duration-200",
           containerClasses,
         )}
       >
@@ -148,7 +148,7 @@ export function NotionPagePeek({
                   className={cn(
                     "inline-flex items-center gap-4 rounded px-6 py-2 text-[11px] font-medium transition-colors cursor-pointer",
                     peekMode === m.id
-                      ? "bg-canvas text-primary shadow-2xs"
+                      ? "bg-canvas text-primary"
                       : "text-secondary hover:text-primary",
                   )}
                 >

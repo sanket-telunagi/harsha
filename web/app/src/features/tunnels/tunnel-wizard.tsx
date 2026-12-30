@@ -511,7 +511,7 @@ export function TunnelWizard({
                     if (isClickable) setStep(s.key);
                   }}
                   className={cn(
-                    "group/tab flex w-full items-center gap-10 rounded-lg px-12 py-10 text-left transition-all duration-150 outline-none select-none",
+                    "group/tab flex w-full items-center gap-10 rounded-lg px-12 py-10 text-left transition-[color,background-color,border-color,opacity,transform] duration-150 outline-none select-none",
                     isCurrent &&
                       "bg-canvas text-primary font-medium border border-border shadow-xs",
                     isCompleted &&

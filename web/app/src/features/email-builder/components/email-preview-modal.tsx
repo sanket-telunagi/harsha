@@ -169,7 +169,7 @@ export function EmailPreviewModal({
               <button
                 type="button"
                 onClick={() => setViewport("desktop")}
-                className={`rounded-md px-8 py-4 text-xs ${viewport === "desktop" ? "bg-canvas font-medium text-primary shadow-2xs" : "text-secondary"}`}
+                className={`rounded-md px-8 py-4 text-xs ${viewport === "desktop" ? "bg-canvas font-medium text-primary" : "text-secondary"}`}
                 aria-label="Desktop preview"
               >
                 <Monitor className="size-14" />
@@ -177,7 +177,7 @@ export function EmailPreviewModal({
               <button
                 type="button"
                 onClick={() => setViewport("mobile")}
-                className={`rounded-md px-8 py-4 text-xs ${viewport === "mobile" ? "bg-canvas font-medium text-primary shadow-2xs" : "text-secondary"}`}
+                className={`rounded-md px-8 py-4 text-xs ${viewport === "mobile" ? "bg-canvas font-medium text-primary" : "text-secondary"}`}
                 aria-label="Mobile preview"
               >
                 <Smartphone className="size-14" />
@@ -281,7 +281,7 @@ export function EmailPreviewModal({
               </div>
             ) : rendered ? (
               <div
-                className="mx-auto overflow-hidden rounded-xl border border-line bg-white shadow-md transition-all"
+                className="mx-auto overflow-hidden rounded-xl border border-line bg-white shadow-md transition-[color,background-color,border-color,opacity,transform]"
                 style={{
                   width: viewport === "mobile" ? 390 : "100%",
                   maxWidth: 720,

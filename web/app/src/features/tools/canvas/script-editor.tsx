@@ -398,7 +398,7 @@ export function ScriptEditor({
 
           {execResult.logs && execResult.logs.length > 0 && (
             <div className="flex flex-col gap-4">
-              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
+              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
                 Captured Logs:
               </span>
               <div className="font-mono text-[11px] p-8 rounded bg-muted/40 max-h-120 overflow-y-auto space-y-2">
@@ -413,7 +413,7 @@ export function ScriptEditor({
 
           {execResult.result !== undefined && (
             <div className="flex flex-col gap-4">
-              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
+              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
                 Return Value:
               </span>
               <pre className="p-8 rounded font-mono text-xs overflow-x-auto bg-muted/30 max-h-160">

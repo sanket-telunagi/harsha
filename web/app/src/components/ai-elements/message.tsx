@@ -42,7 +42,7 @@ export function MessageAvatar({
     <Avatar
       size="sm"
       className={cn(
-        "size-28 shrink-0 select-none border border-line/60 rounded-xl shadow-2xs text-primary",
+        "size-28 shrink-0 select-none border border-line/60 rounded-xl text-primary",
         variant === "user" ? "bg-subtle text-primary" : "mt-2 bg-subtle text-primary",
         className,
       )}
@@ -70,7 +70,7 @@ export function MessageContent({
     return (
       <div
         className={cn(
-          "max-w-[85%] rounded-2xl rounded-br-xs bg-subtle border border-line/60 px-14 py-10 text-sm leading-relaxed text-primary shadow-2xs selection:bg-primary selection:text-on-action",
+          "max-w-[85%] rounded-2xl rounded-br-xs bg-subtle border border-line/60 px-14 py-10 text-sm leading-relaxed text-primary selection:bg-primary selection:text-on-action",
           className,
         )}
         {...props}

@@ -127,7 +127,7 @@ export function TunnelNetworkWidget({
             </div>
             <div>
               <h4 className="font-semibold text-xs text-foreground leading-none">Tunnel Network</h4>
-              <p className="text-[10px] text-muted-foreground font-mono mt-2">{active.name}</p>
+              <p className="text-[11px] text-muted-foreground font-mono mt-2">{active.name}</p>
             </div>
           </div>
           <div className="flex items-center gap-6">
@@ -140,7 +140,7 @@ export function TunnelNetworkWidget({
 
         <div className="grid grid-cols-3 gap-8 py-8 my-4 border-y border-border/50 text-center font-mono">
           <div>
-            <div className="text-[10px] text-muted-foreground">Status</div>
+            <div className="text-[11px] text-muted-foreground">Status</div>
             <div
               className={`text-xs font-bold ${isConnected ? "text-emerald-500" : "text-rose-500"}`}
             >
@@ -148,13 +148,13 @@ export function TunnelNetworkWidget({
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">Hops</div>
+            <div className="text-[11px] text-muted-foreground">Hops</div>
             <div className="text-sm font-bold text-foreground">
               {isConnected ? `${active.hops} hops` : "-"}
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">Latency</div>
+            <div className="text-[11px] text-muted-foreground">Latency</div>
             <div className="text-sm font-bold text-foreground">
               {isConnected ? `${latencyMs}ms` : "-"}
             </div>
@@ -162,7 +162,7 @@ export function TunnelNetworkWidget({
         </div>
 
         <div className="flex items-center justify-between gap-8">
-          <span className="text-[10px] font-mono text-muted-foreground truncate max-w-[140px]">
+          <span className="text-[11px] font-mono text-muted-foreground truncate max-w-[140px]">
             127.0.0.1:{active.localPort}
           </span>
           <button
@@ -202,7 +202,7 @@ export function TunnelNetworkWidget({
                 <h3 className="font-bold text-sm text-foreground">
                   Tunnel & Remote Networking Topology
                 </h3>
-                <span className="px-6 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                <span className="px-6 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
                   {isConnected ? "Active Multi-Hop Mesh" : "Standby"}
                 </span>
               </div>
@@ -239,48 +239,48 @@ export function TunnelNetworkWidget({
           <div className="grid grid-cols-1 md:grid-cols-4 gap-12 items-center">
             {/* Hop 1 */}
             <div className="p-12 rounded-xl bg-card border border-border/70 flex flex-col gap-4">
-              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>Hop 1: Origin</span>
                 <span className="text-emerald-500 font-bold">Local</span>
               </div>
               <div className="font-mono text-xs font-bold text-foreground">
                 127.0.0.1:{active.localPort}
               </div>
-              <span className="text-[10px] text-muted-foreground">Local Proxy Bridge</span>
+              <span className="text-[11px] text-muted-foreground">Local Proxy Bridge</span>
             </div>
 
             {/* Hop 2 */}
             <div className="p-12 rounded-xl bg-card border border-border/70 flex flex-col gap-4">
-              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>Hop 2: Ingress</span>
                 <span className="text-emerald-500 font-bold">mTLS 1.3</span>
               </div>
               <div className="font-mono text-xs font-bold text-foreground">
                 relay.{active.region}.mesh
               </div>
-              <span className="text-[10px] text-muted-foreground">Edge Relay Pod</span>
+              <span className="text-[11px] text-muted-foreground">Edge Relay Pod</span>
             </div>
 
             {/* Hop 3 */}
             <div className="p-12 rounded-xl bg-card border border-border/70 flex flex-col gap-4">
-              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>Hop 3: Gateway</span>
                 <span className="text-emerald-500 font-bold">VPC Peered</span>
               </div>
               <div className="font-mono text-xs font-bold text-foreground">gw-private-01</div>
-              <span className="text-[10px] text-muted-foreground">Kubernetes Ingress</span>
+              <span className="text-[11px] text-muted-foreground">Kubernetes Ingress</span>
             </div>
 
             {/* Hop 4 */}
             <div className="p-12 rounded-xl bg-card border border-border/70 flex flex-col gap-4 border-emerald-500/40">
-              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>Hop 4: Target</span>
                 <span className="text-emerald-500 font-bold">Final Pod</span>
               </div>
               <div className="font-mono text-xs font-bold text-emerald-500 truncate">
                 {active.target}
               </div>
-              <span className="text-[10px] text-muted-foreground">Isolated Cluster Node</span>
+              <span className="text-[11px] text-muted-foreground">Isolated Cluster Node</span>
             </div>
           </div>
         </div>
@@ -318,14 +318,14 @@ export function TunnelNetworkWidget({
                     <td className="px-12 py-8 text-primary">127.0.0.1:{t.localPort}</td>
                     <td className="px-12 py-8 text-muted-foreground">{t.target}</td>
                     <td className="px-12 py-8">
-                      <span className="px-6 py-1 rounded bg-muted text-[10px]">{t.protocol}</span>
+                      <span className="px-6 py-1 rounded bg-muted text-[11px]">{t.protocol}</span>
                     </td>
                     <td className="px-12 py-8 text-muted-foreground">{t.uptime}</td>
                     <td className="px-12 py-8 text-right">
                       <button
                         type="button"
                         onClick={() => setSelectedTunnel(t.id)}
-                        className="px-8 py-3 rounded text-[10px] bg-muted hover:bg-muted/80 text-foreground transition cursor-pointer"
+                        className="px-8 py-3 rounded text-[11px] bg-muted hover:bg-muted/80 text-foreground transition cursor-pointer"
                       >
                         Inspect
                       </button>
@@ -356,7 +356,7 @@ export function TunnelNetworkWidget({
           </div>
           <div>
             <h3 className="font-semibold text-xs text-foreground">Tunnel & Remote Networking</h3>
-            <p className="text-[10px] text-muted-foreground font-mono">
+            <p className="text-[11px] text-muted-foreground font-mono">
               {isConnected ? `Online (${latencyMs}ms)` : "Disconnected"}
             </p>
           </div>
@@ -369,7 +369,7 @@ export function TunnelNetworkWidget({
       <div className="p-16 flex flex-col gap-12">
         {/* Tunnel Selection Selector */}
         <div>
-          <label className="text-[10px] font-semibold text-muted-foreground block mb-4">
+          <label className="text-[11px] font-semibold text-muted-foreground block mb-4">
             Active Tunnel Connection
           </label>
           <select
@@ -386,7 +386,7 @@ export function TunnelNetworkWidget({
         </div>
 
         {/* Hop Flow Breadcrumb */}
-        <div className="p-12 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between text-center font-mono text-[10px]">
+        <div className="p-12 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between text-center font-mono text-[11px]">
           <div className="flex-1">
             <span className="text-muted-foreground block">Local</span>
             <span className="font-bold text-foreground">:{active.localPort}</span>

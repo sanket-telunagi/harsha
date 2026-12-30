@@ -1,10 +1,10 @@
 import {
-  Tabs,
-  TabsPanel as TabsContent,
-  TabsIndicator,
-  TabsList,
-  TabsTab,
-} from "@ui-sdk/react/tabs";
+  UiSdkTabs as Tabs,
+  UiSdkTabsPanel as TabsContent,
+  UiSdkTabsIndicator as TabsIndicator,
+  UiSdkTabsList as TabsList,
+  UiSdkTabsTab as TabsTab,
+} from "@/components/ui-sdk/tabs";
 import {
   Check,
   ChevronDown,
@@ -440,7 +440,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                   </span>
                 </span>
                 <div className="flex shrink-0 items-center gap-8">
-                  <span className="hidden text-[10.5px] font-normal lowercase text-secondary/70 sm:inline">
+                  <span className="hidden text-[11px] font-normal lowercase text-secondary/70 sm:inline">
                     ↑↓ navigate · ↵ select
                   </span>
                   {hasRecentSuggestions && onClearHistory && (
@@ -452,7 +452,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                         setAcOpen(false);
                         onClearHistory();
                       }}
-                      className="inline-flex items-center gap-4 rounded px-6 py-2 text-[10.5px] font-medium normal-case tracking-normal text-secondary transition-colors hover:bg-subtle hover:text-[#B42318]"
+                      className="inline-flex items-center gap-4 rounded px-6 py-2 text-[11px] font-medium normal-case tracking-normal text-secondary transition-colors hover:bg-subtle hover:text-[#B42318]"
                     >
                       <Trash2 className="size-11" />
                       <span>Clear</span>
@@ -470,7 +470,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                   <UiSdkAutocompleteGroup>
                     <UiSdkAutocompleteGroupLabel>
                       <span>Recent Calls</span>
-                      <span className="font-mono text-[10px] font-normal text-secondary/70">
+                      <span className="font-mono text-[11px] font-normal text-secondary/70">
                         {suggestions.recent.length}
                       </span>
                     </UiSdkAutocompleteGroupLabel>
@@ -487,7 +487,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                         >
                           <span
                             className={cn(
-                              "w-42 shrink-0 font-mono text-[10.5px] font-semibold",
+                              "w-42 shrink-0 font-mono text-[11px] font-semibold",
                               METHOD_COLORS[item.method],
                             )}
                           >
@@ -499,7 +499,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                           </span>
                           <div className="flex min-w-0 flex-1 flex-col gap-1 overflow-hidden">
                             <UiSdkAutocompleteItemText className="block w-full truncate font-mono text-[12px] leading-snug text-primary" />
-                            <span className="flex min-w-0 items-center gap-6 truncate text-[10.5px] text-secondary">
+                            <span className="flex min-w-0 items-center gap-6 truncate text-[11px] text-secondary">
                               {item.status ? (
                                 <span
                                   className={cn(
@@ -532,7 +532,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                             aria-label={`Remove ${item.url} from recent calls`}
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => onDeleteRecentUrl(item.url)}
-                            className="mr-4 flex size-24 shrink-0 items-center justify-center rounded-md text-secondary opacity-0 transition-all hover:bg-subtle hover:text-[#B42318] group-hover/row:opacity-100 focus-visible:opacity-100"
+                            className="mr-4 flex size-24 shrink-0 items-center justify-center rounded-md text-secondary opacity-0 transition-[color,background-color,opacity] hover:bg-subtle hover:text-line-error group-hover/row:opacity-100 focus-visible:opacity-100"
                           >
                             <Trash2 className="size-12" />
                           </button>
@@ -546,7 +546,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                   <UiSdkAutocompleteGroup>
                     <UiSdkAutocompleteGroupLabel>
                       <span>Saved in Collections</span>
-                      <span className="font-mono text-[10px] font-normal text-secondary/70">
+                      <span className="font-mono text-[11px] font-normal text-secondary/70">
                         {suggestions.saved.length}
                       </span>
                     </UiSdkAutocompleteGroupLabel>
@@ -559,7 +559,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                       >
                         <span
                           className={cn(
-                            "w-42 shrink-0 font-mono text-[10.5px] font-semibold",
+                            "w-42 shrink-0 font-mono text-[11px] font-semibold",
                             METHOD_COLORS[item.method],
                           )}
                         >
@@ -572,7 +572,7 @@ export const RequestSendBar = memo(function RequestSendBar({
                         <div className="flex min-w-0 flex-1 flex-col gap-1 overflow-hidden">
                           <UiSdkAutocompleteItemText className="block w-full truncate font-mono text-[12px] leading-snug text-primary" />
                           {(item.collectionName || item.requestName) && (
-                            <span className="truncate text-[10.5px] text-secondary">
+                            <span className="truncate text-[11px] text-secondary">
                               {[item.collectionName, item.requestName].filter(Boolean).join(" · ")}
                             </span>
                           )}
@@ -760,7 +760,7 @@ export const RequestSendBar = memo(function RequestSendBar({
               </Button>
             ) : (
               <UiSdkMenu>
-                <div className="btn-gloss-primary inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md text-on-action shadow-xs">
+                <div className="bg-action inline-flex h-36 shrink-0 items-center overflow-hidden rounded-md text-on-action">
                   <button
                     type="button"
                     aria-label="Send request"
@@ -1788,7 +1788,7 @@ function BodyEditor({
     <>
       <div className={SUBTOOLBAR_CLASS}>
         <div className="flex shrink-0 items-center gap-8">
-          <span className="shrink-0 whitespace-nowrap font-medium text-secondary text-[11.5px]">
+          <span className="shrink-0 whitespace-nowrap font-medium text-secondary text-[12px]">
             Content Type
           </span>
 
@@ -1810,7 +1810,7 @@ function BodyEditor({
               <UiSdkSelectItem
                 value="none"
                 label="None (no body)"
-                className="font-sans text-[11.5px]"
+                className="font-sans text-[12px]"
               >
                 None (no body)
               </UiSdkSelectItem>
@@ -2064,13 +2064,13 @@ function BodyEditor({
                   void pickFile(e.dataTransfer.files?.[0]);
                 }}
                 className={cn(
-                  "group flex w-full max-w-[560px] cursor-pointer flex-col items-center justify-center gap-8 rounded-xl border-2 border-dashed p-24 text-center transition-all",
+                  "group flex w-full max-w-[560px] cursor-pointer flex-col items-center justify-center gap-8 rounded-xl border-2 border-dashed p-24 text-center transition-[color,background-color,border-color,opacity,transform]",
                   binaryDragActive
                     ? "border-action bg-action/10"
                     : "border-line hover:border-action/50 hover:bg-subtle/40",
                 )}
               >
-                <div className="flex size-40 items-center justify-center rounded-full border border-line bg-canvas text-action shadow-2xs transition-transform group-hover:scale-105">
+                <div className="flex size-40 items-center justify-center rounded-full border border-line bg-canvas text-action transition-transform group-hover:scale-105">
                   <UploadCloud className="size-18" />
                 </div>
                 <div className="flex flex-col gap-2">

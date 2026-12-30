@@ -1,25 +1,25 @@
 import {
-  IconAlertTriangle,
-  IconArrowLeft,
-  IconCheck,
-  IconDownload,
-  IconFolder,
-  IconInfoCircle,
-  IconKey,
-  IconLoader2,
-  IconMaximize,
-  IconMinimize,
-  IconPencil,
-  IconPlus,
-  IconRefresh,
-  IconRoute,
-  IconServer,
-  IconShieldCheck,
-  IconTerminal,
-  IconTrash,
-  IconUpload,
-  IconX,
-} from "@tabler/icons-react";
+  AlertTriangle as IconAlertTriangle,
+  ArrowLeft as IconArrowLeft,
+  Check as IconCheck,
+  Download as IconDownload,
+  Folder as IconFolder,
+  Info as IconInfoCircle,
+  Key as IconKey,
+  Loader2 as IconLoader2,
+  Maximize2 as IconMaximize,
+  Minimize2 as IconMinimize,
+  Pencil as IconPencil,
+  Plus as IconPlus,
+  RefreshCw as IconRefresh,
+  Route as IconRoute,
+  Server as IconServer,
+  ShieldCheck as IconShieldCheck,
+  Terminal as IconTerminal,
+  Trash2 as IconTrash,
+  Upload as IconUpload,
+  X as IconX,
+} from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
@@ -487,7 +487,7 @@ function RunnerCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-6">
             <span className="font-medium text-sm text-foreground">{runner.name}</span>
-            <span className="rounded-md bg-secondary/80 px-5 py-0.5 font-mono text-[10px] uppercase font-semibold text-secondary-foreground">
+            <span className="rounded-md bg-secondary/80 px-5 py-0.5 font-mono text-[11px] uppercase font-semibold text-secondary-foreground">
               {connectionLabel}
             </span>
             {runner.busy && (
@@ -561,7 +561,7 @@ function RunnerCard({
                 : "k6 is not ready on this runner"}
             </span>
             {(pf.res.os || pf.res.arch) && (
-              <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+              <span className="font-mono text-[11px] text-muted-foreground shrink-0">
                 {pf.res.os}
                 {pf.res.arch ? ` · ${pf.res.arch}` : ""}
               </span>
@@ -569,7 +569,7 @@ function RunnerCard({
           </div>
 
           {pf.res.k6Path && (
-            <p className="font-mono text-[10px] text-muted-foreground">Path: {pf.res.k6Path}</p>
+            <p className="font-mono text-[11px] text-muted-foreground">Path: {pf.res.k6Path}</p>
           )}
 
           {pf.res.problems.map((problem) => (
@@ -618,7 +618,7 @@ function RunnerCard({
           <IconRefresh className={cn("mr-4 size-11", pf?.loading && "animate-spin")} />
           Check preflight
         </Button>
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-[11px] text-muted-foreground">
           Added {formatWhen(runner.createdAt)}
         </span>
       </div>
@@ -1290,7 +1290,7 @@ function RunnerForm({
                 spellCheck={false}
               />
               <div className="flex flex-wrap items-center gap-4">
-                <span className="text-[10px] text-muted-foreground">Quick pick:</span>
+                <span className="text-[11px] text-muted-foreground">Quick pick:</span>
                 {["k6", "/usr/local/bin/k6", "/usr/bin/k6", "~/.local/bin/k6"].map((p) => (
                   <button
                     key={p}
@@ -1300,7 +1300,7 @@ function RunnerForm({
                       toast.info("k6 path set", `"${p}" will be used on the remote machine.`);
                     }}
                     className={cn(
-                      "cursor-pointer rounded border px-5 py-1.5 font-mono text-[10px] transition",
+                      "cursor-pointer rounded border px-5 py-1.5 font-mono text-[11px] transition",
                       k6Path === p
                         ? "border-primary bg-primary text-primary-foreground"
                         : "border-border/60 bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1326,7 +1326,7 @@ function RunnerForm({
                   spellCheck={false}
                 />
                 <div className="flex flex-wrap items-center gap-4">
-                  <span className="text-[10px] text-muted-foreground">Quick pick:</span>
+                  <span className="text-[11px] text-muted-foreground">Quick pick:</span>
                   {["~/.tester-k6", "/tmp/tester-k6", "/var/tmp/k6"].map((w) => (
                     <button
                       key={w}
@@ -1339,7 +1339,7 @@ function RunnerForm({
                         );
                       }}
                       className={cn(
-                        "cursor-pointer rounded border px-5 py-1.5 font-mono text-[10px] transition",
+                        "cursor-pointer rounded border px-5 py-1.5 font-mono text-[11px] transition",
                         workDir === w
                           ? "border-primary bg-primary text-primary-foreground"
                           : "border-border/60 bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",

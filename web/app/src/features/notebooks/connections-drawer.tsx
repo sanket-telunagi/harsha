@@ -1,6 +1,6 @@
 import { Check, Copy, Database, Lock, Share2, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { get } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { connectionsApi, type WorkbookConnection } from "@/features/databases/api";
@@ -105,12 +105,12 @@ export function ConnectionsDrawer({ pinnedIds, isOpen }: ConnectionsDrawerProps)
                           {conn.name}
                         </span>
                         {isPinned && (
-                          <span className="text-[9px] px-4 py-1 rounded bg-primary/10 text-primary font-medium">
+                          <span className="text-[11px] px-4 py-1 rounded bg-primary/10 text-primary font-medium">
                             Pinned
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-secondary uppercase mt-4 flex items-center gap-6">
+                      <div className="text-[11px] text-secondary uppercase mt-4 flex items-center gap-6">
                         <Badge variant={ENGINE_BADGE_VARIANT[conn.engine] ?? "secondary"}>
                           {conn.engine}
                         </Badge>
@@ -132,7 +132,7 @@ export function ConnectionsDrawer({ pinnedIds, isOpen }: ConnectionsDrawerProps)
                   </div>
 
                   {isReadonly && (
-                    <div className="text-[10px] text-emerald-500">
+                    <div className="text-[11px] text-emerald-500">
                       Read-only enforced by connection share policy
                     </div>
                   )}

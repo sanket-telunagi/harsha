@@ -72,7 +72,7 @@ function PaginationLink({
         "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-line-focus",
         "[&_svg]:shrink-0 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-14",
         isActive
-          ? "border border-line bg-subtle/50 text-primary shadow-2xs hover:bg-subtle/80"
+          ? "border border-line bg-subtle/50 text-primary hover:bg-subtle/80"
           : "border border-transparent text-primary/90 hover:bg-subtle/80 hover:text-primary",
         disabled && "pointer-events-none opacity-45",
         linkSizes[size],

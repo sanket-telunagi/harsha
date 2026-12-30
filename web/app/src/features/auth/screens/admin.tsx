@@ -1,4 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Check, Copy, Play, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   FormMessage,
@@ -11,6 +12,8 @@ import {
   TextAction,
 } from "ui";
 import { get, post, put } from "@/api/client";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatDuration, getInitials } from "@/lib/format";
 import { AppLayout } from "@/shell/app-layout";
 import type {
@@ -65,65 +68,19 @@ function argumentTemplate(tool: AdminMcpToolItem | undefined): string {
 }
 
 function IconPlay() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden>
-      <polygon points="5 3 19 12 5 21 5 3" />
-    </svg>
-  );
+  return <Play className="size-13" aria-hidden />;
 }
 
 function IconCheck() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  );
+  return <Check className="size-14" aria-hidden />;
 }
 
 function IconCopy() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-    </svg>
-  );
+  return <Copy className="size-14" aria-hidden />;
 }
 
 function IconTerminalSmall() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      aria-hidden
-    >
-      <polyline points="4 17 10 11 4 5" />
-      <line x1="12" y1="19" x2="20" y2="19" />
-    </svg>
-  );
+  return <Terminal className="size-14" aria-hidden />;
 }
 
 function McpTestingSuite() {
@@ -368,8 +325,10 @@ function McpTestingSuite() {
 
           <div className="flex flex-col gap-8">
             {loadingTools && (
-              <div className="rounded-control border border-line p-16 text-center text-caption text-secondary">
-                Loading available MCP tools...
+              <div className="flex flex-col gap-8" aria-busy="true" aria-label="Loading MCP tools">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-44 w-full rounded-md" />
+                ))}
               </div>
             )}
 
@@ -758,12 +717,17 @@ function AdminMfaManagementCard() {
     }
   };
 
-  const handleDisable = async () => {
+  const [confirmDisableMfa, setConfirmDisableMfa] = useState(false);
+
+  const handleDisable = () => {
     if (!currentPassword) {
       setMfaError("Enter your current password to disable the authenticator.");
       return;
     }
-    if (!window.confirm("Are you sure you want to disable your authenticator?")) return;
+    setConfirmDisableMfa(true);
+  };
+
+  const executeDisableMfa = async () => {
     setMfaError(null);
     try {
       await post<{ ok: boolean }>("/api/auth/mfa/disable", { currentPassword });
@@ -802,6 +766,15 @@ function AdminMfaManagementCard() {
       </div>
 
       {mfaError && <FormMessage>{mfaError}</FormMessage>}
+      <ConfirmDialog
+        open={confirmDisableMfa}
+        onOpenChange={setConfirmDisableMfa}
+        title="Disable authenticator?"
+        description="Your admin account will no longer require a TOTP code until re-enabled."
+        confirmLabel="Disable"
+        destructive
+        onConfirm={() => void executeDisableMfa()}
+      />
       {mfaSuccess && (
         <div className="rounded-control border border-[#10b981]/30 bg-[#10b981]/10 p-12 text-body text-[#10b981]">
           {mfaSuccess}
@@ -995,8 +968,10 @@ function PlatformPoliciesTab() {
 
   if (loading) {
     return (
-      <div className="rounded-control border border-line p-24 text-center text-secondary">
-        Loading platform policies…
+      <div className="flex flex-col gap-12" aria-busy="true" aria-label="Loading platform policies">
+        <Skeleton className="h-56 w-full rounded-lg" />
+        <Skeleton className="h-40 w-full rounded-lg" />
+        <Skeleton className="h-40 w-full rounded-lg" />
       </div>
     );
   }
@@ -1045,7 +1020,7 @@ function PlatformPoliciesTab() {
                 onChange={(e) => setAllowPersonalWorkbook(e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary border border-line"></div>
+              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-[color,background-color,border-color,opacity,transform] peer-checked:bg-primary border border-line"></div>
             </label>
           </div>
 
@@ -1066,7 +1041,7 @@ function PlatformPoliciesTab() {
                 onChange={(e) => setAllowCreateTeam(e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary border border-line"></div>
+              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-[color,background-color,border-color,opacity,transform] peer-checked:bg-primary border border-line"></div>
             </label>
           </div>
 
@@ -1088,7 +1063,7 @@ function PlatformPoliciesTab() {
                 data-testid="allow-custom-tool-mcp"
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary border border-line"></div>
+              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-[color,background-color,border-color,opacity,transform] peer-checked:bg-primary border border-line"></div>
             </label>
           </div>
 
@@ -1138,7 +1113,7 @@ function PlatformPoliciesTab() {
                 onChange={(e) => setAllowApiProxyPrivate(e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary border border-line"></div>
+              <div className="w-11 h-6 bg-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-[color,background-color,border-color,opacity,transform] peer-checked:bg-primary border border-line"></div>
             </label>
           </div>
         </div>
@@ -1642,7 +1617,7 @@ export function AdminDashboardScreen() {
                                 search: { team: team.id },
                               });
                             }}
-                            className="rounded-button border border-line bg-subtle px-10 py-4 text-caption font-medium text-primary hover:bg-line/40"
+                            className="rounded-md border border-line bg-subtle px-10 py-4 text-caption font-medium text-primary hover:bg-line/60 transition-colors"
                           >
                             Open workspace →
                           </button>

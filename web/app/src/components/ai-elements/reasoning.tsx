@@ -36,7 +36,7 @@ export function ReasoningTrigger({
   return (
     <CollapsibleTrigger
       className={cn(
-        "group inline-flex items-center gap-8 rounded-full border border-line/60 bg-subtle/70 px-12 py-6 text-xs font-medium text-secondary transition-all hover:bg-subtle hover:text-primary cursor-pointer shadow-2xs",
+        "group inline-flex items-center gap-8 rounded-full border border-line/60 bg-subtle/70 px-12 py-6 text-xs font-medium text-secondary transition-[color,background-color,border-color,opacity,transform] hover:bg-subtle hover:text-primary cursor-pointer",
         className,
       )}
       {...props}

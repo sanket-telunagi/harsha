@@ -172,7 +172,7 @@ export function PrivateDatabaseDialog({
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-6 text-label-strong text-primary">
                         <span>Drop local file (In-Browser)</span>
-                        <span className="rounded-control bg-indigo-500/20 px-4 py-1 text-[9px] font-semibold text-indigo-400">
+                        <span className="rounded-control bg-indigo-500/20 px-4 py-1 text-[11px] font-semibold text-indigo-400">
                           RAM ONLY
                         </span>
                       </span>
@@ -240,7 +240,7 @@ export function PrivateDatabaseDialog({
                     value={databaseName}
                     onChange={(event) => setDatabaseName(event.target.value)}
                     placeholder="e.g. Recipe collection"
-                    className="h-40 w-full rounded-input border border-line bg-field px-10 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
+                    className="h-40 w-full rounded-md border border-line bg-field px-10 text-body text-primary outline-none placeholder:text-placeholder focus:border-line-focus focus:ring-1 focus:ring-line-focus"
                   />
                   {error && (
                     <p role="alert" className="mt-8 text-caption text-error">

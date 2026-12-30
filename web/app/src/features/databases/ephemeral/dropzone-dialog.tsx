@@ -270,7 +270,7 @@ export function DropzoneDialog({ isOpen, onOpenChange, onDatabaseOpened }: Dropz
             <>
               <div className="flex items-start justify-between gap-12">
                 <div className="flex min-w-0 items-start gap-12">
-                  <span className="inline-flex size-42 shrink-0 items-center justify-center rounded-control bg-indigo-500/10 text-indigo-500">
+                  <span className="inline-flex size-42 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-primary">
                     <Zap className="size-24" aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
@@ -309,7 +309,7 @@ export function DropzoneDialog({ isOpen, onOpenChange, onDatabaseOpened }: Dropz
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onClick={() => !loading && fileInputRef.current?.click()}
-                className={`mt-14 flex cursor-pointer flex-col items-center justify-center rounded-control border-2 border-dashed p-24 text-center transition-all ${
+                className={`mt-14 flex cursor-pointer flex-col items-center justify-center rounded-control border-2 border-dashed p-24 text-center transition-[color,background-color,border-color,opacity,transform] ${
                   isDragging
                     ? "border-indigo-500 bg-indigo-500/10 text-primary"
                     : "border-line bg-subtle/30 hover:border-line-focus hover:bg-subtle/60"
@@ -357,7 +357,7 @@ export function DropzoneDialog({ isOpen, onOpenChange, onDatabaseOpened }: Dropz
                   <HardDrive className="size-15 shrink-0 text-secondary" />
                   <div className="min-w-0">
                     <p className="truncate text-[11px] font-medium text-primary">SQLite</p>
-                    <p className="truncate text-[10px] text-secondary">.sqlite, .db</p>
+                    <p className="truncate text-[11px] text-secondary">.sqlite, .db</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-5 rounded-control border border-line bg-subtle/20 p-7">
@@ -366,21 +366,21 @@ export function DropzoneDialog({ isOpen, onOpenChange, onDatabaseOpened }: Dropz
                     <p className="truncate text-[11px] font-medium text-primary">
                       DuckDB / Parquet
                     </p>
-                    <p className="truncate text-[10px] text-secondary">.duckdb, .parquet</p>
+                    <p className="truncate text-[11px] text-secondary">.duckdb, .parquet</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-5 rounded-control border border-line bg-subtle/20 p-7">
                   <FileSpreadsheet className="size-15 shrink-0 text-secondary" />
                   <div className="min-w-0">
                     <p className="truncate text-[11px] font-medium text-primary">CSV / TSV</p>
-                    <p className="truncate text-[10px] text-secondary">Auto-parsed</p>
+                    <p className="truncate text-[11px] text-secondary">Auto-parsed</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-5 rounded-control border border-line bg-subtle/20 p-7">
                   <Zap className="size-15 shrink-0 text-indigo-400" />
                   <div className="min-w-0">
                     <p className="truncate text-[11px] font-medium text-primary">JSON / NDJSON</p>
-                    <p className="truncate text-[10px] text-secondary">.json, .jsonl</p>
+                    <p className="truncate text-[11px] text-secondary">.json, .jsonl</p>
                   </div>
                 </div>
               </div>

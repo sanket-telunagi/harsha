@@ -13,7 +13,15 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { AppLayout } from "@/shell/app-layout";
@@ -55,7 +63,7 @@ function formatEta(sec: number | null): string {
   return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
 }
 
-const INPUT_CLS = "h-28 border-line bg-canvas px-8 font-mono text-[11.5px] text-primary";
+const INPUT_CLS = "h-28 border-line bg-canvas px-8 font-mono text-[12px] text-primary";
 
 export function DownloadsScreen() {
   const [targets, setTargets] = useState<RouteTargetOption[]>([]);
@@ -173,20 +181,23 @@ export function DownloadsScreen() {
             placeholder="Username"
             className={cn(INPUT_CLS, "w-120")}
           />
-          <select
+          <Select
             value={source.authMethod}
-            onChange={(e) =>
+            onValueChange={(v) =>
               setSource((p) => ({
                 ...p,
-                authMethod: e.target.value === "key" ? "key" : "password",
+                authMethod: v === "key" ? "key" : "password",
               }))
             }
-            aria-label="Auth method"
-            className="h-28 rounded-control border border-line bg-canvas px-8 font-mono text-[11px] text-primary focus:border-line-focus focus:outline-none"
           >
-            <option value="password">Password</option>
-            <option value="key">Private Key</option>
-          </select>
+            <SelectTrigger aria-label="Auth method" className="h-28 w-110 bg-field px-8 font-mono text-[12px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="password">Password</SelectItem>
+              <SelectItem value="key">Private Key</SelectItem>
+            </SelectContent>
+          </Select>
           {source.authMethod === "password" ? (
             <Input
               type="password"
@@ -204,18 +215,24 @@ export function DownloadsScreen() {
               className={cn(INPUT_CLS, "w-140")}
             />
           )}
-          <select
-            value={source.tunnelId ?? ""}
-            onChange={(e) => setSource((p) => ({ ...p, tunnelId: e.target.value || "" }))}
-            className="h-28 max-w-220 rounded-control border border-line bg-canvas px-8 font-mono text-[11px] text-primary focus:border-line-focus focus:outline-none"
+          <Select
+            value={source.tunnelId || "__direct__"}
+            onValueChange={(v) =>
+              setSource((p) => ({ ...p, tunnelId: v === "__direct__" ? "" : v }))
+            }
           >
-            <option value="">Direct SSH</option>
-            {targets.map((t) => (
-              <option key={t.id} value={t.id}>
-                Via {t.label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger aria-label="Route" className="h-28 w-160 max-w-220 bg-field px-8 font-mono text-[12px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__direct__">Direct SSH</SelectItem>
+              {targets.map((t) => (
+                <SelectItem key={t.id} value={t.id}>
+                  Via {t.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button
             size="xs"
             onClick={() => void handleBrowse()}
@@ -230,7 +247,7 @@ export function DownloadsScreen() {
             aria-pressed={showSettings}
             onClick={() => setShowSettings((s) => !s)}
             className={cn(
-              "ml-auto inline-flex h-28 cursor-pointer items-center gap-5 rounded-control border border-line px-10 text-[11.5px] font-medium transition-colors",
+              "ml-auto inline-flex h-28 cursor-pointer items-center gap-5 rounded-control border border-line px-10 text-[12px] font-medium transition-colors",
               showSettings
                 ? "bg-subtle text-primary"
                 : "bg-canvas text-secondary hover:bg-subtle hover:text-primary",
@@ -243,7 +260,7 @@ export function DownloadsScreen() {
         {/* Private key editor when key auth is selected */}
         {source.authMethod === "key" && (
           <div className="shrink-0 border-b border-line bg-subtle/10 px-12 py-8">
-            <label className="mb-3 block text-[10.5px] uppercase tracking-wider text-secondary">
+            <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
               SSH Private Key (PEM / OpenSSH)
             </label>
             <textarea
@@ -260,7 +277,7 @@ export function DownloadsScreen() {
         {showSettings && (
           <div className="grid shrink-0 grid-cols-1 gap-10 border-b border-line bg-subtle/15 px-12 py-10 md:grid-cols-5">
             <div className="md:col-span-2">
-              <label className="mb-3 block text-[10.5px] uppercase tracking-wider text-secondary">
+              <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
                 Local Destination Folder
               </label>
               <Input
@@ -271,7 +288,7 @@ export function DownloadsScreen() {
               />
             </div>
             <div>
-              <label className="mb-3 block text-[10.5px] uppercase tracking-wider text-secondary">
+              <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
                 Parallel Conns (1–4)
               </label>
               <Input
@@ -286,7 +303,7 @@ export function DownloadsScreen() {
               />
             </div>
             <div>
-              <label className="mb-3 block text-[10.5px] uppercase tracking-wider text-secondary">
+              <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
                 Chunk Size (MB)
               </label>
               <Input
@@ -301,27 +318,31 @@ export function DownloadsScreen() {
               />
             </div>
             <div>
-              <label className="mb-3 block text-[10.5px] uppercase tracking-wider text-secondary">
+              <label className="mb-3 block text-eyebrow uppercase tracking-[0.05em] text-secondary">
                 Folder Mode
               </label>
-              <select
+              <Select
                 value={options.folderMode}
-                onChange={(e) =>
-                  setOptions((p) => ({ ...p, folderMode: e.target.value as FolderMode }))
+                onValueChange={(v) =>
+                  setOptions((p) => ({ ...p, folderMode: v as FolderMode }))
                 }
-                className="h-28 w-full rounded-control border border-line bg-canvas px-8 font-mono text-[11px] text-primary"
               >
-                <option value="auto_hybrid">Auto (tar+zstd / SFTP)</option>
-                <option value="tar_zstd">Stream tar+zstd</option>
-                <option value="sftp">SFTP tree</option>
-              </select>
+                <SelectTrigger className="h-28 w-full bg-field px-8 font-mono text-[12px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto_hybrid">Auto (tar+zstd / SFTP)</SelectItem>
+                  <SelectItem value="tar_zstd">Stream tar+zstd</SelectItem>
+                  <SelectItem value="sftp">SFTP tree</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-            <label className="flex cursor-pointer items-center gap-6 text-[11.5px] text-secondary md:col-span-5">
-              <input
-                type="checkbox"
+            <label className="flex cursor-pointer items-center gap-8 text-[12px] text-secondary md:col-span-5">
+              <Checkbox
                 checked={options.verifyBlake3}
-                onChange={(e) => setOptions((p) => ({ ...p, verifyBlake3: e.target.checked }))}
-                className="size-12 accent-primary"
+                onCheckedChange={(checked) =>
+                  setOptions((p) => ({ ...p, verifyBlake3: checked === true }))
+                }
               />
               Verify BLAKE3 checksum on completion (zero-overhead streaming hash)
             </label>
@@ -333,15 +354,16 @@ export function DownloadsScreen() {
           {/* Remote Browser */}
           <div className="flex min-h-0 flex-col overflow-hidden lg:col-span-7">
             <div className="flex h-32 shrink-0 items-center gap-6 border-b border-line bg-canvas px-10">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 disabled={!browse?.parent}
                 onClick={() => browse?.parent && void handleBrowse(browse.parent)}
-                className="lt-toolbar-btn disabled:opacity-30"
                 title="Parent folder"
+                aria-label="Parent folder"
               >
                 <ArrowUp className="size-13" />
-              </button>
+              </Button>
               <Input
                 value={remotePath}
                 onChange={(e) => setRemotePath(e.target.value)}
@@ -369,8 +391,8 @@ export function DownloadsScreen() {
                   click <strong>Connect</strong> to browse remote files.
                 </div>
               ) : (
-                <table className="w-full border-collapse text-left font-mono text-[11.5px]">
-                  <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[10px] uppercase tracking-wider text-secondary">
+                <table className="w-full border-collapse text-left font-mono text-[12px]">
+                  <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[11px] uppercase tracking-wider text-secondary">
                     <tr>
                       <th className="px-10 py-6 font-medium">Name</th>
                       <th className="px-10 py-6 text-right font-medium">Size</th>
@@ -407,7 +429,7 @@ export function DownloadsScreen() {
                               onClick={() =>
                                 void handleStart(entry.path, entry.kind === "dir" ? "dir" : "file")
                               }
-                              className="inline-flex h-22 cursor-pointer items-center gap-4 rounded-control border border-line bg-canvas px-7 text-[10.5px] text-primary hover:bg-subtle"
+                              className="inline-flex h-22 cursor-pointer items-center gap-4 rounded-control border border-line bg-canvas px-7 text-[11px] text-primary hover:bg-subtle"
                             >
                               <Download className="size-11" /> Get
                             </button>
@@ -424,9 +446,9 @@ export function DownloadsScreen() {
           {/* Live Transfer Queue */}
           <div className="flex min-h-0 flex-col overflow-hidden lg:col-span-5">
             <div className="flex h-32 shrink-0 items-center justify-between border-b border-line bg-canvas px-12">
-              <span className="text-[11.5px] font-semibold text-primary">
+              <span className="text-[12px] font-semibold text-primary">
                 Transfers{" "}
-                <span className="ml-4 font-mono text-[10.5px] font-normal text-secondary">
+                <span className="ml-4 font-mono text-[11px] font-normal text-secondary">
                   {activeCount > 0 ? `${activeCount} active` : jobs.length}
                 </span>
               </span>
@@ -449,10 +471,10 @@ export function DownloadsScreen() {
                   return (
                     <div key={job.id} className="flex flex-col gap-5 px-12 py-10">
                       <div className="flex items-center justify-between gap-8">
-                        <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-primary">
+                        <span className="min-w-0 truncate font-mono text-[12px] font-medium text-primary">
                           {job.name}
                         </span>
-                        <span className="shrink-0 rounded border border-line bg-subtle/40 px-5 py-1 font-mono text-[9.5px] text-secondary">
+                        <span className="shrink-0 rounded border border-line bg-subtle/40 px-5 py-1 font-mono text-[11px] text-secondary">
                           {job.modeUsed} · {job.workers}w
                           {job.routedVia && job.routedVia !== "direct" ? ` · ${job.routedVia}` : ""}
                         </span>
@@ -474,7 +496,7 @@ export function DownloadsScreen() {
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-6 font-mono text-[10.5px] tabular-nums text-secondary">
+                      <div className="flex flex-wrap items-center justify-between gap-6 font-mono text-[11px] tabular-nums text-secondary">
                         <span>
                           {job.state} · {formatBytes(job.downloadedBytes)}
                           {job.totalBytes > 0 ? ` / ${formatBytes(job.totalBytes)}` : ""}
@@ -487,64 +509,66 @@ export function DownloadsScreen() {
 
                         <div className="flex items-center gap-3">
                           {(job.state === "running" || job.state === "connecting") && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
                               aria-label="Pause"
                               onClick={() => void pauseDownload(job.id)}
-                              className="lt-toolbar-btn"
                             >
-                              <Pause className="size-11" />
-                            </button>
+                              <Pause className="size-12" />
+                            </Button>
                           )}
                           {(job.state === "paused" ||
                             job.state === "failed" ||
                             job.state === "cancelled") && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
                               aria-label="Resume"
                               onClick={() => void resumeDownload(job.id)}
-                              className="lt-toolbar-btn"
                             >
-                              <Play className="size-11" />
-                            </button>
+                              <Play className="size-12" />
+                            </Button>
                           )}
                           {(job.state === "running" || job.state === "paused") && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
                               aria-label="Cancel"
                               onClick={() => void cancelDownload(job.id)}
-                              className="lt-toolbar-btn"
                             >
-                              <X className="size-11" />
-                            </button>
+                              <X className="size-12" />
+                            </Button>
                           )}
                           {job.state === "completed" && job.kind === "file" && (
                             <a
                               href={getBrowserStreamUrl(job.id)}
-                              className="lt-toolbar-btn"
+                              className="inline-flex size-20 items-center justify-center rounded-md text-secondary transition-colors hover:bg-subtle hover:text-primary"
                               title="Stream to browser"
+                              aria-label="Stream to browser"
                             >
-                              <Download className="size-11" />
+                              <Download className="size-12" />
                             </a>
                           )}
-                          <button
-                            type="button"
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
                             aria-label="Remove"
                             onClick={() => void deleteDownload(job.id).then(loadJobs)}
-                            className="lt-toolbar-btn hover:text-destructive"
+                            className="hover:text-destructive"
                           >
-                            <Trash2 className="size-11" />
-                          </button>
+                            <Trash2 className="size-12" />
+                          </Button>
                         </div>
                       </div>
 
                       {job.error && (
-                        <p className="text-[10.5px] text-rose-600 dark:text-rose-400">
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400">
                           {job.error}
                         </p>
                       )}
                       {job.blake3 && (
-                        <p className="truncate font-mono text-[9.5px] text-secondary/70">
+                        <p className="truncate font-mono text-[11px] text-secondary/70">
                           blake3: {job.blake3}
                         </p>
                       )}

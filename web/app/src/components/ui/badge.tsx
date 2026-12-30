@@ -20,27 +20,27 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 const badgeVariants: Record<NonNullable<BadgeProps["variant"]>, string> = {
-  default: "bg-action text-on-action shadow-2xs",
+  default: "bg-action text-on-action border border-transparent",
   secondary: "bg-subtle text-secondary border border-line",
-  outline: "border border-line text-primary",
-  good: "pastel-pill-sage shadow-2xs",
-  warn: "pastel-pill-amber shadow-2xs",
-  bad: "pastel-pill-blush shadow-2xs",
-  info: "pastel-pill-cyan shadow-2xs",
-  purple: "pastel-pill-lavender shadow-2xs",
-  lavender: "pastel-pill-lavender shadow-2xs",
-  sage: "pastel-pill-sage shadow-2xs",
-  cyan: "pastel-pill-cyan shadow-2xs",
-  amber: "pastel-pill-amber shadow-2xs",
-  blush: "pastel-pill-blush shadow-2xs",
-  cream: "pastel-pill-cream shadow-2xs",
+  outline: "border border-line-strong text-primary bg-transparent",
+  good: "pastel-pill-sage",
+  warn: "pastel-pill-amber",
+  bad: "pastel-pill-blush",
+  info: "pastel-pill-cyan",
+  purple: "pastel-pill-lavender",
+  lavender: "pastel-pill-lavender",
+  sage: "pastel-pill-sage",
+  cyan: "pastel-pill-cyan",
+  amber: "pastel-pill-amber",
+  blush: "pastel-pill-blush",
+  cream: "pastel-pill-cream",
 };
 
 export function Badge({ className, variant = "default", ...props }: BadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-4 rounded-full px-8 py-1.5 text-eyebrow font-medium transition-all",
+        "inline-flex items-center gap-4 rounded-full px-7 py-1 text-[11px] leading-[14px] font-medium tabular-nums whitespace-nowrap",
         badgeVariants[variant],
         className,
       )}

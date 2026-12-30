@@ -1,12 +1,4 @@
-import {
-  Menu,
-  MenuContent,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-} from "@ui-sdk/react/menu";
+import { Menu } from "@base-ui/react/menu";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 
@@ -17,16 +9,15 @@ export interface UiSdkMenuProps {
   children?: React.ReactNode;
 }
 
-/**
- * Accessible dropdown Menu powered by Vercel Labs UI SDK (@ui-sdk/react/menu).
- * Uses native top-layer popovers so menus inside overflow-hidden resizable panels
- * never clip or expand across the viewport.
- */
 export function UiSdkMenu({ open, defaultOpen, onOpenChange, children }: UiSdkMenuProps) {
   return (
-    <Menu open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
+    <Menu.Root
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
+    >
       {children}
-    </Menu>
+    </Menu.Root>
   );
 }
 
@@ -34,11 +25,20 @@ export function UiSdkMenuTrigger({
   className,
   children,
   ...props
-}: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "value" | "defaultValue" | "onChange" | "onSelect">) {
+}: Omit<
+  React.ButtonHTMLAttributes<HTMLButtonElement>,
+  "value" | "defaultValue" | "onChange" | "onSelect"
+>) {
   return (
-    <MenuTrigger className={cn("outline-none cursor-pointer", className)} {...props}>
+    <Menu.Trigger
+      className={cn(
+        "outline-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus",
+        className,
+      )}
+      {...props}
+    >
       {children}
-    </MenuTrigger>
+    </Menu.Trigger>
   );
 }
 
@@ -59,21 +59,28 @@ export function UiSdkMenuContent({
   ...props
 }: UiSdkMenuContentProps) {
   return (
-    <MenuContent
-      align={align}
-      side={side}
-      sideOffset={sideOffset}
-      collisionPadding={8}
-      className={cn(
-        "m-0 z-[99999] min-w-[10rem] w-max max-w-[calc(100vw-24px)] max-h-[min(var(--available-height,320px),320px)] overflow-y-auto overflow-x-hidden",
-        "rounded-control border border-line bg-canvas p-4 text-body text-primary shadow-lg ring-1 ring-line/10 outline-none",
-        "flex flex-col gap-1",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </MenuContent>
+    <Menu.Portal>
+      <Menu.Positioner
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        collisionPadding={8}
+        className="z-[9999] outline-none"
+      >
+        <Menu.Popup
+          className={cn(
+            "min-w-[160px] w-max max-w-[calc(100vw-24px)] max-h-[min(var(--available-height,320px),320px)] overflow-y-auto overflow-x-hidden",
+            "rounded-lg border border-line bg-popover p-4 text-body text-popover-foreground shadow-lg outline-none",
+            "flex flex-col gap-1",
+            "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+            className,
+          )}
+          {...props}
+        >
+          {children}
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
   );
 }
 
@@ -96,23 +103,25 @@ export function UiSdkMenuItem({
   ...props
 }: UiSdkMenuItemProps) {
   return (
-    <MenuItem
+    <Menu.Item
       disabled={disabled}
-      destructive={destructive}
-      closeOnSelect={closeOnSelect}
-      onSelect={onSelect}
-      onClick={onClick}
+      closeOnClick={closeOnSelect}
+      onClick={(e) => {
+        onClick?.(e);
+        onSelect?.();
+      }}
       className={cn(
-        "relative flex w-full cursor-pointer select-none items-center gap-8 rounded-control px-8 py-6 text-label outline-none transition-colors",
+        "relative flex w-full cursor-pointer select-none items-center gap-8 rounded-md px-8 py-6 text-label text-primary outline-none transition-colors",
         "data-[highlighted]:bg-subtle data-[highlighted]:text-primary hover:bg-subtle hover:text-primary",
-        destructive && "text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive",
+        destructive &&
+          "text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
       {...props}
     >
       {children}
-    </MenuItem>
+    </Menu.Item>
   );
 }
 
@@ -121,9 +130,9 @@ export function UiSdkMenuLabel({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <MenuGroupLabel
+    <div
       className={cn(
-        "px-8 py-4 text-[10px] font-semibold uppercase tracking-wider text-secondary",
+        "px-8 py-4 text-eyebrow uppercase tracking-[0.06em] text-secondary",
         className,
       )}
       {...props}
@@ -135,12 +144,12 @@ export function UiSdkMenuGroup({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) {
-  return <MenuGroup className={cn("flex flex-col gap-1", className)} {...props} />;
+  return <Menu.Group className={cn("flex flex-col gap-1", className)} {...props} />;
 }
 
 export function UiSdkMenuSeparator({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) {
-  return <MenuSeparator className={cn("my-2 h-px bg-line", className)} {...props} />;
+  return <Menu.Separator className={cn("my-2 h-px bg-line", className)} {...props} />;
 }

@@ -1,6 +1,7 @@
 import { Plus, RefreshCw, Route } from "lucide-react";
 import { useEffect, useState } from "react";
 import { InlineCode, Notice } from "ui";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   type BastionHopConfig,
   type ConnectionCheckResponse,
@@ -170,6 +171,7 @@ function TunnelDetail({
   const [showConfig, setShowConfig] = useState(false);
   const [dialog, setDialog] = useState<TargetDialog | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [targetToDelete, setTargetToDelete] = useState<ManagedTarget | null>(null);
 
   const run = async (task: () => Promise<unknown>) => {
     setBusy(true);
@@ -339,13 +341,7 @@ function TunnelDetail({
                   small
                   tone="ghost"
                   disabled={busy}
-                  onPress={() => {
-                    if (
-                      window.confirm(`Delete ${target.name}? Its grants and shares are removed.`)
-                    ) {
-                      void run(() => tunnelsApi.removeTarget(target.id));
-                    }
-                  }}
+                  onPress={() => setTargetToDelete(target)}
                 >
                   Delete
                 </Action>
@@ -386,6 +382,20 @@ function TunnelDetail({
           </Action>
         )}
       </div>
+
+      <ConfirmDialog
+        open={targetToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setTargetToDelete(null);
+        }}
+        title={targetToDelete ? `Delete ${targetToDelete.name}?` : "Delete target?"}
+        description="Its grants and shares will be removed."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          if (targetToDelete) void run(() => tunnelsApi.removeTarget(targetToDelete.id));
+        }}
+      />
 
       {replacing && (
         <ReplaceCredentialDialog

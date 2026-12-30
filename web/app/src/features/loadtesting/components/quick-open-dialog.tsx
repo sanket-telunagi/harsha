@@ -131,7 +131,7 @@ export function QuickOpenDialog({
                 >
                   <span
                     className={cn(
-                      "w-32 shrink-0 font-mono text-[10px] font-semibold",
+                      "w-32 shrink-0 font-mono text-[11px] font-semibold",
                       fmt.badgeColor,
                     )}
                   >
@@ -143,7 +143,7 @@ export function QuickOpenDialog({
                     <span className="truncate font-mono text-[11px] opacity-65">{folder}</span>
                   )}
                   {file.id === activeFileId && (
-                    <span className="ml-auto rounded border border-line bg-canvas px-5 py-1 text-[10px] text-secondary">
+                    <span className="ml-auto rounded border border-line bg-canvas px-5 py-1 text-[11px] text-secondary">
                       open
                     </span>
                   )}
@@ -168,7 +168,7 @@ export function QuickOpenDialog({
           )}
         </ul>
 
-        <div className="flex items-center justify-between border-t border-line bg-subtle/30 px-12 py-6 text-[10.5px] text-secondary">
+        <div className="flex items-center justify-between border-t border-line bg-subtle/30 px-12 py-6 text-[11px] text-secondary">
           <span>↑↓ navigate · Enter open · Shift+Enter split right</span>
           <span className="font-mono">{matches.length} files</span>
         </div>

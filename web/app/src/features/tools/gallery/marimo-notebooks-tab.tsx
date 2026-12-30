@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerChanges } from "@/api/live-sync";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/sonner";
 import { type AuthStatus, fetchAuthStatus } from "@/features/auth";
 import {
@@ -71,6 +72,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
 
   const [createOpen, setCreateOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<NotebookSummary | null>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
 
   const selectedSummary = useMemo(
@@ -256,8 +258,11 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
     }
   };
 
-  const handleDeleteNotebook = async (nb: NotebookSummary) => {
-    if (!window.confirm(`Delete notebook "${nb.title}" and its stored .py file?`)) return;
+  const handleDeleteNotebook = (nb: NotebookSummary) => {
+    setDeleteTarget(nb);
+  };
+
+  const executeDeleteNotebook = async (nb: NotebookSummary) => {
     try {
       await notebooksApi.remove(nb.id);
       toast.success(`Deleted "${nb.title}"`);
@@ -358,7 +363,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                 onClick={() => setScope(tab.id)}
                 className={`h-24 rounded text-[11px] font-medium transition-colors cursor-pointer ${
                   scope === tab.id
-                    ? "bg-background text-foreground font-semibold shadow-2xs"
+                    ? "bg-background text-foreground font-semibold"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -385,9 +390,9 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                   key={nb.id}
                   onClick={() => setActiveId(nb.id)}
                   data-testid={`marimo-notebook-item-${nb.id}`}
-                  className={`group rounded-lg border p-10 cursor-pointer transition-all ${
+                  className={`group rounded-lg border p-10 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ${
                     isActive
-                      ? "border-indigo-500/45 bg-indigo-500/8 dark:bg-indigo-400/10 shadow-2xs"
+                      ? "border-indigo-500/45 bg-indigo-500/8 dark:bg-indigo-400/10"
                       : "border-border/70 bg-background/80 hover:bg-subtle/60 hover:border-border"
                   }`}
                 >
@@ -395,7 +400,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                     <span className="text-xs font-semibold text-foreground truncate">
                       {nb.title}
                     </span>
-                    <span className="shrink-0 flex items-center gap-4 text-[10px] text-muted-foreground">
+                    <span className="shrink-0 flex items-center gap-4 text-[11px] text-muted-foreground">
                       {nb.session?.running && (
                         <span
                           className="size-7 rounded-full bg-emerald-500 ring-2 ring-emerald-500/25"
@@ -416,7 +421,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between mt-8 text-[10px] text-muted-foreground">
+                  <div className="flex items-center justify-between mt-8 text-[11px] text-muted-foreground">
                     <span>
                       {nb.isOwner ? "Owner" : nb.canEdit ? "Can edit" : "Can run"}
                       {nb.shareCount > 0 ? ` · ${nb.shareCount} shared` : ""}
@@ -475,7 +480,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                     title="Run Marimo directly inside Harsha ASGI server (default, instant startup)"
                     className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors cursor-pointer ${
                       runtimeMode === "inprocess"
-                        ? "bg-background text-indigo-600 dark:text-indigo-300 font-semibold shadow-2xs"
+                        ? "bg-background text-indigo-600 dark:text-indigo-300 font-semibold"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
@@ -492,7 +497,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                     title="Spawn a dedicated external Marimo subprocess server with isolated environment"
                     className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors cursor-pointer ${
                       runtimeMode === "external"
-                        ? "bg-background text-emerald-600 dark:text-emerald-300 font-semibold shadow-2xs"
+                        ? "bg-background text-emerald-600 dark:text-emerald-300 font-semibold"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
@@ -515,7 +520,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                     }
                     className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors cursor-pointer disabled:opacity-45 ${
                       effectiveMode === "edit"
-                        ? "bg-background text-indigo-600 dark:text-indigo-300 font-semibold shadow-2xs"
+                        ? "bg-background text-indigo-600 dark:text-indigo-300 font-semibold"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
@@ -530,7 +535,7 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
                     title="Interactive Marimo App view (also sets default open mode)"
                     className={`h-24 px-8 rounded text-[11px] font-medium flex items-center gap-4 transition-colors cursor-pointer ${
                       effectiveMode === "run"
-                        ? "bg-background text-emerald-600 dark:text-emerald-300 font-semibold shadow-2xs"
+                        ? "bg-background text-emerald-600 dark:text-emerald-300 font-semibold"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
@@ -730,6 +735,20 @@ export function MarimoNotebooksTab({ searchQuery, onCountChange }: MarimoNoteboo
         onUpdated={(updated) => {
           setActiveNotebook(updated);
           setNotebooks((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={deleteTarget ? `Delete notebook "${deleteTarget.title}"?` : "Delete notebook?"}
+        description="This deletes the notebook and its stored .py file."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          if (deleteTarget) void executeDeleteNotebook(deleteTarget);
         }}
       />
     </div>

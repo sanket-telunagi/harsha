@@ -1,5 +1,11 @@
 import Editor, { type OnMount } from "@monaco-editor/react";
-import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import {
+  UiSdkTabs as Tabs,
+  UiSdkTabsIndicator as TabsIndicator,
+  UiSdkTabsList as TabsList,
+  UiSdkTabsPanel as TabsPanel,
+  UiSdkTabsTab as TabsTab,
+} from "@/components/ui-sdk/tabs";
 import {
   Check,
   ChevronRight,
@@ -167,7 +173,7 @@ export function EditorPane({
             <TabsTab value="profile" className={PANEL_TAB_CLASS}>
               <span>Load Profile</span>
               {customLimit && (
-                <Badge variant="info" className="!px-5 !py-0.5 font-mono text-[10px]">
+                <Badge variant="info" className="!px-5 !py-0.5 font-mono text-[11px]">
                   Cap
                 </Badge>
               )}
@@ -431,7 +437,7 @@ function LoadProfileTab({
         <span className="text-[12px] font-semibold text-primary">
           Load Profile &amp; Runner Caps
         </span>
-        <Badge variant={customLimit ? "info" : "secondary"} className="font-mono text-[10px]">
+        <Badge variant={customLimit ? "info" : "secondary"} className="font-mono text-[11px]">
           {effective.mode}
         </Badge>
       </div>
@@ -584,7 +590,7 @@ function SaveIndicator({ state, dirty }: { state: SaveState; dirty: boolean }) {
 function EmptyEditor({ onNewFile }: { onNewFile: (kind: FileKind) => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-14 px-24 text-center">
-      <span className="flex size-42 items-center justify-center rounded-xl border border-line bg-subtle/50 shadow-2xs">
+      <span className="flex size-42 items-center justify-center rounded-xl border border-line bg-subtle/50">
         <Code2 className="size-20 text-secondary" />
       </span>
       <div className="flex flex-col gap-5">

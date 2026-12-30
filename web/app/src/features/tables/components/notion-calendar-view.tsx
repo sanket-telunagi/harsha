@@ -201,7 +201,7 @@ export function NotionCalendarView({
                         onClick={() => onOpenRow(row)}
                         style={pillStyle}
                         className={cn(
-                          "flex items-center gap-4 rounded px-6 py-3 text-left text-[11px] font-medium truncate shadow-2xs hover:brightness-95 cursor-pointer",
+                          "flex items-center gap-4 rounded px-6 py-3 text-left text-[11px] font-medium truncate hover:brightness-95 cursor-pointer",
                           !pillStyle && def.pillClasses,
                         )}
                       >

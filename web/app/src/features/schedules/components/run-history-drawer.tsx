@@ -267,7 +267,7 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
                         </span>
                         <Badge
                           variant={statusBadgeVariant(run.status)}
-                          className="text-[10px] py-1 px-5"
+                          className="text-[11px] py-1 px-5"
                         >
                           <span className="flex items-center gap-3">
                             {statusIcon(run.status)}

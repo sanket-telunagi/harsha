@@ -1,4 +1,10 @@
-import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import {
+  UiSdkTabs as Tabs,
+  UiSdkTabsIndicator as TabsIndicator,
+  UiSdkTabsList as TabsList,
+  UiSdkTabsPanel as TabsPanel,
+  UiSdkTabsTab as TabsTab,
+} from "@/components/ui-sdk/tabs";
 import {
   AlertCircle,
   AlertTriangle,
@@ -32,6 +38,7 @@ import {
 import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PromptDialog } from "@/components/ui/prompt-dialog";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import {
@@ -209,7 +216,7 @@ function ResponseErrorView({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-8 flex-wrap">
               <h3 className="text-body font-semibold text-primary">{category}</h3>
-              <Badge variant="bad" className="font-mono text-[10px] tracking-wider uppercase">
+              <Badge variant="bad" className="font-mono text-[11px] tracking-wider uppercase">
                 {badgeText}
               </Badge>
               {durationMs !== undefined && (
@@ -422,6 +429,7 @@ function ResponseBody({
   );
   const [wordWrap, setWordWrap] = useState<boolean>(true);
   const [headerFilter, setHeaderFilter] = useState<string>("");
+  const [headerFilterPromptOpen, setHeaderFilterPromptOpen] = useState(false);
   const responseHeaders = response?.headers ?? [];
   const rawBody = response?.body ?? "";
   const isBinary = response?.is_binary ?? false;
@@ -556,7 +564,7 @@ function ResponseBody({
             <TabsTab value="timeline" className={SECTION_TAB_CLASS}>
               <span>Timeline</span>
               {timeline.length > 0 && (
-                <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full bg-subtle px-5 text-[10px] font-mono text-secondary tabular-nums leading-none">
+                <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full bg-subtle px-5 text-[11px] font-mono text-secondary tabular-nums leading-none">
                   {timeline.length}
                 </span>
               )}
@@ -584,7 +592,7 @@ function ResponseBody({
               <TabsTab value="console" data-tab="console" className={SECTION_TAB_CLASS}>
                 <span>Console</span>
                 {allLogs.length > 0 && (
-                  <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full bg-subtle px-5 text-[10px] font-mono text-secondary tabular-nums leading-none">
+                  <span className="inline-flex h-15 min-w-15 items-center justify-center rounded-full bg-subtle px-5 text-[11px] font-mono text-secondary tabular-nums leading-none">
                     {allLogs.length}
                   </span>
                 )}
@@ -601,7 +609,7 @@ function ResponseBody({
 
           {section === "headers" && responseHeaders.length > 0 && (
             <UiSdkMenu>
-              <div className="inline-flex h-24 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas shadow-2xs">
+              <div className="inline-flex h-24 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas">
                 <Button
                   type="button"
                   variant="ghost"
@@ -689,7 +697,7 @@ function ResponseBody({
                   aria-label="Response body view"
                   className="relative inline-flex h-24 shrink-0 items-center rounded-md border border-line/70 bg-subtle/80 p-2"
                 >
-                  <TabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/70 bg-canvas shadow-2xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
+                  <TabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/70 bg-canvas transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
                   {!isBinary && (
                     <TabsTab value="pretty" className={SEGMENT_TAB_CLASS}>
                       Pretty
@@ -713,7 +721,7 @@ function ResponseBody({
 
               {/* Format Split Button */}
               <UiSdkMenu>
-                <div className="inline-flex h-24 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas shadow-2xs">
+                <div className="inline-flex h-24 shrink-0 items-center overflow-hidden rounded-md border border-line bg-canvas">
                   <button
                     type="button"
                     onClick={() => {
@@ -796,7 +804,7 @@ function ResponseBody({
 
         <div className="flex h-28 shrink-0 items-center gap-10 border-b border-line bg-canvas px-10 overflow-x-auto no-scrollbar text-caption">
           {runtime?.error ? (
-            <Badge variant="bad" className="font-mono text-[10.5px]">
+            <Badge variant="bad" className="font-mono text-[11px]">
               {response?.error_code ?? "FAILED"}
             </Badge>
           ) : response ? (
@@ -866,8 +874,7 @@ function ResponseBody({
                       type="button"
                       onClick={() => {
                         if (section !== "headers") setSection("headers");
-                        const next = prompt("Filter headers by name or value:", headerFilter);
-                        if (next !== null) setHeaderFilter(next);
+                        setHeaderFilterPromptOpen(true);
                       }}
                       aria-label="Filter headers"
                       className={cn(
@@ -1227,10 +1234,10 @@ function ResponseBody({
                       <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
                         Updated Variables ({entries.length})
                       </span>
-                      <div className="rounded-md border border-line bg-canvas divide-y divide-line overflow-hidden font-mono text-[11.5px]">
+                      <div className="rounded-md border border-line bg-canvas divide-y divide-line overflow-hidden font-mono text-[12px]">
                         {entries.map((item, idx) => (
                           <div key={idx} className="flex items-center gap-8 px-10 py-6">
-                            <span className="rounded bg-subtle px-5 py-1 text-[10px] font-semibold uppercase text-secondary">
+                            <span className="rounded bg-subtle px-5 py-1 text-[11px] font-semibold uppercase text-secondary">
                               {item.scope}
                             </span>
                             <span className="font-semibold text-primary">{item.key}</span>
@@ -1282,6 +1289,17 @@ function ResponseBody({
           )}
         </div>
       </Tabs>
+
+      <PromptDialog
+        open={headerFilterPromptOpen}
+        onOpenChange={setHeaderFilterPromptOpen}
+        title="Filter headers"
+        description="Filter response headers by name or value."
+        defaultValue={headerFilter}
+        placeholder="e.g. content-type"
+        confirmLabel="Apply"
+        onSubmit={(next) => setHeaderFilter(next)}
+      />
 
       {response && (
         <SaveToTableDialog
@@ -1550,7 +1568,7 @@ function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
                 )}
               >
                 <span>{btn.label}</span>
-                <span className="font-mono text-[10px] tabular-nums opacity-75">{btn.count}</span>
+                <span className="font-mono text-[11px] tabular-nums opacity-75">{btn.count}</span>
               </button>
             );
           })}
@@ -1622,7 +1640,7 @@ function ConsoleLogList({ logs }: { logs: ConsoleLogEntry[] }) {
                   onClick={() => void copyLine(i, text)}
                   title={isCopied ? "Copied!" : "Copy log output"}
                   className={cn(
-                    "size-18 shrink-0 transition-all duration-150 active:scale-90",
+                    "size-18 shrink-0 transition-[color,background-color,border-color,opacity,transform] duration-150 active:scale-90",
                     isCopied
                       ? "opacity-100 text-emerald-500"
                       : "opacity-0 group-hover:opacity-100 text-secondary hover:text-primary",
@@ -1670,10 +1688,10 @@ export function PairTable({ rows, empty }: { rows: [string, string][]; empty: st
               key={`${k}-${i}`}
               className="group h-28 border-b border-line/60 align-middle hover:bg-subtle/40 transition-colors"
             >
-              <td className="w-[32%] break-all px-10 font-mono text-[11.5px] font-medium text-primary select-text">
+              <td className="w-[32%] break-all px-10 font-mono text-[12px] font-medium text-primary select-text">
                 {k}
               </td>
-              <td className="px-10 font-mono text-[11.5px] text-secondary select-text group-hover:text-primary transition-colors">
+              <td className="px-10 font-mono text-[12px] text-secondary select-text group-hover:text-primary transition-colors">
                 <div className="flex items-center gap-6">
                   <span className="break-all">{v}</span>
                   <Button
@@ -1683,7 +1701,7 @@ export function PairTable({ rows, empty }: { rows: [string, string][]; empty: st
                     onClick={() => void copyRow(i, k, v)}
                     title={isCopied ? "Copied!" : `Copy ${k}`}
                     className={cn(
-                      "size-18 shrink-0 transition-all duration-150 active:scale-90",
+                      "size-18 shrink-0 transition-[color,background-color,border-color,opacity,transform] duration-150 active:scale-90",
                       isCopied
                         ? "opacity-100 text-emerald-500"
                         : "opacity-0 group-hover:opacity-100 text-secondary hover:text-primary",

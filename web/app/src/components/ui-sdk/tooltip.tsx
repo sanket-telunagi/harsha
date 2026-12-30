@@ -1,26 +1,55 @@
-import {
-  Tooltip,
-  TooltipArrow,
-  TooltipContent,
-  type TooltipProps,
-  TooltipTrigger,
-} from "@ui-sdk/react/tooltip";
+import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 
-/**
- * Accessible top-layer Tooltip powered by Vercel Labs UI SDK (@ui-sdk/react/tooltip).
- * Does not insert an inline-block wrapper element, so flex truncation works cleanly.
- */
-export function UiSdkTooltip({ delay = 120, ...props }: TooltipProps) {
-  return <Tooltip delay={delay} {...props} />;
+export interface UiSdkTooltipProps {
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  delay?: number;
+  children?: React.ReactNode;
+}
+
+export function UiSdkTooltip({
+  open,
+  defaultOpen,
+  onOpenChange,
+  delay = 140,
+  children,
+}: UiSdkTooltipProps) {
+  return (
+    <BaseTooltip.Provider delay={delay}>
+      <BaseTooltip.Root
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
+      >
+        {children}
+      </BaseTooltip.Root>
+    </BaseTooltip.Provider>
+  );
 }
 
 export function UiSdkTooltipTrigger({
   className,
+  render,
   ...props
-}: Omit<React.ComponentProps<typeof TooltipTrigger>, "className"> & { className?: string }) {
-  return <TooltipTrigger className={cn("outline-none", className)} {...props} />;
+}: React.HTMLAttributes<HTMLElement> & { render?: React.ReactElement }) {
+  if (render) {
+    return (
+      <BaseTooltip.Trigger
+        render={render}
+        className={cn("outline-none", className)}
+        {...(props as Record<string, unknown>)}
+      />
+    );
+  }
+  return (
+    <BaseTooltip.Trigger
+      className={cn("outline-none", className)}
+      {...(props as Record<string, unknown>)}
+    />
+  );
 }
 
 export function UiSdkTooltipContent({
@@ -28,20 +57,34 @@ export function UiSdkTooltipContent({
   side = "top",
   sideOffset = 6,
   collisionPadding = 8,
+  children,
   ...props
-}: Omit<React.ComponentProps<typeof TooltipContent>, "className"> & { className?: string }) {
+}: React.HTMLAttributes<HTMLDivElement> & {
+  side?: "top" | "bottom" | "left" | "right";
+  sideOffset?: number;
+  collisionPadding?: number;
+}) {
   return (
-    <TooltipContent
-      side={side}
-      sideOffset={sideOffset}
-      collisionPadding={collisionPadding}
-      className={cn(
-        "m-0 z-[99999] max-w-[min(calc(100vw-24px),480px)] break-all rounded-md border border-line bg-canvas px-8 py-5 text-[11px] font-medium text-primary shadow-md outline-none",
-        className,
-      )}
-      {...props}
-    />
+    <BaseTooltip.Portal>
+      <BaseTooltip.Positioner
+        side={side}
+        sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
+        className="z-[9999] pointer-events-none outline-none"
+      >
+        <BaseTooltip.Popup
+          className={cn(
+            "max-w-[min(calc(100vw-24px),360px)] break-words rounded-md border border-line bg-primary px-8 py-4 text-[11px] leading-[15px] font-medium text-canvas shadow-md outline-none select-none",
+            "transition-[opacity,transform] duration-100 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+            className,
+          )}
+          {...props}
+        >
+          {children}
+        </BaseTooltip.Popup>
+      </BaseTooltip.Positioner>
+    </BaseTooltip.Portal>
   );
 }
 
-export { TooltipArrow as UiSdkTooltipArrow };
+export const UiSdkTooltipArrow = BaseTooltip.Arrow;

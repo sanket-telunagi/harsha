@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import {
   fetchAuthStatus,
@@ -10,10 +10,13 @@ import {
 } from "@/features/auth";
 import { get } from "../api/client";
 import { useServerSyncEvents } from "../api/live-sync";
-import { AssistantDock } from "../features/ai/assistant-dock";
 import { CommandPalette } from "./command-palette";
 import { CompactTopBar } from "./compact-top-bar";
 import { LeftDock } from "./left-dock";
+
+const AssistantDock = lazy(() =>
+  import("../features/ai/assistant-dock").then((m) => ({ default: m.AssistantDock })),
+);
 
 const AI_LAYOUT_KEY = "tester_ai_panel_layout";
 
@@ -252,17 +255,31 @@ export function AppLayout({
       : "mx-auto w-full max-w-960";
 
   const mainPane = (
-    <main className={mainClass}>
+    <main id="main-content" tabIndex={-1} className={mainClass}>
       <div className={innerClass}>{children}</div>
     </main>
   );
 
   const assistantPane = (
-    <AssistantDock onClose={closeAssistant} userLabel={userData?.fullName ?? userData?.email} />
+    <Suspense
+      fallback={
+        <div className="flex h-full items-center justify-center bg-canvas text-caption text-secondary">
+          Loading assistant…
+        </div>
+      }
+    >
+      <AssistantDock onClose={closeAssistant} userLabel={userData?.fullName ?? userData?.email} />
+    </Suspense>
   );
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-canvas">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-8 focus:top-8 focus:z-[100] focus:rounded-md focus:bg-action focus:px-12 focus:py-6 focus:text-label focus:text-on-action focus:outline-2 focus:outline-offset-2 focus:outline-line-focus"
+      >
+        Skip to content
+      </a>
       {/* Top Navigation Bar */}
       <CompactTopBar
         toggleButtonRef={toggleButtonRef}

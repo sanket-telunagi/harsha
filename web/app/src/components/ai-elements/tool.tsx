@@ -33,7 +33,7 @@ export function Tool({
   return (
     <Card
       className={cn(
-        "my-12 overflow-hidden rounded-xl border bg-canvas shadow-2xs transition-colors",
+        "my-12 overflow-hidden rounded-xl border bg-canvas transition-colors",
         destructive && status === "awaiting_approval"
           ? "border-line-error/50 bg-line-error/5"
           : "border-line",

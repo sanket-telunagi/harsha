@@ -450,7 +450,7 @@ export function RunnerDialog({
                     disabled={isRunning}
                     value={iterations}
                     onChange={(e) => setIterations(Math.max(1, Number(e.target.value) || 1))}
-                    className="h-28 w-56 rounded-input border border-line bg-field px-6 text-caption text-primary outline-none focus:border-line-focus"
+                    className="h-28 w-56 rounded-md border border-line bg-field px-6 text-caption text-primary outline-none focus:border-line-focus"
                   />
                 </label>
 
@@ -460,7 +460,7 @@ export function RunnerDialog({
                     disabled={isRunning}
                     value={delayMs}
                     onChange={(e) => setDelayMs(Number(e.target.value))}
-                    className="h-28 rounded-input border border-line bg-field px-6 text-caption text-primary outline-none focus:border-line-focus"
+                    className="h-28 rounded-md border border-line bg-field px-6 text-caption text-primary outline-none focus:border-line-focus"
                   >
                     <option value={0}>0 ms</option>
                     <option value={50}>50 ms</option>
@@ -492,7 +492,7 @@ export function RunnerDialog({
                     disabled={isRunning}
                     value={selectedRoute}
                     onChange={(e) => setSelectedRoute(e.target.value)}
-                    className="h-28 max-w-160 truncate rounded-input border border-line bg-field px-6 text-caption text-primary outline-none focus:border-line-focus"
+                    className="h-28 max-w-160 truncate rounded-md border border-line bg-field px-6 text-caption text-primary outline-none focus:border-line-focus"
                     title="Routing: Direct Egress or SSH Tunnel"
                   >
                     <option value="default">&#x1F310; Direct Egress</option>
@@ -586,7 +586,7 @@ export function RunnerDialog({
                 </div>
                 <div className="h-6 w-full overflow-hidden rounded-full bg-subtle">
                   <div
-                    className="h-full bg-action transition-all duration-150"
+                    className="h-full bg-action transition-[color,background-color,border-color,opacity,transform] duration-150"
                     style={{
                       width: `${currentProgress.total > 0 ? (currentProgress.index / currentProgress.total) * 100 : 0}%`,
                     }}
@@ -671,7 +671,7 @@ export function RunnerDialog({
                     />
                     <Badge
                       variant={methodBadgeVariant(op.method)}
-                      className="w-52 shrink-0 font-mono text-[10px] justify-center uppercase"
+                      className="w-52 shrink-0 font-mono text-[11px] justify-center uppercase"
                     >
                       {op.method}
                     </Badge>
@@ -782,7 +782,7 @@ export function RunnerDialog({
                             <TableCell>
                               <Badge
                                 variant={methodBadgeVariant(r.method)}
-                                className="w-48 font-mono text-[10px] justify-center uppercase"
+                                className="w-48 font-mono text-[11px] justify-center uppercase"
                               >
                                 {r.method}
                               </Badge>
@@ -810,11 +810,11 @@ export function RunnerDialog({
                               {r.tests.length === 0 ? (
                                 <span className="text-[11px] text-secondary font-mono">—</span>
                               ) : allPassed ? (
-                                <Badge variant="good" className="text-[10px]">
+                                <Badge variant="good" className="text-[11px]">
                                   {r.tests.length}/{r.tests.length} pass
                                 </Badge>
                               ) : (
-                                <Badge variant="bad" className="text-[10px]">
+                                <Badge variant="bad" className="text-[11px]">
                                   {failedCount} fail
                                 </Badge>
                               )}
@@ -859,7 +859,7 @@ export function RunnerDialog({
                                             <div className="min-w-0 flex-1">
                                               <span className="font-medium">{t.name}</span>
                                               {t.error && (
-                                                <p className="mt-2 font-mono text-[10px] text-error">
+                                                <p className="mt-2 font-mono text-[11px] text-error">
                                                   {t.error}
                                                 </p>
                                               )}
@@ -875,7 +875,7 @@ export function RunnerDialog({
                                       <div className="font-medium text-secondary">
                                         Response Snippet:
                                       </div>
-                                      <pre className="max-h-80 overflow-y-auto rounded border border-line bg-subtle/50 p-6 font-mono text-[10px] text-primary">
+                                      <pre className="max-h-80 overflow-y-auto rounded border border-line bg-subtle/50 p-6 font-mono text-[11px] text-primary">
                                         {r.responseSnippet}
                                       </pre>
                                     </div>

@@ -15,7 +15,7 @@ export interface AvatarProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const sizeClasses = {
-  xs: "size-20 text-[9px]",
+  xs: "size-20 text-[11px]",
   sm: "size-28 text-caption",
   md: "size-36 text-label",
   lg: "size-44 text-body",

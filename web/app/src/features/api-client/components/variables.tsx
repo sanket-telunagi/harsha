@@ -435,12 +435,12 @@ function HighlightedInput({
               }}
               onMouseEnter={() => setAcIndex(idx)}
               className={cn(
-                "flex cursor-pointer items-center justify-between gap-8 rounded px-8 py-5 text-[11.5px]",
+                "flex cursor-pointer items-center justify-between gap-8 rounded px-8 py-5 text-[12px]",
                 idx === acIndex ? "bg-action/10 text-action font-medium" : "hover:bg-subtle/70",
               )}
             >
               <span className="truncate font-mono">{item.name}</span>
-              <span className="shrink-0 text-[10px] text-secondary">{item.source ?? "var"}</span>
+              <span className="shrink-0 text-[11px] text-secondary">{item.source ?? "var"}</span>
             </div>
           ))}
         </div>

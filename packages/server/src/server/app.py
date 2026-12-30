@@ -2,6 +2,7 @@ import html
 import logging
 import mimetypes
 import os
+import time
 from pathlib import Path
 from typing import Any, cast
 
@@ -40,7 +41,7 @@ from server.connections.service import ConnectionService
 from server.custom_tools.repository import CustomToolRepository
 from server.custom_tools.service import CustomToolsService
 from server.custom_tools.vault import CustomToolVault
-from server.database.connection import open_connection
+from server.database.connection import borrow_read_connection, open_connection
 from server.database.writer import DatabaseWriter
 from server.datasets.routes import dataset_handlers
 from server.datasets.service import DatasetService
@@ -158,6 +159,10 @@ def ready(request: Request) -> Response[dict[str, str | int]]:
     )
 
 
+_LAST_USED_THROTTLE_MS = 5 * 60 * 1000
+_token_last_used_cache: dict[str, int] = {}
+
+
 class RequestIdAndAuthMiddleware(ASGIMiddleware):
     scopes = (ScopeType.HTTP,)
 
@@ -177,19 +182,25 @@ class RequestIdAndAuthMiddleware(ASGIMiddleware):
         auth_header = auth_header_raw.decode("latin1") if auth_header_raw else None
 
         cookie_raw = headers.get(b"cookie")
-        cookies: dict[str, str] = {}
+        session_token: str | None = None
         if cookie_raw:
             for pair in cookie_raw.decode("latin1").split(";"):
                 if "=" in pair:
                     k, v = pair.strip().split("=", 1)
-                    cookies[k] = v
-        session_token = cookies.get("tester_session")
+                    if k == "tester_session":
+                        session_token = v
+                        break
 
-        conn = open_connection(get_db_path())
+        app: Litestar = scope["app"]
+        # Fast path: skip SQLite entirely for unauthenticated calls (/api/health, /api/ready, static assets).
+        if not auth_header and not session_token:
+            state["actor"] = None
+            await next_app(scope, receive, send)
+            return
+
         session_data = None
         is_access_token = False
-        app: Litestar = scope["app"]
-        try:
+        with borrow_read_connection(get_db_path()) as conn:
             actor_or_pending = None
             if auth_header:
                 scheme, _, secret = auth_header.partition(" ")
@@ -221,24 +232,28 @@ class RequestIdAndAuthMiddleware(ASGIMiddleware):
                     actor_or_pending = resolve_actor_from_session(conn, session_data)
 
             state["actor"] = actor_or_pending
-        finally:
-            conn.close()
 
+        now_ms = int(time.time() * 1000)
         writer: DatabaseWriter = app.state.db_writer
         if is_access_token and isinstance(actor_or_pending, Actor):
-            await writer.execute_write(
-                lambda write_conn: update_access_token_last_used(
-                    write_conn, actor_or_pending.credential_id
+            cred_id = actor_or_pending.credential_id
+            last_w = _token_last_used_cache.get(cred_id, 0)
+            if now_ms - last_w > _LAST_USED_THROTTLE_MS:
+                if len(_token_last_used_cache) > 4096:
+                    _token_last_used_cache.clear()
+                _token_last_used_cache[cred_id] = now_ms
+                await writer.execute_write(
+                    lambda write_conn: update_access_token_last_used(write_conn, cred_id)
                 )
-            )
         elif session_token and session_data:
-            await writer.execute_write(
-                lambda write_conn: update_session_last_seen(
-                    write_conn,
-                    session_data["id"],
-                    session_data["last_seen_at"],
+            if now_ms - session_data["last_seen_at"] > _LAST_USED_THROTTLE_MS:
+                await writer.execute_write(
+                    lambda write_conn: update_session_last_seen(
+                        write_conn,
+                        session_data["id"],
+                        session_data["last_seen_at"],
+                    )
                 )
-            )
 
         response_status: int | None = None
 

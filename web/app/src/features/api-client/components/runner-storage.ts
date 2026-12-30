@@ -122,6 +122,7 @@ interface EndpointAccumulator {
   executedCount: number;
   minDurationMs: number;
   maxDurationMs: number;
+  latestStatus: number | null;
   histogram: StreamingLatencyHistogram;
 }
 
@@ -174,12 +175,14 @@ export class StreamingRunStats {
         executedCount: 0,
         minDurationMs: Number.POSITIVE_INFINITY,
         maxDurationMs: 0,
+        latestStatus: null,
         histogram: new StreamingLatencyHistogram(),
       };
       this.endpoints.set(item.request.id, ep);
     }
 
     ep.total += 1;
+    if (item.status !== null) ep.latestStatus = item.status;
     if (item.skipped) {
       ep.skipped += 1;
     } else {
@@ -221,6 +224,7 @@ export class StreamingRunStats {
         minDurationMs: Number.isFinite(ep.minDurationMs) ? ep.minDurationMs : 0,
         maxDurationMs: ep.maxDurationMs,
         p95DurationMs: ep.histogram.percentile(95),
+        latestStatus: ep.latestStatus,
       }));
 
     return {
@@ -228,6 +232,8 @@ export class StreamingRunStats {
       passed: this.passed,
       failed: this.failed,
       skipped: this.skipped,
+      totalAssertions: this.totalTests,
+      passedAssertions: this.passedTests,
       passedTests: this.passedTests,
       totalTests: this.totalTests,
       totalDurationMs: this.totalDurationMs,

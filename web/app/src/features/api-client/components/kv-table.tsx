@@ -365,7 +365,7 @@ const KvRowView = memo(function KvRowView({
             }
             title={isFileRow ? "Switch field to Text" : "Switch field to File upload"}
             className={cn(
-              "mr-6 inline-flex h-20 shrink-0 cursor-pointer items-center gap-3 rounded px-5 text-[10.5px] font-medium transition-colors",
+              "mr-6 inline-flex h-20 shrink-0 cursor-pointer items-center gap-3 rounded px-5 text-[11px] font-medium transition-colors",
               isFileRow
                 ? "bg-action/12 text-action hover:bg-action/20"
                 : "text-secondary/70 hover:bg-subtle hover:text-primary",
@@ -390,10 +390,10 @@ const KvRowView = memo(function KvRowView({
             />
             {row.file_data ? (
               <div className="flex min-w-0 flex-1 items-center gap-6">
-                <span className="inline-flex min-w-0 flex-1 items-center gap-5 rounded bg-subtle/70 px-7 py-2 text-[11.5px] text-primary">
+                <span className="inline-flex min-w-0 flex-1 items-center gap-5 rounded bg-subtle/70 px-7 py-2 text-[12px] text-primary">
                   <FileCheck2 className="size-12 shrink-0 text-emerald-500" />
                   <span className="truncate font-mono">{row.src || row.value || "file"}</span>
-                  <span className="shrink-0 text-[10.5px] text-secondary tabular-nums">
+                  <span className="shrink-0 text-[11px] text-secondary tabular-nums">
                     {formatBytes(Math.floor((row.file_data.length * 3) / 4))}
                   </span>
                 </span>
@@ -425,7 +425,7 @@ const KvRowView = memo(function KvRowView({
                 disabled={valueLocked}
                 onClick={() => fileInputRef.current?.click()}
                 className={cn(
-                  "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-6 rounded border border-dashed px-8 py-3 text-[11.5px] transition-colors",
+                  "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-6 rounded border border-dashed px-8 py-3 text-[12px] transition-colors",
                   row.src
                     ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15"
                     : "border-line bg-subtle/30 text-secondary hover:border-primary/40 hover:bg-subtle hover:text-primary",

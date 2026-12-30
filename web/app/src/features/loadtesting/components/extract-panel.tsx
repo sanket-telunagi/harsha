@@ -201,7 +201,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
       {/* Header */}
       <div className="flex h-34 shrink-0 items-center justify-between gap-8 border-b border-line bg-subtle/20 px-10">
         <div className="flex items-center gap-10">
-          <label className="flex cursor-pointer items-center gap-6 text-[11.5px] font-medium text-primary">
+          <label className="flex cursor-pointer items-center gap-6 text-[12px] font-medium text-primary">
             <input
               type="checkbox"
               checked={draft.enabled}
@@ -225,7 +225,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
               >
                 {t === "caps" ? "Caps & Settings" : t}
                 {t === "rules" && draft.rules.length > 0 && (
-                  <span className="ml-4 font-mono text-[10px] text-secondary">
+                  <span className="ml-4 font-mono text-[11px] text-secondary">
                     {draft.rules.length}
                   </span>
                 )}
@@ -268,7 +268,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
         {tab === "rules" && (
           <div className="flex flex-col gap-10">
             <div className="flex items-center justify-between">
-              <p className="text-[11.5px] text-secondary">
+              <p className="text-[12px] text-secondary">
                 No-code rules extracted via stock k6 stdout (zero reverse HTTP, works on local &amp;
                 remote SSH runners).
               </p>
@@ -290,7 +290,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                     className="grid grid-cols-1 items-end gap-6 rounded-control border border-line bg-subtle/15 p-8 md:grid-cols-12"
                   >
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Column / Name
                       </label>
                       <Input
@@ -301,7 +301,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Source
                       </label>
                       <ExtractDropdown
@@ -312,7 +312,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-3">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Path / Pattern
                       </label>
                       <Input
@@ -323,7 +323,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Match Label
                       </label>
                       <Input
@@ -334,7 +334,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-1">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Status
                       </label>
                       <Input
@@ -356,7 +356,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                     </div>
 
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Validate
                       </label>
                       <ExtractDropdown
@@ -367,7 +367,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-3">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Expected Value
                       </label>
                       <Input
@@ -378,7 +378,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Transform
                       </label>
                       <ExtractDropdown
@@ -389,7 +389,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[10px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
                         Method
                       </label>
                       <Input
@@ -427,7 +427,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                 placeholder="Leave blank for preview/export only"
                 className={INPUT_CLS}
               />
-              <p className="mt-3 text-[10.5px] text-secondary">
+              <p className="mt-3 text-[11px] text-secondary">
                 Table ID or name. Rows append via RBAC-checked <code>capture_records</code>.
               </p>
             </div>
@@ -486,7 +486,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
               ).map(([key, label]) => (
                 <label
                   key={key}
-                  className="flex cursor-pointer items-center gap-5 text-[11.5px] text-secondary"
+                  className="flex cursor-pointer items-center gap-5 text-[12px] text-secondary"
                 >
                   <input
                     type="checkbox"
@@ -513,7 +513,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                         type="button"
                         onClick={() => toggleMetaCol(col)}
                         className={cn(
-                          "cursor-pointer rounded-control border px-7 py-3 font-mono text-[10.5px] transition-colors",
+                          "cursor-pointer rounded-control border px-7 py-3 font-mono text-[11px] transition-colors",
                           active
                             ? "border-primary/40 bg-subtle text-primary"
                             : "border-line text-secondary hover:text-primary",
@@ -537,7 +537,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                 placeholder="{vu},{iteration},{label},{order_id},{status}"
                 className={INPUT_CLS}
               />
-              <p className="mt-3 text-[10.5px] text-secondary">
+              <p className="mt-3 text-[11px] text-secondary">
                 Safe <code>{"{column}"}</code> substitution used when exporting with{" "}
                 <code>custom_template</code>.
               </p>
@@ -573,7 +573,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                 {Object.entries(draft.output.staticFields).map(([k, v]) => (
                   <span
                     key={k}
-                    className="inline-flex items-center gap-6 rounded-control border border-line bg-subtle/40 px-7 py-2 font-mono text-[10.5px]"
+                    className="inline-flex items-center gap-6 rounded-control border border-line bg-subtle/40 px-7 py-2 font-mono text-[11px]"
                   >
                     <span className="text-primary">{k}</span>=
                     <span className="text-secondary">{v}</span>
@@ -618,7 +618,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                   onChange={(e) => updateCaps({ [key]: Number(e.target.value) || min })}
                   className={INPUT_CLS}
                 />
-                <span className="mt-2 block text-[10px] text-secondary">Ceiling: {hint}</span>
+                <span className="mt-2 block text-[11px] text-secondary">Ceiling: {hint}</span>
               </div>
             ))}
 
@@ -645,7 +645,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                 onChange={(e) => updateCaps({ samplePercent: Number(e.target.value) || 100 })}
                 className={INPUT_CLS}
               />
-              <span className="mt-2 block text-[10px] text-secondary">Used in percent mode</span>
+              <span className="mt-2 block text-[11px] text-secondary">Used in percent mode</span>
             </div>
           </div>
         )}

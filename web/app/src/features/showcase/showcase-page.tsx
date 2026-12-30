@@ -86,7 +86,7 @@ export function ComponentShowcasePage() {
       <title>UI Component Plugins · Workbench</title>
 
       {/* Showcase Header */}
-      <header className="sticky top-0 z-40 border-b border-line bg-canvas/80 backdrop-blur-md px-(--layout-page-x) py-16">
+      <header className="sticky top-0 z-40 border-b border-line bg-canvas px-(--layout-page-x) py-16">
         <div className="flex flex-col gap-16 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-4">
             <div className="flex items-center gap-8">
@@ -96,7 +96,7 @@ export function ComponentShowcasePage() {
               <h1 className="text-brand font-semibold tracking-tight text-primary">
                 UI Component Plugins
               </h1>
-              <Badge variant="good" className="text-[10px]">
+              <Badge variant="good" className="text-[11px]">
                 {ALL_UI_PLUGINS.length} Modular Plugins
               </Badge>
             </div>
@@ -121,7 +121,7 @@ export function ComponentShowcasePage() {
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-8 top-1/2 -translate-y-1/2 text-[10px] text-secondary hover:text-primary cursor-pointer"
+                  className="absolute right-8 top-1/2 -translate-y-1/2 text-[11px] text-secondary hover:text-primary cursor-pointer"
                 >
                   Clear
                 </button>
@@ -172,7 +172,7 @@ export function ComponentShowcasePage() {
                 <span>{cat.label}</span>
                 <span
                   className={cn(
-                    "rounded-full px-5 py-1 text-[10px] font-mono",
+                    "rounded-full px-5 py-1 text-[11px] font-mono",
                     selectedCategory === cat.key
                       ? "bg-on-action/20 text-on-action"
                       : "bg-subtle text-secondary",

@@ -73,7 +73,7 @@ function BoardCard({
       {...listeners}
       onClick={() => onOpenRow(row)}
       className={cn(
-        "group rounded-lg border border-[var(--notion-border,var(--color-line))] bg-[var(--notion-surface,var(--color-field))] shadow-2xs hover:shadow-sm hover:border-[var(--notion-border-strong)] transition-all cursor-pointer overflow-hidden",
+        "group rounded-lg border border-[var(--notion-border,var(--color-line))] bg-[var(--notion-surface,var(--color-field))] hover:shadow-sm hover:border-[var(--notion-border-strong)] transition-[color,background-color,border-color,opacity,transform] cursor-pointer overflow-hidden",
         isDragging && "opacity-40 shadow-lg",
       )}
     >

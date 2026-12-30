@@ -69,7 +69,7 @@ function KindBadge({ kind, value }: { kind: YamlNodeKind; value: unknown }) {
   if (kind === "boolean" || (kind === "string" && boolVal !== null)) {
     return (
       <span
-        className={`px-6 py-1 rounded-full text-[10px] font-mono font-semibold border shrink-0 ${
+        className={`px-6 py-1 rounded-full text-[11px] font-mono font-semibold border shrink-0 ${
           boolVal
             ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
             : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25"
@@ -81,13 +81,13 @@ function KindBadge({ kind, value }: { kind: YamlNodeKind; value: unknown }) {
   }
   if (kind === "object" || kind === "array") {
     return (
-      <span className="px-5 py-1 rounded text-[10px] font-mono bg-subtle text-muted-foreground shrink-0">
+      <span className="px-5 py-1 rounded text-[11px] font-mono bg-subtle text-muted-foreground shrink-0">
         {String(value)}
       </span>
     );
   }
   return (
-    <span className="px-6 py-1 rounded text-[10px] font-mono bg-muted/60 text-foreground/80 max-w-180 truncate shrink-0">
+    <span className="px-6 py-1 rounded text-[11px] font-mono bg-muted/60 text-foreground/80 max-w-180 truncate shrink-0">
       {kind === "null" ? "null" : String(value)}
     </span>
   );
@@ -182,7 +182,7 @@ export function YamlPathSelector({
 
               {node.comment && (
                 <span
-                  className="text-[10px] text-muted-foreground/80 truncate hidden sm:inline"
+                  className="text-[11px] text-muted-foreground/80 truncate hidden sm:inline"
                   title={node.comment}
                 >
                   # {node.comment}
@@ -303,7 +303,7 @@ export function YamlPathSelector({
         )}
       </div>
 
-      <div className="px-10 py-5 border-t border-border/60 bg-canvas/40 flex items-center justify-between text-[10px] text-muted-foreground font-mono">
+      <div className="px-10 py-5 border-t border-border/60 bg-canvas/40 flex items-center justify-between text-[11px] text-muted-foreground font-mono">
         <span>
           Format: <strong className="text-foreground uppercase">{parsed.format}</strong>
         </span>

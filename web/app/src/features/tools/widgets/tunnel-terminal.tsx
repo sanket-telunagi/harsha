@@ -89,7 +89,7 @@ export function TunnelTerminalWidget({ config, emitOutput }: TunnelTerminalWidge
     : "";
 
   return (
-    <div className="flex h-full flex-col gap-[10px] rounded-[8px] border border-[#e5e5e5] bg-white p-[12px] font-[family-name:var(--font-geist)] dark:border-white/15 dark:bg-[#09090b]">
+    <div className="flex h-full flex-col gap-[10px] rounded-lg border border-[#e5e5e5] bg-white p-[12px] font-[family-name:var(--font-geist)] dark:border-white/15 dark:bg-[#09090b]">
       <div className="flex flex-wrap items-center gap-[8px]">
         <div className="flex items-center gap-[6px] text-[13px] font-medium text-[#0a0a0a] dark:text-[#fafafa]">
           <TerminalIcon className="size-[15px]" />
@@ -100,7 +100,7 @@ export function TunnelTerminalWidget({ config, emitOutput }: TunnelTerminalWidge
           value={tunnelId}
           onChange={(e) => setTunnelId(e.target.value)}
           disabled={running || tunnels.length === 0}
-          className="h-[32px] min-w-[160px] rounded-[6px] border border-[#e5e5e5] bg-transparent px-[8px] text-[13px] text-[#0a0a0a] outline-none focus-visible:ring-[2px] focus-visible:ring-[#a3a3a3]/50 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa]"
+          className="h-[32px] min-w-[160px] rounded-md border border-[#e5e5e5] bg-transparent px-[8px] text-[13px] text-[#0a0a0a] outline-none focus-visible:ring-[2px] focus-visible:ring-[#a3a3a3]/50 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa]"
         >
           {tunnels.length === 0 && <option value="">No tunnels available</option>}
           {tunnels.map((t) => (
@@ -122,13 +122,13 @@ export function TunnelTerminalWidget({ config, emitOutput }: TunnelTerminalWidge
           }}
           placeholder="Enter command to run over tunnel..."
           disabled={running}
-          className="h-[32px] min-w-[200px] flex-1 rounded-[6px] border border-[#e5e5e5] bg-transparent px-[10px] font-mono text-[12px] text-[#0a0a0a] outline-none placeholder:text-[#737373] focus-visible:ring-[2px] focus-visible:ring-[#a3a3a3]/50 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa] dark:placeholder:text-[#a3a3a3]"
+          className="h-[32px] min-w-[200px] flex-1 rounded-md border border-[#e5e5e5] bg-transparent px-[10px] font-mono text-[12px] text-[#0a0a0a] outline-none placeholder:text-[#737373] focus-visible:ring-[2px] focus-visible:ring-[#a3a3a3]/50 dark:border-white/15 dark:bg-white/[0.045] dark:text-[#fafafa] dark:placeholder:text-[#a3a3a3]"
         />
         <button
           type="button"
           onClick={() => void runCommand()}
           disabled={running || !tunnelId || !command.trim()}
-          className="inline-flex h-[32px] cursor-pointer items-center gap-[6px] rounded-[6px] bg-[#171717] px-[12px] text-[13px] font-medium text-[#fafafa] transition-colors hover:bg-[#171717]/90 disabled:pointer-events-none disabled:opacity-50 dark:bg-[#e5e5e5] dark:text-[#171717] dark:hover:bg-[#e5e5e5]/90"
+          className="inline-flex h-[32px] cursor-pointer items-center gap-[6px] rounded-md bg-[#171717] px-[12px] text-[13px] font-medium text-[#fafafa] transition-colors hover:bg-[#171717]/90 disabled:pointer-events-none disabled:opacity-50 dark:bg-[#e5e5e5] dark:text-[#171717] dark:hover:bg-[#e5e5e5]/90"
         >
           {running ? (
             <Loader2 className="size-[14px] animate-spin" />
@@ -139,7 +139,7 @@ export function TunnelTerminalWidget({ config, emitOutput }: TunnelTerminalWidge
         </button>
       </div>
 
-      <div className="flex min-h-[140px] flex-1 flex-col overflow-hidden rounded-[6px] border border-[#e5e5e5] bg-[#0a0a0a] text-[#e5e5e5] dark:border-white/15">
+      <div className="flex min-h-[140px] flex-1 flex-col overflow-hidden rounded-md border border-[#e5e5e5] bg-[#0a0a0a] text-[#e5e5e5] dark:border-white/15">
         <div className="flex items-center justify-between border-b border-white/10 px-[10px] py-[6px] text-[11px] text-[#a3a3a3]">
           <div className="flex items-center gap-[8px]">
             <span>Output</span>

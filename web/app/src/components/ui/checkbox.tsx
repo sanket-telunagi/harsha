@@ -71,8 +71,8 @@ export const Checkbox = React.forwardRef<HTMLButtonElement, CheckboxProps>(
         onClick={handleClick}
         onKeyDown={handleKeyDown}
         className={cn(
-          "peer size-16 shrink-0 rounded-[4px] border border-line bg-card transition-all duration-150 ease-out motion-reduce:transition-none cursor-pointer",
-          "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-line-focus",
+          "peer size-16 shrink-0 rounded-[4px] border border-line-strong bg-field transition-colors duration-150 cursor-pointer",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus",
           "disabled:cursor-not-allowed disabled:opacity-50",
           (isChecked || isIndeterminate) && "border-action bg-action text-on-action",
           className,

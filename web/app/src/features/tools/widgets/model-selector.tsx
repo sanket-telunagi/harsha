@@ -135,7 +135,7 @@ export function ModelSelectorWidget({
               <h4 className="font-semibold text-xs text-foreground leading-none">
                 AI Model Console
               </h4>
-              <p className="text-[10px] text-muted-foreground font-mono mt-2">
+              <p className="text-[11px] text-muted-foreground font-mono mt-2">
                 {currentModel.name}
               </p>
             </div>
@@ -148,7 +148,7 @@ export function ModelSelectorWidget({
             <Cpu className="size-12 text-purple-500" />
             <span className="font-bold text-foreground">{currentModel.name}</span>
           </div>
-          <span className="px-5 py-0.5 rounded bg-muted text-[10px] text-muted-foreground">
+          <span className="px-5 py-0.5 rounded bg-muted text-[11px] text-muted-foreground">
             {currentEffort.name} Effort
           </span>
         </div>
@@ -157,7 +157,7 @@ export function ModelSelectorWidget({
           <button
             type="button"
             onClick={() => handleSendPrompt("Explain quantum key distribution")}
-            className="text-[10px] text-muted-foreground hover:text-foreground font-mono truncate max-w-[140px]"
+            className="text-[11px] text-muted-foreground hover:text-foreground font-mono truncate max-w-[140px]"
           >
             "Explain QKD..."
           </button>
@@ -192,7 +192,7 @@ export function ModelSelectorWidget({
             <div>
               <div className="flex items-center gap-8">
                 <h3 className="font-bold text-sm text-foreground">AI Model & Reasoning Studio</h3>
-                <span className="px-6 py-0.5 rounded-full text-[10px] font-mono bg-purple-500/10 text-purple-600 border border-purple-500/20">
+                <span className="px-6 py-0.5 rounded-full text-[11px] font-mono bg-purple-500/10 text-purple-600 border border-purple-500/20">
                   {currentModel.name} ({currentEffort.name} Reasoning)
                 </span>
               </div>
@@ -256,7 +256,7 @@ export function ModelSelectorWidget({
                         type="button"
                         className="h-32 px-10 rounded-md border border-input bg-background font-mono text-xs flex items-center gap-6 hover:bg-muted/40 transition cursor-pointer"
                       >
-                        <span className="text-muted-foreground text-[10px]">Effort:</span>
+                        <span className="text-muted-foreground text-[11px]">Effort:</span>
                         <span className="font-bold">{currentEffort.name}</span>
                         <ChevronDownIcon className="size-12 text-muted-foreground" />
                       </button>
@@ -373,7 +373,7 @@ export function ModelSelectorWidget({
           </div>
           <div>
             <h3 className="font-semibold text-xs text-foreground">Model & Reasoning Selector</h3>
-            <p className="text-[10px] text-muted-foreground font-mono">
+            <p className="text-[11px] text-muted-foreground font-mono">
               {currentModel.name} • {currentEffort.name} Effort
             </p>
           </div>

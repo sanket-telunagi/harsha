@@ -1,15 +1,15 @@
 import {
-  IconCalendar,
-  IconCheck,
-  IconDatabase,
-  IconExternalLink,
-  IconFlame,
-  IconLock,
-  IconSearch,
-  IconServer,
-  IconSparkles,
-  IconTable,
-} from "@tabler/icons-react";
+  Calendar as IconCalendar,
+  Check as IconCheck,
+  Database as IconDatabase,
+  ExternalLink as IconExternalLink,
+  Flame as IconFlame,
+  Lock as IconLock,
+  Search as IconSearch,
+  Server as IconServer,
+  Sparkles as IconSparkles,
+  Table as IconTable,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -94,7 +94,7 @@ export function DatasetCatalog({
               placeholder="Search datasets, runs, environments..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="h-32 w-260 rounded-control border border-line bg-canvas pl-28 pr-10 text-caption text-primary outline-none focus:w-320 focus:border-line-focus transition-all"
+              className="h-32 w-260 rounded-control border border-line bg-canvas pl-28 pr-10 text-caption text-primary outline-none focus:w-320 focus:border-line-focus transition-[color,background-color,border-color,opacity,transform]"
             />
           </div>
 
@@ -127,7 +127,7 @@ export function DatasetCatalog({
         {filtered.map((d) => (
           <div
             key={d.id}
-            className="flex flex-col justify-between rounded-2xl border border-line/70 glass-card gloss-specular bg-canvas/85 p-16 shadow-xs transition-all hover:border-line hover:shadow-sm"
+            className="flex flex-col justify-between rounded-lg border border-line bg-canvas p-16 transition-colors hover:border-line-strong"
           >
             <div>
               <div className="flex items-start justify-between gap-8">
