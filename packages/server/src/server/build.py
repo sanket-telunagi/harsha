@@ -2792,6 +2792,13 @@ Run from the repo root in PowerShell (paths below are relative to the current di
 9) Commit-range patch (auto-matches base manifest by SHA & skips Vite if no web/ changes)
    uv run build --range {git_sha}~5..HEAD --signing-key .\\{key_rel}   # build patch for commit range A..B
    uv run build --from {git_sha}~5 --to HEAD --signing-key .\\{key_rel} # same using --from / --to flags
+
+10) Version bump, decrement & rollback (scripts/bump_version.py)
+   uv run python scripts\\bump_version.py --dry-run          # preview next auto-detected version
+   uv run python scripts\\bump_version.py --bump patch       # increment patch (or minor / major)
+   uv run python scripts\\bump_version.py --decrement minor  # decrement minor (or patch / major)
+   uv run python scripts\\bump_version.py --set 0.2.0        # set an exact X.Y.Z version
+   uv run python scripts\\bump_version.py --rollback         # restore version files from git HEAD
 """.strip()
     )
 
