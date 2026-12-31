@@ -156,6 +156,8 @@ export function SelectValue({ placeholder, className, children }: SelectValuePro
 export interface SelectContentProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "children"> {
   align?: "start" | "end" | "center";
   side?: "top" | "bottom" | "auto";
+  sideOffset?: number;
+  alignItemWithTrigger?: boolean;
   children?: React.ReactNode;
 }
 
@@ -236,7 +238,19 @@ export function computeSelectPosition({
 }
 
 export const SelectContent = React.forwardRef<HTMLDivElement, SelectContentProps>(
-  ({ className, children, align = "start", side = "auto", style, ...props }, ref) => {
+  (
+    {
+      className,
+      children,
+      align = "start",
+      side = "auto",
+      sideOffset = 6,
+      alignItemWithTrigger = false,
+      style,
+      ...props
+    },
+    ref,
+  ) => {
     const contextPortalContainer = useDialogPortalContainer();
     const { fallbackContainer } = React.useContext(SelectMetaContext);
     const portalContainer = contextPortalContainer ?? fallbackContainer;
@@ -249,24 +263,30 @@ export const SelectContent = React.forwardRef<HTMLDivElement, SelectContentProps
           positionMethod="fixed"
           align={align}
           side={resolvedSide}
-          sideOffset={6}
+          sideOffset={sideOffset}
           collisionPadding={8}
-          alignItemWithTrigger={false}
-          className="z-[99999] outline-none"
+          alignItemWithTrigger={alignItemWithTrigger}
+          className="isolate z-[99999] outline-none"
         >
           <BaseSelect.Popup
             ref={ref}
             style={style}
             className={cn(
-              "pointer-events-auto min-w-[max(var(--anchor-width,128px),128px)] max-w-[min(calc(100vw-16px),480px)] max-h-[min(var(--available-height,260px),260px)] overflow-y-auto overflow-x-hidden",
-              "rounded-md border border-border bg-popover p-6 text-sm text-popover-foreground shadow-lg dark:shadow-[0_14px_32px_-4px_rgba(0,0,0,0.55)] outline-none",
-              "flex flex-col gap-2 [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--color-primary)_20%,transparent)_transparent]",
-              "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+              "pointer-events-auto relative min-w-[max(var(--anchor-width,128px),128px)] max-w-[min(calc(100vw-16px),480px)] overflow-hidden",
+              "rounded-lg border border-border bg-popover text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:shadow-[0_14px_32px_-4px_rgba(0,0,0,0.55)] dark:ring-white/10 outline-none",
+              "origin-[var(--transform-origin)] will-change-[transform,opacity]",
+              "transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]",
+              "data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97]",
+              "data-[side=bottom]:data-[starting-style]:-translate-y-4 data-[side=top]:data-[starting-style]:translate-y-4",
+              "data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:duration-100 data-[ending-style]:ease-in",
+              "motion-reduce:transition-none",
               sanitizedClassName,
             )}
             {...props}
           >
-            {children}
+            <BaseSelect.List className="max-h-[min(var(--available-height,280px),280px)] overflow-y-auto overflow-x-hidden p-4 flex flex-col gap-1 outline-none [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--color-primary)_20%,transparent)_transparent]">
+              {children}
+            </BaseSelect.List>
           </BaseSelect.Popup>
         </BaseSelect.Positioner>
       </BaseSelect.Portal>
@@ -294,9 +314,9 @@ export const SelectItem = React.forwardRef<HTMLDivElement, SelectItemProps>(
         label={typeof children === "string" ? children : undefined}
         disabled={disabled}
         className={cn(
-          "relative flex w-full cursor-pointer select-none items-center rounded-sm py-6 pl-28 pr-12 text-sm outline-none transition-colors",
-          "data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground hover:bg-accent hover:text-accent-foreground",
-          "data-[selected]:bg-accent/70 data-[selected]:font-medium data-[selected]:text-foreground",
+          "relative flex w-full cursor-pointer select-none items-center rounded-md py-6 pl-28 pr-12 text-sm outline-none transition-colors duration-100",
+          "focus:bg-accent focus:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground",
+          "data-[selected]:font-medium data-[selected]:text-foreground",
           "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
           className,
         )}

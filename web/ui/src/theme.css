@@ -491,7 +491,7 @@
     --color-ring: var(--color-line-focus);
     --color-muted: var(--color-subtle);
     --color-muted-foreground: var(--color-secondary);
-    --color-accent: var(--color-subtle);
+    --color-accent: #27272a;
     --color-accent-foreground: var(--color-primary);
     --color-primary-foreground: var(--color-on-action);
     --color-secondary-foreground: var(--color-primary);
@@ -510,7 +510,7 @@
     --secondary-foreground: var(--color-primary);
     --muted: var(--color-subtle);
     --muted-foreground: var(--color-secondary);
-    --accent: var(--color-subtle);
+    --accent: #27272a;
     --accent-foreground: var(--color-primary);
     --destructive: var(--color-line-error);
     --destructive-foreground: #ffffff;
