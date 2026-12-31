@@ -16,7 +16,7 @@ import { tags as t } from "@lezer/highlight";
 import { memo, useEffect, useRef } from "react";
 import { compactEditorFontSize, useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
-import { useDarkMode } from "../../api-studio/use-dark-mode";
+import { useDarkMode } from "@/lib/use-dark-mode";
 
 export type CodeMirrorLanguage = "shell" | "powershell" | "javascript" | "python" | "plaintext";
 

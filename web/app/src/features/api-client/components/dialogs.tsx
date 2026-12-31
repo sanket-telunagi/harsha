@@ -1798,8 +1798,12 @@ export function EnvironmentsDialog({
 const LANGS: { value: SnippetLang; label: string; language: CodeMirrorLanguage; ext: string }[] = [
   { value: "curl", label: "cURL", language: "shell", ext: "sh" },
   { value: "curl-ps", label: "PowerShell", language: "powershell", ext: "ps1" },
-  { value: "fetch", label: "JavaScript", language: "javascript", ext: "js" },
-  { value: "python", label: "Python", language: "python", ext: "py" },
+  { value: "fetch", label: "fetch", language: "javascript", ext: "js" },
+  { value: "axios", label: "Axios", language: "javascript", ext: "js" },
+  { value: "python", label: "requests", language: "python", ext: "py" },
+  { value: "httpx", label: "httpx", language: "python", ext: "py" },
+  { value: "go", label: "Go", language: "plaintext", ext: "go" },
+  { value: "rust", label: "Rust", language: "plaintext", ext: "rs" },
   { value: "httpie", label: "HTTPie", language: "shell", ext: "sh" },
 ];
 
@@ -1959,8 +1963,8 @@ export function CodeDialog({
 
         {/* Compact language tabs + primary actions */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-6 border-b border-line bg-canvas px-10 py-6">
-          <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
-            <TabsList className="h-26 p-2">
+          <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)} className="min-w-0 max-w-full">
+            <TabsList className="h-26 max-w-full overflow-x-auto no-scrollbar p-2">
               {LANGS.map((l) => (
                 <TabsTrigger
                   key={l.value}

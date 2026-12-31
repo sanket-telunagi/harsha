@@ -77,6 +77,7 @@ import {
   type RequestSummary,
 } from "./api";
 import { publishApiClientSync, subscribeApiClientSync } from "./api-client-sync";
+import { CollectionDocsDialog } from "./components/collection-docs-dialog";
 import { CollectionRunnerDialog } from "./components/collection-runner-dialog";
 import {
   CodeDialog,
@@ -345,6 +346,7 @@ export function ApiClientScreen() {
     folderId: string | null;
   } | null>(null);
   const [settingsDetail, setSettingsDetail] = useState<CollectionDetail | null>(null);
+  const [docsDetail, setDocsDetail] = useState<CollectionDetail | null>(null);
   const [runnerCollection, setRunnerCollection] = useState<CollectionDetail | null>(null);
   const [envDialog, setEnvDialog] = useState(false);
   const [importDialog, setImportDialog] = useState(false);
@@ -1743,7 +1745,7 @@ export function ApiClientScreen() {
       },
       openDocumentation: async (summary) => {
         const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
-        if (detail) setSettingsDetail(detail);
+        if (detail) setDocsDetail(detail);
       },
       configureMockServer: (summary) => {
         toast.info(`Mock server configuration for "${summary.name}" is coming soon.`);
@@ -3024,6 +3026,7 @@ export function ApiClientScreen() {
           onClose={() => setSaveTab(null)}
           onSave={saveAs}
         />
+        <CollectionDocsDialog detail={docsDetail} onClose={() => setDocsDetail(null)} />
         <CollectionSettingsDialog
           detail={settingsDetail}
           tunnelOptions={tunnelOptions}

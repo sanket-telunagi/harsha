@@ -990,7 +990,16 @@ export function analyzeSnippetVars(tab: DraftTab, options?: SnippetOptions): Sni
   return buildSnippetParts(tab, { ...options, resolveVariables: true }).varSummary;
 }
 
-export type SnippetLang = "curl" | "curl-ps" | "fetch" | "python" | "httpie";
+export type SnippetLang =
+  | "curl"
+  | "curl-ps"
+  | "fetch"
+  | "axios"
+  | "python"
+  | "httpx"
+  | "go"
+  | "rust"
+  | "httpie";
 
 export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOptions): string {
   const { url, headers, body, binaryMeta, formRows, route, routeLabel } = buildSnippetParts(
@@ -1004,7 +1013,8 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOpt
   const includeProxy = Boolean(options?.includeProxy);
   const originSuffix = route.inherited ? " (inherited from collection)" : "";
   const routeKind = route.mode === "target" ? "Tunnel Target" : "SSH Tunnel";
-  const proxyCommentPrefix = lang === "fetch" ? "//" : "#";
+  const proxyCommentPrefix =
+    lang === "fetch" || lang === "axios" || lang === "go" || lang === "rust" ? "//" : "#";
   const proxyComment = includeProxy
     ? route.mode === "direct"
       ? `${proxyCommentPrefix} No proxy (Direct egress)`
@@ -1141,6 +1151,130 @@ export function toSnippet(tab: DraftTab, lang: SnippetLang, options?: SnippetOpt
       ")",
       "print(response.status_code, response.text)",
     );
+    return withComment(lines.join("\n"));
+  }
+  if (lang === "axios") {
+    const lines = [
+      `import axios from "axios";`,
+      "",
+      ...(formRows.length
+        ? [
+            "const data = new FormData();",
+            ...formRows.map((r) =>
+              r.type === "file"
+                ? `data.append(${JSON.stringify(r.key)}, fileBlob, ${JSON.stringify(r.src || r.value || "file")});`
+                : `data.append(${JSON.stringify(r.key)}, ${JSON.stringify(r.value)});`,
+            ),
+            "",
+          ]
+        : []),
+      "const response = await axios.request({",
+      `  method: ${JSON.stringify(tab.method.toLowerCase())},`,
+      `  url: ${JSON.stringify(url)},`,
+    ];
+    if (headers.length) {
+      lines.push("  headers: {");
+      for (const h of headers)
+        lines.push(`    ${JSON.stringify(h.name)}: ${JSON.stringify(h.value)},`);
+      lines.push("  },");
+    }
+    if (body) lines.push(`  data: ${JSON.stringify(body)},`);
+    else if (binaryMeta)
+      lines.push(`  data: fileBuffer, // ${binaryMeta.filename || "binary file"}`);
+    else if (formRows.length) lines.push("  data,");
+    if (!tab.data.follow_redirects) lines.push("  maxRedirects: 0,");
+    if (includeTimeout) lines.push(`  timeout: ${timeoutSec * 1000},`);
+    lines.push("});", "console.log(response.status, response.data);");
+    return withComment(lines.join("\n"));
+  }
+  if (lang === "httpx") {
+    const lines = [
+      "import httpx",
+      "",
+      `with httpx.Client(follow_redirects=${tab.data.follow_redirects ? "True" : "False"}, verify=${tab.data.tls_verify ? "True" : "False"}, timeout=${timeoutSec}${useProxy ? ', proxy="socks5h://127.0.0.1:1080"' : ""}) as client:`,
+      "    response = client.request(",
+      `        ${JSON.stringify(tab.method)},`,
+      `        ${JSON.stringify(url)},`,
+    ];
+    if (headers.length) {
+      lines.push("        headers={");
+      for (const h of headers)
+        lines.push(`            ${JSON.stringify(h.name)}: ${JSON.stringify(h.value)},`);
+      lines.push("        },");
+    }
+    if (body) lines.push(`        content=${JSON.stringify(body)},`);
+    if (binaryMeta) {
+      const fileRef = binaryMeta.src || binaryMeta.filename || "file.bin";
+      lines.push(`        content=open(${JSON.stringify(fileRef)}, "rb").read(),`);
+    }
+    if (formRows.length)
+      lines.push(
+        `        files={${formRows
+          .map((r) =>
+            r.type === "file"
+              ? `${JSON.stringify(r.key)}: open(${JSON.stringify(r.src || r.value || "file")}, "rb")`
+              : `${JSON.stringify(r.key)}: (None, ${JSON.stringify(r.value)})`,
+          )
+          .join(", ")}},`,
+      );
+    lines.push("    )", "print(response.status_code, response.text)");
+    return withComment(lines.join("\n"));
+  }
+  if (lang === "go") {
+    const hasBody = Boolean(body);
+    const imports = ['"fmt"', '"io"', '"net/http"'];
+    if (hasBody) imports.push('"strings"');
+    if (includeTimeout) imports.push('"time"');
+    const lines = [
+      "package main",
+      "",
+      "import (",
+      ...imports.map((imp) => `\t${imp}`),
+      ")",
+      "",
+      "func main() {",
+      hasBody
+        ? `\tbody := strings.NewReader(${JSON.stringify(body)})`
+        : "\tvar body io.Reader",
+      `\treq, err := http.NewRequest(${JSON.stringify(tab.method)}, ${JSON.stringify(url)}, body)`,
+      "\tif err != nil {",
+      "\t\tpanic(err)",
+      "\t}",
+      ...headers.map(
+        (h) => `\treq.Header.Set(${JSON.stringify(h.name)}, ${JSON.stringify(h.value)})`,
+      ),
+      includeTimeout
+        ? `\tclient := &http.Client{Timeout: ${timeoutSec} * time.Second}`
+        : "\tclient := &http.Client{}",
+      "\tresp, err := client.Do(req)",
+      "\tif err != nil {",
+      "\t\tpanic(err)",
+      "\t}",
+      "\tdefer resp.Body.Close()",
+      "\tdata, _ := io.ReadAll(resp.Body)",
+      '\tfmt.Println(resp.StatusCode, string(data))',
+      "}",
+    ];
+    return withComment(lines.join("\n"));
+  }
+  if (lang === "rust") {
+    const lines = [
+      "use reqwest::blocking::Client;",
+      ...(includeTimeout ? ["use std::time::Duration;"] : []),
+      "",
+      "fn main() -> Result<(), Box<dyn std::error::Error>> {",
+      `    let client = Client::builder()${includeTimeout ? `.timeout(Duration::from_secs(${timeoutSec}))` : ""}${!tab.data.tls_verify ? ".danger_accept_invalid_certs(true)" : ""}.build()?;`,
+      `    let response = client`,
+      `        .request(${JSON.stringify(tab.method)}.parse()?, ${JSON.stringify(url)})`,
+      ...headers.map(
+        (h) => `        .header(${JSON.stringify(h.name)}, ${JSON.stringify(h.value)})`,
+      ),
+      ...(body ? [`        .body(${JSON.stringify(body)})`] : []),
+      "        .send()?;",
+      '    println!("{} {}", response.status(), response.text()?);',
+      "    Ok(())",
+      "}",
+    ];
     return withComment(lines.join("\n"));
   }
   const parts = [

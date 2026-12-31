@@ -24,7 +24,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { JsonTreeViewer } from "@/features/api-studio/json-tree-viewer";
+import { JsonTreeViewer } from "@/components/json-tree/json-tree-viewer";
 import {
   type MarimoControlSpec,
   type MarimoOutputBlock,

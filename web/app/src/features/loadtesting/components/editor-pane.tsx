@@ -48,7 +48,7 @@ import {
 } from "@/features/api-client/components/panel-chrome";
 import { compactEditorFontSize, useFontSettings } from "@/lib/font-settings";
 import { cn } from "@/lib/utils";
-import { useDarkMode } from "../../api-studio/use-dark-mode";
+import { useDarkMode } from "@/lib/use-dark-mode";
 import type { FileKind } from "../api";
 import { K6_SNIPPETS, registerK6Editor } from "../k6-monaco";
 import { formatSeconds, type LoadProfile } from "../k6-options";

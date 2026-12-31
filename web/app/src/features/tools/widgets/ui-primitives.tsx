@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useMemo, useState } from "react";
-import { JsonTreeViewer } from "@/features/api-studio/json-tree-viewer";
+import { JsonTreeViewer } from "@/components/json-tree/json-tree-viewer";
 import type { WidgetInstanceNode } from "../ast";
 import {
   useBatchUpdate,

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import { useDarkMode } from "../../api-studio/use-dark-mode";
+import { useDarkMode } from "@/lib/use-dark-mode";
 import type { SampleView } from "../api";
 
 export type ChartKind = "traffic" | "latency" | "errors";

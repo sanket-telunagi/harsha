@@ -3,7 +3,7 @@ import { useFontSettings } from "../../../lib/font-settings";
 import "@/features/databases/monaco-setup";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
-import { useDarkMode } from "../../api-studio/use-dark-mode";
+import { useDarkMode } from "@/lib/use-dark-mode";
 import { type SequenceSpec, sequencesApi } from "../../tables/sequences-api";
 import { type ServerTableSpec, tablesApi } from "../../tables/tables-api";
 import { variableTokens } from "../model";
