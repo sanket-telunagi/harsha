@@ -809,36 +809,45 @@ function SharingSelect({
   value,
   onChange,
   disabled,
+  hasTeam = true,
 }: {
   value: TeamAccess;
   onChange: (v: TeamAccess) => void;
   disabled?: boolean;
+  hasTeam?: boolean;
 }) {
   return (
-    <Select
-      value={value}
-      items={[
-        { value: "none", label: "Only me" },
-        { value: "read", label: "Team can view" },
-        { value: "write", label: "Team can edit" },
-      ]}
-      onValueChange={(v) => onChange(v as TeamAccess)}
-    >
-      <SelectTrigger className="h-36 w-[190px] text-caption font-medium" disabled={disabled}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent align="end" className="w-[190px]">
-        <SelectItem value="none" className="text-caption">
-          Only me
-        </SelectItem>
-        <SelectItem value="read" className="text-caption">
-          Team can view
-        </SelectItem>
-        <SelectItem value="write" className="text-caption">
-          Team can edit
-        </SelectItem>
-      </SelectContent>
-    </Select>
+    <div className="flex flex-col gap-4">
+      <Select
+        value={value}
+        items={[
+          { value: "none", label: "Only me" },
+          { value: "read", label: "Team can view" },
+          { value: "write", label: "Team can edit" },
+        ]}
+        onValueChange={(v) => onChange(v as TeamAccess)}
+      >
+        <SelectTrigger className="h-36 w-[190px] text-caption font-medium" disabled={disabled}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="end" className="w-[190px]">
+          <SelectItem value="none" className="text-caption">
+            Only me
+          </SelectItem>
+          <SelectItem value="read" disabled={!hasTeam} className="text-caption">
+            Team can view
+          </SelectItem>
+          <SelectItem value="write" disabled={!hasTeam} className="text-caption">
+            Team can edit
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      {!hasTeam && (
+        <span className="text-caption text-secondary">
+          Join or create a team to share.
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -991,7 +1000,7 @@ export function CollectionSettingsDialog({
       } catch (err) {
         setSaveStatus("idle");
         setError(
-          err instanceof ApiError && err.status === 409
+          err instanceof ApiError && err.status === 409 && err.code === "api_client.conflict"
             ? "Someone else changed this collection. Close and reopen to get the latest version."
             : errorText(err),
         );
