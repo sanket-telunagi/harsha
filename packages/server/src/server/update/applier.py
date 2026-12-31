@@ -496,10 +496,8 @@ def _unlink_matching_pyc(py_path: Path) -> None:
             _retry_fs(pyc.unlink)
 
 
-def _link_one(item: tuple[Path, Path]) -> tuple[bool, int]:
-    src, dst = item
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    size = src.stat().st_size
+def _link_one(item: tuple[str, str, int]) -> tuple[bool, int]:
+    src, dst, size = item
     try:
         _retry_fs(lambda: os.link(src, dst))
         return True, size
@@ -517,35 +515,48 @@ def _stage_hardlink_tree(
         shutil.rmtree(dst_root)
     dst_root.mkdir(parents=True, exist_ok=True)
 
-    work: list[tuple[Path, Path]] = []
-    for cur_root, dirs, files in os.walk(src_root, followlinks=False):
-        cur_path = Path(cur_root)
-        if _is_reparse_point(cur_path) and cur_path != src_root:
+    # Single-pass os.scandir stack avoids redundant stat/lstat and mkdir calls per file.
+    work: list[tuple[str, str, int]] = []
+    stack: list[tuple[str, str]] = [(str(src_root), str(dst_root))]
+    src_root_str = str(src_root)
+    while stack:
+        cur_src, cur_dst = stack.pop()
+        if cur_src != src_root_str and _is_reparse_point(Path(cur_src)):
             raise UpdateError(
-                f"Refusing to traverse reparse point/symlink inside release: {cur_path}",
+                f"Refusing to traverse reparse point/symlink inside release: {cur_src}",
                 EXIT_SECURITY,
             )
-        dirs[:] = sorted(
-            d
-            for d in dirs
-            if d != "__pycache__" and not _is_reparse_point(cur_path / d)
-        )
-        rel_dir = cur_path.relative_to(src_root)
-        target_dir = dst_root / rel_dir
-        target_dir.mkdir(parents=True, exist_ok=True)
-        for name in sorted(files):
-            sf = cur_path / name
-            if _is_reparse_point(sf) or not sf.is_file():
-                continue
-            work.append((sf, target_dir / name))
+        os.makedirs(cur_dst, exist_ok=True)
+        sub_dirs: list[tuple[str, str]] = []
+        with os.scandir(cur_src) as it:
+            for entry in it:
+                name = entry.name
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(st.st_mode) or (
+                    getattr(st, "st_file_attributes", 0) & 0x0400
+                ):
+                    if entry.is_dir(follow_symlinks=False):
+                        continue
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    if name == "__pycache__":
+                        continue
+                    sub_dirs.append((entry.path, os.path.join(cur_dst, name)))
+                elif stat.S_ISREG(st.st_mode):
+                    work.append((entry.path, os.path.join(cur_dst, name), st.st_size))
+        for item in reversed(sub_dirs):
+            stack.append(item)
 
     linked = 0
     copied = 0
     total_bytes = 0
-    workers = min(16, max(4, (os.cpu_count() or 4) * 2))
+    workers = min(32, max(8, (os.cpu_count() or 4) * 4))
     if work:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            for was_link, size in pool.map(_link_one, work):
+            for was_link, size in pool.map(_link_one, work, chunksize=64):
                 total_bytes += size
                 if was_link:
                     linked += 1

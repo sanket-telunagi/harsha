@@ -56,6 +56,8 @@ _PRECOMPRESSED_SUFFIXES: frozenset[str] = frozenset(
         ".woff2",
         ".mp4",
         ".webm",
+        ".br",
+        ".wasm",
     }
 )
 
@@ -342,7 +344,7 @@ def create_patch(
             norm_items = [
                 (normalize_relative_path(rel), op, meta) for rel, op, meta in changed
             ]
-            read_workers = min(16, max(4, (os.cpu_count() or 4) * 2))
+            read_workers = min(32, max(8, (os.cpu_count() or 4) * 4))
             with concurrent.futures.ThreadPoolExecutor(
                 max_workers=read_workers
             ) as pool:
@@ -350,6 +352,7 @@ def create_patch(
                     pool.map(
                         lambda item, root=src_root: (root / item[0]).read_bytes(),
                         norm_items,
+                        chunksize=16,
                     )
                 )
             for (norm, op, meta), data in zip(norm_items, file_bytes, strict=True):

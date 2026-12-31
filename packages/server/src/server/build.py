@@ -2080,30 +2080,22 @@ def run_build(
     cumulative: bool = False,
     verbose: bool = False,
     clean: bool = False,
+    clean_scope: str = "all",
+    clean_keep: int = 3,
+    commit_range: str | None = None,
+    from_ref: str | None = None,
+    to_ref: str | None = None,
 ) -> int:
     repo_root = get_repo_root()
     if clean:
-        t0 = time.perf_counter()
-        targets = (
-            [out_dir.resolve()]
-            if out_dir is not None
-            else [repo_root / "target", repo_root / "build"]
+        return _clean_artifacts(
+            repo_root,
+            scope=clean_scope,
+            keep=clean_keep,
+            out_dir=out_dir,
+            force=force,
+            verbose=verbose,
         )
-        removed = 0
-        for p in targets:
-            if p.exists():
-                t_one = time.perf_counter()
-                print(f"[*] Removing {p} ...", flush=True)
-                _remove_tree(p, force=force)
-                print(f"[OK] Removed {p} ({format_duration(time.perf_counter() - t_one)})")
-                removed += 1
-            elif verbose:
-                print(f"[*] Not present (skipped): {p}")
-        if removed == 0:
-            print("[OK] Nothing to clean.")
-        else:
-            print(f"[OK] Clean complete in {format_duration(time.perf_counter() - t0)}.")
-        return 0
     base_out = out_dir or (repo_root / "target" / "release")
     base_out.mkdir(parents=True, exist_ok=True)
     resolved_origin = origin or _default_origin_for(host, port)
@@ -2141,8 +2133,22 @@ def run_build(
     # without wiping target/release or copying the ~389 MB Python runtime, and skip Vite
     # automatically whenever web/app/dist is already up-to-date.
     if patch and not zip_output and format != "standalone" and target != "all":
-        if base_manifest is None:
-            raise RuntimeError("--patch requires --base <release-manifest.json>.")
+        range_info = _resolve_commit_range(repo_root, commit_range, from_ref, to_ref)
+        if range_info is not None:
+            from_sha, to_sha, changed_files = range_info
+            if base_manifest is None:
+                found = _find_manifest_for_sha(base_out, target, from_sha)
+                if found is not None:
+                    base_manifest = found
+                    print(f"[OK] Matched base manifest for {from_sha}: {found}")
+                else:
+                    print(f"[WARN] No archived manifest matched {from_sha}; using latest fallback.")
+            if not any(f.startswith("web/") for f in changed_files):
+                print("[*] No web/ changes in commit range; skipping frontend rebuild.")
+                skip_frontend = True
+            if patch_out is None:
+                suffix = "-cumulative" if cumulative else ""
+                patch_out = base_out / "patches" / f"harsha-patch-{from_sha}-to-{to_sha}{suffix}.tpatch"
         t_fe = time.perf_counter()
         dist_index = repo_root / "web" / "app" / "dist" / "index.html"
         fe_fresh = dist_index.is_file() and not _is_frontend_stale(repo_root, dist_index)
@@ -2320,6 +2326,383 @@ def _resolve_base_manifest(
     return base_manifest
 
 
+def _discover_manifests(base_out: Path, target: str) -> list[tuple[Path, str]]:
+    """Return deduplicated (path, summary_label) pairs for local release manifests."""
+    import json
+
+    candidates: list[Path] = []
+    archive_dir = base_out / "manifests"
+    if archive_dir.is_dir():
+        candidates.extend(sorted(archive_dir.glob("manifest-*.json"), key=lambda p: p.stat().st_mtime, reverse=True))
+    tgt_dir = base_out / target
+    if tgt_dir.is_dir():
+        candidates.extend(sorted(tgt_dir.glob("manifest*.json"), key=lambda p: p.stat().st_mtime, reverse=True))
+
+    seen: set[Path] = set()
+    items: list[tuple[Path, str]] = []
+    for path in candidates:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        label = path.name
+        with contextlib.suppress(Exception):
+            meta = json.loads(path.read_text(encoding="utf-8-sig"))
+            ver = meta.get("version") or "?"
+            seq = meta.get("build_seq")
+            schema = meta.get("schema_version")
+            parts = [f"v{ver}"]
+            if seq is not None:
+                parts.append(f"seq={seq}")
+            if schema is not None:
+                parts.append(f"schema={schema}")
+            label = f"{' · '.join(parts)}  ({path.name})"
+        items.append((path, label))
+    return items
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    if path.is_file():
+        with contextlib.suppress(OSError):
+            return path.stat().st_size
+        return 0
+    stack = [str(path)]
+    while stack:
+        cur = stack.pop()
+        with contextlib.suppress(OSError), os.scandir(cur) as it:
+            for entry in it:
+                with contextlib.suppress(OSError):
+                    st = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(entry.path)
+                    elif stat.S_ISREG(st.st_mode):
+                        total += st.st_size
+    return total
+
+
+def _clean_artifacts(
+    repo_root: Path,
+    *,
+    scope: str,
+    keep: int,
+    out_dir: Path | None,
+    force: bool,
+    verbose: bool,
+) -> int:
+    """Smart cleanup supporting `all`, `builds`, `patches`, and `manifests` with `--keep N`."""
+    t0 = time.perf_counter()
+    base_out = out_dir.resolve() if out_dir is not None else (repo_root / "target" / "release")
+    freed = 0
+    removed_count = 0
+
+    def _delete_path(p: Path) -> None:
+        nonlocal freed, removed_count
+        if not p.exists():
+            if verbose:
+                print(f"[*] Not present (skipped): {p}")
+            return
+        sz = _dir_size_bytes(p)
+        t_one = time.perf_counter()
+        print(f"[*] Removing {p} ({format_bytes(sz)}) ...", flush=True)
+        if p.is_dir():
+            _remove_tree(p, force=force)
+        else:
+            p.unlink(missing_ok=True)
+        freed += sz
+        removed_count += 1
+        print(f"[OK] Removed {p.name} ({format_duration(time.perf_counter() - t_one)})")
+
+    if scope == "patches":
+        patches_dir = base_out / "patches"
+        if patches_dir.is_dir():
+            files = sorted(patches_dir.glob("*.tpatch"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in files[max(0, keep) :]:
+                _delete_path(old)
+            if len(files) <= keep:
+                print(f"[OK] {len(files)} patch(es) present (keeping {keep}). Nothing to prune.")
+        else:
+            print("[OK] No patches directory found.")
+    elif scope == "manifests":
+        archive_dir = base_out / "manifests"
+        if archive_dir.is_dir():
+            files = sorted(archive_dir.glob("manifest-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in files[max(0, keep) :]:
+                _delete_path(old)
+            if len(files) <= keep:
+                print(f"[OK] {len(files)} manifest(s) present (keeping {keep}). Nothing to prune.")
+        else:
+            print("[OK] No archived manifests directory found.")
+    elif scope == "builds":
+        preserve = {"keys", "manifests", "patches"}
+        if base_out.is_dir():
+            for entry in sorted(base_out.iterdir()):
+                if entry.name in preserve:
+                    continue
+                _delete_path(entry)
+    else:
+        targets = (
+            [out_dir.resolve()]
+            if out_dir is not None
+            else [repo_root / "target", repo_root / "build"]
+        )
+        for p in targets:
+            _delete_path(p)
+
+    if removed_count == 0:
+        print("[OK] Nothing to clean.")
+    else:
+        print(
+            f"[OK] Cleaned {removed_count} item(s), freed {format_bytes(freed)} "
+            f"in {format_duration(time.perf_counter() - t0)}."
+        )
+    return 0
+
+
+def _resolve_commit_range(
+    repo_root: Path,
+    commit_range: str | None,
+    from_ref: str | None,
+    to_ref: str | None,
+) -> tuple[str, str, list[str]] | None:
+    """Parse `--range A..B` or `--from A --to B` and return `(from_sha, to_sha, changed_paths)`."""
+    if commit_range:
+        if ".." in commit_range:
+            left, right = commit_range.split("..", 1)
+            from_ref = left.strip() or from_ref
+            to_ref = right.strip() or to_ref or "HEAD"
+        else:
+            from_ref = commit_range.strip()
+            to_ref = to_ref or "HEAD"
+    if not from_ref:
+        return None
+    end_ref = to_ref or "HEAD"
+
+    def _git_out(*cmd: str) -> str:
+        res = subprocess.run(["git", *cmd], cwd=repo_root, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"git {' '.join(cmd)} failed: {(res.stderr or res.stdout).strip()}")
+        return res.stdout
+
+    from_sha = _git_out("rev-parse", "--short", from_ref).strip()
+    to_sha = _git_out("rev-parse", "--short", end_ref).strip()
+    commits = [ln for ln in _git_out("log", "--oneline", f"{from_ref}..{end_ref}").splitlines() if ln.strip()]
+    diff_raw = _git_out("diff", "--name-only", from_ref, end_ref)
+    changed = [ln.strip() for ln in diff_raw.splitlines() if ln.strip()]
+
+    print(f"[*] Commit range: {from_sha}..{to_sha} ({len(commits)} commit(s), {len(changed)} file(s) changed)")
+    for c in commits[:10]:
+        print(f"    {c}")
+    if len(commits) > 10:
+        print(f"    ... and {len(commits) - 10} more")
+    return from_sha, to_sha, changed
+
+
+def _find_manifest_for_sha(base_out: Path, target: str, sha: str) -> Path | None:
+    """Locate an archived or target manifest matching `git_sha`."""
+    import json
+
+    for d in (base_out / "manifests", base_out / target):
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("manifest*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+            with contextlib.suppress(Exception):
+                meta = json.loads(p.read_text(encoding="utf-8-sig"))
+                m_sha = str(meta.get("git_sha") or "")
+                if m_sha and (m_sha.startswith(sha) or sha.startswith(m_sha)):
+                    return p
+    return None
+
+
+def _run_version_bump(repo_root: Path, level: str) -> str:
+    """Invoke scripts/bump_version.py and refresh build module's __version__."""
+    global __version__
+    script = repo_root / "scripts" / "bump_version.py"
+    if not script.is_file():
+        print(f"[WARN] Version bump script not found at {script}; keeping {__version__}")
+        return __version__
+    cmd = [sys.executable, str(script)]
+    if level != "auto":
+        cmd.extend(["--bump", level])
+    res = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+    output = (res.stdout or res.stderr).strip()
+    if output:
+        print(output)
+    if res.returncode != 0:
+        raise RuntimeError(f"Version bump failed (exit {res.returncode}).")
+
+    import importlib
+    import server as _server_pkg
+
+    importlib.reload(_server_pkg)
+    __version__ = _server_pkg.__version__
+    return __version__
+
+
+def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None:
+    """Interactive wizard for building a .tpatch with sensible auto-detected defaults."""
+    repo_root = Path.cwd()
+    for candidate in (repo_root, *repo_root.parents):
+        if (candidate / "pyproject.toml").is_file() and (candidate / "packages" / "server").is_dir():
+            repo_root = candidate
+            break
+
+    base_out = args.out_dir if args.out_dir is not None else (repo_root / "target" / "release")
+    target = args.target
+    git_sha = get_git_sha(repo_root)
+
+    print(f"\nHarsha Interactive Patch Builder (target v{__version__}+{git_sha})")
+    print("=" * 56)
+
+    # 1. Base manifest
+    manifests = _discover_manifests(base_out, target)
+    base_path: Path | None = args.base
+    if base_path is None:
+        if not manifests:
+            raw = input("Path to base manifest.json: ").strip()
+            if not raw:
+                print("[ABORT] No base manifest provided.")
+                return None
+            base_path = Path(raw)
+        else:
+            print("\nBase manifest (must match the server's active version):")
+            for idx, (_, label) in enumerate(manifests, 1):
+                default_tag = " [default]" if idx == 1 else ""
+                print(f"  [{idx}] {label}{default_tag}")
+            print("  [0] Enter custom path")
+            choice = input("Select base manifest [1]: ").strip() or "1"
+            if choice == "0":
+                raw = input("Path to base manifest.json: ").strip()
+                if not raw:
+                    print("[ABORT] No base manifest provided.")
+                    return None
+                base_path = Path(raw)
+            else:
+                try:
+                    idx = int(choice) - 1
+                    base_path = manifests[idx][0]
+                except (ValueError, IndexError):
+                    print(f"[ABORT] Invalid selection: {choice}")
+                    return None
+
+    # 2. Version bump
+    bump_level: str | None = args.bump
+    if bump_level is None:
+        print(f"\nVersion bump (current v{__version__}):")
+        print("  [1] Auto from Conventional Commits [default]")
+        print("  [2] Patch")
+        print("  [3] Minor")
+        print("  [4] Major")
+        print("  [0] Keep current")
+        bump_choice = input("Select version bump [1]: ").strip() or "1"
+        bump_map = {"1": "auto", "2": "patch", "3": "minor", "4": "major", "0": None}
+        bump_level = bump_map.get(bump_choice, "auto")
+
+    # 3. Patch mode
+    cumulative = bool(args.cumulative)
+    if not cumulative:
+        print("\nPatch mode:")
+        print("  [1] Delta (tiny, exact base version match) [default]")
+        print("  [2] Cumulative (non-WASM, works across skipped versions)")
+        mode_choice = input("Select mode [1]: ").strip() or "1"
+        cumulative = mode_choice == "2"
+
+    # 3. Frontend build
+    skip_frontend = bool(args.skip_frontend)
+    if not skip_frontend:
+        fe_ans = input("\nSkip frontend rebuild if web/app/dist is unchanged? [Y/n]: ").strip().lower()
+        skip_frontend = fe_ans in ("", "y", "yes")
+
+    # 4. Signing key
+    signing_key: Path | None = args.signing_key
+    if signing_key is None:
+        default_key = base_out / "keys" / "release-priv.pem"
+        if default_key.is_file():
+            raw = input(f"\nSigning key [{default_key.relative_to(repo_root) if default_key.is_relative_to(repo_root) else default_key}] (type 'none' to skip): ").strip()
+            if raw.lower() == "none":
+                signing_key = None
+            elif raw:
+                signing_key = Path(raw)
+            else:
+                signing_key = default_key
+        else:
+            raw = input("\nSigning key PEM path (leave blank to build unsigned): ").strip()
+            signing_key = Path(raw) if raw else None
+
+    # 5. Output file
+    suffix = "-cumulative" if cumulative else ""
+    default_out = base_out / "patches" / f"harsha-patch-{__version__}-{git_sha}{suffix}.tpatch"
+    out_path: Path = args.out if args.out is not None else default_out
+    if args.out is None:
+        rel_out = default_out.relative_to(repo_root) if default_out.is_relative_to(repo_root) else default_out
+        raw_out = input(f"\nOutput .tpatch [{rel_out}]: ").strip()
+        if raw_out:
+            out_path = Path(raw_out)
+
+    # Preview & confirm
+    rel_base = base_path.relative_to(repo_root) if base_path.is_absolute() and base_path.is_relative_to(repo_root) else base_path
+    rel_out_display = out_path.relative_to(repo_root) if out_path.is_absolute() and out_path.is_relative_to(repo_root) else out_path
+    cmd_parts = [
+        "uv run build --patch",
+        f"--target {target}",
+        "--format portable",
+        f"--base {rel_base}",
+        f"--out {rel_out_display}",
+    ]
+    if cumulative:
+        cmd_parts.append("--cumulative")
+    if bump_level:
+        cmd_parts.append("--bump" if bump_level == "auto" else f"--bump {bump_level}")
+    if skip_frontend:
+        cmd_parts.append("--skip-frontend")
+    if signing_key:
+        rel_key = signing_key.relative_to(repo_root) if signing_key.is_absolute() and signing_key.is_relative_to(repo_root) else signing_key
+        cmd_parts.append(f"--signing-key {rel_key}")
+
+    print("\nSummary:")
+    print(f"  Base:     {rel_base}")
+    print(f"  Bump:     {bump_level or 'none'}")
+    print(f"  Mode:     {'cumulative' if cumulative else 'delta'}")
+    print(f"  Frontend: {'skip if present' if skip_frontend else 'rebuild'}")
+    print(f"  Signing:  {signing_key or 'unsigned'}")
+    print(f"  Output:   {rel_out_display}")
+    print(f"\nEquivalent command:\n  {' '.join(cmd_parts)}\n")
+
+    confirm = input("Proceed? [Y/n]: ").strip().lower()
+    if confirm not in ("", "y", "yes"):
+        print("[ABORT] Cancelled.")
+        return None
+
+    if bump_level:
+        old_ver = __version__
+        new_ver = _run_version_bump(repo_root, bump_level)
+        if new_ver != old_ver and args.out is None:
+            suffix = "-cumulative" if cumulative else ""
+            out_path = base_out / "patches" / f"harsha-patch-{new_ver}-{git_sha}{suffix}.tpatch"
+
+    return {
+        "target": target,
+        "format": "portable",
+        "release": True,
+        "skip_frontend": skip_frontend,
+        "zip_output": False,
+        "out_dir": args.out_dir,
+        "port": args.port,
+        "host": args.host,
+        "origin": args.origin,
+        "force": args.force,
+        "manifest_out": args.manifest_out,
+        "patch": True,
+        "base_manifest": base_path,
+        "patch_out": out_path,
+        "signing_key": signing_key,
+        "key_id": args.key_id,
+        "cumulative": cumulative,
+        "verbose": args.verbose,
+        "clean": False,
+    }
+
+
 def _print_examples() -> None:
     """Print copy-pasteable PowerShell build, patch, and update commands resolved to the current directory."""
     cwd = Path.cwd()
@@ -2342,6 +2725,12 @@ def _print_examples() -> None:
 Tester Build & Patch Examples (v{__version__}+{git_sha})
 Resolved repo root: {repo_root}
 Run from the repo root in PowerShell (paths below are relative to the current directory):
+
+0) Interactive patch wizard (simplest — auto-detects manifests, key, bump, and output path)
+   uv run build --patch
+
+   Non-interactive auto-bump + patch:
+   uv run build --patch --bump --base .\\{manifest_rel} --signing-key .\\{key_rel}
 
 1) Full portable release build (one-time base install + manifest)
    Bundles Python runtime, compiled frontend, and launcher into target\\release\\{target_dir}\\
@@ -2406,6 +2795,13 @@ def main(argv: list[str] | None = None) -> int:
         dest="examples",
         action="store_true",
         help="Show copy-pasteable PowerShell build, patch, and update commands resolved to the current directory and exit",
+    )
+    parser.add_argument(
+        "-i",
+        "--interactive",
+        dest="interactive",
+        action="store_true",
+        help="Launch the interactive patch builder wizard (auto-enabled when running `uv run build --patch` with no --base/--out)",
     )
     parser.add_argument(
         "--release",
@@ -2505,11 +2901,49 @@ def main(argv: list[str] | None = None) -> int:
         help="Emit a cumulative non-WASM patch instead of a minimal delta",
     )
     parser.add_argument(
+        "--bump",
+        nargs="?",
+        const="auto",
+        choices=("auto", "patch", "minor", "major"),
+        default=None,
+        help="Automatically bump semver before building via scripts/bump_version.py (default when passed bare: auto)",
+    )
+    parser.add_argument(
         "--clean",
         "--clear",
         dest="clean",
-        action="store_true",
-        help="Delete all build output directories (target/ and build/, or --out-dir) quickly and exit",
+        nargs="?",
+        const="all",
+        choices=("all", "builds", "patches", "manifests"),
+        default=None,
+        help="Clean artifacts: all (default), builds (keeps keys/manifests/patches), patches, or manifests",
+    )
+    parser.add_argument(
+        "--keep",
+        type=int,
+        default=3,
+        help="Number of newest patches/manifests to keep when using --clean patches|manifests (default: 3)",
+    )
+    parser.add_argument(
+        "--range",
+        dest="commit_range",
+        type=str,
+        default=None,
+        help="Build a patch for a git commit range (e.g. abc1234..HEAD or abc1234..def5678)",
+    )
+    parser.add_argument(
+        "--from",
+        dest="from_ref",
+        type=str,
+        default=None,
+        help="Base git commit/tag for range patch generation",
+    )
+    parser.add_argument(
+        "--to",
+        dest="to_ref",
+        type=str,
+        default=None,
+        help="Target git commit/tag for range patch generation (default: HEAD)",
     )
     parser.add_argument(
         "-v",
@@ -2522,6 +2956,36 @@ def main(argv: list[str] | None = None) -> int:
     if args.examples:
         _print_examples()
         return 0
+    if args.clean is not None:
+        return run_build(
+            target=args.target,
+            format=args.format,
+            out_dir=args.out_dir,
+            force=args.force,
+            verbose=args.verbose,
+            clean=True,
+            clean_scope=args.clean,
+            clean_keep=args.keep,
+        )
+    if args.interactive or (
+        args.patch
+        and args.base is None
+        and args.out is None
+        and args.commit_range is None
+        and args.from_ref is None
+        and sys.stdin.isatty()
+    ):
+        resolved = _prompt_interactive_patch(args)
+        if resolved is None:
+            return 1
+        return run_build(**resolved)
+    if args.bump:
+        repo_root = Path.cwd()
+        for candidate in (repo_root, *repo_root.parents):
+            if (candidate / "pyproject.toml").is_file() and (candidate / "packages" / "server").is_dir():
+                repo_root = candidate
+                break
+        _run_version_bump(repo_root, args.bump)
     return run_build(
         target=args.target,
         format=args.format,
@@ -2534,14 +2998,17 @@ def main(argv: list[str] | None = None) -> int:
         origin=args.origin,
         force=args.force,
         manifest_out=args.manifest_out,
-        patch=args.patch,
+        patch=args.patch or bool(args.commit_range or args.from_ref),
         base_manifest=args.base,
         patch_out=args.out,
         signing_key=args.signing_key,
         key_id=args.key_id,
         cumulative=args.cumulative,
         verbose=args.verbose,
-        clean=args.clean,
+        clean=False,
+        commit_range=args.commit_range,
+        from_ref=args.from_ref,
+        to_ref=args.to_ref,
     )
 
 
