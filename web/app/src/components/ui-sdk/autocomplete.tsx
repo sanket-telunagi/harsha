@@ -362,7 +362,7 @@ export function UiSdkAutocompleteContent({
             "flex flex-col overflow-hidden rounded-lg border border-line bg-popover text-popover-foreground shadow-lg outline-none",
             "min-w-[min(calc(100vw-24px),320px)] w-[max(var(--anchor-width,320px),320px)] max-w-[min(calc(100vw-24px),640px)]",
             "max-h-[min(var(--available-height,360px),360px)]",
-            "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+            "transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] origin-[var(--transform-origin)] will-change-[transform,opacity] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:duration-100 data-[ending-style]:ease-in motion-reduce:transition-none",
             className,
           )}
           {...props}
@@ -457,7 +457,7 @@ export function UiSdkAutocompleteItem({
         }}
         className={cn(
           "group/item flex w-full min-w-0 cursor-pointer select-none items-center gap-8 overflow-hidden rounded-md px-8 py-6 text-left text-[12px] outline-none transition-colors",
-          "text-primary hover:bg-subtle data-[highlighted]:bg-subtle",
+          "text-primary focus:bg-accent focus:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground",
           "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
           className,
         )}

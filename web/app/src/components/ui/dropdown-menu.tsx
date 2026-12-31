@@ -2,6 +2,15 @@ import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronRight } from "lucide-react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useDialogPortalContainer } from "./dialog";
+
+const DropdownMenuMetaContext = React.createContext<{
+  fallbackContainer: HTMLElement | null;
+  setTriggerEl: (el: HTMLElement | null) => void;
+}>({
+  fallbackContainer: null,
+  setTriggerEl: () => {},
+});
 
 export interface DropdownMenuProps {
   open?: boolean;
@@ -17,14 +26,23 @@ export function DropdownMenu({
   onOpenChange,
   children,
 }: DropdownMenuProps) {
+  const [fallbackContainer, setFallbackContainer] = React.useState<HTMLElement | null>(null);
+  const setTriggerEl = React.useCallback((el: HTMLElement | null) => {
+    const dialog = el?.closest<HTMLElement>("[role='dialog']") ?? null;
+    setFallbackContainer((prev) => (prev === dialog ? prev : dialog));
+  }, []);
+
   return (
-    <Menu.Root
-      open={open}
-      defaultOpen={defaultOpen}
-      onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
-    >
-      {children}
-    </Menu.Root>
+    <DropdownMenuMetaContext.Provider value={{ fallbackContainer, setTriggerEl }}>
+      <Menu.Root
+        modal={false}
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
+      >
+        {children}
+      </Menu.Root>
+    </DropdownMenuMetaContext.Provider>
   );
 }
 
@@ -35,20 +53,29 @@ export interface DropdownMenuTriggerProps extends React.ButtonHTMLAttributes<HTM
 
 export const DropdownMenuTrigger = React.forwardRef<HTMLButtonElement, DropdownMenuTriggerProps>(
   ({ className, children, render, asChild, ...props }, ref) => {
+    const { setTriggerEl } = React.useContext(DropdownMenuMetaContext);
+    const mergedRef = React.useCallback(
+      (node: HTMLButtonElement | null) => {
+        setTriggerEl(node);
+        if (typeof ref === "function") ref(node);
+        else if (ref) ref.current = node;
+      },
+      [ref, setTriggerEl],
+    );
     const targetRender = render ?? (asChild && React.isValidElement(children) ? children : undefined);
     if (targetRender) {
       return (
         <Menu.Trigger
-          ref={ref}
+          ref={mergedRef}
           render={targetRender}
-          className={cn("outline-none", className)}
+          className={cn("inline-flex items-center justify-center", className)}
           {...props}
         />
       );
     }
     return (
       <Menu.Trigger
-        ref={ref}
+        ref={mergedRef}
         className={cn(
           "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus",
           className,
@@ -69,31 +96,42 @@ export interface DropdownMenuContentProps extends React.HTMLAttributes<HTMLDivEl
 }
 
 export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownMenuContentProps>(
-  ({ className, children, align = "start", side = "bottom", sideOffset = 4, ...props }, ref) => (
-    <Menu.Portal>
-      <Menu.Positioner
-        side={side}
-        align={align}
-        sideOffset={sideOffset}
-        collisionPadding={8}
-        className="z-[9999] outline-none"
-      >
-        <Menu.Popup
-          ref={ref}
-          className={cn(
-            "min-w-[144px] max-w-[calc(100vw-16px)] max-h-[min(var(--available-height,320px),320px)] overflow-y-auto overflow-x-hidden",
-            "rounded-lg border border-line bg-popover p-4 text-body text-popover-foreground shadow-lg outline-none",
-            "flex flex-col gap-1",
-            "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
-            className,
-          )}
-          {...props}
+  ({ className, children, align = "start", side = "bottom", sideOffset = 4, ...props }, ref) => {
+    const contextPortalContainer = useDialogPortalContainer();
+    const { fallbackContainer } = React.useContext(DropdownMenuMetaContext);
+    const portalContainer = contextPortalContainer ?? fallbackContainer;
+
+    return (
+      <Menu.Portal container={portalContainer ?? undefined}>
+        <Menu.Positioner
+          positionMethod="fixed"
+          side={side}
+          align={align}
+          sideOffset={sideOffset}
+          collisionPadding={8}
+          className="isolate z-[99999] outline-none"
         >
-          {children}
-        </Menu.Popup>
-      </Menu.Positioner>
-    </Menu.Portal>
-  ),
+          <Menu.Popup
+            ref={ref}
+            className={cn(
+              "pointer-events-auto min-w-[144px] max-w-[calc(100vw-16px)] max-h-[min(var(--available-height,320px),320px)] overflow-y-auto overflow-x-hidden",
+              "rounded-lg border border-border bg-popover p-4 text-body text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:shadow-[0_14px_32px_-4px_rgba(0,0,0,0.55)] dark:ring-white/10 outline-none",
+              "flex flex-col gap-1 origin-[var(--transform-origin)] will-change-[transform,opacity]",
+              "transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]",
+              "data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97]",
+              "data-[side=bottom]:data-[starting-style]:-translate-y-4 data-[side=top]:data-[starting-style]:translate-y-4",
+              "data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:duration-100 data-[ending-style]:ease-in",
+              "motion-reduce:transition-none",
+              className,
+            )}
+            {...props}
+          >
+            {children}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    );
+  },
 );
 DropdownMenuContent.displayName = "DropdownMenuContent";
 
@@ -111,8 +149,8 @@ export const DropdownMenuItem = React.forwardRef<HTMLDivElement, DropdownMenuIte
       closeOnClick={closeOnClick}
       onClick={onClick}
       className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-md px-8 py-6 text-label text-primary outline-none transition-colors",
-        "data-[highlighted]:bg-subtle data-[highlighted]:text-primary hover:bg-subtle hover:text-primary",
+        "relative flex cursor-pointer select-none items-center rounded-md px-8 py-6 text-label text-primary outline-none transition-colors duration-100",
+        "focus:bg-accent focus:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground",
         inset && "pl-28",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
@@ -163,8 +201,8 @@ export const DropdownMenuRadioItem = React.forwardRef<HTMLDivElement, DropdownMe
       onClick={onClick}
       className={cn(
         "relative flex cursor-pointer select-none items-center justify-between gap-8 rounded-md px-8 py-6 text-label text-primary outline-none transition-colors",
-        "data-[highlighted]:bg-subtle hover:bg-subtle",
-        "data-[checked]:bg-subtle/80 data-[checked]:font-medium",
+        "focus:bg-accent focus:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground",
+        "data-[checked]:font-medium data-[checked]:text-foreground",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
@@ -237,7 +275,7 @@ export const DropdownMenuSubTrigger = React.forwardRef<
     ref={ref}
     className={cn(
       "relative flex cursor-pointer select-none items-center rounded-md px-8 py-6 text-label text-primary outline-none transition-colors",
-      "data-[highlighted]:bg-subtle data-[popup-open]:bg-subtle data-[popup-open]:font-medium",
+      "focus:bg-accent focus:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[popup-open]:bg-accent/70 data-[popup-open]:font-medium",
       inset && "pl-28",
       className,
     )}
@@ -271,7 +309,7 @@ export const DropdownMenuSubContent = React.forwardRef<
           className={cn(
             "min-w-[160px] overflow-hidden rounded-lg border border-line bg-popover p-4 text-body text-popover-foreground shadow-lg outline-none",
             "flex flex-col gap-1",
-            "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+            "transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] origin-[var(--transform-origin)] will-change-[transform,opacity] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:duration-100 data-[ending-style]:ease-in motion-reduce:transition-none",
             className,
           )}
           {...props}

@@ -72,7 +72,7 @@ export function UiSdkMenuContent({
             "min-w-[160px] w-max max-w-[calc(100vw-24px)] max-h-[min(var(--available-height,320px),320px)] overflow-y-auto overflow-x-hidden",
             "rounded-lg border border-line bg-popover p-4 text-body text-popover-foreground shadow-lg outline-none",
             "flex flex-col gap-1",
-            "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
+            "transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] origin-[var(--transform-origin)] will-change-[transform,opacity] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:duration-100 data-[ending-style]:ease-in motion-reduce:transition-none",
             className,
           )}
           {...props}
@@ -112,7 +112,7 @@ export function UiSdkMenuItem({
       }}
       className={cn(
         "relative flex w-full cursor-pointer select-none items-center gap-8 rounded-md px-8 py-6 text-label text-primary outline-none transition-colors",
-        "data-[highlighted]:bg-subtle data-[highlighted]:text-primary hover:bg-subtle hover:text-primary",
+        "focus:bg-accent focus:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground",
         destructive &&
           "text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
