@@ -207,6 +207,81 @@ def verify_release_tree_hashes(
     return missing, mismatched, stray_pth
 
 
+def _format_uptime(seconds: float) -> str:
+    total = max(0, int(seconds))
+    days, rem = divmod(total, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+    parts: list[str] = []
+    if days:
+        parts.append(f"{days}d")
+    if hours or days:
+        parts.append(f"{hours}h")
+    if mins or hours or days:
+        parts.append(f"{mins}m")
+    parts.append(f"{secs}s")
+    return " ".join(parts)
+
+
+def _check_server_runtime(install_dir: Path) -> DoctorCheck:
+    """Report running server process uptime/CPU/RAM plus host CPU & memory usage."""
+    try:
+        import psutil
+    except ImportError:
+        return DoctorCheck(
+            name="server_runtime",
+            status="warn",
+            message="psutil not installed; skipping CPU/memory/uptime diagnostics.",
+        )
+
+    sys_cpu = psutil.cpu_percent(interval=0.1)
+    vm = psutil.virtual_memory()
+    sys_summary = (
+        f"Host CPU={sys_cpu:.1f}%, RAM={format_bytes(vm.used)}/{format_bytes(vm.total)} ({vm.percent:.1f}%)"
+    )
+
+    resolved_prefix = os.path.normcase(str(install_dir.resolve())).rstrip("\\/") + os.sep
+    server_procs: list[tuple[int, str, float, int, float]] = []
+    now = datetime.now(UTC).timestamp()
+    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline", "create_time"]):
+        if proc.pid <= 4:
+            continue
+        try:
+            exe = proc.info.get("exe") or ""
+            exe_norm = os.path.normcase(os.path.normpath(exe)) if os.path.isabs(exe) else ""
+            cmdline = " ".join(proc.info.get("cmdline") or [])
+            cmd_norm = os.path.normcase(cmdline)
+            in_install = exe_norm.startswith(resolved_prefix) or (resolved_prefix in cmd_norm)
+            is_server = any(tok in cmd_norm for tok in ("server.app", "granian", "uvicorn", "serve"))
+            if in_install and is_server:
+                rss = int(proc.memory_info().rss)
+                uptime = now - float(proc.info.get("create_time") or now)
+                cpu = proc.cpu_percent(interval=0.0)
+                server_procs.append((proc.pid, str(proc.info.get("name") or ""), uptime, rss, cpu))
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            continue
+
+    if not server_procs:
+        return DoctorCheck(
+            name="server_runtime",
+            status="ok",
+            message=f"No active server process under {install_dir}. {sys_summary}",
+        )
+
+    total_rss = sum(p[3] for p in server_procs)
+    max_uptime = max(p[2] for p in server_procs)
+    total_cpu = sum(p[4] for p in server_procs)
+    pids = ", ".join(str(p[0]) for p in server_procs[:5])
+    return DoctorCheck(
+        name="server_runtime",
+        status="ok",
+        message=(
+            f"Server PID(s)=[{pids}], uptime={_format_uptime(max_uptime)}, "
+            f"CPU={total_cpu:.1f}%, RSS={format_bytes(total_rss)} | {sys_summary}"
+        ),
+    )
+
+
 def _probe_hardlink_support(install_dir: Path) -> DoctorCheck:
     probe_dir = install_dir / "releases" if (install_dir / "releases").is_dir() else install_dir
     if not probe_dir.is_dir():
@@ -780,6 +855,21 @@ def run_update_doctor(
                     message=f"Could not open database at {db_path}: {exc}",
                 )
             )
+
+    # 8b. Manifest version & server runtime (uptime / CPU / memory)
+    if active_manifest is not None:
+        m_ver = str(active_manifest.get("version") or "unknown")
+        m_sha = str(active_manifest.get("git_sha") or "unknown")
+        m_seq = int(active_manifest.get("build_seq") or 0)
+        m_schema = int(active_manifest.get("schema_version") or 0)
+        report.checks.append(
+            DoctorCheck(
+                name="manifest_version",
+                status="ok",
+                message=f"version={m_ver}, git_sha={m_sha}, build_seq={m_seq}, schema_version={m_schema}",
+            )
+        )
+    report.checks.append(_check_server_runtime(resolved_install))
 
     # 9. Live HTTP smoke checks
     if check_live:

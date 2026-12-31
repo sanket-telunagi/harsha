@@ -237,21 +237,79 @@ def format_size(size_bytes: int) -> str:
     return format_bytes(size_bytes)
 
 
+def _frontend_dirty_files(repo_root: Path) -> list[str]:
+    """Return sorted list of modified/untracked files under web/ (excluding web/app/dist/)."""
+    res = subprocess.run(
+        ["git", "status", "--porcelain", "--", "web/", "bun.lock"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    files: list[str] = []
+    for line in res.stdout.splitlines():
+        path = line[3:].strip().replace("\\", "/")
+        if path and not path.startswith("web/app/dist"):
+            files.append(path)
+    return sorted(files)
+
+
+def _write_frontend_build_stamp(repo_root: Path, web_app_dist: Path) -> None:
+    """Record git SHA and dirty web/ files so future builds never skip stale dist/."""
+    import json
+
+    stamp_path = web_app_dist / ".build-info.json"
+    info = {
+        "git_sha": get_git_sha(repo_root),
+        "dirty_files": _frontend_dirty_files(repo_root),
+        "built_at": time.time(),
+    }
+    with contextlib.suppress(OSError):
+        stamp_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+
+
 def _is_frontend_stale(repo_root: Path, index_html: Path) -> bool:
+    import json
+
     dist_mtime = index_html.stat().st_mtime
     for candidate in (
         repo_root / "web" / "app" / "index.html",
         repo_root / "web" / "app" / "vite.config.ts",
+        repo_root / "web" / "app" / "package.json",
+        repo_root / "web" / "app" / "tsconfig.json",
+        repo_root / "web" / "ui" / "package.json",
+        repo_root / "bun.lock",
     ):
         if candidate.is_file() and candidate.stat().st_mtime > dist_mtime:
             return True
-    for src_dir in (repo_root / "web" / "app" / "src", repo_root / "web" / "ui" / "src"):
+    for src_dir in (
+        repo_root / "web" / "app" / "src",
+        repo_root / "web" / "app" / "public",
+        repo_root / "web" / "ui" / "src",
+    ):
         if not src_dir.is_dir():
             continue
         for root, _, files in os.walk(src_dir):
             for name in files:
                 if (Path(root) / name).stat().st_mtime > dist_mtime:
                     return True
+
+    # Also verify git commit & dirty web/ state against the build stamp.
+    stamp_path = index_html.parent / ".build-info.json"
+    if not stamp_path.is_file():
+        return True
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+        current_sha = get_git_sha(repo_root)
+        if str(stamp.get("git_sha") or "") != current_sha:
+            return True
+        if _frontend_dirty_files(repo_root) != sorted(stamp.get("dirty_files") or []):
+            return True
+    except Exception:
+        return True
+
     return False
 
 
@@ -296,6 +354,7 @@ def build_frontend(repo_root: Path, skip_if_exists: bool = False) -> Path:
             f"Expected compiled frontend at {index_html}, but it was not found."
         )
 
+    _write_frontend_build_stamp(repo_root, web_app_dist)
     return web_app_dist
 
 
@@ -2213,6 +2272,7 @@ def run_build(
                 direct_source=True,
                 logger=logger,
             )
+        _save_last_manifest(base_out, resolved_base)
         pk_dur = time.perf_counter() - t_pk
         total_duration = time.perf_counter() - t_start
         print(
@@ -2296,6 +2356,25 @@ def run_build(
     print(f"Total build time: {format_duration(total_duration)}")
     print(f"Artifacts located at: {base_out}\n")
     return 0
+
+
+def _save_last_manifest(base_out: Path, manifest_path: Path) -> None:
+    with contextlib.suppress(OSError):
+        base_out.mkdir(parents=True, exist_ok=True)
+        (base_out / ".last-manifest").write_text(str(manifest_path.resolve()), encoding="utf-8")
+
+
+def _load_last_manifest(base_out: Path) -> Path | None:
+    marker = base_out / ".last-manifest"
+    if not marker.is_file():
+        return None
+    with contextlib.suppress(OSError):
+        raw = marker.read_text(encoding="utf-8").strip()
+        if raw:
+            p = Path(raw)
+            if p.is_file():
+                return p
+    return None
 
 
 def _archive_release_manifest(base_out: Path, rel_manifest: Any) -> Path:
@@ -2560,6 +2639,7 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
 
     # 1. Base manifest
     manifests = _discover_manifests(base_out, target)
+    last_used = _load_last_manifest(base_out)
     base_path: Path | None = args.base
     if base_path is None:
         if not manifests:
@@ -2569,12 +2649,25 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
                 return None
             base_path = Path(raw)
         else:
+            default_idx = 1
+            if last_used is not None:
+                for i, (m_path, _) in enumerate(manifests, 1):
+                    if m_path.resolve() == last_used.resolve():
+                        default_idx = i
+                        break
             print("\nBase manifest (must match the server's active version):")
-            for idx, (_, label) in enumerate(manifests, 1):
-                default_tag = " [default]" if idx == 1 else ""
-                print(f"  [{idx}] {label}{default_tag}")
+            if last_used is not None:
+                print(f"  Last used: {last_used.name}")
+            for idx, (m_path, label) in enumerate(manifests, 1):
+                tags: list[str] = []
+                if last_used is not None and m_path.resolve() == last_used.resolve():
+                    tags.append("last used")
+                if idx == default_idx:
+                    tags.append("default")
+                suffix = f" [{' · '.join(tags)}]" if tags else ""
+                print(f"  [{idx}] {label}{suffix}")
             print("  [0] Enter custom path")
-            choice = input("Select base manifest [1]: ").strip() or "1"
+            choice = input(f"Select base manifest [{default_idx}]: ").strip() or str(default_idx)
             if choice == "0":
                 raw = input("Path to base manifest.json: ").strip()
                 if not raw:
