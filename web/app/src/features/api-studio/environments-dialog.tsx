@@ -1,3 +1,4 @@
+import { randomUUID } from "@/lib/utils";
 import { Eye, EyeOff, Lock, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Environment, EnvironmentVariable } from "./api";
@@ -42,7 +43,7 @@ export function validateEnvironments(environments: Environment[]): string | null
 
 function newEnvironment(index: number): Environment {
   return {
-    id: crypto.randomUUID().replaceAll("-", "").slice(0, 16),
+    id: randomUUID().replaceAll("-", "").slice(0, 16),
     name: index === 0 ? "Development" : `Environment ${index + 1}`,
     color: null,
     variables: [{ key: "baseUrl", value: "", secret: false, enabled: true }],

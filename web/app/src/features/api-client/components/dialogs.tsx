@@ -576,6 +576,7 @@ export function CreateRequestDialog({
                 <Label className="text-[11px] font-medium text-secondary">Collection</Label>
                 <Select
                   value={collectionId}
+                  items={writable.map((c) => ({ value: c.id, label: c.name }))}
                   onValueChange={(id) => {
                     setCollectionId(id);
                     setFolder("");
@@ -598,6 +599,10 @@ export function CreateRequestDialog({
                 <Label className="text-[11px] font-medium text-secondary">Folder</Label>
                 <Select
                   value={folder || "__root"}
+                  items={[
+                    { value: "__root", label: "Root (no folder)" },
+                    ...folders.map((f) => ({ value: f.id, label: f.name })),
+                  ]}
                   onValueChange={(v) => setFolder(v === "__root" ? "" : v)}
                 >
                   <SelectTrigger className="h-30 bg-canvas text-[12px]">
@@ -737,6 +742,7 @@ export function SaveRequestDialog({
                 <Label>Collection</Label>
                 <Select
                   value={collectionId}
+                  items={writable.map((c) => ({ value: c.id, label: c.name }))}
                   onValueChange={(v) => {
                     setCollectionId(v);
                     setFolder("");
@@ -758,6 +764,10 @@ export function SaveRequestDialog({
                 <Label>Folder</Label>
                 <Select
                   value={folder || "__root"}
+                  items={[
+                    { value: "__root", label: "Root (no folder)" },
+                    ...folders.map((f) => ({ value: f.id, label: f.name })),
+                  ]}
                   onValueChange={(v) => setFolder(v === "__root" ? "" : v)}
                 >
                   <SelectTrigger className="h-32 text-caption">
@@ -805,7 +815,15 @@ function SharingSelect({
   disabled?: boolean;
 }) {
   return (
-    <Select value={value} onValueChange={(v) => onChange(v as TeamAccess)}>
+    <Select
+      value={value}
+      items={[
+        { value: "none", label: "Only me" },
+        { value: "read", label: "Team can view" },
+        { value: "write", label: "Team can edit" },
+      ]}
+      onValueChange={(v) => onChange(v as TeamAccess)}
+    >
       <SelectTrigger className="h-36 w-[190px] text-caption font-medium" disabled={disabled}>
         <SelectValue />
       </SelectTrigger>
@@ -853,6 +871,7 @@ export function CollectionSettingsDialog({
   const latestDetailRef = useRef<CollectionDetail | null>(null);
   const lastSavedRef = useRef<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const detailId = detail?.summary.id ?? null;
   useEffect(() => {
@@ -904,11 +923,8 @@ export function CollectionSettingsDialog({
 
   const readOnly = detail?.summary.access === "read";
 
-  const save = async () => {
-    const current = latestDetailRef.current;
-    if (!current || !name.trim()) return;
-    const payload = JSON.stringify({
-      id: current.summary.id,
+  const save = (opts?: { forcePayload?: string }) => {
+    const snapshot = {
       name: name.trim(),
       description: description.trim() || null,
       sharing,
@@ -916,46 +932,86 @@ export function CollectionSettingsDialog({
       route,
       variables: variables.filter((v) => v.key),
       headers: headers.filter((h) => h.key),
-    });
-    if (payload === lastSavedRef.current) return;
-    setSaveStatus("saving");
-    setError(null);
-    try {
-      let next = current;
-      if (!readOnly) {
-        next = await apiClient.updateCollection(current.summary.id, {
-          name: name.trim(),
-          description: description.trim() || null,
-          revision: current.summary.revision,
-          content: {
-            ...current.content,
-            auth,
-            route,
-            variables: variables
-              .filter((v) => v.key)
-              .map((v) => ({ key: v.key, value: v.value, enabled: v.enabled })),
-            headers: headers
-              .filter((h) => h.key)
-              .map((h) => ({ name: h.key, value: h.value, enabled: h.enabled })),
-          },
+    };
+    const task = async () => {
+      const current = latestDetailRef.current;
+      if (!current || !snapshot.name) return;
+      const payload =
+        opts?.forcePayload ??
+        JSON.stringify({
+          id: current.summary.id,
+          ...snapshot,
         });
+      if (payload === lastSavedRef.current) return;
+      setSaveStatus("saving");
+      setError(null);
+      try {
+        let next = current;
+        if (!readOnly) {
+          next = await apiClient.updateCollection(current.summary.id, {
+            name: snapshot.name,
+            description: snapshot.description,
+            revision: current.summary.revision,
+            content: {
+              ...current.content,
+              auth: snapshot.auth,
+              route: snapshot.route,
+              variables: snapshot.variables.map((v) => ({
+                key: v.key,
+                value: v.value,
+                enabled: v.enabled,
+              })),
+              headers: snapshot.headers.map((h) => ({
+                name: h.key,
+                value: h.value,
+                enabled: h.enabled,
+              })),
+            },
+          });
+        }
+        if (current.summary.can_manage && snapshot.sharing !== current.summary.team_access) {
+          const summary = await apiClient.shareCollection(current.summary.id, snapshot.sharing);
+          next = { ...next, summary };
+        }
+        latestDetailRef.current = next;
+        lastSavedRef.current = payload;
+        setSaveStatus("saved");
+        onSaved(next);
+      } catch (err) {
+        setSaveStatus("idle");
+        setError(
+          err instanceof ApiError && err.status === 409
+            ? "Someone else changed this collection. Close and reopen to get the latest version."
+            : errorText(err),
+        );
       }
-      if (current.summary.can_manage && sharing !== current.summary.team_access) {
-        const summary = await apiClient.shareCollection(current.summary.id, sharing);
-        next = { ...next, summary };
-      }
-      latestDetailRef.current = next;
-      lastSavedRef.current = payload;
-      setSaveStatus("saved");
-      onSaved(next);
-    } catch (err) {
-      setSaveStatus("idle");
-      setError(
-        err instanceof ApiError && err.status === 409
-          ? "Someone else changed this collection. Close and reopen to get the latest version."
-          : errorText(err),
-      );
+    };
+    saveQueueRef.current = saveQueueRef.current.then(task, task);
+    return saveQueueRef.current;
+  };
+
+  const handleClose = () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
+    const current = latestDetailRef.current;
+    if (current && name.trim() && (!readOnly || current.summary.can_manage)) {
+      const payload = JSON.stringify({
+        id: current.summary.id,
+        name: name.trim(),
+        description: description.trim() || null,
+        sharing,
+        auth,
+        route,
+        variables: variables.filter((v) => v.key),
+        headers: headers.filter((h) => h.key),
+      });
+      if (payload !== lastSavedRef.current) {
+        void save({ forcePayload: payload });
+      }
+    }
+    onClose();
   };
 
   useEffect(() => {
@@ -976,8 +1032,8 @@ export function CollectionSettingsDialog({
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      void save();
-    }, 500);
+      void save({ forcePayload: payload });
+    }, 300);
     return () => {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
@@ -986,8 +1042,23 @@ export function CollectionSettingsDialog({
     };
   });
 
+  const isDirty = Boolean(
+    latestDetailRef.current &&
+      name.trim() &&
+      JSON.stringify({
+        id: latestDetailRef.current.summary.id,
+        name: name.trim(),
+        description: description.trim() || null,
+        sharing,
+        auth,
+        route,
+        variables: variables.filter((v) => v.key),
+        headers: headers.filter((h) => h.key),
+      }) !== lastSavedRef.current,
+  );
+
   return (
-    <Dialog open={detail !== null} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={detail !== null} onOpenChange={(o) => !o && handleClose()}>
       <DialogContent widthClass="max-w-[720px]" className="h-[min(640px,calc(100vh-64px))]">
         <DialogHeader>
           <DialogTitle>Collection settings</DialogTitle>
@@ -1129,7 +1200,16 @@ export function CollectionSettingsDialog({
               )}
             </span>
           )}
-          <Button variant="outline" size="sm" onClick={onClose}>
+          {isDirty && (!readOnly || detail?.summary.can_manage) && (
+            <Button
+              size="sm"
+              disabled={!name.trim() || saveStatus === "saving"}
+              onClick={() => void save()}
+            >
+              Save
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={handleClose}>
             Close
           </Button>
         </DialogFooter>
@@ -2126,6 +2206,7 @@ export function TransferRequestDialog({
                 <Label>Destination collection</Label>
                 <Select
                   value={targetCollectionId}
+                  items={writable.map((c) => ({ value: c.id, label: c.name }))}
                   onValueChange={(v) => {
                     setTargetCollectionId(v);
                     setFolder("");
@@ -2154,6 +2235,10 @@ export function TransferRequestDialog({
                 <Label>Folder</Label>
                 <Select
                   value={folder || "__root"}
+                  items={[
+                    { value: "__root", label: "Root (no folder)" },
+                    ...folders.map((f) => ({ value: f.id, label: f.name })),
+                  ]}
                   onValueChange={(v) => setFolder(v === "__root" ? "" : v)}
                 >
                   <SelectTrigger className="h-32 text-caption">

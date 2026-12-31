@@ -1,3 +1,4 @@
+import { randomUUID } from "@/lib/utils";
 import YAML from "yaml";
 import type {
   AuthConfig,
@@ -759,7 +760,7 @@ export function exportPostmanEnvironment(
 ) {
   const includeSecrets = options.includeSecrets !== false;
   return {
-    id: env.id || crypto.randomUUID(),
+    id: env.id || randomUUID(),
     name: env.name,
     values: env.variables
       .filter((v) => v.key)

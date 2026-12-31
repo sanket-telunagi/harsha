@@ -1,3 +1,4 @@
+import { randomUUID } from "@/lib/utils";
 import type { Environment, EnvironmentVariable, OperationScripts } from "./api";
 import { isRecord, type OpenApiObject, operationKey } from "./documents";
 
@@ -38,7 +39,7 @@ function list(value: unknown): Json[] {
 }
 
 function newId(): string {
-  return crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+  return randomUUID().replaceAll("-", "").slice(0, 16);
 }
 
 function variables(entries: Json[]): EnvironmentVariable[] {

@@ -1,3 +1,4 @@
+import { randomUUID } from "@/lib/utils";
 import YAML from "yaml";
 import type {
   AuthConfig,
@@ -82,7 +83,7 @@ export function parseHoppscotch(raw: string): ImportResult {
     const requests: ParsedImportRequest[] = [];
 
     function processFolder(f: any, parentId: string | null = null) {
-      const folderId = `fld_${crypto.randomUUID().slice(0, 12)}`;
+      const folderId = `fld_${randomUUID().slice(0, 12)}`;
       folders.push({ id: folderId, name: f.name || "Untitled Folder", parent_id: parentId });
 
       if (Array.isArray(f.requests)) {
@@ -223,7 +224,7 @@ export function parsePostman(raw: string): ImportResult {
     for (const item of items) {
       if (!item) continue;
       if (Array.isArray(item.item)) {
-        const folderId = `fld_${crypto.randomUUID().slice(0, 12)}`;
+        const folderId = `fld_${randomUUID().slice(0, 12)}`;
         folders.push({ id: folderId, name: item.name || "Folder", parent_id: parentId });
         const nextFolderAuth = item.auth ? parsePostmanAuth(item.auth) : folderAuth;
         walkItems(
@@ -544,7 +545,7 @@ export function parseInsomnia(raw: string): ImportResult {
   const folders: FolderItem[] = [];
 
   for (const group of requestGroups) {
-    const ourId = `fld_${crypto.randomUUID().slice(0, 12)}`;
+    const ourId = `fld_${randomUUID().slice(0, 12)}`;
     folderMap.set(group._id, ourId);
   }
 
@@ -744,7 +745,7 @@ export function parseOpenAPI(raw: string): ImportResult {
 
       const tag = op.tags?.[0] || "Default";
       if (!tagFolderMap.has(tag)) {
-        const folderId = `fld_${crypto.randomUUID().slice(0, 12)}`;
+        const folderId = `fld_${randomUUID().slice(0, 12)}`;
         tagFolderMap.set(tag, folderId);
         folders.push({ id: folderId, name: tag, parent_id: null });
       }
@@ -1014,7 +1015,7 @@ export function parseTesterCollection(rawOrJson: string | Record<string, any>): 
   const folders: FolderItem[] = rawFolders
     .filter((f: any) => f && typeof f === "object" && f.name)
     .map((f: any) => ({
-      id: String(f.id || `fld_${crypto.randomUUID().slice(0, 12)}`),
+      id: String(f.id || `fld_${randomUUID().slice(0, 12)}`),
       name: String(f.name),
       parent_id: f.parent_id ? String(f.parent_id) : null,
     }));

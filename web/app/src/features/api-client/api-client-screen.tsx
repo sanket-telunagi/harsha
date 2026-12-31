@@ -55,7 +55,7 @@ import {
 } from "@/components/ui-sdk/tooltip";
 import { getSessionResetGeneration, registerSessionResetHandler } from "@/features/auth/status";
 import { type TunnelsResponse, TunnelWizard, tunnelsApi } from "@/features/tunnels";
-import { cn } from "@/lib/utils";
+import { cn, randomUUID } from "@/lib/utils";
 import { ApiError } from "../../api/client";
 import { AppLayout } from "../../shell/app-layout";
 import { runScript } from "../api-studio/scripts/run";
@@ -1971,7 +1971,7 @@ export function ApiClientScreen() {
           onSubmit: (name) =>
             mutateFolders(collectionId, (folders) => [
               ...folders,
-              { id: `fld_${crypto.randomUUID().slice(0, 12)}`, name, parent_id: null },
+              { id: `fld_${randomUUID().slice(0, 12)}`, name, parent_id: null },
             ]),
         }),
       renameFolder: (collectionId, folder) =>
@@ -3030,6 +3030,7 @@ export function ApiClientScreen() {
           onOpenTunnelWizard={handleOpenTunnelWizard}
           onClose={() => setSettingsDetail(null)}
           onSaved={(detail) => {
+            detailsRef.current = { ...detailsRef.current, [detail.summary.id]: detail };
             setDetails((prev) => ({ ...prev, [detail.summary.id]: detail }));
             setCollections(
               (prev) => prev?.map((c) => (c.id === detail.summary.id ? detail.summary : c)) ?? prev,

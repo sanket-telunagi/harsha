@@ -1286,6 +1286,10 @@ function VariablesEditor({
           <span className="text-label-small font-medium text-secondary">Active Environment:</span>
           <Select
             value={activeEnvId ?? "none"}
+            items={[
+              { value: "none", label: "No environment" },
+              ...(environments?.map((e) => ({ value: e.id, label: e.name })) ?? []),
+            ]}
             onValueChange={(v) => onSelectEnvironment?.(v === "none" ? null : v)}
           >
             <SelectTrigger className="h-24 w-180 border-line bg-canvas text-caption">
@@ -2115,11 +2119,19 @@ export function AuthEditor({
   const [showPassword, setShowPassword] = useState(false);
   const set = (p: Partial<AuthConfig>) => onChange({ ...auth, ...p });
   const types = allowInherit ? AUTH_TYPES : AUTH_TYPES.filter((t) => t.value !== "inherit");
+  const typeItems = useMemo(
+    () => types.map((t) => ({ value: t.value, label: t.label })),
+    [types],
+  );
   return (
     <div className="flex max-w-520 flex-col gap-12">
       <div className="flex flex-col gap-4">
         <Label>Type</Label>
-        <Select value={auth.type} onValueChange={(v) => set({ type: v as AuthType })}>
+        <Select
+          value={auth.type}
+          items={typeItems}
+          onValueChange={(v) => set({ type: v as AuthType })}
+        >
           <SelectTrigger className="h-30 w-240 text-caption" disabled={readOnly}>
             <SelectValue />
           </SelectTrigger>
@@ -2210,6 +2222,10 @@ export function AuthEditor({
           <Field label="Add to">
             <Select
               value={auth.add_to ?? "header"}
+              items={[
+                { value: "header", label: "Header" },
+                { value: "query", label: "Query param" },
+              ]}
               onValueChange={(v) => set({ add_to: v as "header" | "query" })}
             >
               <SelectTrigger className="h-30 w-160 text-caption" disabled={readOnly}>
@@ -2264,11 +2280,30 @@ export function RouteEditor({
   }, [tunnelOptions]);
   const inheritedValue = useMemo(() => routeConfigToValue(inheritedRoute), [inheritedRoute]);
   const selectValue = value === "inherit" && !allowInherit ? "direct" : value;
+  const selectItems = useMemo(
+    () => [
+      ...(allowInherit
+        ? [
+            {
+              value: "inherit",
+              label: `Inherit from collection (${shortRouteLabel(inheritedValue, tunnelOptions)})`,
+            },
+          ]
+        : []),
+      { value: "direct", label: "No proxy (Direct server egress)" },
+      ...tunnelOptions.map((o) => ({ value: o.value, label: o.label })),
+      ...(onOpenTunnelWizard
+        ? [{ value: "__add_tunnel__", label: "Configure Tunnels & Proxies..." }]
+        : []),
+    ],
+    [allowInherit, inheritedValue, tunnelOptions, onOpenTunnelWizard],
+  );
 
   return (
     <div className="flex flex-col gap-6">
       <Select
         value={selectValue}
+        items={selectItems}
         disabled={readOnly}
         onValueChange={(next) => {
           if (next === "__add_tunnel__") {
@@ -2380,6 +2415,13 @@ function SettingsEditor({
             Inherited from collection “{activeCollection.summary.name}”
           </span>
         )}
+        {!resolved.inherited &&
+          activeCollection &&
+          routeConfigToValue(activeCollection.content.route) !== "direct" && (
+            <span className="mt-2 inline-flex w-fit items-center gap-4 rounded bg-action/10 px-6 py-2 text-[11px] font-medium text-action">
+              Overriding collection route ({shortRouteLabel(routeConfigToValue(activeCollection.content.route), tunnelOptions)})
+            </span>
+          )}
       </Field>
       {sendingHint}
     </div>

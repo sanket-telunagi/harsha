@@ -1,3 +1,4 @@
+import { randomUUID } from "@/lib/utils";
 import { ApiError } from "../../../api/client";
 import type { RunScriptOptions } from "../../api-studio/scripts/run";
 import type {
@@ -546,7 +547,7 @@ async function executeRequestOnce(
 ): Promise<CollectionRunResult> {
   const started = performance.now();
   const startedAtOffsetMs = Math.max(0, Math.round(started - runStartedAt));
-  const id = `${iteration}-${request.id}-${attempt}-${crypto.randomUUID().slice(0, 6)}`;
+  const id = `${iteration}-${request.id}-${attempt}-${randomUUID().slice(0, 6)}`;
   const scriptTimeout = options.scriptTimeoutMs ?? COLLECTION_SCRIPT_TIMEOUT_MS;
   const persistResponses = options.persistResponses ?? true;
   let detail: RequestDetail | null = null;

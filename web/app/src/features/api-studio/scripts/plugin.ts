@@ -1,3 +1,4 @@
+import { randomUUID } from "@/lib/utils";
 import type { ApiReferencePlugin } from "@scalar/types/api-reference";
 import type { OperationScripts, PreRequestFailure } from "../api";
 import { operationKey } from "../documents";
@@ -98,7 +99,7 @@ export function createScriptsPlugin(host: ScriptHost): ApiReferencePlugin {
     input: Omit<ScriptInput, "phase" | "requestName">,
   ) => {
     const output = await runScript({ ...input, phase, requestName: operation });
-    host.record({ id: crypto.randomUUID(), at: Date.now(), operation, phase, output });
+    host.record({ id: randomUUID(), at: Date.now(), operation, phase, output });
     return output;
   };
 
@@ -112,7 +113,7 @@ export function createScriptsPlugin(host: ScriptHost): ApiReferencePlugin {
         builder.headers.set(OPERATION_HEADER, operationKey(builder.method, builder.path.raw));
         const scripts = host.scriptsFor(builder.method, builder.path.raw);
         if (!scripts?.preRequest.trim() && !scripts?.postResponse.trim()) return;
-        const runId = crypto.randomUUID();
+        const runId = randomUUID();
         builder.headers.set(RUN_HEADER, runId);
         const operation = label(builder.method, builder.path.raw);
 

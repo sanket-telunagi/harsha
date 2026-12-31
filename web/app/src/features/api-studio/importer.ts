@@ -1,3 +1,4 @@
+import { randomUUID } from "@/lib/utils";
 import { post } from "../../api/client";
 import {
   type Environment,
@@ -26,7 +27,7 @@ export interface ImportResult {
 }
 
 function newId(): string {
-  return crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+  return randomUUID().replaceAll("-", "").slice(0, 16);
 }
 
 function scalarEnvironments(doc: Record<string, unknown>): Environment[] {

@@ -120,7 +120,7 @@ export function CollectionRunnerDialog({
     resetOnCollectionChange: false,
   });
 
-  const { resetSelectionForCollection, stop } = runner;
+  const { resetSelectionForCollection } = runner;
 
   useEffect(() => {
     if (!open || !collection) return;
@@ -139,12 +139,7 @@ export function CollectionRunnerDialog({
     [runner.results],
   );
 
-  useEffect(() => {
-    if (!open) stop();
-  }, [open, stop]);
-
   const handleClose = () => {
-    stop();
     onClose();
   };
 
@@ -186,40 +181,52 @@ export function CollectionRunnerDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => (!next ? handleClose() : undefined)}>
-      <DialogContent className="flex max-h-[90vh] max-w-[1160px] flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="border-b border-line px-16 py-10">
-          <div className="flex items-center justify-between gap-12 pr-20">
+      <DialogContent
+        widthClass={selectedResult ? "max-w-[1280px]" : "max-w-[1080px]"}
+        className="flex h-[min(88vh,820px)] max-h-[90vh] flex-col gap-0 overflow-hidden p-0"
+      >
+        <DialogHeader className="shrink-0 border-b border-line bg-canvas px-16 py-12">
+          <div className="flex items-center justify-between gap-12 pr-28">
             <div className="min-w-0">
               <DialogTitle className="flex items-center gap-8 text-[14px] font-semibold">
-                <Zap className="size-14 text-action" />
+                <Zap className="size-14 shrink-0 text-action" />
                 <span className="truncate">
                   {collection ? collection.summary.name : "Collection Runner"}
                 </span>
-                <span className="font-normal text-secondary">· Runner</span>
+                <span className="shrink-0 font-normal text-secondary">· Runner</span>
               </DialogTitle>
               <DialogDescription className="sr-only">
                 Execute collection requests in parallel with retries, delays, and inspection.
               </DialogDescription>
             </div>
-            {runner.running && (
-              <div className="flex items-center gap-6 rounded-full border border-line bg-subtle/40 px-10 py-3 font-mono text-[11px] text-secondary tabular-nums">
-                <span className="size-6 rounded-full bg-emerald-500 animate-pulse" />
-                {runner.paused ? "Paused" : `${runner.requestsPerSec} req/s`} · {runner.progressPct}
-                %
-              </div>
-            )}
+            <div className="flex shrink-0 items-center gap-8">
+              {runner.activeRunsCount > 1 && (
+                <div className="rounded-full border border-action/30 bg-action/10 px-10 py-3 font-mono text-[11px] font-medium text-action tabular-nums">
+                  {runner.activeRunsCount} active
+                </div>
+              )}
+              {runner.running && (
+                <div className="flex items-center gap-6 rounded-full border border-line bg-subtle/40 px-10 py-3 font-mono text-[11px] text-secondary tabular-nums">
+                  <span className="size-6 rounded-full bg-emerald-500 animate-pulse" />
+                  {runner.paused ? "Paused" : `${runner.requestsPerSec} req/s`} · {runner.progressPct}
+                  %
+                </div>
+              )}
+            </div>
           </div>
         </DialogHeader>
 
         <div
           ref={setDialogContainer}
           className={cn(
-            "grid min-h-0 flex-1 grid-cols-1 divide-y divide-line md:divide-x md:divide-y-0",
-            selectedResult ? "md:grid-cols-[310px_1fr_380px]" : "md:grid-cols-[330px_1fr]",
+            "grid min-h-0 min-w-0 flex-1 grid-cols-1 divide-y divide-line overflow-hidden md:divide-x md:divide-y-0",
+            selectedResult
+              ? "md:grid-cols-[280px_minmax(0,1fr)_380px]"
+              : "md:grid-cols-[310px_minmax(0,1fr)]",
           )}
         >
           {/* Left Configuration Rail */}
-          <div className="flex min-h-0 flex-col gap-10 overflow-y-auto bg-canvas/50 p-12 [scrollbar-width:thin]">
+          <div className="flex min-h-0 min-w-0 flex-col gap-10 overflow-y-auto overflow-x-hidden bg-canvas/50 p-12 [scrollbar-width:thin]">
             {/* Execution Mode */}
             <div className="grid grid-cols-3 gap-3 rounded-control border border-line/70 bg-subtle/30 p-2">
               {DIALOG_MODES.map((m) => {
@@ -643,8 +650,8 @@ export function CollectionRunnerDialog({
           </div>
 
           {/* Center Execution & Results Stream */}
-          <div className="flex min-h-0 flex-col bg-canvas">
-            <div className="flex flex-wrap items-center justify-between gap-10 border-b border-line px-14 py-8">
+          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-10 border-b border-line px-14 py-8">
               <div className="flex flex-wrap items-center gap-12 text-caption">
                 <div>
                   <span className="text-secondary">Scheduled </span>
@@ -727,7 +734,7 @@ export function CollectionRunnerDialog({
             </div>
 
             {runner.runs.length > 0 && (
-              <div className="flex items-center gap-6 overflow-x-auto border-b border-line/70 bg-subtle/15 px-14 py-5 [scrollbar-width:thin]">
+              <div className="flex shrink-0 items-center gap-6 overflow-x-auto border-b border-line/70 bg-subtle/15 px-14 py-5 [scrollbar-width:thin]">
                 <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-secondary">
                   Runs ({runner.runs.length})
                 </span>
@@ -753,9 +760,11 @@ export function CollectionRunnerDialog({
                           "size-6 shrink-0 rounded-full",
                           job.running
                             ? "animate-pulse bg-action"
-                            : job.summary.failed > 0
-                              ? "bg-rose-500"
-                              : "bg-emerald-500",
+                            : job.status === "stopped"
+                              ? "bg-amber-500"
+                              : job.status === "failed" || job.summary.failed > 0
+                                ? "bg-rose-500"
+                                : "bg-emerald-500",
                         )}
                       />
                       <span className="max-w-[160px] truncate">{job.label}</span>
@@ -769,7 +778,7 @@ export function CollectionRunnerDialog({
             )}
 
             {runner.hasOlderOnServer && (
-              <div className="flex flex-wrap items-center justify-between gap-8 border-b border-line/70 bg-subtle/20 px-14 py-5 text-[11px] text-secondary">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-8 border-b border-line/70 bg-subtle/20 px-14 py-5 text-[11px] text-secondary">
                 <span className="font-mono tabular-nums">
                   Showing latest {runner.results.length} of {runner.completedCount} requests · All
                   persisted on server
@@ -798,7 +807,7 @@ export function CollectionRunnerDialog({
             )}
 
             {(runner.running || runner.totalScheduled > 0) && (
-              <div className="border-b border-line px-14 py-6">
+              <div className="shrink-0 border-b border-line px-14 py-6">
                 <div className="mb-4 flex items-center justify-between text-[11px] text-secondary">
                   <span>
                     {runner.running
@@ -878,7 +887,8 @@ export function CollectionRunnerDialog({
                 className="min-h-0 flex-1 overflow-y-auto p-12 [scrollbar-width:thin]"
               >
                 {runner.summary.requests.length > 0 && (
-                  <div className="mb-12 overflow-hidden rounded-control border border-line/80 bg-canvas">
+                  <div className="mb-12 overflow-x-auto rounded-control border border-line/80 bg-canvas [scrollbar-width:thin]">
+                    <div className="min-w-[460px]">
                     <div className="grid grid-cols-[1fr_54px_54px_54px_70px_70px] gap-6 border-b border-line/70 bg-subtle/30 px-10 py-5 text-[11px] font-medium text-secondary">
                       <span>Endpoint</span>
                       <span className="text-right">Runs</span>
@@ -931,6 +941,7 @@ export function CollectionRunnerDialog({
                         </div>
                       ))}
                     </div>
+                    </div>
                   </div>
                 )}
 
@@ -974,7 +985,7 @@ export function CollectionRunnerDialog({
 
           {/* Right Split Inspector Pane (Postman-style) */}
           {selectedResult && (
-            <div className="flex min-h-0 flex-col bg-canvas">
+            <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
               <div className="flex shrink-0 items-center justify-between gap-8 border-b border-line px-10 py-8">
                 <div className="min-w-0">
                   <div className="flex items-center gap-6 text-caption font-medium text-primary">

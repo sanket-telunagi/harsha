@@ -1,4 +1,5 @@
-﻿import type { Environment, OperationScripts } from "./api";
+﻿import { randomUUID } from "@/lib/utils";
+import type { Environment, OperationScripts } from "./api";
 import { isRecord, type OpenApiObject, operationKey } from "./documents";
 
 /**
@@ -148,7 +149,7 @@ export function exportPostmanCollection(
 
   return {
     info: {
-      _postman_id: crypto.randomUUID(),
+      _postman_id: randomUUID(),
       name: title,
       schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
       description,

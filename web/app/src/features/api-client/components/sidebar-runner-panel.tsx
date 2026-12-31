@@ -212,7 +212,6 @@ export function SidebarRunnerPanel({
           <UiSdkSelect
             value={selectedCollectionId}
             items={collectionItems}
-            disabled={runner.running}
             onValueChange={setSelectedCollectionId}
           >
             <UiSdkSelectTrigger
@@ -830,9 +829,11 @@ export function SidebarRunnerPanel({
                         "size-5 shrink-0 rounded-full",
                         job.running
                           ? "animate-pulse bg-action"
-                          : job.summary.failed > 0
-                            ? "bg-rose-500"
-                            : "bg-emerald-500",
+                          : job.status === "stopped"
+                            ? "bg-amber-500"
+                            : job.status === "failed" || job.summary.failed > 0
+                              ? "bg-rose-500"
+                              : "bg-emerald-500",
                       )}
                     />
                     <span className="max-w-[110px] truncate">{job.label}</span>
@@ -920,6 +921,16 @@ export function SidebarRunnerPanel({
             >
               <Square className="size-11 fill-current" />
               Stop
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={!activeCollection || runner.selectedRequests.length === 0}
+              onClick={handleStart}
+              title="Launch another concurrent run in parallel"
+              className="h-28 gap-5 px-8 text-caption"
+            >
+              <Play className="size-11" />+ Run
             </Button>
           </>
         ) : (

@@ -610,6 +610,7 @@ export function useCollectionRunner({
       activeEnvironmentId,
       sessionVariables,
       environmentVariables,
+      defaultConfirmScriptTrust,
       onCommitVariables,
     ],
   );
