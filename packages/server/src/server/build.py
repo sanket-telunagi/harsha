@@ -2278,7 +2278,7 @@ def run_build(
                 direct_source=True,
                 logger=logger,
             )
-        _save_last_manifest(base_out, resolved_base)
+        _save_last_manifest(base_out, resolved_base, target_manifest=archived_manifest)
         pk_dur = time.perf_counter() - t_pk
         total_duration = time.perf_counter() - t_start
         print(
@@ -2364,23 +2364,46 @@ def run_build(
     return 0
 
 
-def _save_last_manifest(base_out: Path, manifest_path: Path) -> None:
+def _save_last_manifest(
+    base_out: Path,
+    base_manifest: Path,
+    *,
+    target_manifest: Path | None = None,
+) -> None:
+    import json
+
     with contextlib.suppress(OSError):
         base_out.mkdir(parents=True, exist_ok=True)
-        (base_out / ".last-manifest").write_text(str(manifest_path.resolve()), encoding="utf-8")
+        payload = {
+            "last_base": str(base_manifest.resolve()),
+            "last_target": str(target_manifest.resolve()) if target_manifest is not None else "",
+        }
+        (base_out / ".last-manifest.json").write_text(
+            json.dumps(payload, indent=2), encoding="utf-8"
+        )
 
 
-def _load_last_manifest(base_out: Path) -> Path | None:
-    marker = base_out / ".last-manifest"
-    if not marker.is_file():
-        return None
-    with contextlib.suppress(OSError):
-        raw = marker.read_text(encoding="utf-8").strip()
-        if raw:
-            p = Path(raw)
-            if p.is_file():
-                return p
-    return None
+def _load_last_manifests(base_out: Path) -> tuple[Path | None, Path | None]:
+    """Return `(last_base, last_target)` from `.last-manifest.json` (or legacy `.last-manifest`)."""
+    import json
+
+    json_marker = base_out / ".last-manifest.json"
+    if json_marker.is_file():
+        with contextlib.suppress(Exception):
+            data = json.loads(json_marker.read_text(encoding="utf-8"))
+            lb_raw = str(data.get("last_base") or "").strip()
+            lt_raw = str(data.get("last_target") or "").strip()
+            lb = Path(lb_raw) if lb_raw and Path(lb_raw).is_file() else None
+            lt = Path(lt_raw) if lt_raw and Path(lt_raw).is_file() else None
+            return lb, lt
+
+    legacy = base_out / ".last-manifest"
+    if legacy.is_file():
+        with contextlib.suppress(OSError):
+            raw = legacy.read_text(encoding="utf-8").strip()
+            if raw and Path(raw).is_file():
+                return Path(raw), None
+    return None, None
 
 
 def _archive_release_manifest(base_out: Path, rel_manifest: Any) -> Path:
@@ -2670,7 +2693,8 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
 
     # 1. Base manifest
     manifests = _discover_manifests(base_out, target)
-    last_used = _load_last_manifest(base_out)
+    last_base, last_target = _load_last_manifests(base_out)
+    preferred = last_target or last_base
     base_path: Path | None = args.base
     if base_path is None:
         if not manifests:
@@ -2681,20 +2705,25 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
             base_path = Path(raw)
         else:
             default_idx = 1
-            if last_used is not None:
+            if preferred is not None:
                 for i, (m_path, _) in enumerate(manifests, 1):
-                    if m_path.resolve() == last_used.resolve():
+                    if m_path.resolve() == preferred.resolve():
                         default_idx = i
                         break
             print("\nBase manifest (must match the server's active version):")
-            if last_used is not None:
-                print(f"  Hint: last used base manifest was {last_used.name}")
+            if last_target is not None or last_base is not None:
+                if last_target is not None:
+                    print(f"  Hint: last target built = {last_target.name}  (use if ALREADY deployed to server)")
+                if last_base is not None:
+                    print(f"  Hint: last base used    = {last_base.name}  (use if NOT deployed yet)")
             else:
-                print("  Hint: no last-used base manifest recorded yet (saved automatically after this patch)")
+                print("  Hint: no previous patch recorded yet (last target & base will be saved after this patch)")
             for idx, (m_path, label) in enumerate(manifests, 1):
                 tags: list[str] = []
-                if last_used is not None and m_path.resolve() == last_used.resolve():
-                    tags.append("last used")
+                if last_target is not None and m_path.resolve() == last_target.resolve():
+                    tags.append("last target")
+                if last_base is not None and m_path.resolve() == last_base.resolve():
+                    tags.append("last base")
                 if idx == default_idx:
                     tags.append("default")
                 suffix = f" [{' · '.join(tags)}]" if tags else ""
