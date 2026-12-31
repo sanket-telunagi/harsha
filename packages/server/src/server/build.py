@@ -2172,10 +2172,16 @@ def run_build(
             direct_source=True,
         )
         mf_dur = time.perf_counter() - t_mf
+        archived_manifest = _archive_release_manifest(base_out, rel_manifest)
+        print(f"[OK] Archived release manifest: {archived_manifest}")
         if manifest_out is not None:
             manifest_out.parent.mkdir(parents=True, exist_ok=True)
             manifest_out.write_bytes(rel_manifest.to_bytes())
             print(f"[OK] Wrote release manifest: {manifest_out}")
+
+        resolved_base = _resolve_base_manifest(base_manifest, base_out, target)
+        if resolved_base is None:
+            raise RuntimeError("--patch requires --base <release-manifest.json>.")
 
         t_pk = time.perf_counter()
         out_patch = patch_out or (
@@ -2184,7 +2190,7 @@ def run_build(
         )
         with UpdateLogger(verbose=verbose) as logger:
             create_patch(
-                base_manifest_path=base_manifest,
+                base_manifest_path=resolved_base,
                 target_dir=repo_root,
                 out_path=out_patch,
                 repo_root=repo_root,
@@ -2238,13 +2244,16 @@ def run_build(
         )
         write_release_info(tgt_out, rel_manifest)
         (tgt_out / "manifest.json").write_bytes(rel_manifest.to_bytes())
+        archived_manifest = _archive_release_manifest(base_out, rel_manifest)
+        print(f"[OK] Archived release manifest: {archived_manifest}")
         if manifest_out is not None and len(targets_to_build) == 1:
             manifest_out.parent.mkdir(parents=True, exist_ok=True)
             manifest_out.write_bytes(rel_manifest.to_bytes())
             print(f"[OK] Wrote release manifest: {manifest_out}")
 
         if patch:
-            if base_manifest is None:
+            resolved_base = _resolve_base_manifest(base_manifest, base_out, tgt)
+            if resolved_base is None:
                 raise RuntimeError("--patch requires --base <release-manifest.json>.")
             out_patch = patch_out or (
                 base_out
@@ -2252,7 +2261,7 @@ def run_build(
             )
             with UpdateLogger(verbose=verbose) as logger:
                 create_patch(
-                    base_manifest_path=base_manifest,
+                    base_manifest_path=resolved_base,
                     target_dir=tgt_out,
                     out_path=out_patch,
                     repo_root=repo_root,
@@ -2279,6 +2288,38 @@ def run_build(
     return 0
 
 
+def _archive_release_manifest(base_out: Path, rel_manifest: Any) -> Path:
+    """Persist every built manifest under target/release/manifests/ by version+SHA."""
+    archive_dir = base_out / "manifests"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = archive_dir / f"manifest-{rel_manifest.version}.json"
+    archive_path.write_bytes(rel_manifest.to_bytes())
+    return archive_path
+
+
+def _resolve_base_manifest(
+    base_manifest: Path | None, base_out: Path, target: str
+) -> Path | None:
+    """Return base_manifest if present, else fall back to latest archived or target manifest."""
+    if base_manifest is not None and base_manifest.is_file():
+        return base_manifest
+    archive_dir = base_out / "manifests"
+    if archive_dir.is_dir():
+        archived = sorted(
+            archive_dir.glob("manifest-*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if archived:
+            print(f"[INFO] Falling back to archived base manifest: {archived[0]}")
+            return archived[0]
+    fallback = base_out / target / "manifest.json"
+    if fallback.is_file():
+        print(f"[INFO] Falling back to target base manifest: {fallback}")
+        return fallback
+    return base_manifest
+
+
 def _print_examples() -> None:
     """Print copy-pasteable PowerShell build, patch, and update commands resolved to the current directory."""
     cwd = Path.cwd()
@@ -2291,6 +2332,7 @@ def _print_examples() -> None:
     target_dir = "windows-direct" if sys.platform == "win32" else "linux-systemd"
     git_sha = get_git_sha(repo_root)
     manifest_rel = Path("target") / "release" / target_dir / "manifest.json"
+    manifest_next_rel = Path("target") / "release" / target_dir / f"manifest-{__version__}+{git_sha}.json"
     key_rel = Path("target") / "release" / "keys" / "release-priv.pem"
     trust_rel = Path("target") / "release" / "keys" / "trusted-keys.json"
     patch_rel = Path("target") / "release" / "patches" / f"harsha-patch-{__version__}-{git_sha}.tpatch"
@@ -2314,11 +2356,12 @@ Run from the repo root in PowerShell (paths below are relative to the current di
        --key-id harsha-release-2026-01
 
 3) Build a signed delta .tpatch (normal update, ~1-3 MB)
-   Diffs BLAKE3 hashes against the base manifest and packs only added/modified files.
+   First check the server's active version with: .\\tester.exe update status --dir $env:TESTER_DATA_DIR
+   Pass the matching base manifest, and archive --manifest-out by version+SHA.
    uv run build --release --target {target_dir} --format portable `
        --patch `
        --base .\\{manifest_rel} `
-       --manifest-out .\\target\\release\\{target_dir}\\manifest-{__version__}.json `
+       --manifest-out .\\{manifest_next_rel} `
        --out .\\{patch_rel} `
        --signing-key .\\{key_rel} `
        --key-id harsha-release-2026-01 -v
