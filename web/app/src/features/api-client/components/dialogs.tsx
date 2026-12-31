@@ -1095,7 +1095,7 @@ export function CollectionSettingsDialog({
           </TabsList>
           <TabsContent
             value="general"
-            className="flex min-h-0 flex-1 flex-col gap-12 overflow-y-auto overflow-x-hidden scrollbar-minimal pt-12"
+            className="flex min-h-0 flex-1 flex-col gap-12 overflow-y-auto overflow-x-hidden scrollbar-minimal px-4 pb-4 pt-12"
           >
             <div className="flex flex-col gap-4">
               <Label htmlFor="col-name">Name</Label>
@@ -1133,7 +1133,7 @@ export function CollectionSettingsDialog({
           </TabsContent>
           <TabsContent
             value="variables"
-            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal px-4 pb-4 pt-4"
           >
             <KvSection
               title="Collection Variables"
@@ -1149,7 +1149,7 @@ export function CollectionSettingsDialog({
           </TabsContent>
           <TabsContent
             value="headers"
-            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal px-4 pb-4 pt-4"
           >
             <KvSection
               title="Collection Headers"
@@ -1165,7 +1165,7 @@ export function CollectionSettingsDialog({
           </TabsContent>
           <TabsContent
             value="auth"
-            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal px-4 pb-4 pt-4"
           >
             <AuthEditor
               auth={auth}
@@ -1180,7 +1180,7 @@ export function CollectionSettingsDialog({
           </TabsContent>
           <TabsContent
             value="routing"
-            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal pt-12"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-minimal px-4 pb-4 pt-12"
           >
             <div className="flex flex-col gap-8">
               <Label>Default Proxy / Tunnel</Label>
