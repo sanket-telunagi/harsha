@@ -2778,8 +2778,15 @@ Run from the repo root in PowerShell (paths below are relative to the current di
    .\\tester.exe update status   --dir $env:TESTER_DATA_DIR -v
    .\\tester.exe update rollback --dir $env:TESTER_DATA_DIR -v
 
-8) Clean build output directories (target\\ and build\\)
-   uv run build --clean
+8) Smart cleanup (removes stale artifacts and reports freed disk space)
+   uv run build --clean patches --keep 3    # delete older .tpatch files, keep 3 newest
+   uv run build --clean manifests --keep 5  # delete older archived manifests, keep 5 newest
+   uv run build --clean builds              # delete compiled outputs, keep keys/, manifests/, patches/
+   uv run build --clean                     # delete all of target/ and build/
+
+9) Commit-range patch (auto-matches base manifest by SHA & skips Vite if no web/ changes)
+   uv run build --range {git_sha}~5..HEAD --signing-key .\\{key_rel}   # build patch for commit range A..B
+   uv run build --from {git_sha}~5 --to HEAD --signing-key .\\{key_rel} # same using --from / --to flags
 """.strip()
     )
 
