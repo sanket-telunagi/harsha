@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Button, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { DialogPortalContainerContext } from "@/components/ui/dialog";
 import {
   SelectContent,
   SelectGroup,
@@ -29,6 +30,8 @@ export function DialogShell({
   width?: string;
   children: ReactNode;
 }) {
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+
   return (
     <ModalOverlay
       isOpen={isOpen}
@@ -36,35 +39,38 @@ export function DialogShell({
       isDismissable
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/75 px-16 py-24 backdrop-blur-sm"
     >
-      <Modal className={`max-h-full w-full overflow-y-auto outline-none ${width}`}>
-        <Dialog className="rounded-xl border border-border bg-canvas p-24 shadow-2xl outline-none">
-          {({ close }) => (
-            <>
-              <div className="flex items-start justify-between gap-16 border-b border-line/60 pb-16">
-                <div className="min-w-0">
-                  <Heading
-                    slot="title"
-                    className="text-lg font-semibold leading-none tracking-tight text-primary"
+      <DialogPortalContainerContext.Provider value={portalContainer}>
+        <Modal className={`max-h-full w-full overflow-y-auto outline-none ${width}`}>
+          <Dialog className="rounded-xl border border-border bg-canvas p-24 shadow-2xl outline-none">
+            {({ close }) => (
+              <>
+                <div className="flex items-start justify-between gap-16 border-b border-line/60 pb-16">
+                  <div className="min-w-0">
+                    <Heading
+                      slot="title"
+                      className="text-lg font-semibold leading-none tracking-tight text-primary"
+                    >
+                      {title}
+                    </Heading>
+                    {description && (
+                      <p className="mt-6 text-sm text-secondary leading-normal">{description}</p>
+                    )}
+                  </div>
+                  <Button
+                    onPress={close}
+                    aria-label="Close dialog"
+                    className="inline-flex size-28 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-subtle hover:text-primary focus-visible:outline-2 focus-visible:outline-line-focus cursor-pointer"
                   >
-                    {title}
-                  </Heading>
-                  {description && (
-                    <p className="mt-6 text-sm text-secondary leading-normal">{description}</p>
-                  )}
+                    <X aria-hidden="true" className="size-16" />
+                  </Button>
                 </div>
-                <Button
-                  onPress={close}
-                  aria-label="Close dialog"
-                  className="inline-flex size-28 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-subtle hover:text-primary focus-visible:outline-2 focus-visible:outline-line-focus cursor-pointer"
-                >
-                  <X aria-hidden="true" className="size-16" />
-                </Button>
-              </div>
-              <div className="mt-20">{children}</div>
-            </>
-          )}
-        </Dialog>
-      </Modal>
+                <div className="mt-20">{children}</div>
+              </>
+            )}
+          </Dialog>
+          <div ref={setPortalContainer} />
+        </Modal>
+      </DialogPortalContainerContext.Provider>
     </ModalOverlay>
   );
 }
@@ -81,13 +87,13 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is nested as children
-    <label className="flex flex-col gap-6">
+    // biome-ignore lint/a11y/useSemanticElements: groups label with custom non-native controls like Select
+    <div role="group" className="flex flex-col gap-6">
       <span className="text-label text-primary">{label}</span>
       {children}
       {hint && !error && <span className="text-caption text-secondary">{hint}</span>}
       {error && <span className="text-caption text-error">{error}</span>}
-    </label>
+    </div>
   );
 }
 

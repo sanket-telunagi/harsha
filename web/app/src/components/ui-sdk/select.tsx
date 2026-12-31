@@ -4,6 +4,18 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useDialogPortalContainer } from "../ui/dialog";
 
+const EMPTY_SELECT_VALUE = "__harsha_empty_select__";
+
+const UiSdkSelectMetaContext = React.createContext<{
+  hasEmptyItem: boolean;
+  fallbackContainer: HTMLElement | null;
+  setTriggerEl: (el: HTMLElement | null) => void;
+}>({
+  hasEmptyItem: false,
+  fallbackContainer: null,
+  setTriggerEl: () => {},
+});
+
 export interface UiSdkSelectOption {
   value: string;
   label: string;
@@ -36,30 +48,53 @@ export function UiSdkSelect({
   items,
   children,
 }: UiSdkSelectProps) {
-  const mappedItems = React.useMemo(
-    () => items?.map((item) => ({ value: item.value, label: item.label, disabled: item.disabled })),
+  const [fallbackContainer, setFallbackContainer] = React.useState<HTMLElement | null>(null);
+  const setTriggerEl = React.useCallback((el: HTMLElement | null) => {
+    const dialog = el?.closest<HTMLElement>("[role='dialog']") ?? null;
+    setFallbackContainer((prev) => (prev === dialog ? prev : dialog));
+  }, []);
+
+  const hasEmptyItem = React.useMemo(
+    () => Boolean(items?.some((item) => item.value === "")),
     [items],
   );
 
-  const normalizedValue = value === "" ? null : value;
-  const normalizedDefault = defaultValue === "" ? null : defaultValue;
+  const mappedItems = React.useMemo(
+    () =>
+      items?.map((item) => ({
+        value: item.value === "" ? EMPTY_SELECT_VALUE : item.value,
+        label: item.label,
+        disabled: item.disabled,
+      })),
+    [items],
+  );
+
+  const normalize = (v: string | null | undefined) =>
+    v === "" ? (hasEmptyItem ? EMPTY_SELECT_VALUE : null) : v;
+
+  const normalizedValue = normalize(value);
+  const normalizedDefault = normalize(defaultValue);
 
   return (
-    <BaseSelect.Root
-      value={normalizedValue}
-      defaultValue={normalizedDefault}
-      onValueChange={(next) => {
-        if (next !== null && next !== undefined) onValueChange?.(String(next));
-      }}
-      open={open}
-      defaultOpen={defaultOpen}
-      onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
-      disabled={disabled}
-      name={name}
-      items={mappedItems}
-    >
-      {children}
-    </BaseSelect.Root>
+    <UiSdkSelectMetaContext.Provider value={{ hasEmptyItem, fallbackContainer, setTriggerEl }}>
+      <BaseSelect.Root
+        modal={false}
+        value={normalizedValue}
+        defaultValue={normalizedDefault}
+        onValueChange={(next) => {
+          if (next === null || next === undefined) return;
+          onValueChange?.(next === EMPTY_SELECT_VALUE ? "" : String(next));
+        }}
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={(nextOpen) => onOpenChange?.(nextOpen)}
+        disabled={disabled}
+        name={name}
+        items={mappedItems}
+      >
+        {children}
+      </BaseSelect.Root>
+    </UiSdkSelectMetaContext.Provider>
   );
 }
 
@@ -78,8 +113,10 @@ export function UiSdkSelectTrigger({
   variant = "default",
   ...props
 }: UiSdkSelectTriggerProps) {
+  const { setTriggerEl } = React.useContext(UiSdkSelectMetaContext);
   return (
     <BaseSelect.Trigger
+      ref={setTriggerEl}
       disabled={disabled}
       className={cn(
         variant === "flush"
@@ -120,7 +157,7 @@ export function UiSdkSelectValue({ placeholder, className, children }: UiSdkSele
 export interface UiSdkSelectContentProps
   extends Omit<React.HTMLAttributes<HTMLDivElement>, "children"> {
   align?: "start" | "center" | "end";
-  side?: "top" | "bottom";
+  side?: "top" | "bottom" | "auto";
   sideOffset?: number;
   children?: React.ReactNode;
 }
@@ -128,27 +165,31 @@ export interface UiSdkSelectContentProps
 export function UiSdkSelectContent({
   className,
   align = "start",
-  side = "bottom",
+  side = "auto",
   sideOffset = 6,
   children,
   ...props
 }: UiSdkSelectContentProps) {
-  const portalContainer = useDialogPortalContainer();
+  const contextPortalContainer = useDialogPortalContainer();
+  const { fallbackContainer } = React.useContext(UiSdkSelectMetaContext);
+  const portalContainer = contextPortalContainer ?? fallbackContainer;
+  const resolvedSide = side === "auto" ? undefined : side;
   return (
     <BaseSelect.Portal container={portalContainer ?? undefined}>
       <BaseSelect.Positioner
+        positionMethod="fixed"
         align={align}
-        side={side}
+        side={resolvedSide}
         sideOffset={sideOffset}
         collisionPadding={8}
         alignItemWithTrigger={false}
-        className="z-[9999] outline-none"
+        className="z-[99999] outline-none"
       >
         <BaseSelect.Popup
           className={cn(
-            "w-max min-w-[max(var(--anchor-width,128px),128px)] max-w-[min(calc(100vw-16px),420px)] max-h-[min(var(--available-height,280px),280px)] overflow-y-auto overflow-x-hidden",
-            "rounded-lg border border-line bg-popover p-4 text-body text-popover-foreground shadow-lg outline-none",
-            "flex flex-col gap-1",
+            "pointer-events-auto w-max min-w-[max(var(--anchor-width,128px),128px)] max-w-[min(calc(100vw-16px),420px)] max-h-[min(var(--available-height,280px),280px)] overflow-y-auto overflow-x-hidden",
+            "rounded-md border border-border bg-popover p-6 text-body text-popover-foreground shadow-lg dark:shadow-[0_14px_32px_-4px_rgba(0,0,0,0.55)] outline-none",
+            "flex flex-col gap-2 [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--color-primary)_20%,transparent)_transparent]",
             "transition-[opacity,transform] duration-120 ease-[cubic-bezier(0.22,1,0.36,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
             className,
           )}
@@ -176,23 +217,25 @@ export function UiSdkSelectItem({
   children,
   ...props
 }: UiSdkSelectItemProps) {
+  const { hasEmptyItem } = React.useContext(UiSdkSelectMetaContext);
+  const resolvedValue = value === "" && hasEmptyItem ? EMPTY_SELECT_VALUE : value;
   const resolvedLabel = label ?? (typeof children === "string" ? children : undefined);
   return (
     <BaseSelect.Item
-      value={value}
+      value={resolvedValue}
       label={resolvedLabel}
       disabled={disabled}
       className={cn(
-        "relative flex w-full cursor-pointer select-none items-center rounded-md py-6 pl-28 pr-12 text-label outline-none transition-colors",
-        "data-[highlighted]:bg-subtle data-[highlighted]:text-primary hover:bg-subtle",
-        "data-[selected]:bg-subtle/80 data-[selected]:font-medium data-[selected]:text-primary",
+        "relative flex w-full cursor-pointer select-none items-center rounded-sm py-6 pl-28 pr-12 text-label outline-none transition-colors",
+        "data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground hover:bg-accent hover:text-accent-foreground",
+        "data-[selected]:bg-accent/70 data-[selected]:font-medium data-[selected]:text-foreground",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
       {...props}
     >
       <BaseSelect.ItemIndicator className="absolute left-8 flex size-14 items-center justify-center">
-        <Check className="size-13 text-primary stroke-[2.5]" />
+        <Check className="size-14 text-foreground stroke-[2.5]" />
       </BaseSelect.ItemIndicator>
       <BaseSelect.ItemText className="min-w-0 flex-1 truncate">{children}</BaseSelect.ItemText>
     </BaseSelect.Item>

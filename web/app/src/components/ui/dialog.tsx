@@ -14,7 +14,7 @@ interface DialogContextValue {
 }
 
 const DialogContext = React.createContext<DialogContextValue | null>(null);
-const DialogPortalContainerContext = React.createContext<HTMLElement | null>(null);
+export const DialogPortalContainerContext = React.createContext<HTMLElement | null>(null);
 
 export function useDialogPortalContainer(): HTMLElement | null {
   return React.useContext(DialogPortalContainerContext);
@@ -112,7 +112,7 @@ export function DialogContent({
       <AriaModal
         style={{ maxWidth: resolvedMaxWidth }}
         className={cn(
-          "w-full mx-auto my-auto flex items-center justify-center outline-none animate-in zoom-in-95 duration-150",
+          "w-full mx-auto my-auto flex items-center justify-center outline-none animate-in fade-in-0 duration-150",
           normalizedWidth,
         )}
       >
@@ -135,8 +135,8 @@ export function DialogContent({
           )}
           {children}
         </AriaDialog>
+        <div ref={setPortalContainer} />
       </AriaModal>
-      <div ref={setPortalContainer} />
       </DialogPortalContainerContext.Provider>
     </AriaModalOverlay>
   );
