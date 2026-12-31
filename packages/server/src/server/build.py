@@ -2085,6 +2085,7 @@ def run_build(
     commit_range: str | None = None,
     from_ref: str | None = None,
     to_ref: str | None = None,
+    force_frontend: bool = False,
 ) -> int:
     repo_root = get_repo_root()
     if clean:
@@ -2152,7 +2153,10 @@ def run_build(
         t_fe = time.perf_counter()
         dist_index = repo_root / "web" / "app" / "dist" / "index.html"
         fe_fresh = dist_index.is_file() and not _is_frontend_stale(repo_root, dist_index)
-        if skip_frontend or fe_fresh:
+        if force_frontend:
+            print("[*] Fast patch: -f/--force-frontend set, rebuilding frontend...")
+            build_frontend(repo_root, skip_if_exists=False)
+        elif skip_frontend or fe_fresh:
             if fe_fresh:
                 print(f"[*] Fast patch: frontend dist is up-to-date at {dist_index.parent} (skipping vite build)")
             else:
@@ -2729,8 +2733,9 @@ Run from the repo root in PowerShell (paths below are relative to the current di
 0) Interactive patch wizard (simplest — auto-detects manifests, key, bump, and output path)
    uv run build --patch
 
-   Non-interactive auto-bump + patch:
-   uv run build --patch --bump --base .\\{manifest_rel} --signing-key .\\{key_rel}
+   Non-interactive auto-bump + patch (skip wizard with -y, force frontend rebuild with -f):
+   uv run build --patch -y --bump          # auto-uses latest manifest, signing key & output path
+   uv run build --patch -y -f              # same, forcing a fresh Vite frontend rebuild
 
 1) Full portable release build (one-time base install + manifest)
    Bundles Python runtime, compiled frontend, and launcher into target\\release\\{target_dir}\\
@@ -2953,6 +2958,20 @@ def main(argv: list[str] | None = None) -> int:
         help="Target git commit/tag for range patch generation (default: HEAD)",
     )
     parser.add_argument(
+        "-f",
+        "--force-frontend",
+        dest="force_frontend",
+        action="store_true",
+        help="Force a full Vite frontend rebuild even if web/app/dist looks up-to-date",
+    )
+    parser.add_argument(
+        "-y",
+        "--yes",
+        dest="yes",
+        action="store_true",
+        help="Skip interactive prompts and build straightaway using auto-detected defaults",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -2974,8 +2993,9 @@ def main(argv: list[str] | None = None) -> int:
             clean_scope=args.clean,
             clean_keep=args.keep,
         )
-    if args.interactive or (
+    if (args.interactive and not args.yes) or (
         args.patch
+        and not args.yes
         and args.base is None
         and args.out is None
         and args.commit_range is None
@@ -2985,7 +3005,18 @@ def main(argv: list[str] | None = None) -> int:
         resolved = _prompt_interactive_patch(args)
         if resolved is None:
             return 1
-        return run_build(**resolved)
+        return run_build(**resolved, force_frontend=args.force_frontend)
+    if args.yes and args.signing_key is None:
+        repo_root = Path.cwd()
+        for candidate in (repo_root, *repo_root.parents):
+            if (candidate / "pyproject.toml").is_file() and (candidate / "packages" / "server").is_dir():
+                repo_root = candidate
+                break
+        base_out_dir = args.out_dir if args.out_dir is not None else (repo_root / "target" / "release")
+        default_key = base_out_dir / "keys" / "release-priv.pem"
+        if default_key.is_file():
+            args.signing_key = default_key
+            print(f"[INFO] Auto-detected signing key: {default_key}")
     if args.bump:
         repo_root = Path.cwd()
         for candidate in (repo_root, *repo_root.parents):
@@ -3016,6 +3047,7 @@ def main(argv: list[str] | None = None) -> int:
         commit_range=args.commit_range,
         from_ref=args.from_ref,
         to_ref=args.to_ref,
+        force_frontend=args.force_frontend,
     )
 
 
