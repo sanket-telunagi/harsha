@@ -2279,10 +2279,90 @@ def run_build(
     return 0
 
 
+def _print_examples() -> None:
+    """Print copy-pasteable PowerShell build, patch, and update commands resolved to the current directory."""
+    cwd = Path.cwd()
+    repo_root = cwd
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / "pyproject.toml").is_file() and (candidate / "packages" / "server").is_dir():
+            repo_root = candidate
+            break
+
+    target_dir = "windows-direct" if sys.platform == "win32" else "linux-systemd"
+    git_sha = get_git_sha(repo_root)
+    manifest_rel = Path("target") / "release" / target_dir / "manifest.json"
+    key_rel = Path("target") / "release" / "keys" / "release-priv.pem"
+    trust_rel = Path("target") / "release" / "keys" / "trusted-keys.json"
+    patch_rel = Path("target") / "release" / "patches" / f"harsha-patch-{__version__}-{git_sha}.tpatch"
+
+    print(
+        f"""
+Tester Build & Patch Examples (v{__version__}+{git_sha})
+Resolved repo root: {repo_root}
+Run from the repo root in PowerShell (paths below are relative to the current directory):
+
+1) Full portable release build (one-time base install + manifest)
+   Bundles Python runtime, compiled frontend, and launcher into target\\release\\{target_dir}\\
+   uv run build --release --target {target_dir} --format portable --zip `
+       --manifest-out .\\{manifest_rel} -v
+
+2) Generate offline Ed25519 signing key & trust bundle (one-time)
+   Keep release-priv.pem offline; copy only trusted-keys.json to the server's <InstallDir>.
+   uv run tester update keygen `
+       --private-out .\\{key_rel} `
+       --trust-out .\\{trust_rel} `
+       --key-id harsha-release-2026-01
+
+3) Build a signed delta .tpatch (normal update, ~1-3 MB)
+   Diffs BLAKE3 hashes against the base manifest and packs only added/modified files.
+   uv run build --release --target {target_dir} --format portable `
+       --patch `
+       --base .\\{manifest_rel} `
+       --manifest-out .\\target\\release\\{target_dir}\\manifest-{__version__}.json `
+       --out .\\{patch_rel} `
+       --signing-key .\\{key_rel} `
+       --key-id harsha-release-2026-01 -v
+
+4) Fast local .tpatch (skips frontend rebuild if web\\app\\dist is unchanged, ~2.5-3.5s)
+   uv run build --patch --target {target_dir} --format portable --skip-frontend `
+       --base .\\{manifest_rel} `
+       --signing-key .\\{key_rel} `
+       --out .\\{patch_rel}
+
+5) Cumulative non-WASM .tpatch (when skipping multiple releases)
+   Includes all non-WASM backend + frontend files while still skipping the Python runtime.
+   uv run build --release --target {target_dir} --format portable `
+       --patch --cumulative `
+       --base .\\{manifest_rel} `
+       --out .\\{patch_rel} `
+       --signing-key .\\{key_rel}
+
+6) Verify, apply, and check health on the target server (run from <InstallDir>)
+   .\\tester.exe update verify .\\{patch_rel.name} --dir $env:TESTER_DATA_DIR -v
+   .\\tester.exe update apply  .\\{patch_rel.name} --dir $env:TESTER_DATA_DIR -v
+   .\\tester.exe update doctor --dir $env:TESTER_DATA_DIR --verify-files -v
+
+7) Status & rollback on the target server
+   .\\tester.exe update status   --dir $env:TESTER_DATA_DIR -v
+   .\\tester.exe update rollback --dir $env:TESTER_DATA_DIR -v
+
+8) Clean build output directories (target\\ and build\\)
+   uv run build --clean
+""".strip()
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="build",
         description="Tester Cargo-style Build & Release Packaging Orchestrator",
+    )
+    parser.add_argument(
+        "--example",
+        "--examples",
+        dest="examples",
+        action="store_true",
+        help="Show copy-pasteable PowerShell build, patch, and update commands resolved to the current directory and exit",
     )
     parser.add_argument(
         "--release",
@@ -2396,6 +2476,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+    if args.examples:
+        _print_examples()
+        return 0
     return run_build(
         target=args.target,
         format=args.format,

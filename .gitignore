@@ -59,3 +59,6 @@ TEST_READY.md
 .agentignore
 .aiderignore
 .cursorignore
+
+# Compiled launcher binaries
+packages/server/bin/
