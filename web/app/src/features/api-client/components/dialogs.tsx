@@ -946,8 +946,18 @@ export function CollectionSettingsDialog({
       setSaveStatus("saving");
       setError(null);
       try {
+        const lastSaved = lastSavedRef.current ? JSON.parse(lastSavedRef.current) : null;
+        const contentChanged =
+          !lastSaved ||
+          lastSaved.name !== snapshot.name ||
+          lastSaved.description !== snapshot.description ||
+          JSON.stringify(lastSaved.auth) !== JSON.stringify(snapshot.auth) ||
+          JSON.stringify(lastSaved.route) !== JSON.stringify(snapshot.route) ||
+          JSON.stringify(lastSaved.variables) !== JSON.stringify(snapshot.variables) ||
+          JSON.stringify(lastSaved.headers) !== JSON.stringify(snapshot.headers);
+
         let next = current;
-        if (!readOnly) {
+        if (!readOnly && contentChanged) {
           next = await apiClient.updateCollection(current.summary.id, {
             name: snapshot.name,
             description: snapshot.description,
@@ -968,12 +978,13 @@ export function CollectionSettingsDialog({
               })),
             },
           });
+          latestDetailRef.current = next;
         }
-        if (current.summary.can_manage && snapshot.sharing !== current.summary.team_access) {
+        if (current.summary.can_manage && snapshot.sharing !== next.summary.team_access) {
           const summary = await apiClient.shareCollection(current.summary.id, snapshot.sharing);
           next = { ...next, summary };
+          latestDetailRef.current = next;
         }
-        latestDetailRef.current = next;
         lastSavedRef.current = payload;
         setSaveStatus("saved");
         onSaved(next);
@@ -1040,7 +1051,9 @@ export function CollectionSettingsDialog({
         saveTimerRef.current = null;
       }
     };
-  });
+    // Only re-run autosave when editable fields or collection change — NOT on saveStatus/error updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailId, name, description, sharing, auth, route, variables, headers, readOnly]);
 
   const isDirty = Boolean(
     latestDetailRef.current &&
@@ -1342,19 +1355,29 @@ export function EnvironmentsDialog({
     setSaveStatus("saving");
     setError(null);
     try {
-      let next: EnvironmentDetail;
-      if (readOnly) {
-        next = await apiClient.saveEnvironmentSecrets(
-          detail.summary.id,
-          rows.filter((r) => r.secret).map((r) => ({ key: r.key, value: r.value })),
-        );
-      } else {
-        next = await apiClient.updateEnvironment(detail.summary.id, {
-          name: name.trim(),
-          variables: variables(),
-        });
+      const lastSaved = lastSavedRef.current ? JSON.parse(lastSavedRef.current) : null;
+      const nextVars = variables();
+      const contentChanged =
+        !lastSaved ||
+        lastSaved.name !== name.trim() ||
+        JSON.stringify(lastSaved.rows) !== JSON.stringify(nextVars);
+
+      let next: EnvironmentDetail = detail;
+      if (contentChanged) {
+        if (readOnly) {
+          next = await apiClient.saveEnvironmentSecrets(
+            detail.summary.id,
+            rows.filter((r) => r.secret).map((r) => ({ key: r.key, value: r.value })),
+          );
+        } else {
+          next = await apiClient.updateEnvironment(detail.summary.id, {
+            name: name.trim(),
+            variables: nextVars,
+          });
+        }
+        setDetail(next);
       }
-      if (detail.summary.can_manage && sharing !== detail.summary.team_access) {
+      if (detail.summary.can_manage && sharing !== next.summary.team_access) {
         next = { ...next, summary: await apiClient.shareEnvironment(detail.summary.id, sharing) };
       }
       lastSavedRef.current = payload;
@@ -1389,7 +1412,9 @@ export function EnvironmentsDialog({
         saveTimerRef.current = null;
       }
     };
-  });
+    // Only re-run autosave when editable fields or environment change — NOT on saveStatus/error updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, loading, selected, detail, name, sharing, rows, readOnly]);
 
   const remove = async () => {
     if (!detail) return;
