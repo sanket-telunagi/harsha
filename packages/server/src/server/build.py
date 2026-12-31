@@ -2657,7 +2657,9 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
                         break
             print("\nBase manifest (must match the server's active version):")
             if last_used is not None:
-                print(f"  Last used: {last_used.name}")
+                print(f"  Hint: last used base manifest was {last_used.name}")
+            else:
+                print("  Hint: no last-used base manifest recorded yet (saved automatically after this patch)")
             for idx, (m_path, label) in enumerate(manifests, 1):
                 tags: list[str] = []
                 if last_used is not None and m_path.resolve() == last_used.resolve():
