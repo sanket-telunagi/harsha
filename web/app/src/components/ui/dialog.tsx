@@ -14,6 +14,11 @@ interface DialogContextValue {
 }
 
 const DialogContext = React.createContext<DialogContextValue | null>(null);
+const DialogPortalContainerContext = React.createContext<HTMLElement | null>(null);
+
+export function useDialogPortalContainer(): HTMLElement | null {
+  return React.useContext(DialogPortalContainerContext);
+}
 
 export interface DialogProps {
   open?: boolean;
@@ -82,6 +87,7 @@ export function DialogContent({
   ...props
 }: DialogContentProps) {
   const { open, setOpen } = useDialog();
+  const [portalContainer, setPortalContainer] = React.useState<HTMLDivElement | null>(null);
 
   const normalizedWidth = widthClass
     .split(" ")
@@ -102,6 +108,7 @@ export function DialogContent({
       isDismissable
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-16 sm:p-24 backdrop-blur-[2px] animate-in fade-in-0 duration-150"
     >
+      <DialogPortalContainerContext.Provider value={portalContainer}>
       <AriaModal
         style={{ maxWidth: resolvedMaxWidth }}
         className={cn(
@@ -129,6 +136,8 @@ export function DialogContent({
           {children}
         </AriaDialog>
       </AriaModal>
+      <div ref={setPortalContainer} />
+      </DialogPortalContainerContext.Provider>
     </AriaModalOverlay>
   );
 }

@@ -2,6 +2,7 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useDialogPortalContainer } from "../ui/dialog";
 
 export interface UiSdkSelectOption {
   value: string;
@@ -132,8 +133,9 @@ export function UiSdkSelectContent({
   children,
   ...props
 }: UiSdkSelectContentProps) {
+  const portalContainer = useDialogPortalContainer();
   return (
-    <BaseSelect.Portal>
+    <BaseSelect.Portal container={portalContainer ?? undefined}>
       <BaseSelect.Positioner
         align={align}
         side={side}

@@ -2,6 +2,7 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useDialogPortalContainer } from "./dialog";
 
 export interface SelectItemDef {
   label: React.ReactNode;
@@ -202,11 +203,12 @@ export function computeSelectPosition({
 
 export const SelectContent = React.forwardRef<HTMLDivElement, SelectContentProps>(
   ({ className, children, align = "start", side = "auto", style, ...props }, ref) => {
+    const portalContainer = useDialogPortalContainer();
     const sanitizedClassName = className ? className.replace(/\bw-full\b/g, "").trim() : "";
     const resolvedSide = side === "auto" ? undefined : side;
 
     return (
-      <BaseSelect.Portal>
+      <BaseSelect.Portal container={portalContainer ?? undefined}>
         <BaseSelect.Positioner
           align={align}
           side={resolvedSide}

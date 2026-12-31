@@ -2255,7 +2255,13 @@ def run_build(
         t_pk = time.perf_counter()
         out_patch = patch_out or (
             base_out
-            / f"harsha-patch-{rel_manifest.version.replace('+', '-')}.tpatch"
+            / "patches"
+            / _patch_filename(
+                resolved_base,
+                rel_manifest.base_version,
+                rel_manifest.git_sha,
+                cumulative=cumulative,
+            )
         )
         with UpdateLogger(verbose=verbose) as logger:
             create_patch(
@@ -2597,6 +2603,31 @@ def _find_manifest_for_sha(base_out: Path, target: str, sha: str) -> Path | None
     return None
 
 
+def _read_manifest_version_tag(manifest_path: Path) -> str:
+    """Return filesystem-safe version tag (e.g. `0.2.0-56026e8`) from a manifest JSON."""
+    import json
+
+    with contextlib.suppress(Exception):
+        meta = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        ver = str(meta.get("version") or "").strip()
+        if ver:
+            return ver.replace("+", "-").replace("/", "_")
+    return "unknown"
+
+
+def _patch_filename(
+    base_manifest_path: Path,
+    target_version: str,
+    git_sha: str,
+    *,
+    cumulative: bool = False,
+) -> str:
+    base_tag = _read_manifest_version_tag(base_manifest_path)
+    target_tag = f"{target_version}-{git_sha}".replace("+", "-").replace("/", "_")
+    suffix = "-cumulative" if cumulative else ""
+    return f"harsha-patch-{base_tag}-to-{target_tag}{suffix}.tpatch"
+
+
 def _run_version_bump(repo_root: Path, level: str) -> str:
     """Invoke scripts/bump_version.py and refresh build module's __version__."""
     global __version__
@@ -2729,8 +2760,9 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
             signing_key = Path(raw) if raw else None
 
     # 5. Output file
-    suffix = "-cumulative" if cumulative else ""
-    default_out = base_out / "patches" / f"harsha-patch-{__version__}-{git_sha}{suffix}.tpatch"
+    default_out = base_out / "patches" / _patch_filename(
+        base_path, __version__, git_sha, cumulative=cumulative
+    )
     out_path: Path = args.out if args.out is not None else default_out
     if args.out is None:
         rel_out = default_out.relative_to(repo_root) if default_out.is_relative_to(repo_root) else default_out
@@ -2776,8 +2808,9 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
         old_ver = __version__
         new_ver = _run_version_bump(repo_root, bump_level)
         if new_ver != old_ver and args.out is None:
-            suffix = "-cumulative" if cumulative else ""
-            out_path = base_out / "patches" / f"harsha-patch-{new_ver}-{git_sha}{suffix}.tpatch"
+            out_path = base_out / "patches" / _patch_filename(
+                base_path, new_ver, git_sha, cumulative=cumulative
+            )
 
     return {
         "target": target,
