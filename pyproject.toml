@@ -9,11 +9,8 @@ dependencies = [
     "server",
 ]
 
-[project.scripts]
-harsha = "server.cli:main"
-tester = "server.cli:main"
-dev = "server.dev:main"
-build = "server.build:main"
+[tool.uv]
+package = false
 
 [tool.uv.sources]
 server = { workspace = true }
