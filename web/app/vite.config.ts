@@ -78,11 +78,11 @@ export default defineConfig({
       ],
     },
     proxy: {
-      "/api": {
+      "^/api(?:/|$)": {
         target: `http://${process.env.HARSHA_API_HOST || process.env.TESTER_API_HOST || "127.0.0.1"}:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
         ws: true,
       },
-      "/mcp": `http://${process.env.HARSHA_API_HOST || process.env.TESTER_API_HOST || "127.0.0.1"}:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
+      "^/mcp(?:/|$)": `http://${process.env.HARSHA_API_HOST || process.env.TESTER_API_HOST || "127.0.0.1"}:${process.env.HARSHA_API_PORT || process.env.TESTER_API_PORT || "8787"}`,
     },
   },
   // ── Self-hosted WASM asset handling ──
