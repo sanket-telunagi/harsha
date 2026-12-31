@@ -2593,14 +2593,14 @@ def _prompt_interactive_patch(args: argparse.Namespace) -> dict[str, Any] | None
     bump_level: str | None = args.bump
     if bump_level is None:
         print(f"\nVersion bump (current v{__version__}):")
-        print("  [1] Auto from Conventional Commits [default]")
+        print("  [0] Keep current [default]")
+        print("  [1] Auto from Conventional Commits")
         print("  [2] Patch")
         print("  [3] Minor")
         print("  [4] Major")
-        print("  [0] Keep current")
-        bump_choice = input("Select version bump [1]: ").strip() or "1"
-        bump_map = {"1": "auto", "2": "patch", "3": "minor", "4": "major", "0": None}
-        bump_level = bump_map.get(bump_choice, "auto")
+        bump_choice = input("Select version bump [0]: ").strip() or "0"
+        bump_map = {"0": None, "1": "auto", "2": "patch", "3": "minor", "4": "major"}
+        bump_level = bump_map.get(bump_choice, None)
 
     # 3. Patch mode
     cumulative = bool(args.cumulative)
