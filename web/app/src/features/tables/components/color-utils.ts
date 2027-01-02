@@ -382,82 +382,102 @@ export interface NotionColorDef {
   label: string;
   lightBg: string;
   lightFg: string;
+  lightBorder: string;
   darkBg: string;
   darkFg: string;
+  darkBorder: string;
 }
 
 export const NOTION_COLORS: NotionColorDef[] = [
   {
     name: "gray",
     label: "Gray",
-    lightBg: "#EBECED",
-    lightFg: "#9B9A97",
-    darkBg: "#454B4E",
-    darkFg: "rgba(151,154,155,0.95)",
+    lightBg: "#F4F4F5",
+    lightFg: "#27272A",
+    lightBorder: "#D4D4D8",
+    darkBg: "#1E1E22",
+    darkFg: "#E4E4E7",
+    darkBorder: "rgba(255,255,255,0.16)",
   },
   {
     name: "brown",
     label: "Brown",
-    lightBg: "#E9E5E3",
-    lightFg: "#64473A",
-    darkBg: "#434040",
-    darkFg: "#937264",
+    lightBg: "#F5F0EB",
+    lightFg: "#5C3D2E",
+    lightBorder: "#DDD0C4",
+    darkBg: "#2A211C",
+    darkFg: "#E6C7B3",
+    darkBorder: "rgba(230,199,179,0.28)",
   },
   {
     name: "orange",
     label: "Orange",
-    lightBg: "#FAEBDD",
-    lightFg: "#D9730D",
-    darkBg: "#594A3A",
-    darkFg: "#FFA344",
+    lightBg: "#FFF7ED",
+    lightFg: "#9A3412",
+    lightBorder: "#FED7AA",
+    darkBg: "#2F1D10",
+    darkFg: "#FDBA74",
+    darkBorder: "rgba(253,186,116,0.32)",
   },
   {
     name: "yellow",
     label: "Yellow",
-    lightBg: "#FBF3DB",
-    lightFg: "#DFAB01",
-    darkBg: "#59563B",
-    darkFg: "#FFDC49",
+    lightBg: "#FEFCE8",
+    lightFg: "#854D0E",
+    lightBorder: "#FDE047",
+    darkBg: "#2B250E",
+    darkFg: "#FDE68A",
+    darkBorder: "rgba(253,230,138,0.32)",
   },
   {
     name: "green",
     label: "Green",
-    lightBg: "#DDEDEA",
-    lightFg: "#0F7B6C",
-    darkBg: "#354C4B",
-    darkFg: "#4DAB9A",
+    lightBg: "#ECFDF5",
+    lightFg: "#065F46",
+    lightBorder: "#A7F3D0",
+    darkBg: "#0D2920",
+    darkFg: "#86EFAC",
+    darkBorder: "rgba(134,239,172,0.30)",
   },
   {
     name: "blue",
     label: "Blue",
-    lightBg: "#DDEBF1",
-    lightFg: "#0B6E99",
-    darkBg: "#364954",
-    darkFg: "#529CCA",
+    lightBg: "#EFF6FF",
+    lightFg: "#1E40AF",
+    lightBorder: "#BFDBFE",
+    darkBg: "#12243A",
+    darkFg: "#93C5FD",
+    darkBorder: "rgba(147,197,253,0.32)",
   },
   {
     name: "purple",
     label: "Purple",
-    lightBg: "#EAE4F2",
-    lightFg: "#6940A5",
-    darkBg: "#443F57",
-    darkFg: "#9A6DD7",
+    lightBg: "#F5F3FF",
+    lightFg: "#5B21B6",
+    lightBorder: "#DDD6FE",
+    darkBg: "#241B3B",
+    darkFg: "#C4B5FD",
+    darkBorder: "rgba(196,181,253,0.32)",
   },
   {
     name: "pink",
     label: "Pink",
-    lightBg: "#F4DFEB",
-    lightFg: "#AD1A72",
-    darkBg: "#533B4C",
-    darkFg: "#E255A1",
+    lightBg: "#FDF2F8",
+    lightFg: "#9D174D",
+    lightBorder: "#FBCFE8",
+    darkBg: "#33182A",
+    darkFg: "#F9A8D4",
+    darkBorder: "rgba(249,168,212,0.32)",
   },
   {
     name: "red",
     label: "Red",
-    lightBg: "#FBE4E4",
-    lightFg: "#E03E3E",
-    darkBg: "#594141",
-    darkFg: "#FF7369",
+    lightBg: "#FEF2F2",
+    lightFg: "#991B1B",
+    lightBorder: "#FECACA",
+    darkBg: "#331618",
+    darkFg: "#FCA5A5",
+    darkBorder: "rgba(252,165,165,0.32)",
   },
 ];
 
@@ -502,7 +522,7 @@ export function getNotionPillStyles(
     return {
       backgroundColor: isDark ? notionMatch.darkBg : notionMatch.lightBg,
       color: isDark ? notionMatch.darkFg : notionMatch.lightFg,
-      border: "1px solid transparent",
+      border: `1px solid ${isDark ? notionMatch.darkBorder : notionMatch.lightBorder}`,
     };
   }
 
@@ -511,7 +531,11 @@ export function getNotionPillStyles(
     return {
       backgroundColor: isDark ? paletteMatch.darkSoftBg : paletteMatch.softBg,
       color: isDark ? paletteMatch.darkSoftText : paletteMatch.softText,
-      border: "1px solid transparent",
+      border: `1px solid ${
+        isDark
+          ? "rgba(255,255,255,0.16)"
+          : `color-mix(in srgb, ${paletteMatch.solidBg} 30%, transparent)`
+      }`,
     };
   }
 

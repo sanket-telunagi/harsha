@@ -1,6 +1,7 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Menu, Shield, X } from "lucide-react";
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -18,13 +19,13 @@ function AdminSidebarNav({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-8 border-b border-line px-16 py-12">
-        <div className="flex size-24 items-center justify-center rounded-md border border-line bg-subtle text-primary">
-          <Shield className="size-13" strokeWidth={1.75} />
+      <div className="flex h-56 shrink-0 items-center gap-10 border-b border-line px-16">
+        <div className="flex size-28 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-primary">
+          <Shield className="size-14" strokeWidth={1.75} />
         </div>
-        <div className="flex flex-col leading-tight">
-          <span className="text-label-strong text-primary">Admin Console</span>
-          <span className="text-[11px] text-secondary">Platform control plane</span>
+        <div className="flex min-w-0 flex-col gap-1 leading-none">
+          <span className="truncate text-label-strong text-primary">Admin Console</span>
+          <span className="truncate text-[11px] text-secondary">Platform control plane</span>
         </div>
       </div>
 
@@ -93,7 +94,7 @@ export function AdminLayout() {
     <AppLayout flush>
       <div className="flex h-full min-h-0 w-full bg-canvas">
         {/* Desktop secondary sidebar */}
-        <aside className="hidden w-[220px] shrink-0 border-r border-line bg-field md:flex md:flex-col">
+        <aside className="hidden w-[200px] shrink-0 border-r border-line bg-field md:flex md:flex-col lg:w-[228px]">
           <AdminSidebarNav pathname={pathname} />
         </aside>
 
@@ -109,7 +110,7 @@ export function AdminLayout() {
 
         {/* Main admin content */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="flex h-48 shrink-0 items-center justify-between gap-12 border-b border-line bg-field px-16 md:px-24">
+          <header className="flex h-56 shrink-0 items-center justify-between gap-12 border-b border-line bg-field px-16 md:px-24">
             <div className="flex min-w-0 items-center gap-10">
               <Button
                 variant="ghost"
@@ -120,8 +121,8 @@ export function AdminLayout() {
               >
                 {mobileNavOpen ? <X className="size-16" /> : <Menu className="size-16" />}
               </Button>
-              <div className="flex min-w-0 flex-col leading-tight">
-                <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-primary">
+              <div className="flex min-w-0 flex-col gap-2 leading-none">
+                <h1 className="truncate text-lg font-semibold leading-tight tracking-[-0.015em] text-primary">
                   {current?.label ?? "Admin Console"}
                 </h1>
                 {current?.description && (
@@ -131,15 +132,15 @@ export function AdminLayout() {
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-8 text-[11px] font-mono text-placeholder">
-              <span className="hidden rounded-full border border-line bg-subtle px-8 py-2 text-secondary sm:inline-flex">
+            <div className="flex items-center gap-8">
+              <Badge variant="secondary" className="hidden sm:inline-flex">
                 Human session only
-              </span>
+              </Badge>
             </div>
           </header>
 
-          <main className="flex-1 overflow-y-auto px-16 py-20 md:px-24">
-            <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-16">
+          <main className="flex-1 overflow-y-auto px-12 py-16 sm:px-16 md:px-24 md:py-20">
+            <div className="flex w-full min-w-0 flex-col gap-16">
               <Outlet />
             </div>
           </main>

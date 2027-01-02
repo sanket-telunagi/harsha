@@ -11,7 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { toast } from "@/components/ui/toast";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/sonner";
 import { getInitials } from "@/lib/format";
 import { apiErrorState } from "../../auth/form";
 import {
@@ -25,6 +26,7 @@ import {
   type PlatformRole,
   type TeamRole,
 } from "../api";
+import { AdminCallout, AdminField, AdminSelect } from "../components/admin-primitives";
 import { type AdminColumn, AdminDataTable, DataTableToolbar } from "../components/data-table";
 import { DetailDrawer } from "../components/detail-drawer";
 import { ReauthDialog } from "../components/reauth-dialog";
@@ -381,89 +383,81 @@ export function AdminUsersScreen() {
               </DialogDescription>
             </DialogHeader>
 
-            {createError && (
-              <div className="rounded-md border border-line-error/30 bg-line-error/8 px-12 py-8 text-caption text-line-error">
-                {createError}
-              </div>
-            )}
+            {createError && <AdminCallout variant="error">{createError}</AdminCallout>}
 
             <div className="grid grid-cols-1 gap-12 sm:grid-cols-2">
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Full name
-                <input
+              <AdminField label="Full name" htmlFor="admin-user-name">
+                <Input
+                  id="admin-user-name"
                   required
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Jane Doe"
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+                  className="h-34 px-10"
                 />
-              </label>
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Email
-                <input
+              </AdminField>
+              <AdminField label="Email" htmlFor="admin-user-email">
+                <Input
+                  id="admin-user-email"
                   required
                   type="email"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   placeholder="jane@company.com"
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+                  className="h-34 px-10"
                 />
-              </label>
+              </AdminField>
             </div>
 
             <div className="grid grid-cols-1 gap-12 sm:grid-cols-2">
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Platform role
-                <select
+              <AdminField label="Platform role" htmlFor="admin-user-role">
+                <AdminSelect
+                  id="admin-user-role"
                   value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as PlatformRole)}
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
-                >
-                  <option value="member">Member</option>
-                  <option value="admin">Platform Admin</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Initial password (optional)
-                <input
+                  onValueChange={(next) => setNewRole(next as PlatformRole)}
+                  options={[
+                    { value: "member", label: "Member" },
+                    { value: "admin", label: "Platform Admin" },
+                  ]}
+                />
+              </AdminField>
+              <AdminField label="Initial password (optional)" htmlFor="admin-user-password">
+                <Input
+                  id="admin-user-password"
                   type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Min 12 chars, or blank"
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+                  className="h-34 px-10"
                 />
-              </label>
+              </AdminField>
             </div>
 
             <div className="grid grid-cols-1 gap-12 sm:grid-cols-2">
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Assign team (optional)
-                <select
+              <AdminField label="Assign team (optional)" htmlFor="admin-user-team">
+                <AdminSelect
+                  id="admin-user-team"
                   value={newTeamId}
-                  onChange={(e) => setNewTeamId(e.target.value)}
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
-                >
-                  <option value="">No team yet</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Team role
-                <select
+                  onValueChange={setNewTeamId}
+                  options={[
+                    { value: "", label: "No team yet" },
+                    ...teams.map((t) => ({ value: t.id, label: t.name })),
+                  ]}
+                />
+              </AdminField>
+              <AdminField label="Team role" htmlFor="admin-user-team-role">
+                <AdminSelect
+                  id="admin-user-team-role"
                   disabled={!newTeamId}
                   value={newTeamRole}
-                  onChange={(e) => setNewTeamRole(e.target.value as TeamRole)}
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary disabled:opacity-50"
-                >
-                  <option value="member">Member</option>
-                  <option value="editor">Editor</option>
-                  <option value="owner">Owner</option>
-                </select>
-              </label>
+                  onValueChange={(next) => setNewTeamRole(next as TeamRole)}
+                  options={[
+                    { value: "member", label: "Member" },
+                    { value: "editor", label: "Editor" },
+                    { value: "owner", label: "Owner" },
+                  ]}
+                />
+              </AdminField>
             </div>
 
             <DialogFooter>

@@ -1,6 +1,14 @@
 import { RefreshCw, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 export interface FacetOption {
   label: string;
@@ -44,12 +52,12 @@ export function DataTableToolbar({
         {onSearchChange && (
           <div className="relative w-full max-w-[300px]">
             <Search className="pointer-events-none absolute left-10 top-1/2 size-14 -translate-y-1/2 text-placeholder" />
-            <input
+            <Input
               type="text"
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={searchPlaceholder}
-              className="h-32 w-full rounded-md border border-line-strong bg-field pl-30 pr-28 text-label text-primary placeholder:text-placeholder focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
+              className="h-32 pl-30 pr-28 text-label"
             />
             {search && (
               <button
@@ -65,20 +73,30 @@ export function DataTableToolbar({
         )}
 
         {filters.map((filter) => (
-          <select
+          <Select
             key={filter.id}
-            aria-label={filter.label}
-            value={filter.value}
-            onChange={(e) => filter.onChange(e.target.value)}
-            className="h-32 rounded-md border border-line-strong bg-field px-10 text-label text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
+            value={filter.value || "__all__"}
+            onValueChange={(next) => filter.onChange(next === "__all__" ? "" : next)}
           >
-            <option value="">{filter.label}: All</option>
-            {filter.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {filter.label}: {opt.label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label={filter.label}
+              className="h-32 w-auto min-w-[130px] gap-6 px-10 py-0 text-label"
+            >
+              <SelectValue>
+                {filter.value
+                  ? `${filter.label}: ${filter.options.find((o) => o.value === filter.value)?.label ?? filter.value}`
+                  : `${filter.label}: All`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value="__all__">{filter.label}: All</SelectItem>
+              {filter.options.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         ))}
 
         {hasActiveFilters && onResetFilters && (

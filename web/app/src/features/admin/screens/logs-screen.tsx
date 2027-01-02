@@ -3,7 +3,9 @@ import { Radio, Settings2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/sonner";
+import { Switch } from "@/components/ui/switch";
 import { apiErrorState } from "../../auth/form";
 import {
   adminApi,
@@ -13,6 +15,7 @@ import {
   type RequestLogListResponse,
   type RequestLogStatsBucket,
 } from "../api";
+import { AdminField, AdminSelect } from "../components/admin-primitives";
 import { type AdminColumn, AdminDataTable, DataTableToolbar } from "../components/data-table";
 import { DetailDrawer } from "../components/detail-drawer";
 import { RequestsTimelineChart } from "../components/latency-trend-chart";
@@ -396,9 +399,9 @@ export function AdminLogsScreen() {
         description="Stored in platform_settings and applied immediately to logs.sqlite3."
       >
         <form onSubmit={handleSaveSettings} className="flex flex-col gap-14">
-          <label className="flex flex-col gap-4 text-label text-primary">
-            Retention days (1–90)
-            <input
+          <AdminField label="Retention days (1–90)" htmlFor="log-max-days">
+            <Input
+              id="log-max-days"
               type="number"
               min={1}
               max={90}
@@ -409,42 +412,46 @@ export function AdminLogsScreen() {
                   maxDays: Number(e.target.value) || 14,
                 }))
               }
-              className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+              className="h-34 px-10 tabular-nums"
             />
-          </label>
-          <label className="flex flex-col gap-4 text-label text-primary">
-            Minimum level
-            <select
+          </AdminField>
+          <AdminField label="Minimum level" htmlFor="log-min-level">
+            <AdminSelect
+              id="log-min-level"
               value={logSettings.minLevel}
-              onChange={(e) =>
+              onValueChange={(next) =>
                 setLogSettings((prev) => ({
                   ...prev,
-                  minLevel: e.target.value as LogSettings["minLevel"],
+                  minLevel: next as LogSettings["minLevel"],
                 }))
               }
-              className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
-            >
-              <option value="info">info (2xx/3xx/4xx/5xx)</option>
-              <option value="warn">warn (4xx/5xx only)</option>
-              <option value="error">error (5xx only)</option>
-            </select>
-          </label>
-          <label className="flex items-center gap-8 text-label text-primary cursor-pointer">
-            <input
-              type="checkbox"
+              options={[
+                { value: "info", label: "info (2xx/3xx/4xx/5xx)" },
+                { value: "warn", label: "warn (4xx/5xx only)" },
+                { value: "error", label: "error (5xx only)" },
+              ]}
+            />
+          </AdminField>
+          <div className="flex items-center justify-between gap-12 rounded-md border border-line bg-subtle/40 px-12 py-10">
+            <span className="text-label text-primary">Record anonymized client IP</span>
+            <Switch
               checked={logSettings.logIp}
-              onChange={(e) => setLogSettings((prev) => ({ ...prev, logIp: e.target.checked }))}
+              onCheckedChange={(checked) =>
+                setLogSettings((prev) => ({ ...prev, logIp: checked }))
+              }
+              aria-label="Record anonymized client IP"
             />
-            Record anonymized client IP
-          </label>
-          <label className="flex items-center gap-8 text-label text-primary cursor-pointer">
-            <input
-              type="checkbox"
+          </div>
+          <div className="flex items-center justify-between gap-12 rounded-md border border-line bg-subtle/40 px-12 py-10">
+            <span className="text-label text-primary">Record actor user ID / team ID</span>
+            <Switch
               checked={logSettings.logAuthId}
-              onChange={(e) => setLogSettings((prev) => ({ ...prev, logAuthId: e.target.checked }))}
+              onCheckedChange={(checked) =>
+                setLogSettings((prev) => ({ ...prev, logAuthId: checked }))
+              }
+              aria-label="Record actor user ID / team ID"
             />
-            Record actor user ID / team ID
-          </label>
+          </div>
           <div className="flex justify-end gap-8 pt-8">
             <Button variant="outline" onClick={() => setSettingsOpen(false)}>
               Cancel

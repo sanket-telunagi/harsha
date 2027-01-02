@@ -642,7 +642,6 @@ export function CreateRequestDialog({
                 type="submit"
                 size="sm"
                 disabled={busy || !collectionId || (kind === "curl" && !curlText.trim())}
-                className="bg-action text-white hover:bg-action/90"
               >
                 {busy && <Loader2 className="animate-spin" />}
                 Create

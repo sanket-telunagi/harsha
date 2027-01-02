@@ -1,3 +1,11 @@
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 
 function formatValue(value: unknown): string {
@@ -30,33 +38,35 @@ export function DiffViewer({
   }
 
   return (
-    <div className={cn("overflow-hidden rounded-lg border border-line", className)}>
-      <table className="w-full text-left text-caption">
-        <thead className="border-b border-line bg-subtle/60 text-eyebrow uppercase tracking-wider text-secondary">
-          <tr>
-            <th className="px-10 py-8 font-semibold">Field</th>
-            <th className="px-10 py-8 font-semibold">Before</th>
-            <th className="px-10 py-8 font-semibold">After</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line">
+    <div className={cn("overflow-hidden rounded-lg border border-line bg-field", className)}>
+      <Table className="text-caption">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="h-34 px-10">Field</TableHead>
+            <TableHead className="h-34 px-10">Before</TableHead>
+            <TableHead className="h-34 px-10">After</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {keys.map((key) => {
             const oldVal = before?.[key];
             const newVal = after?.[key];
             return (
-              <tr key={key} className="align-top">
-                <td className="px-10 py-8 font-mono text-primary whitespace-nowrap">{key}</td>
-                <td className="px-10 py-8 font-mono text-secondary break-all bg-red-500/5">
+              <TableRow key={key} className="align-top hover:bg-transparent">
+                <TableCell className="px-10 py-8 font-mono text-caption text-primary whitespace-nowrap">
+                  {key}
+                </TableCell>
+                <TableCell className="bg-red-500/5 px-10 py-8 font-mono text-caption text-secondary break-all">
                   {formatValue(oldVal)}
-                </td>
-                <td className="px-10 py-8 font-mono text-primary break-all bg-emerald-500/5">
+                </TableCell>
+                <TableCell className="bg-emerald-500/5 px-10 py-8 font-mono text-caption text-primary break-all">
                   {formatValue(newVal)}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }

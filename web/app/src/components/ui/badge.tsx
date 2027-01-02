@@ -17,12 +17,20 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
     | "amber"
     | "blush"
     | "cream";
+  /** Use full-pill radius instead of the default compact rounded-md tag shape. */
+  pill?: boolean;
+  size?: "sm" | "md";
 }
 
+const badgeSizes: Record<NonNullable<BadgeProps["size"]>, string> = {
+  sm: "min-h-[20px] gap-[5px] px-[8px] py-[2px] text-[11px] leading-[14px]",
+  md: "min-h-[24px] gap-[6px] px-[10px] py-[3px] text-[12px] leading-[16px]",
+};
+
 const badgeVariants: Record<NonNullable<BadgeProps["variant"]>, string> = {
-  default: "bg-action text-on-action border border-transparent",
-  secondary: "bg-subtle text-secondary border border-line",
-  outline: "border border-line-strong text-primary bg-transparent",
+  default: "bg-action text-on-action border-transparent",
+  secondary: "bg-field text-primary border-line-strong",
+  outline: "bg-field text-primary border-line-strong",
   good: "pastel-pill-sage",
   warn: "pastel-pill-amber",
   bad: "pastel-pill-blush",
@@ -36,11 +44,19 @@ const badgeVariants: Record<NonNullable<BadgeProps["variant"]>, string> = {
   cream: "pastel-pill-cream",
 };
 
-export function Badge({ className, variant = "default", ...props }: BadgeProps) {
+export function Badge({
+  className,
+  variant = "default",
+  pill = false,
+  size = "md",
+  ...props
+}: BadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-4 rounded-full px-7 py-1 text-[11px] leading-[14px] font-medium tabular-nums whitespace-nowrap",
+        "inline-flex items-center justify-center border font-medium tabular-nums whitespace-nowrap align-middle",
+        pill ? "rounded-full" : "rounded-md",
+        badgeSizes[size],
         badgeVariants[variant],
         className,
       )}

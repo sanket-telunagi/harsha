@@ -12,7 +12,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { toast } from "@/components/ui/toast";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/sonner";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { apiErrorState } from "../../auth/form";
 import {
   adminApi,
@@ -25,6 +34,7 @@ import {
   type TeamJoinPolicy,
   type TeamRole,
 } from "../api";
+import { AdminCallout, AdminField, AdminSelect } from "../components/admin-primitives";
 import { type AdminColumn, AdminDataTable, DataTableToolbar } from "../components/data-table";
 import { DetailDrawer } from "../components/detail-drawer";
 import type { AdminListSearch } from "../search";
@@ -320,27 +330,29 @@ export function AdminTeamsScreen() {
                   No join requests found across teams.
                 </div>
               ) : (
-                <table className="w-full text-left text-caption">
-                  <thead className="border-b border-line bg-subtle/40 text-eyebrow uppercase text-secondary">
-                    <tr>
-                      <th className="px-12 py-8">Team</th>
-                      <th className="px-12 py-8">User</th>
-                      <th className="px-12 py-8">Role</th>
-                      <th className="px-12 py-8">Status</th>
-                      <th className="px-12 py-8">Requested</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
+                <Table className="text-caption">
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="h-36 px-12">Team</TableHead>
+                      <TableHead className="h-36 px-12">User</TableHead>
+                      <TableHead className="h-36 px-12">Role</TableHead>
+                      <TableHead className="h-36 px-12">Status</TableHead>
+                      <TableHead className="h-36 px-12">Requested</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {queues.joinRequests.map((jr) => (
-                      <tr key={jr.id}>
-                        <td className="px-12 py-8 font-medium text-primary">{jr.teamName}</td>
-                        <td className="px-12 py-8 text-secondary">
+                      <TableRow key={jr.id}>
+                        <TableCell className="px-12 py-8 font-medium text-caption text-primary whitespace-nowrap">
+                          {jr.teamName}
+                        </TableCell>
+                        <TableCell className="px-12 py-8 text-caption text-secondary">
                           {jr.userName} ({jr.userEmail})
-                        </td>
-                        <td className="px-12 py-8">
+                        </TableCell>
+                        <TableCell className="px-12 py-8">
                           <Badge variant="outline">{jr.role}</Badge>
-                        </td>
-                        <td className="px-12 py-8">
+                        </TableCell>
+                        <TableCell className="px-12 py-8">
                           <Badge
                             variant={
                               jr.status === "pending"
@@ -352,14 +364,14 @@ export function AdminTeamsScreen() {
                           >
                             {jr.status}
                           </Badge>
-                        </td>
-                        <td className="px-12 py-8 tabular-nums text-secondary">
+                        </TableCell>
+                        <TableCell className="px-12 py-8 text-caption tabular-nums text-secondary whitespace-nowrap">
                           {formatRelativeTime(jr.createdAt)}
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               )}
             </div>
           </section>
@@ -368,42 +380,46 @@ export function AdminTeamsScreen() {
             <h2 className="text-label-strong text-primary">
               Invitations ({queues?.invitations.length ?? 0})
             </h2>
-            <div className="overflow-hidden rounded-lg border border-line bg-field">
+            <div className="w-full min-w-0 overflow-hidden rounded-lg border border-line bg-field">
               {!queues || queues.invitations.length === 0 ? (
                 <div className="px-16 py-32 text-center text-caption text-secondary">
                   No invitations found across teams.
                 </div>
               ) : (
-                <table className="w-full text-left text-caption">
-                  <thead className="border-b border-line bg-subtle/40 text-eyebrow uppercase text-secondary">
-                    <tr>
-                      <th className="px-12 py-8">Team</th>
-                      <th className="px-12 py-8">Email</th>
-                      <th className="px-12 py-8">Role</th>
-                      <th className="px-12 py-8">Status</th>
-                      <th className="px-12 py-8">Expires</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
+                <Table className="text-caption">
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="h-36 px-12">Team</TableHead>
+                      <TableHead className="h-36 px-12">Email</TableHead>
+                      <TableHead className="h-36 px-12">Role</TableHead>
+                      <TableHead className="h-36 px-12">Status</TableHead>
+                      <TableHead className="h-36 px-12">Expires</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {queues.invitations.map((inv) => (
-                      <tr key={inv.id}>
-                        <td className="px-12 py-8 font-medium text-primary">{inv.teamName}</td>
-                        <td className="px-12 py-8 text-secondary">{inv.email ?? "Open link"}</td>
-                        <td className="px-12 py-8">
+                      <TableRow key={inv.id}>
+                        <TableCell className="px-12 py-8 font-medium text-caption text-primary whitespace-nowrap">
+                          {inv.teamName}
+                        </TableCell>
+                        <TableCell className="px-12 py-8 text-caption text-secondary">
+                          {inv.email ?? "Open link"}
+                        </TableCell>
+                        <TableCell className="px-12 py-8">
                           <Badge variant="outline">{inv.role}</Badge>
-                        </td>
-                        <td className="px-12 py-8">
+                        </TableCell>
+                        <TableCell className="px-12 py-8">
                           <Badge variant={inv.usedAt ? "secondary" : "good"}>
                             {inv.usedAt ? "used" : "open"}
                           </Badge>
-                        </td>
-                        <td className="px-12 py-8 font-mono text-[11px] text-secondary">
+                        </TableCell>
+                        <TableCell className="px-12 py-8 font-mono text-[11px] text-secondary whitespace-nowrap">
                           {inv.expiresAt}
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               )}
             </div>
           </section>
@@ -418,52 +434,48 @@ export function AdminTeamsScreen() {
               <DialogTitle>Create Team</DialogTitle>
               <DialogDescription>Provision a new multi-tenant workspace.</DialogDescription>
             </DialogHeader>
-            {createError && (
-              <div className="rounded-md border border-line-error/30 bg-line-error/8 px-12 py-8 text-caption text-line-error">
-                {createError}
-              </div>
-            )}
-            <label className="flex flex-col gap-4 text-label text-primary">
-              Name
-              <input
+            {createError && <AdminCallout variant="error">{createError}</AdminCallout>}
+            <AdminField label="Name" htmlFor="admin-team-name">
+              <Input
+                id="admin-team-name"
                 required
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="Platform Engineering"
-                className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+                className="h-34 px-10"
               />
-            </label>
-            <label className="flex flex-col gap-4 text-label text-primary">
-              Description
-              <input
+            </AdminField>
+            <AdminField label="Description" htmlFor="admin-team-desc">
+              <Input
+                id="admin-team-desc"
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
                 placeholder="Optional short description"
-                className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+                className="h-34 px-10"
               />
-            </label>
+            </AdminField>
             <div className="grid grid-cols-1 gap-12 sm:grid-cols-2">
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Join policy
-                <select
+              <AdminField label="Join policy" htmlFor="admin-team-policy">
+                <AdminSelect
+                  id="admin-team-policy"
                   value={newPolicy}
-                  onChange={(e) => setNewPolicy(e.target.value as TeamJoinPolicy)}
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
-                >
-                  <option value="request">Request approval</option>
-                  <option value="open">Open join</option>
-                  <option value="invite_only">Invite only</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-4 text-label text-primary">
-                Allowed domains
-                <input
+                  onValueChange={(next) => setNewPolicy(next as TeamJoinPolicy)}
+                  options={[
+                    { value: "request", label: "Request approval" },
+                    { value: "open", label: "Open join" },
+                    { value: "invite_only", label: "Invite only" },
+                  ]}
+                />
+              </AdminField>
+              <AdminField label="Allowed domains" htmlFor="admin-team-domains">
+                <Input
+                  id="admin-team-domains"
                   value={newDomains}
                   onChange={(e) => setNewDomains(e.target.value)}
                   placeholder="company.com"
-                  className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+                  className="h-34 px-10"
                 />
-              </label>
+              </AdminField>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setCreateOpen(false)}>
@@ -522,27 +534,32 @@ export function AdminTeamsScreen() {
                 Add / Update Member
               </h3>
               <div className="flex flex-wrap items-center gap-8">
-                <select
-                  value={memberUserId}
-                  onChange={(e) => setMemberUserId(e.target.value)}
-                  className="h-32 flex-1 min-w-[180px] rounded-md border border-line-strong bg-field px-10 text-label text-primary"
-                >
-                  <option value="">Select user…</option>
-                  {allUsers.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.fullName} ({u.email})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={memberRole}
-                  onChange={(e) => setMemberRole(e.target.value as TeamRole)}
-                  className="h-32 rounded-md border border-line-strong bg-field px-10 text-label text-primary"
-                >
-                  <option value="member">Member</option>
-                  <option value="editor">Editor</option>
-                  <option value="owner">Owner</option>
-                </select>
+                <div className="min-w-[180px] flex-1">
+                  <AdminSelect
+                    size="sm"
+                    ariaLabel="Select user"
+                    value={memberUserId}
+                    onValueChange={setMemberUserId}
+                    placeholder="Select user…"
+                    options={allUsers.map((u) => ({
+                      value: u.id,
+                      label: `${u.fullName} (${u.email})`,
+                    }))}
+                  />
+                </div>
+                <div className="w-[120px] shrink-0">
+                  <AdminSelect
+                    size="sm"
+                    ariaLabel="Team role"
+                    value={memberRole}
+                    onValueChange={(next) => setMemberRole(next as TeamRole)}
+                    options={[
+                      { value: "member", label: "Member" },
+                      { value: "editor", label: "Editor" },
+                      { value: "owner", label: "Owner" },
+                    ]}
+                  />
+                </div>
                 <Button size="sm" disabled={!memberUserId} onClick={() => void handleAddMember()}>
                   <UserPlus className="size-14" />
                   Save

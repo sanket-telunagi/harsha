@@ -4,7 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { formatDuration } from "@/lib/format";
 import { apiErrorState } from "../../auth/form";
 import {
@@ -15,6 +24,7 @@ import {
   type ResourcesOverviewResponse,
   type SystemStatusResponse,
 } from "../api";
+import { AdminCallout, AdminStatCard } from "../components/admin-primitives";
 import { SourceBadge } from "../components/source-badge";
 import { StorageBreakdownBar } from "../components/storage-breakdown-bar";
 import type { AdminListSearch } from "../search";
@@ -92,11 +102,7 @@ export function AdminRuntimeScreen() {
         </Button>
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-line-error/30 bg-line-error/8 px-14 py-10 text-caption text-line-error">
-          {error}
-        </div>
-      )}
+      {error && <AdminCallout variant="error">{error}</AdminCallout>}
 
       {loading && !status ? (
         <Skeleton className="h-[240px] rounded-lg" />
@@ -105,18 +111,26 @@ export function AdminRuntimeScreen() {
           {activeTab === "status" && status && (
             <div className="flex flex-col gap-16">
               <div className="grid grid-cols-1 gap-12 sm:grid-cols-2 lg:grid-cols-4">
-                {[
-                  { label: "Version", val: `v${status.version}`, hint: `sha ${status.gitSha.slice(0, 7)} · seq ${status.buildSeq}` },
-                  { label: "Uptime", val: formatDuration(status.uptimeSeconds * 1000), hint: `Python ${status.pythonVersion}` },
-                  { label: "Free Disk", val: formatBytes(status.diskFreeBytes), hint: `of ${formatBytes(status.diskTotalBytes)}` },
-                  { label: "Active Tasks", val: String(status.activeAsyncioTasks), hint: status.memoryRssBytes ? `RSS ${formatBytes(status.memoryRssBytes)}` : status.platformLabel },
-                ].map((c) => (
-                  <div key={c.label} className="flex flex-col gap-4 rounded-lg border border-line bg-field p-14">
-                    <span className="text-eyebrow uppercase text-secondary">{c.label}</span>
-                    <span className="text-[20px] font-semibold text-primary tabular-nums">{c.val}</span>
-                    <span className="truncate font-mono text-[11px] text-secondary">{c.hint}</span>
-                  </div>
-                ))}
+                <AdminStatCard
+                  label="Version"
+                  value={`v${status.version}`}
+                  hint={`sha ${status.gitSha.slice(0, 7)} · seq ${status.buildSeq}`}
+                />
+                <AdminStatCard
+                  label="Uptime"
+                  value={formatDuration(status.uptimeSeconds * 1000)}
+                  hint={`Python ${status.pythonVersion}`}
+                />
+                <AdminStatCard
+                  label="Free Disk"
+                  value={formatBytes(status.diskFreeBytes)}
+                  hint={`of ${formatBytes(status.diskTotalBytes)}`}
+                />
+                <AdminStatCard
+                  label="Active Tasks"
+                  value={status.activeAsyncioTasks}
+                  hint={status.memoryRssBytes ? `RSS ${formatBytes(status.memoryRssBytes)}` : status.platformLabel}
+                />
               </div>
 
               <section className="flex flex-col gap-12 rounded-lg border border-line bg-field p-16">
@@ -203,35 +217,41 @@ export function AdminRuntimeScreen() {
 
           {activeTab === "config" && (
             <div className="flex flex-col gap-12">
-              <input
+              <Input
                 value={configFilter}
                 onChange={(e) => setConfigFilter(e.target.value)}
                 placeholder="Filter configuration keys…"
-                className="h-32 w-full max-w-[320px] rounded-md border border-line-strong bg-field px-10 text-label text-primary"
+                className="h-32 max-w-[320px] px-10 text-label"
               />
-              <div className="overflow-hidden rounded-lg border border-line bg-field">
-                <table className="w-full text-left text-caption">
-                  <thead className="border-b border-line bg-subtle/40 text-eyebrow uppercase text-secondary">
-                    <tr>
-                      <th className="px-12 py-8">Key</th>
-                      <th className="px-12 py-8">Category</th>
-                      <th className="px-12 py-8">Effective Value</th>
-                      <th className="px-12 py-8">Source</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
+              <div className="w-full min-w-0 overflow-hidden rounded-lg border border-line bg-field">
+                <Table className="text-caption">
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="h-36 px-12">Key</TableHead>
+                      <TableHead className="h-36 px-12">Category</TableHead>
+                      <TableHead className="h-36 px-12">Effective Value</TableHead>
+                      <TableHead className="h-36 px-12">Source</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {filteredConfig.map((row) => (
-                      <tr key={row.key}>
-                        <td className="px-12 py-8 font-mono text-primary">{row.key}</td>
-                        <td className="px-12 py-8 text-secondary">{row.category}</td>
-                        <td className="px-12 py-8 font-mono text-primary">{row.effectiveValue}</td>
-                        <td className="px-12 py-8">
+                      <TableRow key={row.key}>
+                        <TableCell className="px-12 py-8 font-mono text-caption text-primary whitespace-nowrap">
+                          {row.key}
+                        </TableCell>
+                        <TableCell className="px-12 py-8 text-caption text-secondary whitespace-nowrap">
+                          {row.category}
+                        </TableCell>
+                        <TableCell className="px-12 py-8 font-mono text-caption text-primary break-all">
+                          {row.effectiveValue}
+                        </TableCell>
+                        <TableCell className="px-12 py-8">
                           <SourceBadge source={row.source} />
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
             </div>
           )}

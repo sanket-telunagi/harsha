@@ -173,7 +173,7 @@ export function EditorPane({
             <TabsTab value="profile" className={PANEL_TAB_CLASS}>
               <span>Load Profile</span>
               {customLimit && (
-                <Badge variant="info" className="!px-5 !py-0.5 font-mono text-[11px]">
+                <Badge variant="info" size="sm" className="font-mono">
                   Cap
                 </Badge>
               )}

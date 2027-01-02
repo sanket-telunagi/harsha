@@ -462,23 +462,23 @@
     --color-accent-soft: #18181b;
 
     --color-pastel-lavender: #18181b;
-    --color-pastel-lavender-border: rgb(255 255 255 / 0.14);
+    --color-pastel-lavender-border: rgb(255 255 255 / 0.16);
     --color-pastel-lavender-text: #fafafa;
-    --color-pastel-sage: #052e1e;
-    --color-pastel-sage-border: #065f46;
-    --color-pastel-sage-text: #6ee7b7;
-    --color-pastel-cyan: #082436;
-    --color-pastel-cyan-border: #075985;
-    --color-pastel-cyan-text: #7dd3fc;
-    --color-pastel-blush: #2f0d10;
-    --color-pastel-blush-border: #7f1d1d;
+    --color-pastel-sage: #0d2920;
+    --color-pastel-sage-border: rgb(134 239 172 / 0.30);
+    --color-pastel-sage-text: #86efac;
+    --color-pastel-cyan: #12243a;
+    --color-pastel-cyan-border: rgb(147 197 253 / 0.32);
+    --color-pastel-cyan-text: #93c5fd;
+    --color-pastel-blush: #331618;
+    --color-pastel-blush-border: rgb(252 165 165 / 0.32);
     --color-pastel-blush-text: #fca5a5;
-    --color-pastel-amber: #2e1e05;
-    --color-pastel-amber-border: #78350f;
-    --color-pastel-amber-text: #fcd34d;
+    --color-pastel-amber: #2b250e;
+    --color-pastel-amber-border: rgb(253 230 138 / 0.32);
+    --color-pastel-amber-text: #fde68a;
     --color-pastel-cream: #18181b;
-    --color-pastel-cream-border: rgb(255 255 255 / 0.1);
-    --color-pastel-cream-text: #d4d4d8;
+    --color-pastel-cream-border: rgb(255 255 255 / 0.16);
+    --color-pastel-cream-text: #e4e4e7;
 
     --color-background: var(--color-canvas);
     --color-foreground: var(--color-primary);

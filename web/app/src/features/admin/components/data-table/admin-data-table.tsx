@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { PageMeta } from "../../api";
+import { AdminCallout } from "../admin-primitives";
 import { DataTablePagination } from "./data-table-pagination";
 
 export interface AdminColumn<T> {
@@ -61,10 +62,10 @@ export function AdminDataTable<T>({
   };
 
   return (
-    <div className="overflow-hidden rounded-lg border border-line bg-field">
+    <div className="w-full min-w-0 overflow-hidden rounded-lg border border-line bg-field">
       {error && (
-        <div className="border-b border-line-error/30 bg-line-error/8 px-14 py-10 text-caption text-line-error">
-          {error}
+        <div className="border-b border-line p-10">
+          <AdminCallout variant="error">{error}</AdminCallout>
         </div>
       )}
 
@@ -78,7 +79,7 @@ export function AdminDataTable<T>({
                 <TableHead
                   key={col.id}
                   className={cn(
-                    "h-34 px-12 text-eyebrow font-semibold uppercase tracking-[0.05em] text-secondary whitespace-nowrap",
+                    "h-36 px-12 text-[12px] font-medium leading-[16px] text-secondary whitespace-nowrap",
                     col.headerClassName,
                   )}
                 >
@@ -86,7 +87,7 @@ export function AdminDataTable<T>({
                     <button
                       type="button"
                       onClick={() => toggleSort(col.sortKey!)}
-                      className="inline-flex items-center gap-4 uppercase hover:text-primary cursor-pointer"
+                      className="inline-flex items-center gap-4 hover:text-primary cursor-pointer"
                     >
                       <span>{col.header}</span>
                       {isAsc ? (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -57,7 +58,7 @@ export function ReauthDialog({
             <label htmlFor="admin-reauth-password" className="text-label text-primary">
               Administrator password
             </label>
-            <input
+            <Input
               id="admin-reauth-password"
               type="password"
               autoComplete="current-password"
@@ -65,7 +66,7 @@ export function ReauthDialog({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password to confirm"
-              className="h-34 w-full rounded-md border border-line-strong bg-field px-10 text-body text-primary placeholder:text-placeholder focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
+              className="h-34 px-10"
               required
             />
             {error && <p className="text-caption text-line-error">{error}</p>}

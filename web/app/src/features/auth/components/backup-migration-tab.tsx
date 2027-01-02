@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { FormMessage, InlineCode, Notice } from "ui";
 import { get, post } from "@/api/client";
-import { toast } from "@/components/ui/toast";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/sonner";
+import { AdminSelect } from "@/features/admin/components/admin-primitives";
 import { apiErrorState } from "../form";
 
 interface BackupStatusResponse {
@@ -194,10 +198,9 @@ export function BackupMigrationTab() {
       downloadBase64File(res.bundleBase64, res.filename);
       setExportPassphrase("");
       setExportAdminPassword("");
-      toast.success(
-        "Encrypted backup exported",
-        `Saved ${sumCounts(res.counts)} records to ${res.filename}.`,
-      );
+      toast.success("Encrypted backup exported", {
+        description: `Saved ${sumCounts(res.counts)} records to ${res.filename}.`,
+      });
     } catch (err) {
       setErrorMsg(apiErrorState(err).formMessage ?? "Export failed.");
     } finally {
@@ -259,10 +262,9 @@ export function BackupMigrationTab() {
       setImportPassphrase("");
       setImportAdminPassword("");
       await loadStatus();
-      toast.success(
-        "Import completed",
-        `Inserted ${sumCounts(report.inserted)}, updated ${sumCounts(report.updated)}, skipped ${sumCounts(report.skipped)}.`,
-      );
+      toast.success("Import completed", {
+        description: `Inserted ${sumCounts(report.inserted)}, updated ${sumCounts(report.updated)}, skipped ${sumCounts(report.skipped)}.`,
+      });
     } catch (err) {
       setErrorMsg(apiErrorState(err).formMessage ?? "Import failed.");
     } finally {
@@ -282,7 +284,7 @@ export function BackupMigrationTab() {
       downloadBase64File(res.keyBase64, res.filename);
       setKeyPassphrase("");
       setKeyAdminPassword("");
-      toast.success("Encrypted master key exported", res.filename);
+      toast.success("Encrypted master key exported", { description: res.filename });
     } catch (err) {
       setErrorMsg(apiErrorState(err).formMessage ?? "Key export failed.");
     } finally {
@@ -300,10 +302,9 @@ export function BackupMigrationTab() {
       });
       setRekeyAdminPassword("");
       await loadStatus();
-      toast.success(
-        "Master key rotated",
-        `Re-encrypted ${res.reencryptedRows} rows across ${res.tablesUpdated} tables.`,
-      );
+      toast.success("Master key rotated", {
+        description: `Re-encrypted ${res.reencryptedRows} rows across ${res.tablesUpdated} tables.`,
+      });
     } catch (err) {
       setErrorMsg(apiErrorState(err).formMessage ?? "Key rotation failed.");
     } finally {
@@ -317,7 +318,7 @@ export function BackupMigrationTab() {
 
       {/* Status Summary */}
       {status && (
-        <div className="flex flex-col gap-12 rounded-control border border-line bg-subtle p-14">
+        <div className="flex flex-col gap-12 rounded-lg border border-line bg-field p-14">
           <div className="flex flex-wrap items-center justify-between gap-8">
             <div className="flex items-center gap-8">
               <span
@@ -328,29 +329,25 @@ export function BackupMigrationTab() {
               <span className="text-label-strong text-primary">
                 Vault {status.vaultHealthy ? "Verified" : "Key Mismatch"}
               </span>
-              <span className="text-caption text-secondary">
+              <span className="text-caption text-secondary tabular-nums">
                 · Schema v{status.schemaVersion} · {formatBytes(status.databaseBytes)} · Key:{" "}
                 {status.keyStorage}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => void loadStatus()}
-              className="rounded-md border border-line bg-field px-10 py-4 text-caption font-medium text-primary hover:bg-subtle transition-colors"
-            >
+            <Button variant="outline" size="sm" onClick={() => void loadStatus()}>
               Refresh
-            </button>
+            </Button>
           </div>
           <div className="grid grid-cols-2 gap-8 sm:grid-cols-4 lg:grid-cols-6">
             {Object.entries(status.counts).map(([table, count]) => (
               <div
                 key={table}
-                className="flex flex-col rounded-control border border-line bg-canvas px-10 py-6"
+                className="flex flex-col rounded-md border border-line bg-subtle/40 px-10 py-6"
               >
                 <span className="truncate text-caption text-secondary">
                   {table.replaceAll("_", " ")}
                 </span>
-                <span className="text-label-strong text-primary">{count}</span>
+                <span className="text-label-strong text-primary tabular-nums">{count}</span>
               </div>
             ))}
           </div>
@@ -361,7 +358,7 @@ export function BackupMigrationTab() {
         {/* Export Bundle */}
         <form
           onSubmit={(e) => void handleExport(e)}
-          className="flex flex-col gap-14 rounded-control border border-line bg-canvas p-16"
+          className="flex flex-col gap-14 rounded-lg border border-line bg-field p-16"
         >
           <div>
             <h3 className="text-label-strong text-primary">Export Encrypted Bundle</h3>
@@ -373,38 +370,40 @@ export function BackupMigrationTab() {
 
           <div className="grid grid-cols-1 gap-8 sm:grid-cols-2">
             {SCOPE_OPTIONS.map((scope) => (
-              <label
+              <div
                 key={scope.id}
-                className="flex cursor-pointer items-start gap-8 rounded-control border border-line p-8 hover:bg-subtle/50"
+                onClick={() => toggleScope(scope.id)}
+                className="flex cursor-pointer items-start gap-10 rounded-md border border-line bg-subtle/20 p-10 transition-colors hover:border-line-strong hover:bg-subtle/50"
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={selectedScopes.has(scope.id)}
-                  onChange={() => toggleScope(scope.id)}
+                  onCheckedChange={() => toggleScope(scope.id)}
+                  onClick={(e) => e.stopPropagation()}
                   className="mt-2"
+                  aria-label={scope.label}
                 />
-                <div className="flex flex-col">
+                <div className="flex min-w-0 flex-col">
                   <span className="text-body font-medium text-primary">{scope.label}</span>
                   <span className="text-caption text-secondary">{scope.hint}</span>
                 </div>
-              </label>
+              </div>
             ))}
           </div>
 
-          <div className="flex flex-wrap gap-14 text-body">
-            <label className="flex cursor-pointer items-center gap-6">
-              <input
-                type="checkbox"
+          <div className="flex flex-wrap gap-16 text-body">
+            <label className="flex cursor-pointer items-center gap-8">
+              <Checkbox
                 checked={includeFiles}
-                onChange={(e) => setIncludeFiles(e.target.checked)}
+                onCheckedChange={(checked) => setIncludeFiles(checked === true)}
+                aria-label="Include notebooks and IDE/plugin files"
               />
               <span className="text-primary">Include notebooks & IDE/plugin files</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-6">
-              <input
-                type="checkbox"
+            <label className="flex cursor-pointer items-center gap-8">
+              <Checkbox
                 checked={includeHistory}
-                onChange={(e) => setIncludeHistory(e.target.checked)}
+                onCheckedChange={(checked) => setIncludeHistory(checked === true)}
+                aria-label="Include request/job history"
               />
               <span className="text-primary">Include request/job history</span>
             </label>
@@ -415,7 +414,7 @@ export function BackupMigrationTab() {
               <label className="text-caption font-medium text-primary" htmlFor="exp-passphrase">
                 Bundle passphrase (min 12 chars)
               </label>
-              <input
+              <Input
                 id="exp-passphrase"
                 type="password"
                 required
@@ -423,40 +422,36 @@ export function BackupMigrationTab() {
                 value={exportPassphrase}
                 onChange={(e) => setExportPassphrase(e.target.value)}
                 placeholder="Strong backup passphrase"
-                className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary"
+                className="h-34 px-10"
               />
             </div>
             <div className="flex flex-col gap-4">
               <label className="text-caption font-medium text-primary" htmlFor="exp-admin-pw">
                 Confirm admin password
               </label>
-              <input
+              <Input
                 id="exp-admin-pw"
                 type="password"
                 required
                 value={exportAdminPassword}
                 onChange={(e) => setExportAdminPassword(e.target.value)}
                 placeholder="Your account password"
-                className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary"
+                className="h-34 px-10"
               />
             </div>
           </div>
 
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={exporting}
-              className="inline-flex h-34 items-center justify-center rounded-control bg-primary px-16 text-body font-medium text-white transition hover:opacity-90 disabled:opacity-50"
-            >
+          <div className="mt-auto flex justify-end pt-4">
+            <Button type="submit" disabled={exporting}>
               {exporting ? "Encrypting & exporting…" : "Download .testerbundle"}
-            </button>
+            </Button>
           </div>
         </form>
 
         {/* Import Bundle */}
         <form
           onSubmit={(e) => void handleImport(e)}
-          className="flex flex-col gap-14 rounded-control border border-line bg-canvas p-16"
+          className="flex flex-col gap-14 rounded-lg border border-line bg-field p-16"
         >
           <div>
             <h3 className="text-label-strong text-primary">Import Encrypted Bundle</h3>
@@ -466,7 +461,7 @@ export function BackupMigrationTab() {
             </p>
           </div>
 
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-6">
             <label className="text-caption font-medium text-primary" htmlFor="imp-file">
               Bundle file (.testerbundle)
             </label>
@@ -475,7 +470,7 @@ export function BackupMigrationTab() {
               type="file"
               accept=".testerbundle"
               onChange={(e) => void handleFileChange(e)}
-              className="text-body text-primary"
+              className="block w-full text-body text-secondary file:mr-10 file:cursor-pointer file:rounded-md file:border file:border-line-strong file:bg-subtle file:px-12 file:py-6 file:text-label file:font-medium file:text-primary file:transition-colors hover:file:bg-line/50"
             />
             {bundleName && (
               <span className="text-caption text-secondary">Selected: {bundleName}</span>
@@ -487,33 +482,33 @@ export function BackupMigrationTab() {
               <label className="text-caption font-medium text-primary" htmlFor="imp-mode">
                 Import mode
               </label>
-              <select
+              <AdminSelect
                 id="imp-mode"
                 value={importMode}
-                onChange={(e) => setImportMode(e.target.value as "merge" | "replace")}
-                className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary"
-              >
-                <option value="merge">Merge with existing data</option>
-                <option value="replace">Replace matching scopes</option>
-              </select>
+                onValueChange={(next) => setImportMode(next as "merge" | "replace")}
+                options={[
+                  { value: "merge", label: "Merge with existing data" },
+                  { value: "replace", label: "Replace matching scopes" },
+                ]}
+              />
             </div>
             <div className="flex flex-col gap-4">
               <label className="text-caption font-medium text-primary" htmlFor="imp-conflict">
                 On conflict (merge)
               </label>
-              <select
+              <AdminSelect
                 id="imp-conflict"
                 value={conflictPolicy}
-                onChange={(e) =>
-                  setConflictPolicy(e.target.value as "skip" | "overwrite" | "rename")
-                }
                 disabled={importMode === "replace"}
-                className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary disabled:opacity-50"
-              >
-                <option value="skip">Skip existing records</option>
-                <option value="overwrite">Overwrite existing records</option>
-                <option value="rename">Duplicate &amp; rename</option>
-              </select>
+                onValueChange={(next) =>
+                  setConflictPolicy(next as "skip" | "overwrite" | "rename")
+                }
+                options={[
+                  { value: "skip", label: "Skip existing records" },
+                  { value: "overwrite", label: "Overwrite existing records" },
+                  { value: "rename", label: "Duplicate & rename" },
+                ]}
+              />
             </div>
           </div>
 
@@ -522,34 +517,34 @@ export function BackupMigrationTab() {
               <label className="text-caption font-medium text-primary" htmlFor="imp-passphrase">
                 Bundle passphrase
               </label>
-              <input
+              <Input
                 id="imp-passphrase"
                 type="password"
                 required
                 value={importPassphrase}
                 onChange={(e) => setImportPassphrase(e.target.value)}
                 placeholder="Passphrase used at export"
-                className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary"
+                className="h-34 px-10"
               />
             </div>
             <div className="flex flex-col gap-4">
               <label className="text-caption font-medium text-primary" htmlFor="imp-admin-pw">
                 Confirm admin password
               </label>
-              <input
+              <Input
                 id="imp-admin-pw"
                 type="password"
                 required
                 value={importAdminPassword}
                 onChange={(e) => setImportAdminPassword(e.target.value)}
                 placeholder="Required to apply import"
-                className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary"
+                className="h-34 px-10"
               />
             </div>
           </div>
 
           {(preview || lastImport) && (
-            <div className="rounded-control border border-line bg-subtle p-10 text-caption text-secondary">
+            <div className="rounded-md border border-line bg-subtle p-10 text-caption text-secondary">
               {(() => {
                 const r = preview ?? lastImport!;
                 return (
@@ -558,7 +553,7 @@ export function BackupMigrationTab() {
                       {r.dryRun ? "Dry-run preview" : "Import applied"} ({r.mode}/{r.conflict}) ·{" "}
                       scopes: {r.scopes.join(", ")}
                     </span>
-                    <span>
+                    <span className="tabular-nums">
                       Inserted: {sumCounts(r.inserted)} · Updated: {sumCounts(r.updated)} · Skipped:{" "}
                       {sumCounts(r.skipped)} · Files: {r.filesWritten}
                     </span>
@@ -573,22 +568,21 @@ export function BackupMigrationTab() {
             </div>
           )}
 
-          <div className="flex justify-end gap-8">
-            <button
+          <div className="mt-auto flex justify-end gap-8 pt-4">
+            <Button
               type="button"
+              variant="secondary"
               disabled={importing || !bundleBase64 || !importPassphrase}
               onClick={() => void handlePreview()}
-              className="inline-flex h-34 items-center justify-center rounded-control border border-line bg-subtle px-14 text-body font-medium text-primary hover:bg-line/40 disabled:opacity-50"
             >
               Preview (Dry Run)
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
               disabled={importing || !bundleBase64 || !importPassphrase || !importAdminPassword}
-              className="inline-flex h-34 items-center justify-center rounded-control bg-primary px-16 text-body font-medium text-white transition hover:opacity-90 disabled:opacity-50"
             >
               {importing ? "Importing…" : "Apply Import"}
-            </button>
+            </Button>
           </div>
         </form>
       </div>
@@ -597,7 +591,7 @@ export function BackupMigrationTab() {
       <div className="grid grid-cols-1 gap-16 lg:grid-cols-2">
         <form
           onSubmit={(e) => void handleKeyExport(e)}
-          className="flex flex-col gap-12 rounded-control border border-line bg-canvas p-16"
+          className="flex flex-col gap-12 rounded-lg border border-line bg-field p-16"
         >
           <div>
             <h3 className="text-label-strong text-primary">Export Master Key (.testerkey)</h3>
@@ -608,38 +602,34 @@ export function BackupMigrationTab() {
             </p>
           </div>
           <div className="grid grid-cols-1 gap-10 sm:grid-cols-2">
-            <input
+            <Input
               type="password"
               required
               minLength={12}
               value={keyPassphrase}
               onChange={(e) => setKeyPassphrase(e.target.value)}
               placeholder="Key wrap passphrase (12+ chars)"
-              className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary"
+              className="h-34 px-10"
             />
-            <input
+            <Input
               type="password"
               required
               value={keyAdminPassword}
               onChange={(e) => setKeyAdminPassword(e.target.value)}
               placeholder="Confirm admin password"
-              className="h-34 rounded-control border border-line bg-canvas px-10 text-body text-primary"
+              className="h-34 px-10"
             />
           </div>
           <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={keyBusy}
-              className="inline-flex h-34 items-center justify-center rounded-control border border-line bg-subtle px-14 text-body font-medium text-primary hover:bg-line/40 disabled:opacity-50"
-            >
+            <Button type="submit" variant="secondary" disabled={keyBusy}>
               Download .testerkey
-            </button>
+            </Button>
           </div>
         </form>
 
         <form
           onSubmit={(e) => void handleRekey(e)}
-          className="flex flex-col gap-12 rounded-control border border-line bg-canvas p-16"
+          className="flex flex-col gap-12 rounded-lg border border-line bg-field p-16"
         >
           <div>
             <h3 className="text-label-strong text-primary">Rotate Master Vault Key (Rekey)</h3>
@@ -649,21 +639,17 @@ export function BackupMigrationTab() {
             </p>
           </div>
           <div className="flex flex-col gap-10 sm:flex-row sm:items-center">
-            <input
+            <Input
               type="password"
               required
               value={rekeyAdminPassword}
               onChange={(e) => setRekeyAdminPassword(e.target.value)}
               placeholder="Confirm admin password"
-              className="h-34 flex-1 rounded-control border border-line bg-canvas px-10 text-body text-primary"
+              className="h-34 flex-1 px-10"
             />
-            <button
-              type="submit"
-              disabled={keyBusy || !rekeyAdminPassword}
-              className="inline-flex h-34 items-center justify-center rounded-control bg-primary px-16 text-body font-medium text-white transition hover:opacity-90 disabled:opacity-50"
-            >
+            <Button type="submit" disabled={keyBusy || !rekeyAdminPassword}>
               Rotate Master Key
-            </button>
+            </Button>
           </div>
         </form>
       </div>

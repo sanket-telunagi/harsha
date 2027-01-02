@@ -9,7 +9,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
   ({ className, containerProps, ...props }, ref) => (
     <div
       {...containerProps}
-      className={cn("relative w-full overflow-auto", containerProps?.className)}
+      className={cn("relative w-full min-w-0 overflow-x-auto", containerProps?.className)}
     >
       <table
         ref={ref}
@@ -27,7 +27,7 @@ const TableHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <thead
     ref={ref}
-    className={cn("[&_tr]:border-b [&_tr]:border-line bg-subtle/40", className)}
+    className={cn("[&_tr]:border-b [&_tr]:border-line bg-subtle/60", className)}
     {...props}
   />
 ));
@@ -77,7 +77,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-40 px-12 text-left align-middle text-caption font-semibold uppercase tracking-wider text-secondary [&:has([role=checkbox])]:pr-0",
+      "h-38 border-r border-line/60 px-12 text-left align-middle text-[12px] font-medium leading-[16px] text-secondary last:border-r-0 [&:has([role=checkbox])]:pr-0",
       className,
     )}
     {...props}
@@ -91,7 +91,10 @@ const TableCell = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <td
     ref={ref}
-    className={cn("p-12 align-middle text-body [&:has([role=checkbox])]:pr-0", className)}
+    className={cn(
+      "border-r border-line/40 p-12 align-middle text-body last:border-r-0 [&:has([role=checkbox])]:pr-0",
+      className,
+    )}
     {...props}
   />
 ));

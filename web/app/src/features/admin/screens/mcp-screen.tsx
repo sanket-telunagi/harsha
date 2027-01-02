@@ -1,7 +1,8 @@
 import { Check, Copy, Play, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
-import { InlineCode, Notice } from "ui";
+import { InlineCode } from "ui";
 import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDuration } from "@/lib/format";
 import type {
@@ -12,6 +13,7 @@ import type {
 } from "../../auth/api";
 import { apiErrorState } from "../../auth/form";
 import { adminApi } from "../api";
+import { AdminCallout } from "../components/admin-primitives";
 
 function argumentTemplate(tool: AdminMcpToolItem | undefined): string {
   const properties = tool?.inputSchema.properties ?? {};
@@ -198,7 +200,7 @@ export function AdminMcpScreen() {
         </div>
       </div>
 
-      {toolsError && <Notice title="Connection Error">{toolsError}</Notice>}
+      {toolsError && <AdminCallout variant="error" title="Connection Error">{toolsError}</AdminCallout>}
 
       <div className="grid grid-cols-1 gap-16 lg:grid-cols-12">
         <div className="flex flex-col gap-10 lg:col-span-4">
@@ -208,12 +210,12 @@ export function AdminMcpScreen() {
               {filteredTools.length} tools
             </span>
           </div>
-          <input
+          <Input
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
             placeholder="Filter MCP tools…"
-            className="h-32 w-full rounded-md border border-line-strong bg-field px-10 text-label text-primary placeholder:text-placeholder"
+            className="h-32 px-10 text-label"
           />
           <div className="flex flex-col gap-8">
             {loadingTools
@@ -296,7 +298,7 @@ export function AdminMcpScreen() {
             )}
           </div>
 
-          <textarea
+          <Textarea
             value={isCustomRpc ? customRpcJson : argsJson}
             onChange={(e) => {
               if (isCustomRpc) {
@@ -314,7 +316,7 @@ export function AdminMcpScreen() {
               }
             }}
             rows={isCustomRpc ? 8 : 5}
-            className="w-full rounded-md border border-line-strong bg-subtle/50 p-10 font-mono text-caption text-primary focus:bg-field"
+            className="bg-subtle/50 p-10 font-mono text-caption focus:bg-field"
           />
           {(argsError || customRpcError) && (
             <span className="text-caption text-line-error">{argsError || customRpcError}</span>

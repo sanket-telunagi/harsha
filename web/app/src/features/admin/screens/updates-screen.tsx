@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@/components/ui/sonner";
 import { apiErrorState } from "../../auth/form";
 import { adminApi, type DoctorReportResponse, type UpdatesStatusResponse } from "../api";
 

@@ -1,0 +1,1 @@
+Read and follow [`AGENTS.md`](AGENTS.md) and [`docs/design-system.md`](docs/design-system.md) before making any UI or frontend changes. Run `bun scripts/check_ui_standards.mjs` and `bun run typecheck` (in `web/app`) before finishing.

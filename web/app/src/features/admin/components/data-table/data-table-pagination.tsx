@@ -1,5 +1,12 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type { PageMeta } from "../../api";
 
 export interface DataTablePaginationProps {
@@ -27,20 +34,27 @@ export function DataTablePagination({
       </span>
 
       <div className="flex flex-wrap items-center gap-12">
-        <label className="flex items-center gap-6 text-caption text-secondary">
+        <div className="flex items-center gap-6 text-caption text-secondary">
           <span>Rows</span>
-          <select
-            value={meta.pageSize}
-            onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="h-28 rounded-md border border-line-strong bg-field px-8 text-caption text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
+          <Select
+            value={String(meta.pageSize)}
+            onValueChange={(val) => onPageSizeChange(Number(val))}
           >
-            {pageSizeOptions.map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SelectTrigger
+              aria-label="Rows per page"
+              className="h-28 w-[68px] gap-4 px-8 py-0 text-caption tabular-nums"
+            >
+              <SelectValue>{String(meta.pageSize)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end" side="top">
+              {pageSizeOptions.map((size) => (
+                <SelectItem key={size} value={String(size)}>
+                  {size}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
         <span className="text-caption text-secondary tabular-nums">
           Page {meta.page} of {meta.totalPages}

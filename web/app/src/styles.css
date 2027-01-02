@@ -311,7 +311,9 @@ input::-ms-clear {
   transition:
     background-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    fill 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 @keyframes panel-slide-in-right {

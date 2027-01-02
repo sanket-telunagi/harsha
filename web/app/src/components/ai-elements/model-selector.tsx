@@ -90,7 +90,7 @@ export function ModelSelector({
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-6">
                       <span className="font-semibold text-primary text-xs">Auto (Lowest Cost)</span>
-                      <Badge variant="good" className="px-4 py-0 text-[11px]">
+                      <Badge variant="good" size="sm">
                         Default
                       </Badge>
                     </div>
@@ -111,7 +111,7 @@ export function ModelSelector({
                       <div className="flex items-center justify-between w-full gap-6">
                         <span className="truncate text-xs">{m.label}</span>
                         {cheap && (
-                          <Badge variant="good" className="px-4 py-0 text-[11px] shrink-0">
+                          <Badge variant="good" size="sm" className="shrink-0">
                             Low cost
                           </Badge>
                         )}

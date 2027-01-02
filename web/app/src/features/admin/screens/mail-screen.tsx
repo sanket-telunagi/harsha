@@ -2,10 +2,13 @@ import { RotateCcw, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@/components/ui/sonner";
+import { Switch } from "@/components/ui/switch";
 import { apiErrorState } from "../../auth/form";
 import { adminApi, type AdminSmtpView } from "../api";
+import { AdminCallout, AdminField } from "../components/admin-primitives";
 import { SourceBadge } from "../components/source-badge";
 
 export function AdminMailScreen() {
@@ -139,63 +142,68 @@ export function AdminMailScreen() {
         </div>
 
         {locked && (
-          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-12 py-8 text-caption text-amber-700 dark:text-amber-400">
+          <AdminCallout variant="warn">
             SMTP settings are locked by environment variables (HARSHA_SMTP_HOST / TESTER_SMTP_HOST).
-          </div>
+          </AdminCallout>
         )}
 
-        <label className="flex items-center gap-8 text-label text-primary cursor-pointer">
-          <input
-            type="checkbox"
+        <div className="flex items-center justify-between gap-12 rounded-md border border-line bg-subtle/40 px-12 py-10">
+          <span className="text-label text-primary">Enable outbound SMTP delivery</span>
+          <Switch
             disabled={locked}
             checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
+            onCheckedChange={setEnabled}
+            aria-label="Enable outbound SMTP delivery"
           />
-          Enable outbound SMTP delivery
-        </label>
+        </div>
 
         <div className="grid grid-cols-1 gap-12 sm:grid-cols-3">
-          <label className="flex flex-col gap-4 text-label text-primary sm:col-span-2">
-            SMTP Host
-            <input
+          <AdminField label="SMTP Host" htmlFor="smtp-host" className="sm:col-span-2">
+            <Input
+              id="smtp-host"
               disabled={locked}
               value={host}
               onChange={(e) => setHost(e.target.value)}
               placeholder="smtp.mailgun.org"
-              className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary disabled:opacity-60"
+              className="h-34 px-10"
             />
-          </label>
-          <label className="flex flex-col gap-4 text-label text-primary">
-            Port
-            <input
+          </AdminField>
+          <AdminField label="Port" htmlFor="smtp-port">
+            <Input
+              id="smtp-port"
               disabled={locked}
               type="number"
               min={1}
               max={65535}
               value={port}
               onChange={(e) => setPort(Number(e.target.value) || 587)}
-              className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary tabular-nums disabled:opacity-60"
+              className="h-34 px-10 tabular-nums"
             />
-          </label>
+          </AdminField>
         </div>
 
         <div className="grid grid-cols-1 gap-12 sm:grid-cols-2">
-          <label className="flex flex-col gap-4 text-label text-primary">
-            Username
-            <input
+          <AdminField label="Username" htmlFor="smtp-username">
+            <Input
+              id="smtp-username"
               disabled={locked}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="postmaster@example.com"
-              className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary disabled:opacity-60"
+              className="h-34 px-10"
             />
-          </label>
-          <label className="flex flex-col gap-4 text-label text-primary">
-            <span className="flex items-center gap-6">
-              Password (write-only)
-              {view?.passwordConfigured && <Badge variant="good">configured</Badge>}
-            </span>
-            <input
+          </AdminField>
+          <AdminField
+            htmlFor="smtp-password"
+            label={
+              <span className="flex items-center gap-6">
+                Password (write-only)
+                {view?.passwordConfigured && <Badge variant="good">configured</Badge>}
+              </span>
+            }
+          >
+            <Input
+              id="smtp-password"
               disabled={locked || clearPassword}
               type="password"
               autoComplete="new-password"
@@ -206,41 +214,41 @@ export function AdminMailScreen() {
                   ? "Leave blank to keep existing password"
                   : "Enter SMTP password"
               }
-              className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary disabled:opacity-60"
+              className="h-34 px-10"
             />
-          </label>
+          </AdminField>
         </div>
 
         <div className="grid grid-cols-1 gap-12 sm:grid-cols-2">
-          <label className="flex flex-col gap-4 text-label text-primary">
-            Sender Address
-            <input
+          <AdminField label="Sender Address" htmlFor="smtp-sender">
+            <Input
+              id="smtp-sender"
               disabled={locked}
               value={sender}
               onChange={(e) => setSender(e.target.value)}
               placeholder="noreply@example.com"
-              className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary disabled:opacity-60"
+              className="h-34 px-10"
             />
-          </label>
-          <div className="flex items-end gap-16 pb-6">
-            <label className="flex items-center gap-8 text-label text-primary cursor-pointer">
-              <input
-                type="checkbox"
+          </AdminField>
+          <div className="flex flex-wrap items-end gap-16 pb-6">
+            <div className="flex items-center gap-8">
+              <Switch
                 disabled={locked}
                 checked={tls}
-                onChange={(e) => setTls(e.target.checked)}
+                onCheckedChange={setTls}
+                aria-label="Use STARTTLS"
               />
-              Use STARTTLS
-            </label>
+              <span className="text-label text-primary">Use STARTTLS</span>
+            </div>
             {view?.passwordConfigured && !locked && (
-              <label className="flex items-center gap-8 text-caption text-secondary cursor-pointer">
-                <input
-                  type="checkbox"
+              <div className="flex items-center gap-8">
+                <Switch
                   checked={clearPassword}
-                  onChange={(e) => setClearPassword(e.target.checked)}
+                  onCheckedChange={setClearPassword}
+                  aria-label="Clear stored password"
                 />
-                Clear stored password
-              </label>
+                <span className="text-caption text-secondary">Clear stored password</span>
+              </div>
             )}
           </div>
         </div>
@@ -264,13 +272,13 @@ export function AdminMailScreen() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-8">
-          <input
+          <Input
             type="email"
             required
             value={testEmail}
             onChange={(e) => setTestEmail(e.target.value)}
             placeholder="you@example.com"
-            className="h-34 flex-1 min-w-[240px] rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+            className="h-34 min-w-[240px] flex-1 px-10"
           />
           <Button type="submit" variant="outline" disabled={testing}>
             <Send className="size-13" />

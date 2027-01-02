@@ -16,6 +16,16 @@ import {
 import type React from "react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { JsonTreeViewer } from "@/components/json-tree/json-tree-viewer";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import type { WidgetInstanceNode } from "../ast";
 import {
   useBatchUpdate,
@@ -173,68 +183,66 @@ export function UiFilterBarWidget({ node }: { node: WidgetInstanceNode }) {
           {fields.map((field) => {
             const id = `${formId}-${field.key}`;
             const val = values[field.key] ?? "";
-            const inputClass =
-              "h-32 px-10 text-xs rounded-control border border-line bg-canvas text-primary focus:outline-none focus:border-line-focus transition-colors";
             return (
-              <label key={field.key} htmlFor={id} className="flex flex-col gap-4">
-                <span className="text-[11px] font-medium text-muted-foreground">
+              <div key={field.key} className="flex flex-col gap-4">
+                <label htmlFor={id} className="text-[11px] font-medium text-muted-foreground">
                   {field.label || field.key}
-                </span>
+                </label>
                 {field.type === "select" ? (
-                  <select
-                    id={id}
+                  <Select
                     value={String(val)}
-                    onChange={(e) => handleFieldChange(field.key, e.target.value)}
-                    data-testid={`filter-field-${field.key}`}
-                    className={inputClass}
+                    onValueChange={(next) => handleFieldChange(field.key, next)}
                   >
-                    {(field.options ?? []).map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                ) : field.type === "boolean" ? (
-                  <div className="h-32 flex items-center gap-8 px-2">
-                    <input
+                    <SelectTrigger
                       id={id}
-                      type="checkbox"
-                      checked={Boolean(val)}
-                      onChange={(e) => handleFieldChange(field.key, e.target.checked)}
                       data-testid={`filter-field-${field.key}`}
-                      className="size-15 rounded accent-primary cursor-pointer"
+                      className="h-32 w-full px-10 py-0 text-label"
+                    >
+                      <SelectValue placeholder={field.placeholder || "Select…"} />
+                    </SelectTrigger>
+                    <SelectContent align="start">
+                      {(field.options ?? []).map((opt) => (
+                        <SelectItem key={opt} value={opt}>
+                          {opt}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : field.type === "boolean" ? (
+                  <div className="flex h-32 items-center gap-8 px-2">
+                    <Switch
+                      id={id}
+                      checked={Boolean(val)}
+                      onCheckedChange={(checked) => handleFieldChange(field.key, checked)}
+                      data-testid={`filter-field-${field.key}`}
                     />
-                    <span className="text-xs text-foreground">
+                    <span className="text-label text-foreground">
                       {Boolean(val) ? "Enabled" : "Disabled"}
                     </span>
                   </div>
                 ) : (
-                  <input
+                  <Input
                     id={id}
                     type={field.type === "number" ? "number" : "text"}
                     value={typeof val === "string" || typeof val === "number" ? val : ""}
                     placeholder={field.placeholder || `Enter ${field.label || field.key}...`}
                     onChange={(e) => handleFieldChange(field.key, e.target.value)}
                     data-testid={`filter-field-${field.key}`}
-                    className={inputClass}
+                    className="h-32 px-10 text-label"
                   />
                 )}
-              </label>
+              </div>
             );
           })}
         </div>
       )}
 
       {showSubmit && fields.length > 0 && (
-        <div className="flex justify-end pt-4 border-t border-line/50">
-          <button
-            type="submit"
-            data-testid={`filter-submit-${node.id}`}
-            className="inline-flex items-center gap-6 h-30 px-14 rounded-control bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition"
-          >
+        <div className="flex justify-end border-t border-line/50 pt-4">
+          <Button type="submit" size="sm" data-testid={`filter-submit-${node.id}`}>
             <Play className="size-12 fill-current" />
             {submitLabel}
-          </button>
+          </Button>
         </div>
       )}
     </form>

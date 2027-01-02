@@ -2,10 +2,13 @@ import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FormMessage, InlineCode, Notice } from "ui";
 import { get, post } from "@/api/client";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@/components/ui/sonner";
+import { Switch } from "@/components/ui/switch";
 import type {
   MfaSetupResponse,
   MfaStatusResponse,
@@ -105,15 +108,9 @@ function AdminMfaManagementCard() {
           </p>
         </div>
         {mfaStatus && (
-          <span
-            className={`inline-flex items-center rounded-full px-8 py-2 text-[11px] font-medium ${
-              mfaStatus.configured
-                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                : "bg-subtle text-secondary"
-            }`}
-          >
+          <Badge variant={mfaStatus.configured ? "good" : "secondary"}>
             {mfaStatus.configured ? "Configured & Active" : "Not Configured"}
-          </span>
+          </Badge>
         )}
       </div>
 
@@ -155,14 +152,14 @@ function AdminMfaManagementCard() {
               <label htmlFor="mfa-current-password" className="text-caption text-secondary">
                 Current password (required to reconfigure or disable)
               </label>
-              <input
+              <Input
                 id="mfa-current-password"
                 type="password"
                 autoComplete="current-password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder="Enter current password"
-                className="h-34 rounded-md border border-line-strong bg-field px-10 text-body text-primary"
+                className="h-34 px-10"
               />
             </div>
           )}
@@ -209,13 +206,13 @@ function AdminMfaManagementCard() {
                 2. Enter 6-digit verification code
               </span>
               <div className="flex items-center gap-8">
-                <input
+                <Input
                   type="text"
                   maxLength={6}
                   placeholder="123456"
                   value={verifyCode}
                   onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, ""))}
-                  className="h-34 w-[132px] rounded-md border border-line-strong bg-field px-10 text-center font-mono text-[14px] tracking-widest text-primary"
+                  className="h-34 w-[132px] px-10 text-center font-mono text-base tracking-widest"
                   required
                 />
                 <Button type="submit" size="sm" disabled={verifying || verifyCode.length < 6}>
@@ -344,11 +341,10 @@ export function AdminPoliciesScreen() {
                 <InlineCode>~/.tester/workbooks/&lt;user_id&gt;/</InlineCode>).
               </span>
             </div>
-            <input
-              type="checkbox"
+            <Switch
               checked={allowPersonalWorkbook}
-              onChange={(e) => setAllowPersonalWorkbook(e.target.checked)}
-              className="mt-4 size-16 accent-primary cursor-pointer"
+              onCheckedChange={setAllowPersonalWorkbook}
+              aria-label="Personal SQLite Workbook"
             />
           </div>
 
@@ -359,11 +355,10 @@ export function AdminPoliciesScreen() {
                 When enabled, any registered user can create a new team workspace.
               </span>
             </div>
-            <input
-              type="checkbox"
+            <Switch
               checked={allowCreateTeam}
-              onChange={(e) => setAllowCreateTeam(e.target.checked)}
-              className="mt-4 size-16 accent-primary cursor-pointer"
+              onCheckedChange={setAllowCreateTeam}
+              aria-label="Self-Service Team Creation"
             />
           </div>
 
@@ -375,12 +370,11 @@ export function AdminPoliciesScreen() {
                 <InlineCode>tools.execute</InlineCode>.
               </span>
             </div>
-            <input
-              type="checkbox"
+            <Switch
               checked={allowCustomToolMcp}
-              onChange={(e) => setAllowCustomToolMcp(e.target.checked)}
+              onCheckedChange={setAllowCustomToolMcp}
+              aria-label="Custom Tools over MCP"
               data-testid="allow-custom-tool-mcp"
-              className="mt-4 size-16 accent-primary cursor-pointer"
             />
           </div>
 
@@ -393,14 +387,14 @@ export function AdminPoliciesScreen() {
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-6">
-              <input
+              <Input
                 type="number"
                 min="0"
                 step="50"
                 placeholder="Unlimited"
                 value={maxUserDatabaseSizeMb}
                 onChange={(e) => setMaxUserDatabaseSizeMb(e.target.value)}
-                className="h-32 w-[112px] rounded-md border border-line-strong bg-field px-10 text-label text-primary"
+                className="h-32 w-[112px] px-10 text-label tabular-nums"
               />
               <span className="text-caption text-secondary">MB</span>
             </div>
@@ -414,12 +408,10 @@ export function AdminPoliciesScreen() {
                 metadata addresses stay blocked.
               </span>
             </div>
-            <input
-              type="checkbox"
+            <Switch
               aria-label="Allow API Studio to reach private networks"
               checked={allowApiProxyPrivate}
-              onChange={(e) => setAllowApiProxyPrivate(e.target.checked)}
-              className="mt-4 size-16 accent-primary cursor-pointer"
+              onCheckedChange={setAllowApiProxyPrivate}
             />
           </div>
         </div>

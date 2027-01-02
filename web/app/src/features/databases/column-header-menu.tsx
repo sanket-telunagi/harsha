@@ -409,7 +409,7 @@ export function ColumnHeaderMenu({
               <span className="truncate font-semibold text-primary" title={column.name}>
                 {column.name}
               </span>
-              <Badge variant="secondary" className="px-4 py-0.5 text-[11px] uppercase font-mono">
+              <Badge variant="secondary" size="sm" className="uppercase font-mono">
                 {kind}
               </Badge>
             </div>
@@ -551,7 +551,7 @@ export function ColumnHeaderMenu({
                     : `${totalCount ?? 0} total rows`}
                 </span>
                 {hasFilter ? (
-                  <Badge variant="good" className="text-[11px] px-4 py-0.5">
+                  <Badge variant="good" size="sm">
                     Active
                   </Badge>
                 ) : null}

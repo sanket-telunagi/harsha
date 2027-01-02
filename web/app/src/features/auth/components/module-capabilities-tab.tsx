@@ -356,7 +356,7 @@ export function ModuleCapabilitiesTab() {
                 className={cn(
                   "h-28 rounded-full border px-10 text-caption font-medium transition-colors cursor-pointer",
                   filter === chip.id
-                    ? "border-primary bg-primary text-white"
+                    ? "border-action bg-action text-on-action"
                     : "border-line bg-canvas text-secondary hover:bg-subtle hover:text-primary",
                 )}
               >

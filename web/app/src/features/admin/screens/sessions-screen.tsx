@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
+import { toast } from "@/components/ui/sonner";
+import { Switch } from "@/components/ui/switch";
 import { apiErrorState } from "../../auth/form";
 import {
   type AdminAccessTokenListResponse,
@@ -274,16 +275,16 @@ export function AdminSessionsScreen() {
         refreshing={loading}
         actions={
           <div className="flex items-center gap-8">
-            <label className="flex items-center gap-6 text-caption text-secondary cursor-pointer">
-              <input
-                type="checkbox"
+            <div className="flex items-center gap-8">
+              <Switch
                 checked={includeInactive}
-                onChange={(e) =>
-                  updateSearch({ includeInactive: e.target.checked || undefined, page: undefined })
+                onCheckedChange={(checked) =>
+                  updateSearch({ includeInactive: checked || undefined, page: undefined })
                 }
+                aria-label="Show inactive"
               />
-              Show inactive
-            </label>
+              <span className="text-caption text-secondary">Show inactive</span>
+            </div>
             {activeTab === "sessions" && (
               <Button variant="outline" size="sm" onClick={() => void handlePrune()}>
                 Prune expired

@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import {
-  ArrowRight,
   KeyRound,
   ShieldAlert,
   ShieldCheck,
   Users,
-  UsersRound,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -18,42 +16,9 @@ import {
   type AdvisorItem,
   formatRelativeTime,
 } from "../api";
+import { AdminCallout, AdminStatCard } from "../components/admin-primitives";
 import { AuthAttemptsChart } from "../components/auth-attempts-chart";
 import { ADMIN_NAV_ITEMS } from "../nav";
-
-function KpiCard({
-  label,
-  value,
-  hint,
-  to,
-  warn = false,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-  to: string;
-  warn?: boolean;
-}) {
-  return (
-    <Link
-      to={to}
-      className="group flex flex-col gap-6 rounded-lg border border-line bg-field p-16 transition-colors hover:border-line-strong hover:bg-subtle/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-focus"
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-eyebrow uppercase tracking-[0.05em] text-secondary">{label}</span>
-        <ArrowRight className="size-13 text-placeholder transition-transform group-hover:translate-x-2 group-hover:text-primary" />
-      </div>
-      <span
-        className={`text-[24px] font-semibold leading-tight tabular-nums ${
-          warn && value > 0 ? "text-line-error" : "text-primary"
-        }`}
-      >
-        {value.toLocaleString()}
-      </span>
-      <span className="text-caption text-secondary">{hint}</span>
-    </Link>
-  );
-}
 
 function outcomeVariant(outcome: AdminAuditEventRow["outcome"]): "good" | "warn" | "bad" {
   if (outcome === "success") return "good";
@@ -100,57 +65,48 @@ export function AdminOverviewScreen() {
 
   return (
     <div className="flex flex-col gap-20">
-      {error && (
-        <div className="rounded-lg border border-line-error/30 bg-line-error/8 px-14 py-10 text-caption text-line-error">
-          {error}
-        </div>
-      )}
+      {error && <AdminCallout variant="error">{error}</AdminCallout>}
 
       {data && (
         <>
           {advisors.some((a) => a.severity === "critical" || a.severity === "warn") && (
-            <div className="flex flex-col justify-between gap-10 rounded-lg border border-amber-500/30 bg-amber-500/10 px-14 py-12 sm:flex-row sm:items-center">
-              <div className="flex items-start gap-10 text-caption text-amber-800 dark:text-amber-300">
-                <ShieldAlert className="mt-1 size-16 shrink-0" />
-                <div>
-                  <span className="font-semibold">
-                    {advisors.filter((a) => a.severity !== "info").length} security/ops advisor warning(s)
-                  </span>
-                  <span className="ml-6 opacity-90">
-                    {advisors.find((a) => a.severity !== "info")?.title}
-                  </span>
-                </div>
-              </div>
-              <Link
-                to="/admin/runtime"
-                search={{ tab: "advisors" }}
-                className="inline-flex h-28 shrink-0 items-center rounded-md border border-amber-600/40 bg-field px-10 text-caption font-medium text-primary hover:bg-subtle"
-              >
-                Review Advisors →
-              </Link>
-            </div>
+            <AdminCallout
+              variant="warn"
+              title={`${advisors.filter((a) => a.severity !== "info").length} security/ops advisor warning(s)`}
+              action={
+                <Link
+                  to="/admin/runtime"
+                  search={{ tab: "advisors" }}
+                  className="inline-flex h-28 shrink-0 items-center rounded-md border border-line-strong bg-field px-10 text-caption font-medium text-primary hover:bg-subtle"
+                >
+                  Review Advisors →
+                </Link>
+              }
+            >
+              {advisors.find((a) => a.severity !== "info")?.title}
+            </AdminCallout>
           )}
 
           <div className="grid grid-cols-1 gap-12 sm:grid-cols-2 lg:grid-cols-4">
-            <KpiCard
+            <AdminStatCard
               label="Accounts"
               value={data.totalUsers}
               hint={`${data.activeUsers} active · ${data.adminUsers} admin${data.adminUsers === 1 ? "" : "s"}${data.disabledUsers ? ` · ${data.disabledUsers} disabled` : ""}`}
               to="/admin/users"
             />
-            <KpiCard
+            <AdminStatCard
               label="Teams"
               value={data.activeTeams}
               hint={`${data.totalTeams} total · ${data.pendingJoinRequests} pending request${data.pendingJoinRequests === 1 ? "" : "s"}`}
               to="/admin/teams"
             />
-            <KpiCard
+            <AdminStatCard
               label="Active Sessions"
               value={data.activeSessions}
               hint={`${data.activeTokens} active PAT${data.activeTokens === 1 ? "" : "s"}`}
               to="/admin/sessions"
             />
-            <KpiCard
+            <AdminStatCard
               label="Failed Auth (24h)"
               value={data.failedAuthLastDay}
               hint={`${data.auditEventsLastDay} audit events recorded (24h)`}
@@ -264,9 +220,6 @@ export function AdminOverviewScreen() {
                   : "Auth failure rate looks normal"}
               </span>
             </div>
-          </div>
-          <div className="hidden">
-            <UsersRound />
           </div>
         </>
       )}

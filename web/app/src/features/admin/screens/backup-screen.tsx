@@ -2,7 +2,9 @@ import { Download, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/sonner";
+import { Switch } from "@/components/ui/switch";
 import { BackupMigrationTab } from "../../auth/components/backup-migration-tab";
 import { apiErrorState } from "../../auth/form";
 import {
@@ -96,17 +98,17 @@ function SnapshotsSection() {
       </div>
 
       <div className="flex flex-wrap items-end gap-12 rounded-md border border-line bg-subtle/40 p-12">
-        <label className="flex items-center gap-8 text-label text-primary cursor-pointer pb-4">
-          <input
-            type="checkbox"
+        <div className="flex items-center gap-8 pb-4">
+          <Switch
             checked={settings.enabled}
-            onChange={(e) => setSettings((s) => ({ ...s, enabled: e.target.checked }))}
+            onCheckedChange={(checked) => setSettings((s) => ({ ...s, enabled: checked }))}
+            aria-label="Enable automatic snapshots"
           />
-          Enable automatic snapshots
-        </label>
+          <span className="text-label text-primary">Enable automatic snapshots</span>
+        </div>
         <label className="flex flex-col gap-4 text-caption text-secondary">
           Interval (hours)
-          <input
+          <Input
             type="number"
             min={1}
             max={168}
@@ -114,12 +116,12 @@ function SnapshotsSection() {
             onChange={(e) =>
               setSettings((s) => ({ ...s, intervalHours: Number(e.target.value) || 24 }))
             }
-            className="h-30 w-[96px] rounded-md border border-line-strong bg-field px-8 text-caption text-primary"
+            className="h-30 w-[96px] px-8 text-caption tabular-nums"
           />
         </label>
         <label className="flex flex-col gap-4 text-caption text-secondary">
           Max keep
-          <input
+          <Input
             type="number"
             min={1}
             max={90}
@@ -127,7 +129,7 @@ function SnapshotsSection() {
             onChange={(e) =>
               setSettings((s) => ({ ...s, maxKeep: Number(e.target.value) || 7 }))
             }
-            className="h-30 w-[96px] rounded-md border border-line-strong bg-field px-8 text-caption text-primary"
+            className="h-30 w-[96px] px-8 text-caption tabular-nums"
           />
         </label>
         <Button size="sm" variant="outline" disabled={saving} onClick={() => void handleSaveSettings()}>
