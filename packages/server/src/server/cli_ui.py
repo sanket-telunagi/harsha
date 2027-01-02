@@ -58,12 +58,14 @@ def render_doctor_table(
     *,
     healthy: bool,
     warnings: Sequence[str] = (),
+    telemetry: Sequence[tuple[str, str]] = (),
 ) -> None:
     table = Table(
-        box=box.SIMPLE_HEAVY,
+        title="[bold cyan]Environment & Health Checks[/]",
+        title_justify="left",
+        box=box.ROUNDED,
+        border_style="dim",
         header_style="bold dim",
-        show_edge=False,
-        pad_edge=False,
         expand=True,
     )
     table.add_column("Check", style="bold white", no_wrap=True, min_width=16)
@@ -72,6 +74,21 @@ def render_doctor_table(
     for name, status, detail, _hint in rows:
         table.add_row(name, status_badge(status), detail)
     console.print(table)
+
+    if telemetry:
+        t_table = Table(
+            title="[bold magenta]System & Storage Telemetry[/]",
+            title_justify="left",
+            box=box.ROUNDED,
+            border_style="dim",
+            header_style="bold dim",
+            expand=True,
+        )
+        t_table.add_column("Metric", style="bold white", no_wrap=True, min_width=18)
+        t_table.add_column("Value", style="cyan")
+        for metric, value in telemetry:
+            t_table.add_row(metric, value)
+        console.print(t_table)
 
     for warn in warnings:
         console.print(f"[bold yellow]![/] [yellow]{warn}[/]")

@@ -199,7 +199,6 @@ def doctor(*, init: bool = False) -> int:
         get_db_path,
         get_external_lib_dir,
         get_internal_lib_dir,
-        get_log_dir,
         get_plugin_data_dir,
         get_plugins_dir,
         read_install_manifest,
@@ -211,11 +210,12 @@ def doctor(*, init: bool = False) -> int:
     data_dir = get_data_dir()
     db_path = get_db_path()
     config_path = get_config_path()
-    log_dir = get_log_dir()
 
     import platform
+    import shutil
 
-    from server.cli_ui import render_banner, render_doctor_table
+    from server.cli_ui import console, render_banner, render_doctor_table
+    from server.format import format_bytes
     from server.version import get_release_identity
 
     ident = get_release_identity()
@@ -228,6 +228,7 @@ def doctor(*, init: bool = False) -> int:
     )
     checks: list[tuple[str, str, str, str]] = []
     warnings: list[str] = []
+    telemetry: list[tuple[str, str]] = []
 
     # Auto-resolve key file from install-manifest.json or <data_dir>/data-key when env isn't set.
     prev_key_env = os.environ.get("TESTER_DATA_KEY_FILE")
@@ -358,7 +359,30 @@ def doctor(*, init: bool = False) -> int:
             if conn is not None:
                 conn.close()
 
-    render_doctor_table(checks, healthy=healthy, warnings=warnings)
+    with console.status("[bold cyan]Collecting system & storage telemetry…[/]", spinner="dots"):
+        try:
+            usage = shutil.disk_usage(data_dir if data_dir.exists() else Path.cwd())
+            telemetry.append(("Disk free / total", f"{format_bytes(usage.free)} free / {format_bytes(usage.total)} total"))
+        except OSError:
+            pass
+        try:
+            import psutil  # type: ignore[import-untyped]
+
+            vm = psutil.virtual_memory()
+            telemetry.append(("CPU cores / usage", f"{psutil.cpu_count(logical=True) or '?'} logical | {psutil.cpu_percent(interval=0.1):.1f}%"))
+            telemetry.append(("Memory used / total", f"{format_bytes(vm.used)} / {format_bytes(vm.total)} ({vm.percent:.1f}%)"))
+            telemetry.append(("Process RSS", format_bytes(psutil.Process(os.getpid()).memory_info().rss)))
+        except Exception:
+            pass
+        db_bytes = db_path.stat().st_size if db_path.is_file() else 0
+        wal_path = Path(f"{db_path}-wal")
+        wal_bytes = wal_path.stat().st_size if wal_path.is_file() else 0
+        logs_bytes = logs_db.stat().st_size if logs_db.is_file() else 0
+        telemetry.append(("Main SQLite DB", format_bytes(db_bytes)))
+        telemetry.append(("SQLite WAL", format_bytes(wal_bytes)))
+        telemetry.append(("Request Logs DB", format_bytes(logs_bytes)))
+
+    render_doctor_table(checks, healthy=healthy, warnings=warnings, telemetry=telemetry)
     return 0 if healthy else 1
 
 
@@ -488,6 +512,94 @@ def reset_password_cmd(email: str) -> None:
     conn.close()
 
 
+def reload_cmd(*, ready_timeout: float = 30.0) -> int:
+    import urllib.request
+
+    from server.cli_ui import console, render_banner, render_doctor_table
+    from server.config import internal_api_url, load_settings
+    from server.paths import get_config_path, get_data_dir
+    from server.update.cli import _default_install_dir
+    from server.update.service_control import (
+        resolve_service_config,
+        start_service,
+        stop_service,
+    )
+    from server.version import get_release_identity
+
+    ident = get_release_identity()
+    render_banner(
+        title="Harsha Reload",
+        version=ident.version,
+        git_sha=ident.git_sha,
+        build_seq=ident.build_seq,
+        subtitle="Full server restart & post-restart health verification",
+    )
+
+    install_dir = _default_install_dir()
+    data_dir = get_data_dir()
+    mode, svc_name, _ = resolve_service_config(install_dir, data_dir=data_dir)
+    checks: list[tuple[str, str, str, str]] = [
+        ("Service mode", "ok" if mode != "none" else "warn", f"{mode} ({svc_name or 'foreground'})", ""),
+    ]
+    warnings: list[str] = []
+    healthy = True
+
+    if mode == "none":
+        warnings.append(
+            "No managed background service (windows-task / nssm / systemd) detected. "
+            "If running in the foreground, restart with `harsha serve` or `harsha dev`."
+        )
+        render_doctor_table(checks, healthy=True, warnings=warnings)
+        return doctor(init=False)
+
+    with console.status(f"[bold cyan]Stopping service {svc_name}…[/]", spinner="dots"):
+        try:
+            stop_service(mode, svc_name, install_dir=install_dir, data_dir=data_dir)
+            checks.append(("Service stop", "ok", f"Stopped {svc_name}", ""))
+        except Exception as exc:
+            checks.append(("Service stop", "error", str(exc), ""))
+            healthy = False
+
+    if healthy:
+        with console.status(f"[bold cyan]Starting service {svc_name}…[/]", spinner="dots"):
+            try:
+                start_service(mode, svc_name, install_dir=install_dir, data_dir=data_dir)
+                checks.append(("Service start", "ok", f"Started {svc_name}", ""))
+            except Exception as exc:
+                checks.append(("Service start", "error", str(exc), ""))
+                healthy = False
+
+    cfg = load_settings(get_config_path())
+    base_url = internal_api_url(cfg)
+    if healthy:
+        deadline = time.monotonic() + max(5.0, ready_timeout)
+        ready_ok = False
+        health_ok = False
+        with console.status(f"[bold cyan]Waiting for {base_url}/api/ready…[/]", spinner="dots"):
+            while time.monotonic() < deadline:
+                try:
+                    with urllib.request.urlopen(f"{base_url}/api/health", timeout=3) as resp:
+                        health_ok = resp.status == 200
+                except Exception:
+                    health_ok = False
+                try:
+                    with urllib.request.urlopen(f"{base_url}/api/ready", timeout=3) as resp:
+                        if resp.status == 200:
+                            ready_ok = True
+                            break
+                except Exception:
+                    pass
+                time.sleep(1.0)
+        checks.append(("/api/health", "ok" if health_ok else "error", f"{base_url}/api/health", ""))
+        checks.append(("/api/ready", "ok" if ready_ok else "error", f"{base_url}/api/ready", ""))
+        if not (health_ok and ready_ok):
+            healthy = False
+
+    render_doctor_table(checks, healthy=healthy, warnings=warnings)
+    doc_rc = doctor(init=False)
+    return 0 if (healthy and doc_rc == 0) else 1
+
+
 def commands_cmd(topic: str | None = None) -> int:
     from server.version import get_release_identity
 
@@ -502,6 +614,7 @@ def commands_cmd(topic: str | None = None) -> int:
             "Run & Develop",
             [
                 (f"{exe} serve --host 127.0.0.1 --port 8787", "Start production server"),
+                (f"{exe} reload", "Restart managed service and verify all health checks"),
                 (f"{exe} dev", "Start API + web dev server with reload"),
                 (f"{exe} setup", "Print / manage initial administrator setup"),
                 (f"{exe} reset-password <email>", "Generate a password reset link"),
@@ -837,6 +950,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Verbose build and patch output",
     )
 
+    reload_parser = commands.add_parser(
+        "reload",
+        aliases=["restart"],
+        help="Restart the managed server service and verify /api/health, /api/ready, and doctor checks",
+    )
+    reload_parser.add_argument(
+        "--ready-timeout",
+        type=float,
+        default=30.0,
+        help="Seconds to wait for /api/ready after restart (default: 30)",
+    )
+
     commands_parser = commands.add_parser(
         "commands",
         aliases=["hints"],
@@ -978,6 +1103,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         raise SystemExit(doctor(init=getattr(args, "init", False)))
     elif args.command in ("commands", "hints"):
         raise SystemExit(commands_cmd(getattr(args, "topic", None)))
+    elif args.command in ("reload", "restart"):
+        raise SystemExit(reload_cmd(ready_timeout=getattr(args, "ready_timeout", 30.0)))
     elif args.command == "setup":
         raise SystemExit(setup_cmd(reset=getattr(args, "reset", False)))
     elif args.command == "reset-password":
