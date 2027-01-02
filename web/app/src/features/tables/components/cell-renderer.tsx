@@ -7,6 +7,7 @@ import {
   X as IconX,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -15,13 +16,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useDarkMode } from "@/lib/use-dark-mode";
 import type { BadgeColor, SelectOption, TableCellData, TableColumn } from "../types";
 import {
   COLOR_PALETTE,
   getColorDef,
   getNextPaletteColor,
   getNotionPillStyles,
-  getTagColorClass,
+  getTagBadgeVariant,
   NOTION_COLORS,
 } from "./color-utils";
 import { JsonViewerDialog } from "./json-viewer-dialog";
@@ -81,13 +83,15 @@ function ColorSwatches({
  */
 function OptionColorPicker({
   color,
+  isDark,
   onChangeColor,
 }: {
   color?: string;
+  isDark: boolean;
   onChangeColor: (newColor: string) => void;
 }) {
   const [customHex, setCustomHex] = useState(color?.startsWith("#") ? color : "");
-  const notionStyle = getNotionPillStyles(color);
+  const notionStyle = getNotionPillStyles(color, isDark);
   const currentDef = getColorDef(color);
 
   return (
@@ -99,13 +103,11 @@ function OptionColorPicker({
       >
         <span
           className={`size-8 rounded-full ${notionStyle ? "" : currentDef.dotColor}`}
-          style={
-            notionStyle ? { backgroundColor: notionStyle.backgroundColor as string } : undefined
-          }
+          style={notionStyle ? { backgroundColor: notionStyle.color as string } : undefined}
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="p-4 w-220 shadow-md">
-        <div className="text-eyebrow font-medium text-secondary px-2 mb-2">Notion Colors</div>
+        <div className="text-caption font-medium text-secondary px-2 mb-2">Notion colors</div>
         <div className="grid grid-cols-3 gap-2 px-1 mb-4">
           {NOTION_COLORS.map((nc) => (
             <button
@@ -116,8 +118,7 @@ function OptionColorPicker({
                 e.stopPropagation();
                 onChangeColor(nc.name);
               }}
-              style={{ backgroundColor: nc.lightBg, color: nc.lightFg }}
-              className={`h-20 rounded px-4 text-eyebrow font-medium transition-[color,background-color,border-color,opacity,transform] cursor-pointer border ${
+              className={`h-22 rounded-md px-4 text-caption font-medium transition-transform cursor-pointer pastel-pill-${getTagBadgeVariant(nc.name)} ${
                 color === nc.name
                   ? "ring-1 ring-primary scale-105"
                   : "hover:scale-105 opacity-90 hover:opacity-100"
@@ -195,6 +196,7 @@ export function CellRenderer({
   onChange,
   onUpdateColumn,
 }: CellRendererProps) {
+  const isDark = useDarkMode();
   const [isEditing, setIsEditing] = useState(false);
   const [tempText, setTempText] = useState(String(value ?? ""));
   const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
@@ -326,25 +328,24 @@ export function CellRenderer({
       setSelectSearch("");
     };
 
-    const notionStyle = getNotionPillStyles(currentOpt?.color);
+    const notionStyle = getNotionPillStyles(currentOpt?.color, isDark);
 
     return (
       <DropdownMenu>
         <DropdownMenuTrigger
           disabled={readOnly}
-          className="inline-flex items-center gap-6 rounded-control px-6 py-1 text-caption font-medium text-primary hover:bg-subtle transition-colors outline-none cursor-pointer group max-w-full"
+          className="inline-flex items-center gap-6 rounded-control px-4 py-1 text-caption font-medium text-primary hover:bg-subtle transition-colors outline-none cursor-pointer group max-w-full"
         >
           {stringVal ? (
-            <span
+            <Badge
+              variant={getTagBadgeVariant(currentOpt?.color, stringVal)}
+              size="md"
               style={notionStyle}
-              className={`inline-flex items-center gap-4 rounded-full border px-8 py-1 text-eyebrow font-medium ${notionStyle ? "" : colorDef.pillClasses}`}
+              className="min-w-0 max-w-full justify-start"
             >
-              <span
-                className={`size-6 rounded-full ${notionStyle ? "" : colorDef.dotColor}`}
-                style={notionStyle ? { backgroundColor: notionStyle.color as string } : undefined}
-              />
+              <span className="size-6 rounded-full shrink-0 bg-current opacity-75" />
               <span className="truncate">{stringVal}</span>
-            </span>
+            </Badge>
           ) : (
             <span className="text-secondary/40 italic">—</span>
           )}
@@ -416,6 +417,7 @@ export function CellRenderer({
                     {!readOnly && (
                       <OptionColorPicker
                         color={opt.color}
+                        isDark={isDark}
                         onChangeColor={(newCol) => handleChangeOptionColor(opt.id, newCol)}
                       />
                     )}
@@ -499,18 +501,17 @@ export function CellRenderer({
         {tags.map((t) => {
           const opt = column.options?.find((o) => o.label === t);
           const colorDef = getColorDef(opt?.color, t);
-          const notionStyle = getNotionPillStyles(opt?.color);
+          const notionStyle = getNotionPillStyles(opt?.color, isDark);
           return (
-            <span
+            <Badge
               key={t}
+              variant={getTagBadgeVariant(opt?.color, t)}
+              size="md"
               style={notionStyle}
-              className={`inline-flex items-center gap-4 rounded-full border px-8 py-1 text-eyebrow font-medium transition-[color,background-color,border-color,opacity,transform] ${notionStyle ? "" : colorDef.pillClasses}`}
+              className="min-w-0 max-w-full justify-start"
             >
-              <span
-                className={`size-6 rounded-full ${notionStyle ? "" : colorDef.dotColor}`}
-                style={notionStyle ? { backgroundColor: notionStyle.color as string } : undefined}
-              />
-              <span>{t}</span>
+              <span className="size-6 rounded-full shrink-0 bg-current opacity-75" />
+              <span className="truncate">{t}</span>
               {!readOnly && (
                 <button
                   type="button"
@@ -518,13 +519,13 @@ export function CellRenderer({
                     e.stopPropagation();
                     removeTag(t);
                   }}
-                  className="rounded-full p-1 hover:bg-black/10 dark:hover:bg-white/20 transition-colors cursor-pointer"
+                  className="shrink-0 rounded p-[1px] opacity-70 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15 transition-colors cursor-pointer"
                   title={`Remove ${t}`}
                 >
                   <IconX className="size-10" />
                 </button>
               )}
-            </span>
+            </Badge>
           );
         })}
 
@@ -532,7 +533,7 @@ export function CellRenderer({
         {!readOnly && (
           <DropdownMenu>
             <DropdownMenuTrigger
-              className="inline-flex items-center gap-2 rounded-full border border-dashed border-line hover:border-line-focus px-6 py-1 text-eyebrow text-secondary hover:text-primary transition-colors cursor-pointer outline-none"
+              className="inline-flex min-h-[22px] items-center gap-4 rounded-md border border-dashed border-line hover:border-line-focus px-[8px] py-[2px] text-[12px] leading-[16px] text-secondary hover:text-primary transition-colors cursor-pointer outline-none"
               title="Add or create tag"
             >
               <IconPlus className="size-10" />
@@ -604,6 +605,7 @@ export function CellRenderer({
                       <div className="flex items-center gap-4 shrink-0">
                         <OptionColorPicker
                           color={opt.color}
+                          isDark={isDark}
                           onChangeColor={(newCol) => handleChangeOptionColor(opt.id, newCol)}
                         />
                         {isSelected && <IconCheck className="size-12 text-primary" />}

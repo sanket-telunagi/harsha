@@ -439,7 +439,7 @@ export function TablesScreen() {
           <IconChevronDown className="size-12 text-secondary opacity-70 shrink-0" />
         </UiSdkMenuTrigger>
         <UiSdkMenuContent align="start" className="w-[240px] p-4">
-          <div className="px-8 py-4 text-eyebrow font-semibold text-secondary uppercase tracking-wider">
+          <div className="px-8 py-4 text-caption font-medium text-secondary">
             Tables
           </div>
           {tables.map((t) => (

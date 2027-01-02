@@ -1284,7 +1284,7 @@ export function TableGrid({
                           )}
                         </UiSdkPopoverTrigger>
                         <UiSdkPopoverContent align="start" className="w-[210px] p-6 bg-popover">
-                          <div className="px-6 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                          <div className="px-6 py-4 text-caption font-medium text-secondary">
                             Calculate {col.name}
                           </div>
                           <button

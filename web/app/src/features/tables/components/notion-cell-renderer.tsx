@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -18,6 +19,7 @@ import {
   UiSdkPopoverTrigger,
 } from "@/components/ui-sdk/popover";
 import { toast } from "@/components/ui/toast";
+import { useDarkMode } from "@/lib/use-dark-mode";
 import { type SequenceSpec, sequencesApi } from "../sequences-api";
 import type { BadgeColor, SelectOption, TableCellData, TableColumn } from "../types";
 import {
@@ -25,6 +27,7 @@ import {
   getColorDef,
   getNextPaletteColor,
   getNotionPillStyles,
+  getTagBadgeVariant,
   NOTION_COLORS,
 } from "./color-utils";
 import { JsonViewerDialog } from "./json-viewer-dialog";
@@ -108,8 +111,8 @@ function OptionColorMenu({
         className="w-[240px] p-10 bg-popover"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary mb-6">
-          Notion Colors
+        <div className="text-caption font-medium text-secondary mb-6">
+          Notion colors
         </div>
         <div className="grid grid-cols-3 gap-4 mb-10">
           {NOTION_COLORS.map((nc) => (
@@ -117,11 +120,7 @@ function OptionColorMenu({
               key={nc.name}
               type="button"
               onClick={() => onChangeColor(nc.name)}
-              style={{
-                backgroundColor: isDark ? nc.darkBg : nc.lightBg,
-                color: isDark ? nc.darkFg : nc.lightFg,
-              }}
-              className={`h-22 rounded px-6 text-eyebrow font-medium cursor-pointer transition-transform ${
+              className={`h-22 rounded-md px-6 text-caption font-medium cursor-pointer transition-transform pastel-pill-${getTagBadgeVariant(nc.name)} ${
                 color === nc.name ? "ring-1 ring-primary scale-105" : "hover:scale-105"
               }`}
             >
@@ -130,8 +129,8 @@ function OptionColorMenu({
           ))}
         </div>
 
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary mb-6">
-          Full Spectrum
+        <div className="text-caption font-medium text-secondary mb-6">
+          Full spectrum
         </div>
         <div className="grid grid-cols-6 gap-5 mb-10">
           {COLOR_PALETTE.filter((c) => c.id !== "gray").map((c) => (
@@ -147,8 +146,8 @@ function OptionColorMenu({
           ))}
         </div>
 
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary mb-4">
-          Custom Hex
+        <div className="text-caption font-medium text-secondary mb-4">
+          Custom hex
         </div>
         <div className="flex items-center gap-6">
           <input
@@ -200,11 +199,13 @@ export function NotionCellRenderer({
   column,
   value,
   readOnly = false,
-  isDark = false,
+  isDark: isDarkProp,
   sequences = [],
   onChange,
   onUpdateColumn,
 }: NotionCellRendererProps) {
+  const systemDark = useDarkMode();
+  const isDark = isDarkProp ?? systemDark;
   const [isEditing, setIsEditing] = useState(false);
   const [tempText, setTempText] = useState(String(value ?? ""));
   const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
@@ -367,23 +368,22 @@ export function NotionCellRenderer({
           className="flex w-full min-w-0 max-w-full items-center justify-start gap-4 rounded px-2 py-1 hover:bg-subtle/60 transition-colors cursor-pointer"
         >
           {stringVal ? (
-            <span
+            <Badge
+              variant={getTagBadgeVariant(currentOpt?.color, stringVal)}
+              size="md"
               style={notionStyle}
               title={stringVal}
-              className={`inline-flex min-h-24 min-w-0 max-w-full items-center gap-5 rounded-md px-7 py-3 text-[11px] font-medium ${
-                notionStyle ? "" : colorDef.pillClasses
-              }`}
+              className="min-w-0 max-w-full justify-start"
             >
               {column.type === "status" ? (
                 <StatusDot group={currentOpt?.group} color={currentOpt?.color} />
               ) : (
                 <span
-                  className={`size-6 rounded-full shrink-0 ${notionStyle ? "" : colorDef.dotColor}`}
-                  style={notionStyle ? { backgroundColor: notionStyle.color as string } : undefined}
+                  className="size-6 rounded-full shrink-0 bg-current opacity-75"
                 />
               )}
               <span className="min-w-0 truncate">{stringVal}</span>
-            </span>
+            </Badge>
           ) : (
             <span className="text-[11px] text-secondary/40 italic">Empty</span>
           )}
@@ -435,17 +435,19 @@ export function NotionCellRenderer({
                   onClick={() => onChange?.(opt.label)}
                   className="flex items-center justify-between rounded-md px-6 py-4 hover:bg-subtle/70 cursor-pointer"
                 >
-                  <span
+                  <Badge
+                    variant={getTagBadgeVariant(opt.color, opt.label)}
+                    size="sm"
                     style={optStyle}
-                    className={`inline-flex items-center gap-5 rounded-md px-7 py-2 text-[11px] font-medium ${
-                      optStyle ? "" : optDef.pillClasses
-                    }`}
+                    className="max-w-[180px] justify-start"
                   >
-                    {column.type === "status" && (
+                    {column.type === "status" ? (
                       <StatusDot group={opt.group} color={opt.color} />
+                    ) : (
+                      <span className="size-6 rounded-full shrink-0 bg-current opacity-75" />
                     )}
-                    <span className="truncate max-w-[150px]">{opt.label}</span>
-                  </span>
+                    <span className="truncate">{opt.label}</span>
+                  </Badge>
                   <div className="flex items-center gap-4 shrink-0">
                     {!readOnly && (
                       <OptionColorMenu
@@ -516,14 +518,15 @@ export function NotionCellRenderer({
           const colorDef = getColorDef(opt?.color, t);
           const notionStyle = getNotionPillStyles(opt?.color, isDark);
           return (
-            <span
+            <Badge
               key={t}
+              variant={getTagBadgeVariant(opt?.color, t)}
+              size="md"
               style={notionStyle}
               title={t}
-              className={`inline-flex min-h-24 min-w-0 max-w-full items-center gap-4 rounded-md px-7 py-3 text-[11px] font-medium ${
-                notionStyle ? "" : colorDef.pillClasses
-              }`}
+              className="min-w-0 max-w-full justify-start"
             >
+              <span className="size-6 rounded-full shrink-0 bg-current opacity-75" />
               <span className="min-w-0 truncate">{t}</span>
               {!readOnly && (
                 <button
@@ -532,12 +535,12 @@ export function NotionCellRenderer({
                     e.stopPropagation();
                     onChange?.(tags.filter((item) => item !== t));
                   }}
-                  className="shrink-0 rounded hover:bg-black/10 dark:hover:bg-white/15 p-0.5 cursor-pointer"
+                  className="shrink-0 rounded p-[1px] opacity-70 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer"
                 >
                   <X className="size-10" />
                 </button>
               )}
-            </span>
+            </Badge>
           );
         })}
 
@@ -593,14 +596,15 @@ export function NotionCellRenderer({
                       onClick={() => toggleTag(opt.label)}
                       className="flex items-center justify-between rounded-md px-6 py-4 hover:bg-subtle/70 cursor-pointer"
                     >
-                      <span
+                      <Badge
+                        variant={getTagBadgeVariant(opt.color, opt.label)}
+                        size="sm"
                         style={optStyle}
-                        className={`inline-flex items-center rounded-md px-7 py-1.5 text-[11px] font-medium ${
-                          optStyle ? "" : optDef.pillClasses
-                        }`}
+                        className="max-w-[180px] justify-start"
                       >
-                        {opt.label}
-                      </span>
+                        <span className="size-6 rounded-full shrink-0 bg-current opacity-75" />
+                        <span className="truncate">{opt.label}</span>
+                      </Badge>
                       <div className="flex items-center gap-4 shrink-0">
                         <OptionColorMenu
                           color={opt.color}

@@ -180,7 +180,7 @@ export function NotionIconPicker({
             (c) => !filter.trim() || c.label.toLowerCase().includes(filter.toLowerCase()),
           ).map((cat) => (
             <div key={cat.label}>
-              <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+              <div className="mb-4 text-caption font-medium text-secondary">
                 {cat.label}
               </div>
               <div className="grid grid-cols-8 gap-2">
@@ -274,12 +274,12 @@ export function NotionCoverPicker({
               <UiSdkTabsTab
                 key={t.id}
                 value={t.id}
-                className="relative z-10 flex-1 rounded-md px-6 py-4 text-eyebrow font-medium text-secondary data-[selected]:text-primary cursor-pointer"
+                className="relative z-10 flex-1 rounded-md px-6 py-4 text-caption font-medium text-secondary transition-colors duration-150 hover:text-primary data-[active]:text-primary cursor-pointer"
               >
                 {t.label}
               </UiSdkTabsTab>
             ))}
-            <UiSdkTabsIndicator className="rounded-md bg-canvas shadow-xs border border-line/60" />
+            <UiSdkTabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] z-0 h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-md border border-line/70 bg-field shadow-xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
           </UiSdkTabsList>
 
           <UiSdkTabsPanel value="gradient" className="grid grid-cols-3 gap-6 pt-2">

@@ -194,7 +194,7 @@ export function TableToolbar({
                 </UiSdkTabsTab>
               );
             })}
-            <UiSdkTabsIndicator className="bottom-0 h-2 bg-primary rounded-full" />
+            <UiSdkTabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
           </UiSdkTabsList>
         </UiSdkTabs>
 
@@ -423,7 +423,7 @@ export function TableToolbar({
             <div className="flex flex-col gap-6">
               <div>
                 <div className="mb-4 flex items-center justify-between px-8 py-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                  <span className="text-caption font-medium text-secondary">
                     Properties
                   </span>
                   {hiddenColumnIds.length > 0 && (
@@ -487,7 +487,7 @@ export function TableToolbar({
 
               {activeLayout === "table" && (
                 <div className="flex flex-col gap-1">
-                  <div className="mb-2 px-8 py-2 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                  <div className="mb-2 px-8 py-2 text-caption font-medium text-secondary">
                     Layout
                   </div>
                   <label className="flex items-center justify-between gap-12 rounded-md px-8 py-5 text-[12.5px] text-primary hover:bg-subtle/70 transition-colors cursor-pointer">
@@ -617,7 +617,7 @@ export function TableToolbar({
                     (seqCols.length > 0 || sequences.length > 0) && (
                       <>
                         <div className="h-px bg-line/60" />
-                        <div className="px-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                        <div className="px-4 text-caption font-medium text-secondary">
                           Generate Sequence Rows
                         </div>
                         <div className="flex items-center gap-4 px-4">

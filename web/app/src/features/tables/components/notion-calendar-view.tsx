@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { TableCellData, TableColumn, TableRow } from "../types";
-import { getColorDef, getNotionPillStyles } from "./color-utils";
+import { getNotionPillStyles, getTagBadgeVariant } from "./color-utils";
 
 export interface NotionCalendarViewProps {
   columns: TableColumn[];
@@ -146,7 +146,7 @@ export function NotionCalendarView({
           {WEEKDAYS.map((day) => (
             <div
               key={day}
-              className="px-8 py-6 text-center text-[11px] font-semibold uppercase tracking-wider text-secondary"
+              className="px-8 py-6 text-center text-caption font-medium text-secondary"
             >
               {day}
             </div>
@@ -192,8 +192,8 @@ export function NotionCalendarView({
                     const title = titleCol ? String(row.cells[titleCol.id] || "Untitled") : "Untitled";
                     const tagVal = colorCol ? String(row.cells[colorCol.id] || "") : "";
                     const opt = colorCol?.options?.find((o) => o.label === tagVal);
+                    const variant = getTagBadgeVariant(opt?.color || (tagVal ? undefined : "blue"), tagVal || title);
                     const pillStyle = getNotionPillStyles(opt?.color || (tagVal ? undefined : "blue"), isDark);
-                    const def = getColorDef(opt?.color, tagVal || title);
                     return (
                       <button
                         key={row.id}
@@ -201,8 +201,8 @@ export function NotionCalendarView({
                         onClick={() => onOpenRow(row)}
                         style={pillStyle}
                         className={cn(
-                          "flex items-center gap-4 rounded px-6 py-3 text-left text-[11px] font-medium truncate hover:brightness-95 cursor-pointer",
-                          !pillStyle && def.pillClasses,
+                          "flex min-h-[22px] items-center gap-[5px] rounded-md border px-[7px] py-[2px] text-left text-[12px] leading-[16px] font-medium truncate hover:brightness-95 cursor-pointer",
+                          !pillStyle && `pastel-pill-${variant}`,
                         )}
                       >
                         <span className="shrink-0">{row.icon || "📄"}</span>

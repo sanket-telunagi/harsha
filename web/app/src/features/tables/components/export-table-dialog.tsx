@@ -176,7 +176,7 @@ export function ExportTableDialog({
           </div>
 
           <div className="flex flex-col gap-6">
-            <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
+            <span className="text-caption font-medium text-secondary">
               Columns ({selectedCols.length}/{table.columns.length})
             </span>
             <div className="flex flex-wrap gap-6">
@@ -205,7 +205,7 @@ export function ExportTableDialog({
           </div>
 
           <div className="flex flex-col gap-4">
-            <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
+            <span className="text-caption font-medium text-secondary">
               Preview {loading ? "(generating…)" : ""}
             </span>
             <pre className="max-h-180 overflow-auto rounded-md border border-line bg-subtle/40 p-10 font-mono text-[11px] text-primary whitespace-pre">

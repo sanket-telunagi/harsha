@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,13 +18,14 @@ import {
   UiSdkSelectTrigger,
   UiSdkSelectValue,
 } from "@/components/ui-sdk/select";
+import { useDarkMode } from "@/lib/use-dark-mode";
 import type { SequenceSpec } from "../sequences-api";
 import type { ColumnConfig, ColumnType, SelectOption, TableColumn } from "../types";
 import {
   COLOR_PALETTE,
-  getColorDef,
   getNextPaletteColor,
   getNotionPillStyles,
+  getTagBadgeVariant,
 } from "./color-utils";
 import { PropertyTypeIcon } from "./property-icons";
 
@@ -59,6 +61,7 @@ export function ColumnManagerDialog({
   sequences = [],
   onSave,
 }: ColumnManagerDialogProps) {
+  const isDark = useDarkMode();
   const isEditing = Boolean(column?.id);
   const [name, setName] = useState("");
   const [type, setType] = useState<ColumnType>("text");
@@ -280,16 +283,15 @@ export function ColumnManagerDialog({
               </div>
               <div className="flex flex-wrap gap-6">
                 {options.map((opt) => {
-                  const notionStyle = getNotionPillStyles(opt.color);
-                  const def = getColorDef(opt.color, opt.label);
+                  const notionStyle = getNotionPillStyles(opt.color, isDark);
                   return (
-                    <span
+                    <Badge
                       key={opt.id}
+                      variant={getTagBadgeVariant(opt.color, opt.label)}
+                      size="md"
                       style={notionStyle}
-                      className={`inline-flex items-center gap-6 rounded-md px-8 py-3 text-caption font-medium ${
-                        notionStyle ? "" : def.pillClasses
-                      }`}
                     >
+                      <span className="size-6 rounded-full shrink-0 bg-current opacity-75" />
                       <span>{opt.label}</span>
                       <button
                         type="button"
@@ -298,7 +300,7 @@ export function ColumnManagerDialog({
                       >
                         <Trash2 className="size-11" />
                       </button>
-                    </span>
+                    </Badge>
                   );
                 })}
               </div>

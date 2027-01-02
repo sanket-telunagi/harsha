@@ -15,7 +15,8 @@ import { cn } from "@/lib/utils";
 import { groupRowsByColumn } from "../lib/query-rows";
 import type { SequenceSpec } from "../sequences-api";
 import type { TableCellData, TableColumn, TableRow } from "../types";
-import { getColorDef, getNotionPillStyles, resolveCoverBackground } from "./color-utils";
+import { Badge } from "@/components/ui/badge";
+import { getNotionPillStyles, getTagBadgeVariant, resolveCoverBackground } from "./color-utils";
 import { NotionCellRenderer } from "./notion-cell-renderer";
 
 export interface NotionBoardViewProps {
@@ -143,7 +144,6 @@ function BoardColumnLane({
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: groupKey });
   const pillStyle = getNotionPillStyles(color, isDark);
-  const colorDef = getColorDef(color, label);
 
   return (
     <div
@@ -157,18 +157,15 @@ function BoardColumnLane({
     >
       <div className="mb-8 flex items-center justify-between px-4">
         <div className="flex items-center gap-6 min-w-0">
-          <span
+          <Badge
+            variant={getTagBadgeVariant(color, label)}
+            size="md"
             style={pillStyle}
-            className={`inline-flex items-center gap-5 rounded-md px-8 py-2 text-[12px] font-semibold truncate ${
-              pillStyle ? "" : colorDef.pillClasses
-            }`}
+            className="min-w-0 max-w-full justify-start"
           >
-            <span
-              className={`size-7 rounded-full shrink-0 ${pillStyle ? "" : colorDef.dotColor}`}
-              style={pillStyle ? { backgroundColor: pillStyle.color as string } : undefined}
-            />
+            <span className="size-6 rounded-full shrink-0 bg-current opacity-75" />
             <span className="truncate">{label}</span>
-          </span>
+          </Badge>
           <span className="text-[12px] font-mono text-secondary">{count}</span>
         </div>
 
