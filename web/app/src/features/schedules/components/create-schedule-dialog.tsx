@@ -360,7 +360,7 @@ export function CreateScheduleDialog({
           <div className="flex-1 overflow-y-auto p-20 space-y-20 divide-y divide-line/40">
             {/* Section 1: Target Subsystem */}
             <div className="space-y-12">
-              <label className="text-xs font-semibold uppercase tracking-wider text-secondary">
+              <label className="text-xs font-semibold text-secondary">
                 1. Target Subsystem
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-8">
@@ -399,7 +399,7 @@ export function CreateScheduleDialog({
 
             {/* Section 2: General Identification */}
             <div className="pt-16 space-y-12">
-              <label className="text-xs font-semibold uppercase tracking-wider text-secondary">
+              <label className="text-xs font-semibold text-secondary">
                 2. Job Identification
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-12">
@@ -427,7 +427,7 @@ export function CreateScheduleDialog({
 
             {/* Section 3: Subsystem-Specific Configuration */}
             <div className="pt-16 space-y-12">
-              <label className="text-xs font-semibold uppercase tracking-wider text-secondary">
+              <label className="text-xs font-semibold text-secondary">
                 3. Subsystem Execution Payload
               </label>
 
@@ -668,7 +668,7 @@ export function CreateScheduleDialog({
             {/* Section 4: Cadence & Timing */}
             <div className="pt-16 space-y-12">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold uppercase tracking-wider text-secondary">
+                <label className="text-xs font-semibold text-secondary">
                   4. Cadence & Timing
                 </label>
                 <div className="flex items-center gap-4 bg-subtle/70 p-2 rounded-md">

@@ -101,7 +101,7 @@ export function TunnelsScreen() {
       <div className="flex min-w-0 w-full flex-col gap-12 font-sans text-body text-primary antialiased">
         <header className="flex items-center justify-between gap-12">
           <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-secondary">
+            <p className="text-[11px] font-medium tracking-[0.12em] text-secondary">
               Network <span className="px-3 text-cyan-600">/</span> Tunnels & Routing
             </p>
             <h1 className="mt-2 text-xl font-semibold tracking-tight text-primary">Tunnels</h1>

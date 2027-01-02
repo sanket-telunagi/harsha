@@ -194,14 +194,14 @@ export function ContributionHistoryPreview() {
       {/* Milestone Breakdown Summary */}
       <div className="grid grid-cols-2 gap-10 p-10 rounded-lg bg-muted/20 border border-border/40 text-[11px]">
         <div>
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
+          <span className="text-[11px] text-muted-foreground font-semibold">
             Upcoming
           </span>
           <div className="font-semibold text-foreground text-xs mt-1">May 2024</div>
           <span className="text-[11px] text-muted-foreground">Scheduled</span>
         </div>
         <div>
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
+          <span className="text-[11px] text-muted-foreground font-semibold">
             Savings Plan
           </span>
           <div className="font-semibold text-foreground text-xs mt-1">Accelerated</div>
@@ -242,7 +242,7 @@ export function PayoutThresholdPreview() {
 
       <div className="mt-12 space-y-12">
         <div>
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <label className="text-[11px] font-semibold text-muted-foreground">
             Preferred Currency
           </label>
           <div className="mt-4">
@@ -327,7 +327,7 @@ export function PayoutThresholdPreview() {
         </div>
 
         <div>
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <label className="text-[11px] font-semibold text-muted-foreground">
             Notes
           </label>
           <textarea

@@ -555,7 +555,7 @@ export function CanvasBuilder() {
                   className="h-full bg-background flex flex-col overflow-hidden border-l border-border"
                 >
                   <div className="h-38 px-16 border-b border-border bg-card flex items-center justify-between shrink-0">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-6">
+                    <span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-6">
                       <Eye className="size-12 text-accent-primary" />
                       Live Side-by-Side Preview
                     </span>

@@ -710,7 +710,7 @@ export function NativeMarimoBlocks({ blocks }: { blocks?: MarimoOutputBlock[] })
               key={idx}
               className="rounded-xl border border-line/80 bg-card p-14 flex flex-col gap-4"
             >
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <span className="text-[11px] font-semibold text-muted-foreground">
                 {s.label}
               </span>
               <span className="text-lg font-bold text-foreground truncate" title={s.value}>

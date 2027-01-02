@@ -772,7 +772,7 @@ export function TunnelWizard({
                   <div className="rounded-lg border border-border bg-subtle/30 p-14">
                     <div className="mb-8 flex items-center gap-8">
                       <Layers className="size-16 text-secondary" />
-                      <span className="text-eyebrow font-semibold text-secondary uppercase tracking-wider">
+                      <span className="text-eyebrow font-semibold text-secondary">
                         Live Bastion Hop Chain:
                       </span>
                     </div>

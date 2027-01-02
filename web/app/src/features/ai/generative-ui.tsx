@@ -112,7 +112,7 @@ const statTone: Record<string, string> = {
 
 function Block({ block, handlers }: { block: UiBlock; handlers: UiHandlers }) {
   const title = block.title ? (
-    <p className="mb-8 text-xs font-semibold uppercase tracking-wider text-secondary">
+    <p className="mb-8 text-xs font-semibold text-secondary">
       {block.title}
     </p>
   ) : null;

@@ -232,7 +232,7 @@ export function SchedulesScreen() {
         {/* Metrics Row */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-12">
           <div className="p-16 rounded-xl border border-line bg-canvas-subtle/40 space-y-4">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-secondary">
+            <div className="flex items-center justify-between text-xs font-semibold text-secondary">
               <span>Active Schedules</span>
               <Clock className="size-14 text-action" />
             </div>
@@ -243,7 +243,7 @@ export function SchedulesScreen() {
           </div>
 
           <div className="p-16 rounded-xl border border-line bg-canvas-subtle/40 space-y-4">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-secondary">
+            <div className="flex items-center justify-between text-xs font-semibold text-secondary">
               <span>Next Upcoming Run</span>
               <Calendar className="size-14 text-[#047857]" />
             </div>
@@ -264,7 +264,7 @@ export function SchedulesScreen() {
           </div>
 
           <div className="p-16 rounded-xl border border-line bg-canvas-subtle/40 space-y-4">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-secondary">
+            <div className="flex items-center justify-between text-xs font-semibold text-secondary">
               <span>Execution Security</span>
               <Badge variant="outline" className="text-[11px]">
                 Vault Sealed
@@ -323,7 +323,7 @@ export function SchedulesScreen() {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-line bg-canvas-subtle/60 text-secondary font-semibold uppercase tracking-wider text-[11px]">
+                <tr className="border-b border-line bg-canvas-subtle/60 text-secondary font-semibold text-[11px]">
                   <th className="py-10 px-14 w-40 text-center">Active</th>
                   <th className="py-10 px-14">Schedule & Subsystem</th>
                   <th className="py-10 px-14">Cadence</th>

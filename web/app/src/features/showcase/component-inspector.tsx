@@ -96,7 +96,7 @@ export function ComponentInspector({ plugin }: ComponentInspectorProps) {
 
             {/* Property Controls Panel */}
             <div className="rounded-control border border-line bg-card p-16 space-y-12 shadow-xs">
-              <h4 className="text-caption font-semibold uppercase tracking-wider text-secondary">
+              <h4 className="text-caption font-semibold text-secondary">
                 Configurable Props
               </h4>
               <Separator />

@@ -279,7 +279,7 @@ export function UiStatCardWidget({ node }: { node: WidgetInstanceNode }) {
       className="flex flex-col justify-between gap-8 rounded-xl border border-line/80 bg-card text-card-foreground shadow-xs p-16"
     >
       <div className="flex items-center justify-between gap-8">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <span className="text-[11px] font-semibold text-muted-foreground">
           {label}
         </span>
         <span className={`size-24 rounded-md border flex items-center justify-center ${toneClass}`}>

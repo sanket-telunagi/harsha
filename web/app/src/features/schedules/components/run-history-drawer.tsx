@@ -236,7 +236,7 @@ export function RunHistoryDrawer({ job, open, onOpenChange }: RunHistoryDrawerPr
           {/* Left Column: Runs list */}
           <div className="w-full sm:w-[280px] shrink-0 flex flex-col bg-canvas">
             <div className="p-10 border-b border-line/60 flex items-center justify-between bg-canvas-subtle/20">
-              <span className="text-xs font-semibold uppercase tracking-wider text-secondary">
+              <span className="text-xs font-semibold text-secondary">
                 Runs ({runs.length})
               </span>
               {isLoadingRuns && <Loader2 className="size-13 text-secondary animate-spin" />}

@@ -215,7 +215,7 @@ export function WidgetPalette({
       className="w-236 shrink-0 border-r border-border bg-card flex flex-col h-full overflow-hidden"
     >
       <div className="px-14 py-12 border-b border-border/80">
-        <h3 className="font-semibold text-[11px] tracking-wider uppercase text-muted-foreground">
+        <h3 className="font-semibold text-[11px] text-muted-foreground">
           Palette &amp; Tree
         </h3>
       </div>
@@ -304,7 +304,7 @@ export function WidgetPalette({
 
         {/* AST Structure Tree */}
         <div className="pt-12 border-t border-border/80">
-          <div className="flex items-center gap-6 px-6 mb-8 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+          <div className="flex items-center gap-6 px-6 mb-8 text-[11px] font-semibold text-muted-foreground">
             <FolderTree className="size-12" />
             <span>Layout Tree</span>
           </div>

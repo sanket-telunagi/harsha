@@ -89,7 +89,7 @@ export function CronBuilder({
     <div className={`space-y-12 ${className || ""}`}>
       {/* Quick Presets */}
       <div className="space-y-6">
-        <label className="text-xs font-semibold uppercase tracking-wider text-secondary">
+        <label className="text-xs font-semibold text-secondary">
           Cadence Presets
         </label>
         <div className="flex flex-wrap gap-6">
@@ -116,7 +116,7 @@ export function CronBuilder({
       {/* Cron Expression & Timezone Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-12">
         <div className="sm:col-span-2 space-y-4">
-          <label className="text-xs font-semibold uppercase tracking-wider text-secondary flex items-center justify-between">
+          <label className="text-xs font-semibold text-secondary flex items-center justify-between">
             <span>Cron Expression (min hr dom mon dow)</span>
             {value && validation && (
               <span className="flex items-center gap-4 text-eyebrow">
@@ -145,7 +145,7 @@ export function CronBuilder({
         </div>
 
         <div className="space-y-4">
-          <label className="text-xs font-semibold uppercase tracking-wider text-secondary">
+          <label className="text-xs font-semibold text-secondary">
             Timezone
           </label>
           <select
@@ -185,7 +185,7 @@ export function CronBuilder({
       {/* Preview Next 5 Executions */}
       {validation?.valid && validation.nextRuns && validation.nextRuns.length > 0 && (
         <div className="space-y-6 pt-4 border-t border-line/40">
-          <label className="text-xs font-semibold uppercase tracking-wider text-secondary flex items-center gap-6">
+          <label className="text-xs font-semibold text-secondary flex items-center gap-6">
             <Calendar className="size-12" /> Next 5 Projected Executions
           </label>
           <div className="flex flex-wrap gap-6">

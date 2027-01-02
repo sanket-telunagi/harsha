@@ -120,7 +120,7 @@ export function PreviewCard({ plugin, isSelected, onSelect }: PreviewCardProps) 
           </div>
           <Badge
             variant={categoryColor[plugin.category] || "outline"}
-            className="text-[11px] uppercase tracking-wider"
+            className="text-[11px]"
           >
             {plugin.category}
           </Badge>

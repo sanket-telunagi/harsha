@@ -149,7 +149,7 @@ export function WiringEditor({
           data-testid="wiring-suggestions"
           className="flex flex-col gap-6 p-10 rounded-lg border border-border/70 bg-muted/20"
         >
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="text-[11px] font-semibold text-muted-foreground">
             Available State &amp; Vault Keys
           </span>
           <div className="flex flex-wrap gap-4">
@@ -168,7 +168,7 @@ export function WiringEditor({
 
       {/* Input Bindings Section */}
       <div className="flex flex-col gap-10">
-        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+        <span className="text-[11px] font-semibold text-muted-foreground">
           Input Bindings (Parameters)
         </span>
 
@@ -255,7 +255,7 @@ export function WiringEditor({
 
       {/* Output Bindings Section */}
       <div className="flex flex-col gap-10">
-        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+        <span className="text-[11px] font-semibold text-muted-foreground">
           Output Bindings (Events)
         </span>
 

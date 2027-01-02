@@ -328,7 +328,7 @@ function renderNode(
           key={key}
           className="rounded-xl border border-[var(--openui-border)] bg-[var(--openui-subtle)] p-12 font-mono text-xs"
         >
-          <div className="text-[11px] text-[var(--openui-text-muted)] mb-6 font-semibold uppercase tracking-wider">
+          <div className="text-[11px] text-[var(--openui-text-muted)] mb-6 font-semibold">
             {language}
           </div>
           <pre className="overflow-x-auto whitespace-pre-wrap leading-relaxed text-[var(--openui-text)]">

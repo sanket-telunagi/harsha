@@ -272,7 +272,7 @@ export function Badge({
   } as const;
   return (
     <span
-      className={`inline-flex items-center rounded px-6 py-2 text-eyebrow uppercase ${tones[tone]}`}
+      className={`inline-flex items-center rounded px-6 py-2 text-eyebrow ${tones[tone]}`}
     >
       {children}
     </span>

@@ -14,9 +14,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { CopyTag } from "@/components/ui/copy-tag";
 import { Input, Label } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/sonner";
 import {
   Table,
   TableBody,
@@ -26,7 +30,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { toast } from "@/components/ui/toast";
 import { fetchMcpExports, type McpExport } from "@/features/tools/api";
 import {
   type AccessTokenListItem,
@@ -40,8 +43,8 @@ import { AssistantSettings } from "./assistant-settings";
 
 function copyText(text: string, label: string) {
   void navigator.clipboard.writeText(text).then(
-    () => toast.success("Copied", label),
-    () => toast.error("Copy failed", "Could not copy to the clipboard."),
+    () => toast.success("Copied", { description: label }),
+    () => toast.error("Copy failed", { description: "Could not copy to the clipboard." }),
   );
 }
 
@@ -90,25 +93,19 @@ function McpConnectionCard() {
       <CardContent className="space-y-12">
         <dl className="grid gap-8 sm:grid-cols-2">
           <div className="space-y-2">
-            <dt className="text-xs font-medium uppercase tracking-wide text-secondary">
+            <dt className="text-xs font-medium text-secondary">
               HTTP endpoint
             </dt>
             <dd className="flex items-center gap-6">
-              <code className="min-w-0 flex-1 truncate rounded-md bg-subtle px-8 py-4 font-mono text-xs">
-                {endpoint}
-              </code>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label="Copy endpoint"
-                onClick={() => copyText(endpoint, "MCP URL")}
-              >
-                <Copy className="size-12" />
-              </Button>
+              <CopyTag
+                value={endpoint}
+                className="min-w-0 flex-1 justify-start"
+                onCopied={() => toast.success("Copied", { description: "MCP URL" })}
+              />
             </dd>
           </div>
           <div className="space-y-2">
-            <dt className="text-xs font-medium uppercase tracking-wide text-secondary">Protocol</dt>
+            <dt className="text-xs font-medium text-secondary">Protocol</dt>
             <dd className="flex flex-wrap gap-4">
               <Badge variant="secondary">MCP {MCP_PROTOCOL}</Badge>
               <Badge variant="outline">Streamable HTTP</Badge>
@@ -177,7 +174,9 @@ function AccessTokensPanel() {
       setScopes(s);
       setTokens(t);
     } catch (err) {
-      toast.error("Could not load tokens", err instanceof Error ? err.message : "Request failed.");
+      toast.error("Could not load tokens", {
+        description: err instanceof Error ? err.message : "Request failed.",
+      });
     } finally {
       setLoading(false);
     }
@@ -214,9 +213,13 @@ function AccessTokensPanel() {
       setDialogOpen(false);
       setName("");
       await reload();
-      toast.success("Token created", "Copy the secret now — it will not be shown again.");
+      toast.success("Token created", {
+        description: "Copy the secret now — it will not be shown again.",
+      });
     } catch (err) {
-      toast.error("Could not create token", err instanceof Error ? err.message : "Request failed.");
+      toast.error("Could not create token", {
+        description: err instanceof Error ? err.message : "Request failed.",
+      });
     } finally {
       setBusy(false);
     }
@@ -228,7 +231,9 @@ function AccessTokensPanel() {
       await reload();
       toast.success("Token revoked");
     } catch (err) {
-      toast.error("Revoke failed", err instanceof Error ? err.message : "Request failed.");
+      toast.error("Revoke failed", {
+        description: err instanceof Error ? err.message : "Request failed.",
+      });
     }
   }
 
@@ -258,9 +263,11 @@ function AccessTokensPanel() {
       </Card>
 
       {loading ? (
-        <p className="flex items-center gap-6 text-sm text-secondary">
-          <Loader2 className="size-14 animate-spin" /> Loading tokens…
-        </p>
+        <div className="space-y-8">
+          <Skeleton className="h-36 w-full" />
+          <Skeleton className="h-36 w-full" />
+          <Skeleton className="h-36 w-full" />
+        </div>
       ) : tokens.length === 0 ? (
         <Alert>
           <AlertDescription>
@@ -496,18 +503,15 @@ function InAppAssistantPanel({
 
   return (
     <div className="space-y-16">
-      <Card className="border-primary/20 bg-gradient-to-br from-subtle/80 to-canvas">
+      <Card className="border-line bg-field">
         <CardHeader>
           <div className="flex flex-wrap items-center gap-8">
             <Sparkles className="size-18 text-primary" />
             <div>
               <CardTitle className="text-base">In-app assistant</CardTitle>
               <CardDescription>
-                Global agent across Tester. Open with{" "}
-                <kbd className="rounded border border-line bg-canvas px-4 py-1 font-mono text-[11px]">
-                  Ctrl+J
-                </kbd>{" "}
-                from any page. Drag the panel edge to resize on desktop.
+                Global agent across Harsha. Open with <Kbd>Ctrl+J</Kbd> from any page. Drag the
+                panel edge to resize on desktop.
               </CardDescription>
             </div>
           </div>
@@ -580,17 +584,9 @@ export function AiMcpSettingsSection() {
   }, []);
 
   return (
-    <div className="space-y-20">
-      <div>
-        <h2 className="text-lg font-semibold tracking-tight text-foreground">AI &amp; MCP</h2>
-        <p className="mt-2 text-sm text-muted-foreground leading-normal">
-          Configure the in-app assistant, connect external MCP clients, and manage personal access
-          tokens.
-        </p>
-      </div>
-
+    <div className="flex flex-col gap-16">
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList variant="line" className="w-full justify-start gap-8 border-b border-line pb-0">
+        <TabsList variant="line" className="w-full justify-start gap-16 border-b border-line pb-0">
           <TabsTrigger value="assistant" className="gap-6">
             <Sparkles className="size-14" /> Assistant
           </TabsTrigger>
@@ -605,17 +601,17 @@ export function AiMcpSettingsSection() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="assistant" className="mt-20">
+        <TabsContent value="assistant" className="mt-16">
           <InAppAssistantPanel overview={overview} onOverview={setOverview} />
         </TabsContent>
-        <TabsContent value="mcp" className="mt-20 space-y-16">
+        <TabsContent value="mcp" className="mt-16 space-y-16">
           <McpConnectionCard />
           <CustomToolMcpExports />
         </TabsContent>
-        <TabsContent value="tokens" className="mt-20">
+        <TabsContent value="tokens" className="mt-16">
           <AccessTokensPanel />
         </TabsContent>
-        <TabsContent value="tools" className="mt-20">
+        <TabsContent value="tools" className="mt-16">
           <CustomToolMcpExports />
         </TabsContent>
       </Tabs>

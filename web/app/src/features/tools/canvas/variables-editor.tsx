@@ -102,7 +102,7 @@ export function VariablesEditor({
         onSubmit={handleAdd}
         className="p-12 rounded-lg border border-border bg-card/60 flex flex-col gap-10"
       >
-        <span className="text-[11px] font-semibold text-foreground uppercase tracking-wider">
+        <span className="text-[11px] font-semibold text-foreground">
           Declare Variable
         </span>
 
@@ -158,7 +158,7 @@ export function VariablesEditor({
 
       {/* Variables List */}
       <div className="flex flex-col gap-10">
-        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+        <span className="text-[11px] font-semibold text-muted-foreground">
           Configured Variables ({varEntries.length})
         </span>
 
