@@ -397,12 +397,18 @@ class StaticCacheControlMiddleware(ASGIMiddleware):
 
         async def send_with_cache(message: Any) -> None:
             if message["type"] == "http.response.start":
+                status = int(message.get("status", 200))
+                effective_header = (
+                    cache_header
+                    if status == 200
+                    else b"no-store, no-cache, must-revalidate"
+                )
                 headers = [
                     (k, v)
                     for k, v in message.get("headers", [])
                     if k.lower() != b"cache-control"
                 ]
-                headers.append((b"cache-control", cache_header))
+                headers.append((b"cache-control", effective_header))
                 await send(cast(Any, {**message, "headers": headers}))
                 return
             await send(message)
