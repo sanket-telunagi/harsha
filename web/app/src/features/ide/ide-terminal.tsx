@@ -262,7 +262,7 @@ export function IdeBottomPanel({
           <dl className="grid grid-cols-2 gap-x-20 gap-y-8 sm:grid-cols-4">
             {metaItems.map((item) => (
               <div key={item.label} className="min-w-0">
-                <dt className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+                <dt className="text-eyebrow text-secondary">
                   {item.label}
                 </dt>
                 <dd className="mt-2 truncate font-mono text-[12px] text-primary tabular-nums">

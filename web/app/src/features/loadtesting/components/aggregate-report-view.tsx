@@ -184,19 +184,19 @@ export function AggregateReportView({ rows, loading, runName, live }: AggregateR
       {summaryRow && (
         <div className="grid shrink-0 grid-cols-2 divide-x divide-line border-b border-line bg-subtle/20 sm:grid-cols-4">
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[11px] uppercase tracking-wider text-secondary">Samples</span>
+            <span className="text-[11px] text-secondary">Samples</span>
             <span className="font-mono text-[13px] font-semibold tabular-nums text-primary">
               {summaryRow.samples.toLocaleString()}
             </span>
           </div>
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[11px] uppercase tracking-wider text-secondary">Throughput</span>
+            <span className="text-[11px] text-secondary">Throughput</span>
             <span className="font-mono text-[13px] font-semibold tabular-nums text-sky-600 dark:text-sky-400">
               {summaryRow.rps.toFixed(1)}/s
             </span>
           </div>
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[11px] uppercase tracking-wider text-secondary">Error Rate</span>
+            <span className="text-[11px] text-secondary">Error Rate</span>
             <span
               className={cn(
                 "font-mono text-[13px] font-semibold tabular-nums",
@@ -209,7 +209,7 @@ export function AggregateReportView({ rows, loading, runName, live }: AggregateR
             </span>
           </div>
           <div className="flex flex-col gap-1 px-10 py-6">
-            <span className="text-[11px] uppercase tracking-wider text-secondary">p95 Latency</span>
+            <span className="text-[11px] text-secondary">p95 Latency</span>
             <span className="font-mono text-[13px] font-semibold tabular-nums text-orange-600 dark:text-orange-400">
               {summaryRow.p95Ms != null ? `${fmtMs(summaryRow.p95Ms)} ms` : "—"}
             </span>

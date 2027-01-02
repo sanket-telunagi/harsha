@@ -445,7 +445,7 @@ function LoadProfileTab({
       <div className="flex flex-col gap-14 p-14">
         <div className="grid grid-cols-1 gap-8 sm:grid-cols-3">
           <div className="flex flex-col gap-3 rounded-lg border border-line bg-field px-12 py-10">
-            <span className="text-eyebrow uppercase tracking-wider text-secondary">
+            <span className="text-eyebrow text-secondary">
               Peak Virtual Users
             </span>
             <span className="font-mono text-[16px] font-semibold text-primary tabular-nums">
@@ -458,7 +458,7 @@ function LoadProfileTab({
             </span>
           </div>
           <div className="flex flex-col gap-3 rounded-lg border border-line bg-field px-12 py-10">
-            <span className="text-eyebrow uppercase tracking-wider text-secondary">
+            <span className="text-eyebrow text-secondary">
               Target Duration
             </span>
             <span className="font-mono text-[16px] font-semibold text-primary tabular-nums">
@@ -471,7 +471,7 @@ function LoadProfileTab({
             </span>
           </div>
           <div className="flex flex-col gap-3 rounded-lg border border-line bg-field px-12 py-10">
-            <span className="text-eyebrow uppercase tracking-wider text-secondary">Source</span>
+            <span className="text-eyebrow text-secondary">Source</span>
             <span className="font-mono text-[13px] font-semibold text-primary capitalize">
               {scriptProfile.source}
             </span>

@@ -757,19 +757,19 @@ function LoadProfileView({
       <div className="flex flex-col gap-14 p-14">
         <div className="grid grid-cols-1 gap-8 sm:grid-cols-3">
           <div className="flex flex-col gap-3 rounded-lg border border-line bg-field px-12 py-10">
-            <span className="text-eyebrow uppercase tracking-wider text-secondary">Peak VUs</span>
+            <span className="text-eyebrow text-secondary">Peak VUs</span>
             <span className="font-mono text-[16px] font-semibold tabular-nums text-primary">
               {effective.vus}
             </span>
           </div>
           <div className="flex flex-col gap-3 rounded-lg border border-line bg-field px-12 py-10">
-            <span className="text-eyebrow uppercase tracking-wider text-secondary">Duration</span>
+            <span className="text-eyebrow text-secondary">Duration</span>
             <span className="font-mono text-[16px] font-semibold tabular-nums text-primary">
               {formatSeconds(effective.durationSeconds)}
             </span>
           </div>
           <div className="flex flex-col gap-3 rounded-lg border border-line bg-field px-12 py-10">
-            <span className="text-eyebrow uppercase tracking-wider text-secondary">Summary</span>
+            <span className="text-eyebrow text-secondary">Summary</span>
             <span className="truncate text-caption text-primary">{scriptProfile.summary}</span>
           </div>
         </div>

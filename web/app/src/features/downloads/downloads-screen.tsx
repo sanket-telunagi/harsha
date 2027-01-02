@@ -260,7 +260,7 @@ export function DownloadsScreen() {
         {/* Private key editor when key auth is selected */}
         {source.authMethod === "key" && (
           <div className="shrink-0 border-b border-line bg-subtle/10 px-12 py-8">
-            <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
+            <label className="mb-3 block text-[11px] text-secondary">
               SSH Private Key (PEM / OpenSSH)
             </label>
             <textarea
@@ -277,7 +277,7 @@ export function DownloadsScreen() {
         {showSettings && (
           <div className="grid shrink-0 grid-cols-1 gap-10 border-b border-line bg-subtle/15 px-12 py-10 md:grid-cols-5">
             <div className="md:col-span-2">
-              <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
+              <label className="mb-3 block text-[11px] text-secondary">
                 Local Destination Folder
               </label>
               <Input
@@ -288,7 +288,7 @@ export function DownloadsScreen() {
               />
             </div>
             <div>
-              <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
+              <label className="mb-3 block text-[11px] text-secondary">
                 Parallel Conns (1–4)
               </label>
               <Input
@@ -303,7 +303,7 @@ export function DownloadsScreen() {
               />
             </div>
             <div>
-              <label className="mb-3 block text-[11px] uppercase tracking-wider text-secondary">
+              <label className="mb-3 block text-[11px] text-secondary">
                 Chunk Size (MB)
               </label>
               <Input
@@ -318,7 +318,7 @@ export function DownloadsScreen() {
               />
             </div>
             <div>
-              <label className="mb-3 block text-eyebrow uppercase tracking-[0.05em] text-secondary">
+              <label className="mb-3 block text-eyebrow text-secondary">
                 Folder Mode
               </label>
               <Select
@@ -392,7 +392,7 @@ export function DownloadsScreen() {
                 </div>
               ) : (
                 <table className="w-full border-collapse text-left font-mono text-[12px]">
-                  <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[11px] uppercase tracking-wider text-secondary">
+                  <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[11px] text-secondary">
                     <tr>
                       <th className="px-10 py-6 font-medium">Name</th>
                       <th className="px-10 py-6 text-right font-medium">Size</th>

@@ -407,7 +407,7 @@ export function CreateTeamDialog({
 
               {invites.length > 0 && (
                 <div className="flex flex-col gap-8">
-                  <span className="text-eyebrow uppercase text-secondary">
+                  <span className="text-eyebrow text-secondary">
                     Invite links ({invites.length})
                   </span>
                   <div className="divide-y divide-line rounded-control border border-line bg-canvas">

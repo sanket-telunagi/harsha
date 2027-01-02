@@ -357,7 +357,7 @@ export function IdeShellNav({
         {showExplorer && (
           <aside className="flex h-full w-[240px] shrink-0 flex-col gap-8 border-r border-line bg-field p-10 overflow-hidden">
             <div className="flex items-center justify-between gap-6">
-              <span className="text-eyebrow uppercase tracking-[0.06em] text-secondary">
+              <span className="text-eyebrow text-secondary">
                 Explorer
               </span>
               <div className="flex items-center gap-2">

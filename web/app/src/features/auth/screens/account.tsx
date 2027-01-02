@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
-import { Notice, PageIntro, Tabs, TabsList, TabsTrigger, TextAction, TextField } from "ui";
+import { Notice, PageIntro, TextAction, TextField } from "ui";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { get } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { AppLayout } from "@/shell/app-layout";

@@ -59,7 +59,7 @@ export function DesignGallery() {
       <title>Design system · harsha</title>
       <header className="flex h-40 items-center justify-between">
         <Wordmark />
-        <p className="text-eyebrow text-secondary uppercase">Design system / Local reference</p>
+        <p className="text-eyebrow text-secondary">Design system / Local reference</p>
       </header>
 
       <Section title="Field">

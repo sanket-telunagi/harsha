@@ -776,7 +776,7 @@ function SidebarHistoryList({
     <div className="flex flex-col gap-10 p-4">
       {activeRuns.length > 0 && (
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between px-4 text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+          <div className="flex items-center justify-between px-4 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
             <span className="inline-flex items-center gap-5">
               <span className="loadtest-pulse size-6 rounded-full bg-emerald-500" />
               Running Now ({activeRuns.length})
@@ -1223,7 +1223,7 @@ function SidebarSettingsPanel({
   return (
     <div className="flex flex-col gap-16 p-8">
       <div className="flex flex-col gap-10">
-        <span className="flex items-center gap-6 text-eyebrow uppercase tracking-wider text-secondary">
+        <span className="flex items-center gap-6 text-eyebrow text-secondary">
           <Server className="size-12" />
           <span>Execution Runner</span>
         </span>
@@ -1269,7 +1269,7 @@ function SidebarSettingsPanel({
 
       {onTraceModeChange && (
         <div className="flex flex-col gap-8 border-t border-line pt-14">
-          <span className="text-eyebrow uppercase tracking-wider text-secondary">
+          <span className="text-eyebrow text-secondary">
             Results Tree Capture
           </span>
           <div className="grid grid-cols-3 gap-2 rounded-md border border-line bg-subtle/40 p-2">
@@ -1317,7 +1317,7 @@ function SidebarSettingsPanel({
 
       <div className="flex flex-col gap-10 border-t border-line pt-14">
         <div className="flex items-center justify-between">
-          <span className="flex items-center gap-6 text-eyebrow uppercase tracking-wider text-secondary">
+          <span className="flex items-center gap-6 text-eyebrow text-secondary">
             <Type className="size-12" />
             <span>Editor Typography</span>
           </span>
@@ -1385,7 +1385,7 @@ function SidebarSettingsPanel({
 
       {project && (
         <div className="flex flex-col gap-8 border-t border-line pt-14">
-          <span className="text-eyebrow uppercase tracking-wider text-secondary">Project</span>
+          <span className="text-eyebrow text-secondary">Project</span>
           <Button
             variant="outline"
             size="sm"

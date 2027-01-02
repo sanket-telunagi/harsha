@@ -421,7 +421,7 @@ export function CommandPalette({ open, onClose, isPlatformAdmin = false }: Comma
           {grouped.length > 0 ? (
             grouped.map(({ category, items }, gIdx) => (
               <div key={category} className={gIdx > 0 ? "mt-6 pt-6 border-t border-line" : ""}>
-                <div className="px-8 pb-4 text-eyebrow uppercase tracking-[0.06em] text-secondary">
+                <div className="px-8 pb-4 text-caption font-medium text-secondary">
                   {category}
                 </div>
                 <div className="flex flex-col gap-1">

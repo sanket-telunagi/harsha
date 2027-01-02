@@ -131,7 +131,7 @@ export function ExtractedView({ runId, live }: ExtractedViewProps) {
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full border-collapse text-left font-mono text-[11px]">
-            <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[11px] uppercase tracking-wider text-secondary">
+            <thead className="sticky top-0 z-10 border-b border-line bg-canvas text-[11px] text-secondary">
               <tr>
                 {columns.map((col) => (
                   <th

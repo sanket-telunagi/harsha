@@ -1263,7 +1263,7 @@ export function ApiStudioScreen() {
               variant={
                 summary.access === "owner" ? "good" : summary.access === "write" ? "info" : "warn"
               }
-              className="text-[11px] font-bold uppercase tracking-wider"
+              className="text-[11px] font-bold"
               title={`Your role: ${summary.access}`}
             >
               {summary.access === "owner"

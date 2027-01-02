@@ -186,7 +186,7 @@ export function VirtualLogView({ detail, isSelected }: VirtualLogViewProps) {
               {paused ? "PAUSED" : "LIVE"}
             </span>
           ) : (
-            <span className="rounded-full border border-white/15 bg-white/5 px-8 py-2 text-[11px] font-semibold uppercase text-slate-300">
+            <span className="rounded-full border border-white/15 bg-white/5 px-8 py-2 text-[11px] font-semibold text-slate-300">
               {detail.run.state}
             </span>
           )}

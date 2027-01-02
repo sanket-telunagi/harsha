@@ -1941,7 +1941,7 @@ export function Workbench({
                     ) : (
                       activeResponse.logs.map((log, idx) => (
                         <div key={idx} className="border-b border-line/50 py-2">
-                          <span className="mr-8 font-bold uppercase text-secondary">
+                          <span className="mr-8 font-bold text-secondary">
                             [{log.level}]
                           </span>
                           <span className="text-primary">{log.message}</span>

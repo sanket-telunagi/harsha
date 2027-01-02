@@ -290,7 +290,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                     className="grid grid-cols-1 items-end gap-6 rounded-control border border-line bg-subtle/15 p-8 md:grid-cols-12"
                   >
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Column / Name
                       </label>
                       <Input
@@ -301,7 +301,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Source
                       </label>
                       <ExtractDropdown
@@ -312,7 +312,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-3">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Path / Pattern
                       </label>
                       <Input
@@ -323,7 +323,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Match Label
                       </label>
                       <Input
@@ -334,7 +334,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-1">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Status
                       </label>
                       <Input
@@ -356,7 +356,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                     </div>
 
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Validate
                       </label>
                       <ExtractDropdown
@@ -367,7 +367,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-3">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Expected Value
                       </label>
                       <Input
@@ -378,7 +378,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Transform
                       </label>
                       <ExtractDropdown
@@ -389,7 +389,7 @@ export function ExtractPanel({ config, onSave }: ExtractPanelProps) {
                       />
                     </div>
                     <div className="md:col-span-2">
-                      <label className="mb-2 block text-[11px] uppercase tracking-wider text-secondary">
+                      <label className="mb-2 block text-[11px] text-secondary">
                         Method
                       </label>
                       <Input

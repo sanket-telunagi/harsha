@@ -110,7 +110,7 @@ export function ConnectionsDrawer({ pinnedIds, isOpen }: ConnectionsDrawerProps)
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-secondary uppercase mt-4 flex items-center gap-6">
+                      <div className="text-[11px] text-secondary mt-4 flex items-center gap-6">
                         <Badge variant={ENGINE_BADGE_VARIANT[conn.engine] ?? "secondary"}>
                           {conn.engine}
                         </Badge>

@@ -1069,7 +1069,7 @@ function SummaryChecks({ detail }: { detail: RunDetailResponse | null }) {
     <div className="flex flex-col gap-10">
       {thresholds.length > 0 && (
         <div className="overflow-hidden rounded-lg border border-line bg-field">
-          <div className="border-b border-line bg-subtle/30 px-10 py-6 text-eyebrow uppercase tracking-wider text-secondary">
+          <div className="border-b border-line bg-subtle/30 px-10 py-6 text-eyebrow text-secondary">
             Thresholds ({thresholds.filter((t) => t.ok).length}/{thresholds.length})
           </div>
           <Table className="table-fixed border-collapse">
@@ -1098,7 +1098,7 @@ function SummaryChecks({ detail }: { detail: RunDetailResponse | null }) {
 
       {checks.length > 0 && (
         <div className="overflow-hidden rounded-lg border border-line bg-field">
-          <div className="border-b border-line bg-subtle/30 px-10 py-6 text-eyebrow uppercase tracking-wider text-secondary">
+          <div className="border-b border-line bg-subtle/30 px-10 py-6 text-eyebrow text-secondary">
             Checks ({checks.filter((c) => c.fails === 0).length}/{checks.length})
           </div>
           <Table className="table-fixed border-collapse">

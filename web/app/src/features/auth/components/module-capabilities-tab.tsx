@@ -303,14 +303,14 @@ export function ModuleCapabilitiesTab() {
       <div className="grid grid-cols-1 gap-10 sm:grid-cols-3">
         <Card className="rounded-control p-14 hover:shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-eyebrow uppercase text-secondary">All Users</span>
+            <span className="text-eyebrow text-secondary">All Users</span>
             <Badge variant="sage">{counts.all}</Badge>
           </div>
           <p className="mt-4 text-caption text-secondary">Visible in every user&apos;s sidebar</p>
         </Card>
         <Card className="rounded-control p-14 hover:shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-eyebrow uppercase text-secondary">Admins Only</span>
+            <span className="text-eyebrow text-secondary">Admins Only</span>
             <Badge variant="amber">{counts.admin}</Badge>
           </div>
           <p className="mt-4 text-caption text-secondary">
@@ -319,7 +319,7 @@ export function ModuleCapabilitiesTab() {
         </Card>
         <Card className="rounded-control p-14 hover:shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-eyebrow uppercase text-secondary">Disabled</span>
+            <span className="text-eyebrow text-secondary">Disabled</span>
             <Badge variant="blush">{counts.disabled}</Badge>
           </div>
           <p className="mt-4 text-caption text-secondary">Hidden and blocked for everyone</p>

@@ -845,7 +845,7 @@ export function K8sConfigMapFlagsWidget({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
           {/* Kubernetes Dashboard / API URL */}
           <div className="md:col-span-5 flex flex-col gap-2">
-            <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+            <label className="text-[11px] font-medium text-muted-foreground">
               Kubernetes Dashboard / API URL
             </label>
             <input
@@ -861,7 +861,7 @@ export function K8sConfigMapFlagsWidget({
           {/* Bearer / Dashboard Token */}
           <div className="md:col-span-4 flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+              <label className="text-[11px] font-medium text-muted-foreground">
                 Token
               </label>
               <select
@@ -908,7 +908,7 @@ export function K8sConfigMapFlagsWidget({
 
           {/* Network Route / Tunnel Diversion Selector (matching API Client) */}
           <div className="md:col-span-3 flex flex-col gap-2">
-            <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+            <label className="text-[11px] font-medium text-muted-foreground">
               Tunnel Route (API Client Diversion)
             </label>
             <div className="relative flex items-center gap-4">
