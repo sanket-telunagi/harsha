@@ -245,7 +245,7 @@ export function SaveToTableDialog({
 
           <div className="flex flex-col gap-6">
             <div className="flex items-center justify-between">
-              <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
+              <span className="text-caption font-semibold text-secondary">
                 Extracted Fields ({fields.filter((f) => f.enabled).length} selected)
               </span>
               <Button

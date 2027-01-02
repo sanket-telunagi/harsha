@@ -428,7 +428,7 @@ export const RequestSendBar = memo(function RequestSendBar({
               sideOffset={6}
               className="w-[max(var(--anchor-width,320px),320px)] max-w-[min(calc(100vw-24px),640px)]"
             >
-              <div className="flex min-w-0 items-center justify-between gap-8 border-b border-line px-10 py-6 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+              <div className="flex min-w-0 items-center justify-between gap-8 border-b border-line px-10 py-6 text-[11px] font-semibold text-secondary">
                 <span className="flex min-w-0 items-center gap-6 truncate">
                   <History className="size-12 shrink-0 text-secondary" />
                   <span className="truncate">
@@ -1031,7 +1031,7 @@ export const RequestEditor = memo(function RequestEditor({
                 </div>
                 <div className="min-w-0 w-full">
                   <table className="w-full table-fixed border-collapse text-body">
-                    <thead className="border-b border-line bg-subtle/20 text-left text-caption uppercase text-secondary">
+                    <thead className="border-b border-line bg-subtle/20 text-left text-caption text-secondary">
                       <tr>
                         <th className="w-[34%] px-10 py-8 text-[12px] font-semibold">Parameter</th>
                         <th className="px-10 py-8 text-[12px] font-semibold">Value</th>

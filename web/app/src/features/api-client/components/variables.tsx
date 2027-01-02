@@ -88,7 +88,7 @@ export function VariablePreview({ variable }: { variable: ResolvedVariable }) {
         </span>
         <span
           className={cn(
-            "shrink-0 rounded-full px-8 py-2 text-eyebrow font-semibold uppercase tracking-wide",
+            "shrink-0 rounded-full px-8 py-2 text-eyebrow font-semibold",
             missing ? "bg-[#B42318]/10 text-[#B42318]" : "bg-[#047857]/10 text-[#047857]",
           )}
         >

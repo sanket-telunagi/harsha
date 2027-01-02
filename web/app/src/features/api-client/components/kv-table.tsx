@@ -160,7 +160,7 @@ export function KvTable({
       {!hideHeader && (
         <div
           className={cn(
-            "grid w-full min-w-0 items-stretch gap-0 border-b border-line bg-subtle/40 text-caption font-semibold uppercase tracking-wide text-secondary",
+            "grid w-full min-w-0 items-stretch gap-0 border-b border-line bg-subtle/40 text-caption font-semibold text-secondary",
             cols,
           )}
         >

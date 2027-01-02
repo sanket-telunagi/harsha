@@ -390,7 +390,7 @@ function SidebarSettingsPanel() {
     <div className="flex flex-col gap-16 px-6 py-6">
       <div className="flex flex-col gap-12">
         <div className="flex items-center justify-between">
-          <span className="flex items-center gap-6 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+          <span className="flex items-center gap-6 text-[11px] font-semibold text-secondary">
             <Type className="size-12" />
             <span>Typography</span>
           </span>
@@ -499,7 +499,7 @@ function SidebarSettingsPanel() {
       </div>
 
       <div className="flex flex-col gap-10 border-t border-line/70 pt-14">
-        <span className="flex items-center gap-6 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+        <span className="flex items-center gap-6 text-[11px] font-semibold text-secondary">
           <Globe className="size-12" />
           <span>Proxy / Tunnel</span>
         </span>

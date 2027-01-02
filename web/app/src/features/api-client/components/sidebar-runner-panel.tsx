@@ -100,7 +100,7 @@ const MODE_OPTIONS: {
 ];
 
 const PANEL_TAB_CLASS =
-  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-5 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold whitespace-nowrap";
+  "relative inline-flex h-28 cursor-pointer items-center gap-4 px-5 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary data-[active]:font-semibold whitespace-nowrap";
 
 export function SidebarRunnerPanel({
   collections,
@@ -291,7 +291,7 @@ export function SidebarRunnerPanel({
                 <span className="font-mono text-[11px] text-action">{varsActivityCount}</span>
               )}
             </UiSdkTabsTab>
-            <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-[color,background-color,border-color,opacity,transform] duration-150" />
+            <UiSdkTabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
           </UiSdkTabsList>
 
           {/* Advanced Global Options Popover */}

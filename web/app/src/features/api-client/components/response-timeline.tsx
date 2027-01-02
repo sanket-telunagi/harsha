@@ -251,7 +251,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
           <UiSdkTabsPanel value="request" className="space-y-10 outline-none">
             <div>
-              <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+              <div className="mb-4 text-[11px] font-semibold text-secondary">
                 Request Headers ({enabledReqHeaders.length})
               </div>
               {enabledReqHeaders.length === 0 ? (
@@ -274,7 +274,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
             {entry.requestBody && (
               <div>
-                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                <div className="mb-4 text-[11px] font-semibold text-secondary">
                   Request Body ({entry.requestBodyType})
                 </div>
                 {parsedReqBody.ok ? (
@@ -298,7 +298,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
               </div>
             )}
             <div>
-              <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+              <div className="mb-4 text-[11px] font-semibold text-secondary">
                 Response Headers ({entry.responseHeaders.length})
               </div>
               {entry.responseHeaders.length === 0 ? (
@@ -319,7 +319,7 @@ const TimelineEntryCard = memo(function TimelineEntryCard({
 
             {entry.responseBody && !entry.isBinary && (
               <div>
-                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                <div className="mb-4 text-[11px] font-semibold text-secondary">
                   Response Body
                 </div>
                 {parsedRespBody.ok ? (

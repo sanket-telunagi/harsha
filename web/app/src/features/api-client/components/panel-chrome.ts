@@ -22,7 +22,7 @@ export const SUBTOOLBAR_CLASS =
 
 /** Tab itself: same weight, size, tracking and active treatment on both panes. */
 export const PANEL_TAB_CLASS =
-  "relative inline-flex h-full shrink-0 cursor-pointer select-none items-center gap-5 whitespace-nowrap px-2 font-sans text-body font-medium leading-none tracking-tight text-secondary outline-none transition-colors duration-150 hover:text-primary data-[selected]:font-semibold data-[selected]:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
+  "relative inline-flex h-full shrink-0 cursor-pointer select-none items-center gap-5 whitespace-nowrap px-2 font-sans text-body font-medium leading-none tracking-tight text-secondary outline-none transition-colors duration-150 hover:text-primary data-[active]:font-semibold data-[active]:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
 
 /** Tab with a longer label plus an optional dot/badge. */
 export const PANEL_SCRIPT_TAB_CLASS = `${PANEL_TAB_CLASS} gap-6`;
@@ -32,11 +32,11 @@ export const PANEL_ACCESSORY_TAB_CLASS = `${PANEL_TAB_CLASS} gap-4`;
 
 /** Segmented control tabs (Pretty | Source | Raw). */
 export const SEGMENT_TAB_CLASS =
-  "relative z-10 inline-flex h-full shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-[4px] px-8 font-sans text-[11px] font-medium leading-none text-secondary outline-none transition-colors duration-150 hover:text-primary data-[selected]:font-semibold data-[selected]:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
+  "relative z-10 inline-flex h-full shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-[4px] px-8 font-sans text-[11px] font-medium leading-none text-secondary outline-none transition-colors duration-150 hover:text-primary data-[active]:font-semibold data-[active]:text-primary focus-visible:outline-2 focus-visible:outline-line-focus";
 
 /** Tab indicator: identical thickness and easing on both panes. */
 export const TAB_INDICATOR_CLASS =
-  "pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none";
+  "pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none";
 
 /** Header cell of a key/value table. */
 export const TABLE_HEADER_CELL_CLASS =

@@ -233,7 +233,7 @@ function ResponseErrorView({
 
         {/* Detailed error message */}
         <div className="flex flex-col gap-6">
-          <span className="text-eyebrow uppercase font-bold tracking-wider text-secondary">
+          <span className="text-eyebrow font-bold text-secondary">
             Error Details
           </span>
           <div className="group relative rounded-md border border-line bg-subtle/40 p-12 font-mono text-caption text-primary">
@@ -697,7 +697,7 @@ function ResponseBody({
                   aria-label="Response body view"
                   className="relative inline-flex h-24 shrink-0 items-center rounded-md border border-line/70 bg-subtle/80 p-2"
                 >
-                  <TabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/70 bg-canvas transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none" />
+                  <TabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/70 bg-canvas transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
                   {!isBinary && (
                     <TabsTab value="pretty" className={SEGMENT_TAB_CLASS}>
                       Pretty
@@ -1095,7 +1095,7 @@ function ResponseBody({
               </div>
             ) : (
               <table className="w-full table-fixed border-collapse text-body">
-                <thead className="sticky top-0 bg-subtle text-left text-caption uppercase text-secondary">
+                <thead className="sticky top-0 bg-subtle text-left text-caption text-secondary">
                   <tr>
                     <th className={cn(TABLE_HEADER_CELL_CLASS, "w-[22%] font-semibold")}>Name</th>
                     <th className={cn(TABLE_HEADER_CELL_CLASS, "w-[40%] font-semibold")}>Value</th>
@@ -1231,13 +1231,13 @@ function ResponseBody({
                   if (entries.length === 0) return null;
                   return (
                     <div className="flex flex-col gap-6">
-                      <span className="text-caption font-semibold text-secondary uppercase tracking-wider">
+                      <span className="text-caption font-semibold text-secondary">
                         Updated Variables ({entries.length})
                       </span>
                       <div className="rounded-md border border-line bg-canvas divide-y divide-line overflow-hidden font-mono text-[12px]">
                         {entries.map((item, idx) => (
                           <div key={idx} className="flex items-center gap-8 px-10 py-6">
-                            <span className="rounded bg-subtle px-5 py-1 text-[11px] font-semibold uppercase text-secondary">
+                            <span className="rounded bg-subtle px-5 py-1 text-[11px] font-semibold text-secondary">
                               {item.scope}
                             </span>
                             <span className="font-semibold text-primary">{item.key}</span>

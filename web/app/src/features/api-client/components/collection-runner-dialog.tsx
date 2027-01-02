@@ -735,7 +735,7 @@ export function CollectionRunnerDialog({
 
             {runner.runs.length > 0 && (
               <div className="flex shrink-0 items-center gap-6 overflow-x-auto border-b border-line/70 bg-subtle/15 px-14 py-5 [scrollbar-width:thin]">
-                <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-secondary">
+                <span className="shrink-0 text-[11px] font-medium text-secondary">
                   Runs ({runner.runs.length})
                 </span>
                 {runner.runs.map((job) => {
@@ -851,7 +851,7 @@ export function CollectionRunnerDialog({
                 <UiSdkTabsList className="relative flex items-center gap-8">
                   <UiSdkTabsTab
                     value="runs"
-                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold"
+                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary data-[active]:font-semibold"
                   >
                     <span>Runs</span>
                     {runner.completedCount > 0 && (
@@ -862,7 +862,7 @@ export function CollectionRunnerDialog({
                   </UiSdkTabsTab>
                   <UiSdkTabsTab
                     value="console"
-                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold"
+                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary data-[active]:font-semibold"
                   >
                     <span>Console</span>
                     {consoleCount > 0 && (
@@ -871,14 +871,14 @@ export function CollectionRunnerDialog({
                   </UiSdkTabsTab>
                   <UiSdkTabsTab
                     value="variables"
-                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[selected]:text-primary data-[selected]:font-semibold"
+                    className="relative inline-flex h-30 cursor-pointer items-center gap-5 px-4 text-[11px] font-medium text-secondary outline-none transition-colors hover:text-primary data-[active]:text-primary data-[active]:font-semibold"
                   >
                     <span>Variables</span>
                     {varChangesCount > 0 && (
                       <span className="font-mono text-[11px] text-action">{varChangesCount}</span>
                     )}
                   </UiSdkTabsTab>
-                  <UiSdkTabsIndicator className="absolute bottom-0 left-0 h-[2px] bg-action transition-[color,background-color,border-color,opacity,transform] duration-150" />
+                  <UiSdkTabsIndicator className="pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
                 </UiSdkTabsList>
               </div>
 
