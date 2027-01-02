@@ -213,6 +213,22 @@ def doctor(*, init: bool = False) -> int:
     config_path = get_config_path()
     log_dir = get_log_dir()
 
+    import platform
+
+    from server.cli_ui import render_banner, render_doctor_table
+    from server.version import get_release_identity
+
+    ident = get_release_identity()
+    render_banner(
+        title="Harsha Doctor",
+        version=ident.version,
+        git_sha=ident.git_sha,
+        build_seq=ident.build_seq,
+        subtitle=f"Python {sys.version.split()[0]} | {platform.system()} {platform.release()} ({platform.machine()}) | {sys.executable}",
+    )
+    checks: list[tuple[str, str, str, str]] = []
+    warnings: list[str] = []
+
     # Auto-resolve key file from install-manifest.json or <data_dir>/data-key when env isn't set.
     prev_key_env = os.environ.get("TESTER_DATA_KEY_FILE")
     has_key_env = bool(os.environ.get("HARSHA_DATA_KEY_FILE") or prev_key_env)
@@ -229,10 +245,21 @@ def doctor(*, init: bool = False) -> int:
         if resolved_key_file is not None:
             os.environ["TESTER_DATA_KEY_FILE"] = str(resolved_key_file)
 
-    print(f"Data directory: {data_dir} (exists: {data_dir.exists()})")
-    print(f"Database path:  {db_path} (exists: {db_path.exists()})")
-    print(f"Config file:    {config_path} (exists: {config_path.exists()})")
-    print(f"Logs directory: {log_dir} (exists: {log_dir.exists()})")
+    checks.append(("Data directory", "ok" if data_dir.exists() else "missing", str(data_dir), ""))
+    checks.append(("Database path", "ok" if db_path.exists() else "missing", str(db_path), ""))
+    checks.append(("Config file", "ok" if config_path.is_file() else "info", str(config_path), ""))
+    logs_db = data_dir / "logs.sqlite3"
+    checks.append((
+        "Request logs",
+        "ok" if logs_db.is_file() else "info",
+        f"{logs_db} ({logs_db.stat().st_size:,} bytes)" if logs_db.is_file() else f"{logs_db} (not created yet)",
+        "",
+    ))
+    backups_dir = data_dir / "backups"
+    snap_count = len(list(backups_dir.glob("tester-*.sqlite3"))) if backups_dir.is_dir() else 0
+    checks.append(("Snapshots", "ok" if snap_count > 0 else "info", f"{backups_dir} ({snap_count} snapshot(s))", ""))
+    if snap_count == 0:
+        warnings.append("No local SQLite snapshots found yet.")
     if manifest is not None:
         manifest_label = str(manifest_path) if manifest_path is not None else "manifest detected"
         print(f"Install mode:   {manifest.get('mode', 'unknown')} (manifest: {manifest_label})")
@@ -320,14 +347,18 @@ def doctor(*, init: bool = False) -> int:
             if pending:
                 preview = ", ".join(pending[:5])
                 suffix = f" (+{len(pending) - 5} more)" if len(pending) > 5 else ""
-                print(f"Pending:        {preview}{suffix}")
+                checks.append(("Migrations", "warn", f"{len(applied)}/{total} applied | pending: {preview}{suffix}", ""))
+                warnings.append(f"{len(pending)} pending database migration(s).")
+            else:
+                checks.append(("Migrations", "ok", f"{len(applied)}/{total} applied", ""))
         except Exception as e:
-            print(f"Database:       Error: {e}")
+            checks.append(("Database", "error", str(e), ""))
             healthy = False
         finally:
             if conn is not None:
                 conn.close()
 
+    render_doctor_table(checks, healthy=healthy, warnings=warnings)
     return 0 if healthy else 1
 
 
@@ -455,6 +486,92 @@ def reset_password_cmd(email: str) -> None:
     print(f"\nPassword reset link for {email} (expires in 30 minutes):")
     print(f"  {link}\n")
     conn.close()
+
+
+def commands_cmd(topic: str | None = None) -> int:
+    from server.version import get_release_identity
+
+    ident = get_release_identity()
+    exe = Path(sys.argv[0]).name if sys.argv else "harsha"
+    if exe.endswith(".py") or exe == "-c":
+        exe = "harsha"
+
+    groups: list[tuple[str, str, list[tuple[str, str]]]] = [
+        (
+            "serve",
+            "Run & Develop",
+            [
+                (f"{exe} serve --host 127.0.0.1 --port 8787", "Start production server"),
+                (f"{exe} dev", "Start API + web dev server with reload"),
+                (f"{exe} setup", "Print / manage initial administrator setup"),
+                (f"{exe} reset-password <email>", "Generate a password reset link"),
+            ],
+        ),
+        (
+            "doctor",
+            "Diagnostics & Version",
+            [
+                (f"{exe} doctor", "Show version, paths, DB integrity, key, logs & snapshots"),
+                (f"{exe} doctor --init", "Initialize data dir, key, and apply migrations"),
+                (f"{exe} update doctor", "Full release, trust-bundle, manifest & HTTP checks"),
+            ],
+        ),
+        (
+            "build",
+            "Build & Packaging",
+            [
+                (f"{exe} build", "Build frontend + backend distribution"),
+                (f"{exe} build --release --zip", "Build release archive (.zip)"),
+                (f"{exe} build --skip-frontend", "Rebuild backend only (faster)"),
+                (f"{exe} build --patch --base <manifest> --out <file.tpatch>", "Build signed .tpatch update"),
+            ],
+        ),
+        (
+            "update",
+            "Air-Gapped Updates",
+            [
+                (f"{exe} update status", "Show active/previous release state & warnings"),
+                (f"{exe} update verify <file.tpatch>", "Dry-run verify signature and manifest"),
+                (f"{exe} update apply <file.tpatch> -v", "Apply a signed .tpatch update"),
+                (f"{exe} update rollback", "Roll back to previous release"),
+            ],
+        ),
+        (
+            "db",
+            "Database & Backups",
+            [
+                (f"{exe} db --help", "List backup, export, import, and rekey commands"),
+                (f"{exe} install --help", "Install as a background service"),
+                (f"{exe} uninstall --help", "Remove installed background service"),
+            ],
+        ),
+        (
+            "tools",
+            "Plugins & Custom Tools",
+            [
+                (f"{exe} tools validate <dir>", "Validate tool.json manifests"),
+                (f"{exe} tools schema", "Print tool.json JSON Schema"),
+                (f"{exe} plugins --help", "Manage installed plugins"),
+            ],
+        ),
+    ]
+
+    filt = (topic or "").strip().lower()
+    selected = [g for g in groups if not filt or g[0] == filt or filt in g[1].lower()]
+    if not selected:
+        print(f"Unknown topic '{topic}'. Available: {', '.join(g[0] for g in groups)}")
+        return 1
+
+    from server.cli_ui import render_commands_groups
+
+    render_commands_groups(
+        exe=exe,
+        version=ident.version,
+        git_sha=ident.git_sha,
+        build_seq=ident.build_seq,
+        groups=selected,
+    )
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -720,6 +837,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Verbose build and patch output",
     )
 
+    commands_parser = commands.add_parser(
+        "commands",
+        aliases=["hints"],
+        help="Show copy-ready command hints by topic (serve, doctor, build, update, db, tools)",
+    )
+    commands_parser.add_argument(
+        "topic",
+        nargs="?",
+        default=None,
+        help="Optional topic filter: serve, doctor, build, update, db, tools",
+    )
+
     tools_parser = commands.add_parser(
         "tools", help="Validate tool packages (tool.json)"
     )
@@ -847,6 +976,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     elif args.command == "doctor":
         raise SystemExit(doctor(init=getattr(args, "init", False)))
+    elif args.command in ("commands", "hints"):
+        raise SystemExit(commands_cmd(getattr(args, "topic", None)))
     elif args.command == "setup":
         raise SystemExit(setup_cmd(reset=getattr(args, "reset", False)))
     elif args.command == "reset-password":
