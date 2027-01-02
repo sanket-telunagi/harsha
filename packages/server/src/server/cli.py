@@ -359,6 +359,46 @@ def doctor(*, init: bool = False) -> int:
             if conn is not None:
                 conn.close()
 
+    # Static frontend assets integrity check (catches mismatched index.html vs dist/assets/)
+    from server.app import _resolve_static_dir
+
+    static_dir = _resolve_static_dir()
+    if static_dir is None:
+        checks.append(("Static assets", "warn", "No built web/app/dist directory found", ""))
+    else:
+        import re as _re
+
+        index_html = static_dir / "index.html"
+        if not index_html.is_file():
+            checks.append(("Static assets", "error", f"Missing index.html in {static_dir}", ""))
+            healthy = False
+        else:
+            html_text = index_html.read_text(encoding="utf-8", errors="ignore")
+            asset_refs = sorted(set(_re.findall(r'"(/assets/[^"]+)"', html_text)))
+            missing_assets = [
+                ref for ref in asset_refs if not (static_dir / ref.lstrip("/")).is_file()
+            ]
+            if missing_assets:
+                preview = ", ".join(missing_assets[:3])
+                extra = f" (+{len(missing_assets) - 3} more)" if len(missing_assets) > 3 else ""
+                checks.append((
+                    "Static assets",
+                    "error",
+                    f"{len(missing_assets)}/{len(asset_refs)} missing in {static_dir}: {preview}{extra}",
+                    "Rebuild full frontend (without --skip-frontend) or re-apply patch.",
+                ))
+                warnings.append(
+                    f"Missing frontend chunk(s) in {static_dir}: {preview}{extra}"
+                )
+                healthy = False
+            else:
+                checks.append((
+                    "Static assets",
+                    "ok",
+                    f"{len(asset_refs)}/{len(asset_refs)} chunks present in {static_dir}",
+                    "",
+                ))
+
     with console.status("[bold cyan]Collecting system & storage telemetry…[/]", spinner="dots"):
         try:
             usage = shutil.disk_usage(data_dir if data_dir.exists() else Path.cwd())
@@ -512,12 +552,77 @@ def reset_password_cmd(email: str) -> None:
     conn.close()
 
 
-def reload_cmd(*, ready_timeout: float = 30.0) -> int:
+def _resolve_reload_base_url(
+    install_dir: Path,
+    data_dir: Path,
+    ready_url_override: str | None = None,
+) -> str:
+    """Resolve the live HTTP base URL matching install-manifest.json, tester.toml, or defaults."""
+    import json
+
+    from server.config import internal_api_host, internal_api_url, load_settings
+
+    if ready_url_override:
+        cleaned = ready_url_override.strip().rstrip("/")
+        for suffix in ("/api/ready", "/api/health"):
+            if cleaned.endswith(suffix):
+                return cleaned[: -len(suffix)]
+        return cleaned
+
+    manifest_path = install_dir / "install-manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            if isinstance(manifest, dict):
+                m_ready = manifest.get("ready_url")
+                if isinstance(m_ready, str) and m_ready.strip():
+                    cleaned = m_ready.strip().rstrip("/")
+                    for suffix in ("/api/ready", "/api/health"):
+                        if cleaned.endswith(suffix):
+                            return cleaned[: -len(suffix)]
+                    return cleaned
+                m_port = manifest.get("port")
+                m_host = manifest.get("host")
+                if m_port:
+                    port_int = int(m_port)
+                    host_str = internal_api_host(str(m_host) if m_host else "127.0.0.1")
+                    return f"http://{host_str}:{port_int}"
+        except Exception:
+            pass
+
+    cfg_path = data_dir / "tester.toml"
+    settings = load_settings(cfg_path) if cfg_path.is_file() else load_settings()
+    return internal_api_url(settings).rstrip("/")
+
+
+def _probe_http_endpoint(url: str, timeout: float = 3.0) -> tuple[bool, str]:
+    import urllib.error
     import urllib.request
 
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            status = int(resp.status)
+            body = resp.read().decode("utf-8", errors="replace").strip()
+            if status == 200:
+                return True, f"200 OK ({url})"
+            return False, f"HTTP {status} from {url}: {body[:160]}"
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace").strip() if exc.fp else ""
+        return False, f"HTTP {exc.code} from {url}: {body[:160] or exc.reason}"
+    except Exception as exc:
+        return False, f"{url} -> {type(exc).__name__}: {exc}"
+
+
+def reload_cmd(
+    *,
+    install_dir_override: Path | None = None,
+    service_mode_override: str | None = None,
+    service_name_override: str | None = None,
+    ready_url_override: str | None = None,
+    ready_timeout: float = 30.0,
+) -> int:
     from server.cli_ui import console, render_banner, render_doctor_table
-    from server.config import internal_api_url, load_settings
-    from server.paths import get_config_path, get_data_dir
+    from server.paths import get_data_dir
     from server.update.cli import _default_install_dir
     from server.update.logging_utils import UpdateLogger
     from server.update.service_control import (
@@ -535,11 +640,26 @@ def reload_cmd(*, ready_timeout: float = 30.0) -> int:
         subtitle="Full server restart & post-restart health verification",
     )
 
-    install_dir = _default_install_dir()
-    data_dir = get_data_dir()
-    mode, svc_name, _ = resolve_service_config(install_dir, data_dir=data_dir)
+    install_dir = (install_dir_override or _default_install_dir()).resolve()
+    raw_data_dir = get_data_dir()
+    mode, svc_name, resolved_data_dir = resolve_service_config(
+        install_dir,
+        data_dir=raw_data_dir if (os.environ.get("HARSHA_DATA_DIR") or os.environ.get("TESTER_DATA_DIR")) else None,
+        service_mode=service_mode_override,  # type: ignore[arg-type]
+        service_name=service_name_override,
+    )
+    # Keep doctor() aligned with the resolved service data directory.
+    os.environ["HARSHA_DATA_DIR"] = str(resolved_data_dir)
+    os.environ["TESTER_DATA_DIR"] = str(resolved_data_dir)
+
+    base_url = _resolve_reload_base_url(
+        install_dir, resolved_data_dir, ready_url_override
+    )
     checks: list[tuple[str, str, str, str]] = [
+        ("Install dir", "ok", str(install_dir), ""),
+        ("Data dir", "ok", str(resolved_data_dir), ""),
         ("Service mode", "ok" if mode != "none" else "warn", f"{mode} ({svc_name or 'foreground'})", ""),
+        ("Health base URL", "info", base_url, ""),
     ]
     warnings: list[str] = []
     healthy = True
@@ -552,12 +672,10 @@ def reload_cmd(*, ready_timeout: float = 30.0) -> int:
         render_doctor_table(checks, healthy=True, warnings=warnings)
         return doctor(init=False)
 
-    cfg = load_settings(get_config_path())
-    base_url = internal_api_url(cfg)
     controller = ServiceController(
         mode=mode,
         install_dir=install_dir,
-        data_dir=data_dir,
+        data_dir=resolved_data_dir,
         ready_url=f"{base_url}/api/ready",
         service_name=svc_name,
     )
@@ -582,26 +700,21 @@ def reload_cmd(*, ready_timeout: float = 30.0) -> int:
 
     if healthy:
         deadline = time.monotonic() + max(5.0, ready_timeout)
-        ready_ok = False
-        health_ok = False
-        with console.status(f"[bold cyan]Waiting for {base_url}/api/ready…[/]", spinner="dots"):
+        health_ok, health_msg = False, f"Not checked ({base_url}/api/health)"
+        ready_ok, ready_msg = False, f"Not checked ({base_url}/api/ready)"
+        with console.status(f"[bold cyan]Waiting for {base_url}/api/health & /api/ready…[/]", spinner="dots"):
             while time.monotonic() < deadline:
-                try:
-                    with urllib.request.urlopen(f"{base_url}/api/health", timeout=3) as resp:
-                        health_ok = resp.status == 200
-                except Exception:
-                    health_ok = False
-                try:
-                    with urllib.request.urlopen(f"{base_url}/api/ready", timeout=3) as resp:
-                        if resp.status == 200:
-                            ready_ok = True
-                            break
-                except Exception:
-                    pass
+                health_ok, health_msg = _probe_http_endpoint(f"{base_url}/api/health", timeout=3.0)
+                ready_ok, ready_msg = _probe_http_endpoint(f"{base_url}/api/ready", timeout=3.0)
+                if health_ok and ready_ok:
+                    break
                 time.sleep(1.0)
-        checks.append(("/api/health", "ok" if health_ok else "error", f"{base_url}/api/health", ""))
-        checks.append(("/api/ready", "ok" if ready_ok else "error", f"{base_url}/api/ready", ""))
+        checks.append(("/api/health", "ok" if health_ok else "error", health_msg, ""))
+        checks.append(("/api/ready", "ok" if ready_ok else "error", ready_msg, ""))
         if not (health_ok and ready_ok):
+            warnings.append(
+                "Health probe failed. If the server runs on a custom port, pass --ready-url http://<host>:<port>/api/ready or check install-manifest.json."
+            )
             healthy = False
 
     render_doctor_table(checks, healthy=healthy, warnings=warnings)
@@ -965,6 +1078,36 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Restart the managed server service and verify /api/health, /api/ready, and doctor checks",
     )
     reload_parser.add_argument(
+        "--install-dir",
+        type=Path,
+        default=None,
+        help="Application install directory (default: auto-detected)",
+    )
+    reload_parser.add_argument(
+        "--dir",
+        type=str,
+        default=argparse.SUPPRESS,
+        help="Data directory override (default: from install-manifest.json or OS default)",
+    )
+    reload_parser.add_argument(
+        "--service-mode",
+        choices=["windows-task", "windows-nssm", "systemd", "none"],
+        default=None,
+        help="Service manager override",
+    )
+    reload_parser.add_argument(
+        "--service-name",
+        type=str,
+        default=None,
+        help="Scheduled Task / NSSM / systemd service name override",
+    )
+    reload_parser.add_argument(
+        "--ready-url",
+        type=str,
+        default=None,
+        help="Explicit /api/ready or base URL (default: from install-manifest.json or tester.toml)",
+    )
+    reload_parser.add_argument(
         "--ready-timeout",
         type=float,
         default=30.0,
@@ -1113,7 +1256,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif args.command in ("commands", "hints"):
         raise SystemExit(commands_cmd(getattr(args, "topic", None)))
     elif args.command in ("reload", "restart"):
-        raise SystemExit(reload_cmd(ready_timeout=getattr(args, "ready_timeout", 30.0)))
+        raise SystemExit(
+            reload_cmd(
+                install_dir_override=getattr(args, "install_dir", None),
+                service_mode_override=getattr(args, "service_mode", None),
+                service_name_override=getattr(args, "service_name", None),
+                ready_url_override=getattr(args, "ready_url", None),
+                ready_timeout=getattr(args, "ready_timeout", 30.0),
+            )
+        )
     elif args.command == "setup":
         raise SystemExit(setup_cmd(reset=getattr(args, "reset", False)))
     elif args.command == "reset-password":

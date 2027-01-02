@@ -662,6 +662,12 @@ def tester_exception_handler(
                             )
                     except (OSError, ValueError):
                         pass
+                if has_file_ext and path.startswith("/assets/"):
+                    logger.warning(
+                        "Static asset missing: %s (resolved static_dir=%s)",
+                        path,
+                        static_dir,
+                    )
                 if "text/html" in accept or not has_file_ext:
                     index_file = static_dir / "index.html"
                     if index_file.is_file():
