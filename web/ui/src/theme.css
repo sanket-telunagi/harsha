@@ -179,6 +179,44 @@
   --color-pastel-cream-border: #e4e4e7;
   --color-pastel-cream-text: #52525b;
 
+  /* Extended Tag Palette (Light Mode) — same contrast & hairline ladder as Admin badges */
+  --color-pastel-gray: #f4f4f5;
+  --color-pastel-gray-border: #d4d4d8;
+  --color-pastel-gray-text: #27272a;
+  --color-pastel-brown: #f7f3ef;
+  --color-pastel-brown-border: #e2d5c8;
+  --color-pastel-brown-text: #5c3d2e;
+  --color-pastel-orange: #fff7ed;
+  --color-pastel-orange-border: #fed7aa;
+  --color-pastel-orange-text: #9a3412;
+  --color-pastel-yellow: #fefce8;
+  --color-pastel-yellow-border: #fde68a;
+  --color-pastel-yellow-text: #854d0e;
+  --color-pastel-lime: #f7fee7;
+  --color-pastel-lime-border: #d9f99d;
+  --color-pastel-lime-text: #3f6212;
+  --color-pastel-green: #ecfdf5;
+  --color-pastel-green-border: #a7f3d0;
+  --color-pastel-green-text: #065f46;
+  --color-pastel-teal: #f0fdfa;
+  --color-pastel-teal-border: #99f6e4;
+  --color-pastel-teal-text: #0f766e;
+  --color-pastel-blue: #eff6ff;
+  --color-pastel-blue-border: #bfdbfe;
+  --color-pastel-blue-text: #1e40af;
+  --color-pastel-indigo: #eef2ff;
+  --color-pastel-indigo-border: #c7d2fe;
+  --color-pastel-indigo-text: #3730a3;
+  --color-pastel-purple: #f5f3ff;
+  --color-pastel-purple-border: #ddd6fe;
+  --color-pastel-purple-text: #5b21b6;
+  --color-pastel-pink: #fdf2f8;
+  --color-pastel-pink-border: #fbcfe8;
+  --color-pastel-pink-text: #9d174d;
+  --color-pastel-red: #fef2f2;
+  --color-pastel-red-border: #fecaca;
+  --color-pastel-red-text: #991b1b;
+
   /* Standard shadcn semantic token aliases */
   --color-background: var(--color-canvas);
   --color-foreground: var(--color-primary);
@@ -430,6 +468,78 @@
   border: 1px solid var(--color-pastel-cream-border);
 }
 
+@utility pastel-pill-gray {
+  background-color: var(--color-pastel-gray);
+  color: var(--color-pastel-gray-text);
+  border: 1px solid var(--color-pastel-gray-border);
+}
+
+@utility pastel-pill-brown {
+  background-color: var(--color-pastel-brown);
+  color: var(--color-pastel-brown-text);
+  border: 1px solid var(--color-pastel-brown-border);
+}
+
+@utility pastel-pill-orange {
+  background-color: var(--color-pastel-orange);
+  color: var(--color-pastel-orange-text);
+  border: 1px solid var(--color-pastel-orange-border);
+}
+
+@utility pastel-pill-yellow {
+  background-color: var(--color-pastel-yellow);
+  color: var(--color-pastel-yellow-text);
+  border: 1px solid var(--color-pastel-yellow-border);
+}
+
+@utility pastel-pill-lime {
+  background-color: var(--color-pastel-lime);
+  color: var(--color-pastel-lime-text);
+  border: 1px solid var(--color-pastel-lime-border);
+}
+
+@utility pastel-pill-green {
+  background-color: var(--color-pastel-green);
+  color: var(--color-pastel-green-text);
+  border: 1px solid var(--color-pastel-green-border);
+}
+
+@utility pastel-pill-teal {
+  background-color: var(--color-pastel-teal);
+  color: var(--color-pastel-teal-text);
+  border: 1px solid var(--color-pastel-teal-border);
+}
+
+@utility pastel-pill-blue {
+  background-color: var(--color-pastel-blue);
+  color: var(--color-pastel-blue-text);
+  border: 1px solid var(--color-pastel-blue-border);
+}
+
+@utility pastel-pill-indigo {
+  background-color: var(--color-pastel-indigo);
+  color: var(--color-pastel-indigo-text);
+  border: 1px solid var(--color-pastel-indigo-border);
+}
+
+@utility pastel-pill-purple {
+  background-color: var(--color-pastel-purple);
+  color: var(--color-pastel-purple-text);
+  border: 1px solid var(--color-pastel-purple-border);
+}
+
+@utility pastel-pill-pink {
+  background-color: var(--color-pastel-pink);
+  color: var(--color-pastel-pink-text);
+  border: 1px solid var(--color-pastel-pink-border);
+}
+
+@utility pastel-pill-red {
+  background-color: var(--color-pastel-red);
+  color: var(--color-pastel-red-text);
+  border: 1px solid var(--color-pastel-red-border);
+}
+
 @layer base {
   html {
     color-scheme: light;
@@ -479,6 +589,44 @@
     --color-pastel-cream: #18181b;
     --color-pastel-cream-border: rgb(255 255 255 / 0.16);
     --color-pastel-cream-text: #e4e4e7;
+
+    /* Extended Tag Palette (Dark Mode) — same contrast & hairline ladder as Admin badges */
+    --color-pastel-gray: #1e1e22;
+    --color-pastel-gray-border: rgb(255 255 255 / 0.16);
+    --color-pastel-gray-text: #e4e4e7;
+    --color-pastel-brown: #261f1b;
+    --color-pastel-brown-border: rgb(230 199 179 / 0.28);
+    --color-pastel-brown-text: #e6c7b3;
+    --color-pastel-orange: #2b1e14;
+    --color-pastel-orange-border: rgb(253 186 116 / 0.30);
+    --color-pastel-orange-text: #fdba74;
+    --color-pastel-yellow: #282213;
+    --color-pastel-yellow-border: rgb(253 230 138 / 0.30);
+    --color-pastel-yellow-text: #fde68a;
+    --color-pastel-lime: #1f2814;
+    --color-pastel-lime-border: rgb(190 242 100 / 0.28);
+    --color-pastel-lime-text: #bef264;
+    --color-pastel-green: #0d2920;
+    --color-pastel-green-border: rgb(134 239 172 / 0.30);
+    --color-pastel-green-text: #86efac;
+    --color-pastel-teal: #112a29;
+    --color-pastel-teal-border: rgb(94 234 212 / 0.28);
+    --color-pastel-teal-text: #5eead4;
+    --color-pastel-blue: #12243a;
+    --color-pastel-blue-border: rgb(147 197 253 / 0.32);
+    --color-pastel-blue-text: #93c5fd;
+    --color-pastel-indigo: #1c1f3d;
+    --color-pastel-indigo-border: rgb(165 180 252 / 0.30);
+    --color-pastel-indigo-text: #a5b4fc;
+    --color-pastel-purple: #241b3b;
+    --color-pastel-purple-border: rgb(196 181 253 / 0.30);
+    --color-pastel-purple-text: #c4b5fd;
+    --color-pastel-pink: #311829;
+    --color-pastel-pink-border: rgb(249 168 212 / 0.30);
+    --color-pastel-pink-text: #f9a8d4;
+    --color-pastel-red: #331618;
+    --color-pastel-red-border: rgb(252 165 165 / 0.32);
+    --color-pastel-red-text: #fca5a5;
 
     --color-background: var(--color-canvas);
     --color-foreground: var(--color-primary);
