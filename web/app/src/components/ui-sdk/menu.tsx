@@ -132,7 +132,7 @@ export function UiSdkMenuLabel({
   return (
     <div
       className={cn(
-        "px-8 py-4 text-eyebrow uppercase tracking-[0.06em] text-secondary",
+        "px-8 py-4 text-eyebrow text-secondary",
         className,
       )}
       {...props}

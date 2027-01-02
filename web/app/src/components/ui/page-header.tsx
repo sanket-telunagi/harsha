@@ -28,7 +28,7 @@ export function PageHeader({
     >
       <div className="min-w-0">
         {eyebrow && (
-          <p className="mb-4 text-eyebrow uppercase tracking-[0.06em] text-secondary">{eyebrow}</p>
+          <p className="mb-4 text-eyebrow text-secondary">{eyebrow}</p>
         )}
         <div className="flex flex-wrap items-center gap-8">
           <h1 className="text-heading text-primary tracking-[-0.02em]">{title}</h1>

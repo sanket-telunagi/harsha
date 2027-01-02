@@ -406,7 +406,7 @@ export function UiSdkAutocompleteGroupLabel({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-8 px-8 py-4 text-eyebrow uppercase tracking-[0.06em] text-secondary",
+        "flex items-center justify-between gap-8 px-8 py-4 text-eyebrow text-secondary",
         className,
       )}
       {...props}

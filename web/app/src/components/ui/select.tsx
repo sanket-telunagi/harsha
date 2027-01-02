@@ -340,7 +340,7 @@ export function SelectLabel({ className, ...props }: React.HTMLAttributes<HTMLDi
   return (
     <BaseSelect.GroupLabel
       className={cn(
-        "px-8 py-4 text-xs font-semibold uppercase text-muted-foreground tracking-wider",
+        "px-8 py-4 text-caption font-medium text-muted-foreground",
         className,
       )}
       {...props}

@@ -651,7 +651,7 @@ function JsonTableView({
           <div className="min-w-max p-8 font-mono text-[12px]">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
+                <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary">
                   <th className="p-4 w-32 text-center text-secondary/60">#</th>
                   {columns.map((col) => (
                     <th key={col} className={`p-6 ${KEY_CLASS}`}>
@@ -690,7 +690,7 @@ function JsonTableView({
         <div className="p-8 font-mono text-[12px]">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
+              <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary">
                 <th className="p-6 w-160 font-medium text-primary">Key</th>
                 <th className="p-6 font-medium text-primary">Value</th>
               </tr>

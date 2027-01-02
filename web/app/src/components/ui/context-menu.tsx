@@ -136,7 +136,7 @@ export function ContextMenuLabel({
   return (
     <div
       className={cn(
-        "px-8 py-4 text-eyebrow uppercase tracking-[0.06em] text-secondary select-none",
+        "px-8 py-4 text-eyebrow text-secondary select-none",
         className,
       )}
       {...props}

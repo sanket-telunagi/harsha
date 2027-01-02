@@ -49,14 +49,22 @@ export const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(
 
     const variantClass =
       activeVariant === "line"
-        ? "flex h-36 items-center gap-16 border-b border-line bg-transparent p-0 text-secondary overflow-x-auto no-scrollbar"
+        ? "relative flex h-34 items-center gap-16 border-b border-line bg-transparent p-0 text-secondary overflow-x-auto no-scrollbar"
         : activeVariant === "folder"
-          ? "flex items-center gap-2 border-b border-line bg-subtle/60 px-6 pt-6 text-secondary overflow-x-auto no-scrollbar"
-          : "inline-flex h-32 items-center justify-center rounded-md bg-subtle border border-line p-2 text-secondary gap-2";
+          ? "relative flex items-center gap-2 border-b border-line bg-subtle/60 px-6 pt-6 text-secondary overflow-x-auto no-scrollbar"
+          : "relative inline-flex h-32 items-center rounded-md border border-line bg-subtle p-[3px] text-secondary gap-[2px]";
+
+    const indicatorClass =
+      activeVariant === "line"
+        ? "pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-[2px] w-[var(--active-tab-width)] rounded-full bg-primary transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none"
+        : activeVariant === "folder"
+          ? "pointer-events-none absolute bottom-0 left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-t-md border-t border-l border-r border-line bg-field transition-[left,width,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none"
+          : "pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] z-0 h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/80 bg-field shadow-xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none";
 
     return (
       <TabsListContext.Provider value={{ variant: activeVariant }}>
         <BaseTabs.List ref={ref} className={cn("font-sans", variantClass, className)} {...props}>
+          <BaseTabs.Indicator className={indicatorClass} />
           {children}
         </BaseTabs.List>
       </TabsListContext.Provider>
@@ -75,10 +83,10 @@ export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>
 
     const variantClass =
       variant === "line"
-        ? "relative inline-flex h-full shrink-0 items-center gap-6 border-b-2 border-transparent px-4 text-label font-medium text-secondary -mb-px hover:text-primary data-[active]:border-primary data-[active]:text-primary data-[active]:font-semibold"
+        ? "relative z-10 inline-flex h-full shrink-0 items-center gap-6 whitespace-nowrap px-4 text-label font-medium text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold"
         : variant === "folder"
-          ? "relative inline-flex shrink-0 items-center gap-6 rounded-t-md border-t border-l border-r border-transparent px-10 py-5 text-label font-medium text-secondary -mb-px hover:bg-field/60 hover:text-primary data-[active]:border-line data-[active]:bg-field data-[active]:text-primary data-[active]:font-semibold data-[active]:z-10"
-          : "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-md px-10 py-4 text-label font-medium text-secondary hover:text-primary data-[active]:bg-field data-[active]:text-primary data-[active]:font-semibold data-[active]:shadow-xs";
+          ? "relative z-10 inline-flex shrink-0 items-center gap-6 whitespace-nowrap rounded-t-md px-10 py-5 text-label font-medium text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-semibold"
+          : "relative z-10 inline-flex h-full shrink-0 items-center justify-center gap-6 whitespace-nowrap rounded-[4px] px-10 text-label font-medium text-secondary hover:text-primary data-[active]:text-primary data-[active]:font-medium";
 
     return (
       <BaseTabs.Tab
@@ -108,7 +116,7 @@ export const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(
     <BaseTabs.Panel
       ref={ref}
       value={value}
-      className={cn("focus-visible:outline-none font-sans", className)}
+      className={cn("tab-panel-in focus-visible:outline-none font-sans", className)}
       {...props}
     >
       {children}

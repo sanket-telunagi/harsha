@@ -40,7 +40,7 @@ export function SidebarGroupLabel({
   return (
     <p
       className={cn(
-        "px-6 text-eyebrow font-semibold uppercase tracking-[0.06em] text-secondary transition-[opacity,max-height,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] select-none whitespace-nowrap",
+        "px-6 text-eyebrow font-semibold text-secondary transition-[opacity,max-height,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] select-none whitespace-nowrap",
         isExpanded
           ? "opacity-100 max-h-20 mb-4 translate-x-0"
           : "opacity-0 max-h-0 -translate-x-2 overflow-hidden my-0 py-0 pointer-events-none",

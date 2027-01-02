@@ -16,7 +16,18 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
     | "cyan"
     | "amber"
     | "blush"
-    | "cream";
+    | "cream"
+    | "gray"
+    | "brown"
+    | "orange"
+    | "yellow"
+    | "lime"
+    | "green"
+    | "teal"
+    | "blue"
+    | "indigo"
+    | "pink"
+    | "red";
   /** Use full-pill radius instead of the default compact rounded-md tag shape. */
   pill?: boolean;
   size?: "sm" | "md";
@@ -35,13 +46,24 @@ const badgeVariants: Record<NonNullable<BadgeProps["variant"]>, string> = {
   warn: "pastel-pill-amber",
   bad: "pastel-pill-blush",
   info: "pastel-pill-cyan",
-  purple: "pastel-pill-lavender",
+  purple: "pastel-pill-purple",
   lavender: "pastel-pill-lavender",
   sage: "pastel-pill-sage",
   cyan: "pastel-pill-cyan",
   amber: "pastel-pill-amber",
   blush: "pastel-pill-blush",
   cream: "pastel-pill-cream",
+  gray: "pastel-pill-gray",
+  brown: "pastel-pill-brown",
+  orange: "pastel-pill-orange",
+  yellow: "pastel-pill-yellow",
+  lime: "pastel-pill-lime",
+  green: "pastel-pill-green",
+  teal: "pastel-pill-teal",
+  blue: "pastel-pill-blue",
+  indigo: "pastel-pill-indigo",
+  pink: "pastel-pill-pink",
+  red: "pastel-pill-red",
 };
 
 export function Badge({

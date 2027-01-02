@@ -263,7 +263,7 @@ export function FontSettingsDialog({
                       key={lang}
                       type="button"
                       onClick={() => setPreviewSnippet(lang)}
-                      className={`px-10 py-4 text-[11px] font-medium rounded-control transition-colors cursor-pointer uppercase ${
+                      className={`px-10 py-4 text-[11px] font-medium rounded-control transition-colors cursor-pointer ${
                         previewSnippet === lang
                           ? "bg-subtle text-primary border border-line font-semibold"
                           : "text-secondary hover:text-primary"

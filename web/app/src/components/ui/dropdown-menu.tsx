@@ -227,7 +227,7 @@ export function DropdownMenuLabel({
   return (
     <div
       className={cn(
-        "px-8 py-4 text-eyebrow uppercase text-secondary tracking-[0.05em]",
+        "px-8 py-4 text-eyebrow text-secondary",
         inset && "pl-28",
         className,
       )}
