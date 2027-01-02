@@ -4,7 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { UiSdkModal } from "@/components/ui-sdk/dialog";
-import { UiSdkTabs, UiSdkTabsList, UiSdkTabsPanel, UiSdkTabsTab } from "@/components/ui-sdk/tabs";
+import {
+  UiSdkTabs,
+  UiSdkTabsIndicator,
+  UiSdkTabsList,
+  UiSdkTabsPanel,
+  UiSdkTabsTab,
+} from "@/components/ui-sdk/tabs";
 import type { ServerTableSpec } from "@/features/tables/tables-api";
 import { emailTemplatesApi } from "../api";
 import type { EmailPuckData, RenderEmailResponse } from "../types";
@@ -218,14 +224,15 @@ export function EmailPreviewModal({
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="flex items-center justify-between border-b border-line px-16 py-6">
-            <UiSdkTabsList className="inline-flex gap-4 rounded-lg bg-subtle p-2">
-              <UiSdkTabsTab value="html" className="rounded-md px-10 py-4 text-xs font-medium">
+            <UiSdkTabsList className="relative inline-flex gap-2 rounded-md border border-line bg-subtle p-[3px]">
+              <UiSdkTabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] z-0 h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/80 bg-field shadow-xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
+              <UiSdkTabsTab value="html" className="relative z-10 cursor-pointer rounded-[4px] px-10 py-4 text-caption font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
                 Rendered HTML
               </UiSdkTabsTab>
-              <UiSdkTabsTab value="mjml" className="rounded-md px-10 py-4 text-xs font-medium">
+              <UiSdkTabsTab value="mjml" className="relative z-10 cursor-pointer rounded-[4px] px-10 py-4 text-caption font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
                 MJML Source
               </UiSdkTabsTab>
-              <UiSdkTabsTab value="text" className="rounded-md px-10 py-4 text-xs font-medium">
+              <UiSdkTabsTab value="text" className="relative z-10 cursor-pointer rounded-[4px] px-10 py-4 text-caption font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
                 Plain Text Fallback
               </UiSdkTabsTab>
             </UiSdkTabsList>

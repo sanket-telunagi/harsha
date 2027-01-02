@@ -2,7 +2,13 @@ import { LayoutTemplate, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { UiSdkModal } from "@/components/ui-sdk/dialog";
-import { UiSdkTabs, UiSdkTabsList, UiSdkTabsPanel, UiSdkTabsTab } from "@/components/ui-sdk/tabs";
+import {
+  UiSdkTabs,
+  UiSdkTabsIndicator,
+  UiSdkTabsList,
+  UiSdkTabsPanel,
+  UiSdkTabsTab,
+} from "@/components/ui-sdk/tabs";
 import { STARTER_TEMPLATES } from "../templates/starter-templates";
 import type { EmailPuckData, EmailTemplateSpec } from "../types";
 
@@ -72,11 +78,12 @@ export function TemplatePickerModal({
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="border-b border-line px-20 py-8">
-            <UiSdkTabsList className="inline-flex gap-4 rounded-lg bg-subtle p-3">
-              <UiSdkTabsTab value="starter" className="rounded-md px-12 py-4 text-xs font-medium">
+            <UiSdkTabsList className="relative inline-flex gap-2 rounded-md border border-line bg-subtle p-[3px]">
+              <UiSdkTabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] z-0 h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/80 bg-field shadow-xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
+              <UiSdkTabsTab value="starter" className="relative z-10 cursor-pointer rounded-[4px] px-12 py-4 text-caption font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
                 Prebuilt Starters ({STARTER_TEMPLATES.length})
               </UiSdkTabsTab>
-              <UiSdkTabsTab value="saved" className="rounded-md px-12 py-4 text-xs font-medium">
+              <UiSdkTabsTab value="saved" className="relative z-10 cursor-pointer rounded-[4px] px-12 py-4 text-caption font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
                 Saved Templates ({savedTemplates.length})
               </UiSdkTabsTab>
             </UiSdkTabsList>

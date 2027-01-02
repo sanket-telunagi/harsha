@@ -22,7 +22,12 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
-import { UiSdkTabs, UiSdkTabsList, UiSdkTabsTab } from "@/components/ui-sdk/tabs";
+import {
+  UiSdkTabs,
+  UiSdkTabsIndicator,
+  UiSdkTabsList,
+  UiSdkTabsTab,
+} from "@/components/ui-sdk/tabs";
 
 interface GalleryItemMeta {
   name: string;
@@ -263,20 +268,21 @@ export function CustomGalleryDrawer() {
       </div>
 
       <UiSdkTabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="w-full">
-        <UiSdkTabsList className="grid w-full grid-cols-5 rounded-lg bg-subtle p-2 text-[11px]">
-          <UiSdkTabsTab value="all" className="rounded-md py-4 text-center font-medium">
+        <UiSdkTabsList className="relative grid w-full grid-cols-5 rounded-md border border-line bg-subtle p-[3px] text-[11px]">
+          <UiSdkTabsIndicator className="pointer-events-none absolute top-[var(--active-tab-top)] left-[var(--active-tab-left)] z-0 h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-[4px] border border-line/80 bg-field shadow-xs transition-[left,width,top,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[activation-direction=none]:transition-none motion-reduce:transition-none" />
+          <UiSdkTabsTab value="all" className="relative z-10 cursor-pointer rounded-[4px] py-4 text-center font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
             All
           </UiSdkTabsTab>
-          <UiSdkTabsTab value="prebuilt" className="rounded-md py-4 text-center font-medium">
+          <UiSdkTabsTab value="prebuilt" className="relative z-10 cursor-pointer rounded-[4px] py-4 text-center font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
             Presets
           </UiSdkTabsTab>
-          <UiSdkTabsTab value="data" className="rounded-md py-4 text-center font-medium">
+          <UiSdkTabsTab value="data" className="relative z-10 cursor-pointer rounded-[4px] py-4 text-center font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
             Data
           </UiSdkTabsTab>
-          <UiSdkTabsTab value="content" className="rounded-md py-4 text-center font-medium">
+          <UiSdkTabsTab value="content" className="relative z-10 cursor-pointer rounded-[4px] py-4 text-center font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
             Blocks
           </UiSdkTabsTab>
-          <UiSdkTabsTab value="layout" className="rounded-md py-4 text-center font-medium">
+          <UiSdkTabsTab value="layout" className="relative z-10 cursor-pointer rounded-[4px] py-4 text-center font-medium text-secondary transition-colors hover:text-primary data-[active]:text-primary">
             Grid
           </UiSdkTabsTab>
         </UiSdkTabsList>
