@@ -1,4 +1,4 @@
-import { del, get, post, put } from "../../api/client";
+import { del, get, patch, post, put } from "../../api/client";
 
 export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
@@ -227,6 +227,32 @@ export const apiClient = {
       revision: number;
     },
   ) => put<CollectionDetail>(`${BASE}/collections/${enc(id)}`, body),
+  patchCollection: (
+    id: string,
+    body: {
+      revision: number;
+      name?: string;
+      description?: string | null;
+      folders?: FolderItem[];
+      auth?: AuthConfig;
+      headers?: HeaderItem[];
+      variables?: KeyValue[];
+      route?: RouteConfig;
+    },
+  ) => patch<CollectionSummary>(`${BASE}/collections/${enc(id)}`, body),
+  importCollection: (body: {
+    name: string;
+    description?: string | null;
+    content?: CollectionContent;
+    requests: {
+      name: string;
+      method: HttpMethod;
+      url: string;
+      folder: string | null;
+      data: RequestData;
+      sort_order?: number;
+    }[];
+  }) => post<CollectionDetail>(`${BASE}/collections/import`, body),
   shareCollection: (id: string, team_access: TeamAccess) =>
     put<CollectionSummary>(`${BASE}/collections/${enc(id)}/sharing`, { team_access }),
   duplicateCollection: (id: string, body?: { name?: string | null }) =>
@@ -268,6 +294,31 @@ export const apiClient = {
       expected_updated_at?: number;
     },
   ) => put<RequestDetail>(`${BASE}/requests/${enc(id)}`, body),
+  patchRequest: (
+    id: string,
+    body: Partial<{
+      name: string;
+      method: HttpMethod;
+      url: string;
+      folder: string | null;
+      sort_order: number;
+      timeout_seconds: number;
+      follow_redirects: boolean;
+      tls_verify: boolean;
+      route_mode: RouteMode | null;
+      tunnel_id: string | null;
+      tunnel_target_id: string | null;
+      headers: HeaderItem[];
+      params: KeyValue[];
+      auth: AuthConfig;
+      body_type: BodyType;
+      body_content: string | null;
+      pre_request_script: string | null;
+      post_request_script: string | null;
+      expected_updated_at: number;
+      include_data: boolean;
+    }>,
+  ) => patch<RequestDetail | RequestSummary>(`${BASE}/requests/${enc(id)}`, body),
   duplicateRequest: (
     id: string,
     body?: {

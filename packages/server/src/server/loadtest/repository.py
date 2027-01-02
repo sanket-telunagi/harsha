@@ -13,6 +13,23 @@ from server.loadtest.schemas import (
     TraceMode,
 )
 
+from server.tunnels.vault import pack_payload, unpack_payload
+
+_MAX_LOADTEST_TEXT_BYTES = 2 * 1024 * 1024
+
+
+def _decode_text_or_zstd(legacy: Any, compressed: Any) -> str | None:
+    if compressed is not None:
+        try:
+            raw = unpack_payload(
+                bytes(compressed), max_decompressed_bytes=_MAX_LOADTEST_TEXT_BYTES
+            )
+            return raw.decode("utf-8", errors="replace")
+        except Exception:
+            pass
+    return cast(str | None, legacy)
+
+
 ACTIVE_STATES = ("starting", "running", "stopping")
 MAX_SAMPLES_PER_RUN = 100_000
 
@@ -213,7 +230,8 @@ _RUN_COLUMNS = """
     x.cancel_requested, x.key_version, x.created_by, u.full_name, x.created_at,
     x.started_at, x.finished_at, x.launch_session_id, x.project_id,
     x.trace_mode, x.traces_json, x.aggregate_json,
-    x.extract_config_json, x.extract_offset, x.extract_stats_json, x.extracted_preview_json
+    x.extract_config_json, x.extract_offset, x.extract_stats_json, x.extracted_preview_json,
+    x.summary_zstd, x.log_tail_zstd
 """
 _RUN_FROM = """
     FROM loadtest_runs x
@@ -239,8 +257,8 @@ def _run(raw: Any) -> RunRow:
         api_port=cast(int | None, raw[12]),
         exit_code=cast(int | None, raw[13]),
         thresholds_failed=bool(raw[14]),
-        summary_json=cast(str | None, raw[15]),
-        log_tail=cast(str | None, raw[16]),
+        summary_json=_decode_text_or_zstd(raw[15], raw[34]),
+        log_tail=_decode_text_or_zstd(raw[16], raw[35]),
         error_message=cast(str | None, raw[17]),
         cancel_requested=bool(raw[18]),
         key_version=int(raw[19]),
@@ -384,10 +402,39 @@ def update_run(conn: apsw.Connection, run_id: str, **fields: Any) -> None:
         raise ValueError(f"Unknown run fields: {sorted(unknown)}")
     if not fields:
         return
-    assignments = ", ".join(f"{name} = ?" for name in fields)
+    normalized: dict[str, Any] = dict(fields)
+    if "log_tail" in normalized:
+        val = normalized.pop("log_tail")
+        if val is None:
+            normalized["log_tail"] = None
+            normalized["log_tail_zstd"] = None
+        else:
+            raw = str(val).encode("utf-8", errors="replace")
+            packed = pack_payload(raw, compress=True)
+            if packed is not raw:
+                normalized["log_tail"] = None
+                normalized["log_tail_zstd"] = packed
+            else:
+                normalized["log_tail"] = str(val)
+                normalized["log_tail_zstd"] = None
+    if "summary_json" in normalized:
+        val = normalized.pop("summary_json")
+        if val is None:
+            normalized["summary_json"] = None
+            normalized["summary_zstd"] = None
+        else:
+            raw = str(val).encode("utf-8", errors="replace")
+            packed = pack_payload(raw, compress=True)
+            if packed is not raw:
+                normalized["summary_json"] = None
+                normalized["summary_zstd"] = packed
+            else:
+                normalized["summary_json"] = str(val)
+                normalized["summary_zstd"] = None
+    assignments = ", ".join(f"{name} = ?" for name in normalized)
     conn.cursor().execute(
         f"UPDATE loadtest_runs SET {assignments} WHERE id = ?",
-        (*fields.values(), run_id),
+        (*normalized.values(), run_id),
     )
 
 

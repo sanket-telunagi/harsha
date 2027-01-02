@@ -133,6 +133,17 @@ class UpdateCollectionRequest(msgspec.Struct, frozen=True, kw_only=True):
     revision: int
 
 
+class PatchCollectionRequest(msgspec.Struct, frozen=True, kw_only=True):
+    revision: int
+    name: str | msgspec.UnsetType = msgspec.UNSET
+    description: str | None | msgspec.UnsetType = msgspec.UNSET
+    folders: list[FolderItem] | msgspec.UnsetType = msgspec.UNSET
+    auth: AuthConfig | msgspec.UnsetType = msgspec.UNSET
+    headers: list[HeaderItem] | msgspec.UnsetType = msgspec.UNSET
+    variables: list[KeyValue] | msgspec.UnsetType = msgspec.UNSET
+    route: RouteConfig | msgspec.UnsetType = msgspec.UNSET
+
+
 class CreateRequestInput(msgspec.Struct, frozen=True, kw_only=True):
     name: str
     method: HttpMethod = "GET"
@@ -150,6 +161,37 @@ class UpdateRequestInput(msgspec.Struct, frozen=True, kw_only=True):
     data: RequestData
     sort_order: int = 0
     expected_updated_at: int | None = None
+
+
+class PatchRequestInput(msgspec.Struct, frozen=True, kw_only=True):
+    name: str | msgspec.UnsetType = msgspec.UNSET
+    method: HttpMethod | msgspec.UnsetType = msgspec.UNSET
+    url: str | msgspec.UnsetType = msgspec.UNSET
+    folder: str | None | msgspec.UnsetType = msgspec.UNSET
+    sort_order: int | msgspec.UnsetType = msgspec.UNSET
+    timeout_seconds: float | msgspec.UnsetType = msgspec.UNSET
+    follow_redirects: bool | msgspec.UnsetType = msgspec.UNSET
+    tls_verify: bool | msgspec.UnsetType = msgspec.UNSET
+    route_mode: RouteMode | None | msgspec.UnsetType = msgspec.UNSET
+    tunnel_id: str | None | msgspec.UnsetType = msgspec.UNSET
+    tunnel_target_id: str | None | msgspec.UnsetType = msgspec.UNSET
+    headers: list[HeaderItem] | msgspec.UnsetType = msgspec.UNSET
+    params: list[KeyValue] | msgspec.UnsetType = msgspec.UNSET
+    auth: AuthConfig | msgspec.UnsetType = msgspec.UNSET
+    body_type: BodyType | msgspec.UnsetType = msgspec.UNSET
+    body_content: str | None | msgspec.UnsetType = msgspec.UNSET
+    pre_request_script: str | None | msgspec.UnsetType = msgspec.UNSET
+    post_request_script: str | None | msgspec.UnsetType = msgspec.UNSET
+    expected_updated_at: int | None = None
+    include_data: bool = True
+
+
+class ImportCollectionRequest(msgspec.Struct, frozen=True, kw_only=True):
+    name: str
+    description: str | None = None
+    team_access: TeamAccess = "none"
+    content: CollectionContent = CollectionContent()
+    requests: list[CreateRequestInput] = []
 
 
 class ReorderRequestsInput(msgspec.Struct, frozen=True, kw_only=True):

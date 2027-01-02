@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 import apsw
-from litestar import Request, delete, get, post, put
+from litestar import Request, delete, get, patch, post, put
 from litestar.connection import ASGIConnection
 from litestar.handlers.base import BaseRouteHandler
 from litestar.params import FromPath, FromQuery
@@ -27,9 +27,13 @@ from server.api_client.schemas import (
     ExecuteResponseOutput,
     HistoryDetailOutput,
     HistoryEntrySummary,
+    ImportCollectionRequest,
     MoveRequestInput,
+    PatchCollectionRequest,
+    PatchRequestInput,
     ReorderRequestsInput,
     RequestDetail,
+    RequestSummary,
     SaveEnvironmentSecretsRequest,
     ShareResourceRequest,
     UpdateCollectionRequest,
@@ -154,6 +158,47 @@ async def get_collection(
 ) -> CollectionDetail:
     actor, svc, _ = _service(request)
     return await svc.get_collection_detail(actor, collection_id)
+
+
+@post(
+    "/api/api-client/collections/import",
+    guards=WRITE_GUARDS,
+    status_code=201,
+    request_max_body_size=API_CLIENT_BODY_LIMIT,
+)
+async def import_collection_route(
+    request: Request[Any, Any, Any], data: ImportCollectionRequest
+) -> CollectionDetail:
+    actor, svc, req_id = _service(request)
+    return await svc.import_collection(actor, data, request_id=req_id)
+
+
+@patch(
+    "/api/api-client/collections/{collection_id:str}",
+    guards=WRITE_GUARDS,
+    request_max_body_size=API_CLIENT_BODY_LIMIT,
+)
+async def patch_collection_route(
+    request: Request[Any, Any, Any],
+    collection_id: FromPath[str],
+    data: PatchCollectionRequest,
+) -> CollectionSummary:
+    actor, svc, req_id = _service(request)
+    return await svc.patch_collection(actor, collection_id, data, request_id=req_id)
+
+
+@patch(
+    "/api/api-client/requests/{request_id:str}",
+    guards=WRITE_GUARDS,
+    request_max_body_size=API_CLIENT_BODY_LIMIT,
+)
+async def patch_request_route(
+    request: Request[Any, Any, Any],
+    request_id: FromPath[str],
+    data: PatchRequestInput,
+) -> RequestDetail | RequestSummary:
+    actor, svc, req_id = _service(request)
+    return await svc.patch_request(actor, request_id, data, request_id_audit=req_id)
 
 
 @put(
@@ -685,13 +730,16 @@ async def delete_runner_run(
 api_client_handlers = [
     list_collections,
     create_collection,
+    import_collection_route,
     get_collection,
+    patch_collection_route,
     update_collection,
     share_collection,
     duplicate_collection_route,
     delete_collection,
     create_request,
     get_request,
+    patch_request_route,
     update_request,
     delete_request,
     duplicate_request_route,

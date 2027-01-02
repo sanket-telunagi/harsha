@@ -354,6 +354,16 @@ export function TableWorkspace({
     const updatedViews = (currentTable.views || []).map((v) =>
       v.id === activeView.id ? { ...v, ...patch } : v,
     );
+    if (isServerBacked) {
+      void tablesApi.patchView(currentTable.id, activeView.id, patch).catch(() => {
+        onUpdateTable({
+          ...currentTable,
+          views: updatedViews,
+          updatedAt: new Date().toISOString(),
+        });
+      });
+      return;
+    }
     onUpdateTable({
       ...currentTable,
       views: updatedViews,
@@ -365,20 +375,14 @@ export function TableWorkspace({
     if (!currentTable) return;
     const nextVal = !wrapCells;
     setWrapCells(nextVal);
-    const updatedViews = (currentTable.views || []).map((v) =>
-      v.id === activeView.id ? { ...v, wrapCells: nextVal } : v,
-    );
-    onUpdateTable({ ...currentTable, views: updatedViews, updatedAt: new Date().toISOString() });
+    handleUpdateView({ wrapCells: nextVal });
   };
 
   const handleToggleVerticalLines = () => {
     if (!currentTable) return;
     const nextVal = !verticalLines;
     setVerticalLines(nextVal);
-    const updatedViews = (currentTable.views || []).map((v) =>
-      v.id === activeView.id ? { ...v, verticalLines: nextVal } : v,
-    );
-    onUpdateTable({ ...currentTable, views: updatedViews, updatedAt: new Date().toISOString() });
+    handleUpdateView({ verticalLines: nextVal });
   };
 
   const handleUpdateRowIcon = (rowId: string, icon: string | undefined) => {
@@ -388,6 +392,11 @@ export function TableWorkspace({
       setServerRows((prev) =>
         prev.map((r) => (r.id === rowId ? { ...r, icon, updatedAt: nowIso } : r)),
       );
+      void tablesApi
+        .updateRow(currentTable.id, rowId, { meta: { icon: icon ?? null } })
+        .catch((err) => {
+          toast.error(`Could not save icon. ${err instanceof Error ? err.message : ""}`);
+        });
       return;
     }
     const updatedRows = currentTable.rows.map((r) =>
@@ -452,9 +461,11 @@ export function TableWorkspace({
           row.id === rowId ? { ...row, blocks, notes: markdown, updatedAt: nowIso } : row,
         ),
       );
-      void tablesApi.updateRow(currentTable.id, rowId, { notes: markdown }).catch((err) => {
-        toast.error(`Could not save "${currentTable.name}". ${err instanceof Error ? err.message : ""}`);
-      });
+      void tablesApi
+        .updateRow(currentTable.id, rowId, { notes: markdown, meta: { blocks } })
+        .catch((err) => {
+          toast.error(`Could not save "${currentTable.name}". ${err instanceof Error ? err.message : ""}`);
+        });
       return;
     }
     const updatedRows = currentTable.rows.map((row) =>
@@ -481,6 +492,11 @@ export function TableWorkspace({
       setServerRows((prev) =>
         prev.map((row) => (row.id === rowId ? { ...row, cover, updatedAt: nowIso } : row)),
       );
+      void tablesApi
+        .updateRow(currentTable.id, rowId, { meta: { cover: cover ?? null } })
+        .catch((err) => {
+          toast.error(`Could not save cover. ${err instanceof Error ? err.message : ""}`);
+        });
       return;
     }
     const updatedRows = currentTable.rows.map((row) =>

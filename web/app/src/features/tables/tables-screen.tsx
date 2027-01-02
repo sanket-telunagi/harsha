@@ -227,10 +227,12 @@ export function TablesScreen() {
     const scheduledGen = resetGenRef.current;
     const timer = window.setTimeout(() => {
       if (getSessionResetGeneration() !== scheduledGen) return;
-      saveStoredTables(tables);
+      // Only cache local-only (unsynced) tables in localStorage; server tables live in SQLite.
+      const localOnly = tables.filter((t) => !serverTableIds.has(t.id));
+      saveStoredTables(localOnly);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [tables]);
+  }, [tables, serverTableIds]);
 
   useEffect(
     () => () => {
@@ -340,6 +342,86 @@ export function TablesScreen() {
       serverTableRefs.current.has(updated.id) &&
       (updated.rowsLoaded === false || updated.rows === prevTable?.rows);
     setTables((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    if (metaOnly && prevTable) {
+      const colsChanged = updated.columns !== prevTable.columns;
+      const viewsChanged = updated.views !== prevTable.views;
+      const otherChanged =
+        updated.name !== prevTable.name ||
+        updated.description !== prevTable.description ||
+        updated.primaryKeyColumn !== prevTable.primaryKeyColumn ||
+        updated.schemaMode !== prevTable.schemaMode ||
+        updated.activeViewId !== prevTable.activeViewId ||
+        updated.icon !== prevTable.icon ||
+        updated.cover !== prevTable.cover ||
+        updated.isFavorite !== prevTable.isFavorite ||
+        updated.locked !== prevTable.locked ||
+        updated.blocks !== prevTable.blocks;
+
+      if (colsChanged && !viewsChanged && !otherChanged) {
+        if (updated.columns.length === prevTable.columns.length + 1) {
+          const prevIds = new Set(prevTable.columns.map((c) => c.id));
+          const added = updated.columns.find((c) => !prevIds.has(c.id));
+          if (added) {
+            void tablesApi.addColumn(updated.id, added).catch((error) => {
+              console.error("Failed to add table column", error);
+            });
+            return;
+          }
+        } else if (updated.columns.length === prevTable.columns.length - 1) {
+          const nextIds = new Set(updated.columns.map((c) => c.id));
+          const removed = prevTable.columns.find((c) => !nextIds.has(c.id));
+          if (removed) {
+            void tablesApi.deleteColumn(updated.id, removed.id).catch((error) => {
+              console.error("Failed to delete table column", error);
+            });
+            return;
+          }
+        } else if (updated.columns.length === prevTable.columns.length) {
+          const diffs = updated.columns.filter((c, i) => {
+            const p = prevTable.columns[i];
+            return !p || c.id !== p.id || c !== p;
+          });
+          if (diffs.length === 1 && updated.columns.every((c, i) => c.id === prevTable.columns[i]?.id)) {
+            const col = diffs[0]!;
+            void tablesApi.patchColumn(updated.id, col.id, col).catch((error) => {
+              console.error("Failed to patch table column", error);
+            });
+            return;
+          }
+          if (
+            updated.columns.every((c) => prevTable.columns.some((p) => p.id === c.id))
+          ) {
+            void tablesApi
+              .reorderColumns(
+                updated.id,
+                updated.columns.map((c) => c.id),
+              )
+              .catch((error) => {
+                console.error("Failed to reorder table columns", error);
+              });
+            return;
+          }
+        }
+      }
+
+      if (viewsChanged && !colsChanged && !otherChanged) {
+        if (updated.views.length === prevTable.views.length) {
+          const changedViews = updated.views.filter((v, i) => v !== prevTable.views[i]);
+          if (changedViews.length === 1) {
+            const nextV = changedViews[0]!;
+            void tablesApi.patchView(updated.id, nextV.id, nextV).catch((error) => {
+              console.error("Failed to patch table view", error);
+            });
+            return;
+          }
+        }
+      }
+
+      void tablesApi.updateMeta(updated.id, updated).catch((error) => {
+        console.error("Failed to save table metadata", error);
+      });
+      return;
+    }
     if (metaOnly) {
       void tablesApi.updateMeta(updated.id, updated).catch((error) => {
         console.error("Failed to save table metadata", error);

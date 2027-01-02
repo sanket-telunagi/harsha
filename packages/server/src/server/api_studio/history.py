@@ -10,7 +10,7 @@ import uuid_utils
 from server.api_studio.schemas import HistoryDetail, HistoryEntry, HistoryHeader
 from server.api_studio.service import WorkspaceService
 from server.auth.actor import Actor
-from server.database.connection import open_connection
+from server.database.connection import borrow_read_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.paths import get_db_path
@@ -111,11 +111,13 @@ class HistoryService:
         self.workspaces = workspaces
 
     @staticmethod
-    def _conn() -> apsw.Connection:
-        return open_connection(get_db_path())
+    def _read_conn():
+        return borrow_read_connection(get_db_path())
 
     def _seal(self, entry_id: str, purpose: str, value: msgspec.Struct) -> bytes:
-        return self.vault.seal(value, table=_TABLE, row_id=entry_id, purpose=purpose)
+        return self.vault.seal(
+            value, table=_TABLE, row_id=entry_id, purpose=purpose, compress=True
+        )
 
     def _open[T: msgspec.Struct](
         self, entry_id: str, purpose: str, blob: bytes, kind: type[T], key_version: int
@@ -243,8 +245,7 @@ class HistoryService:
         limit: int = 50,
     ) -> list[HistoryEntry]:
         limit = max(1, min(limit, MAX_ENTRIES))
-        conn = self._conn()
-        try:
+        with self._read_conn() as conn:
             self._require(conn, actor, workspace_id)
             rows = (
                 conn.cursor()
@@ -259,12 +260,9 @@ class HistoryService:
                 .fetchall()
             )
             return [self._entry(raw) for raw in rows]
-        finally:
-            conn.close()
 
     def get(self, actor: Actor, workspace_id: str, entry_id: str) -> HistoryDetail:
-        conn = self._conn()
-        try:
+        with self._read_conn() as conn:
             self._require(conn, actor, workspace_id)
             raw = (
                 conn.cursor()
@@ -277,8 +275,6 @@ class HistoryService:
                 )
                 .fetchone()
             )
-        finally:
-            conn.close()
         if raw is None:
             raise TesterError(
                 "api_studio.history_not_found", "History entry not found.", 404

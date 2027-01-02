@@ -40,15 +40,18 @@ from server.api_client.repository import (
     prune_history,
     reorder_requests,
     update_collection_content,
+    update_collection_meta,
     update_collection_sharing,
     update_environment,
     update_environment_sharing,
     update_request,
+    update_request_columns,
     upsert_environment_secrets,
 )
 from server.api_client.schemas import (
     Access,
     AuthConfig,
+    BodyType,
     CollectionContent,
     CollectionDetail,
     CollectionOwner,
@@ -66,8 +69,11 @@ from server.api_client.schemas import (
     HeaderItem,
     HistoryDetailOutput,
     HistoryEntrySummary,
+    ImportCollectionRequest,
     KeyValue,
     MoveRequestInput,
+    PatchCollectionRequest,
+    PatchRequestInput,
     ReorderRequestsInput,
     RequestData,
     RequestDetail,
@@ -82,6 +88,7 @@ from server.api_client.schemas import (
 )
 from server.auth.actor import Actor
 from server.auth.repository import get_user_team_membership
+from server.auth.throttle import record_audit
 from server.database.connection import borrow_read_connection, open_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
@@ -93,7 +100,8 @@ from server.tunnels.vault import KEY_VERSION, TunnelVault
 logger = logging.getLogger(__name__)
 
 MAX_HISTORY_PER_USER = 500
-HISTORY_BODY_CHARS = 512 * 1024
+HISTORY_BODY_CHARS = 256 * 1024
+MAX_IMPORT_REQUESTS = 500
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _VAR_PATTERN = re.compile(r"\{\{\s*(\$?[A-Za-z0-9_.-]+)\s*\}\}")
@@ -474,7 +482,7 @@ class ApiClientService:
                     name=rq.name,
                     method=rq.method,
                     url=rq.url,
-                    body_type="json",
+                    body_type=rq.body_type if rq.body_type in ("none", "json", "form-data", "x-www-form-urlencoded", "raw", "binary") else "none",  # type: ignore[arg-type]
                     sort_order=rq.sort_order,
                     created_at=rq.created_at,
                     updated_at=rq.updated_at,
@@ -517,6 +525,7 @@ class ApiClientService:
             table=_TABLE_COLLECTION,
             row_id=collection_id,
             purpose="content",
+            compress=True,
         )
 
         def _action(conn: apsw.Connection) -> None:
@@ -557,6 +566,7 @@ class ApiClientService:
             table=_TABLE_COLLECTION,
             row_id=collection_id,
             purpose="content",
+            compress=True,
         )
 
         def _action(conn: apsw.Connection) -> bool:
@@ -580,6 +590,254 @@ class ApiClientService:
                 409,
             )
         return await self.get_collection_detail(actor, collection_id)
+
+    async def patch_collection(
+        self,
+        actor: Actor,
+        collection_id: str,
+        req: PatchCollectionRequest,
+        *,
+        request_id: str = "",
+    ) -> CollectionSummary:
+        """Partially update a collection in one transaction (zero decrypt/re-seal for meta-only edits)."""
+        content_fields_set = any(
+            not isinstance(v, msgspec.UnsetType)
+            for v in (req.folders, req.auth, req.headers, req.variables, req.route)
+        )
+        now = _now_ms()
+
+        def _action(conn: apsw.Connection) -> CollectionSummary:
+            _, access, can_manage = self._collection_access(conn, actor, collection_id)
+            if access == "read":
+                raise _forbidden()
+            row = get_collection(conn, collection_id)
+            if row is None:
+                raise _not_found("Collection")
+
+            new_name = (
+                req.name.strip() if not isinstance(req.name, msgspec.UnsetType) else row.name
+            )
+            if not new_name or len(new_name) > 120:
+                raise _err("Name must be 1 to 120 characters.", "name")
+            new_desc = (
+                (req.description.strip() if req.description else None)
+                if not isinstance(req.description, msgspec.UnsetType)
+                else row.description
+            )
+
+            if not content_fields_set:
+                ok = update_collection_meta(
+                    conn,
+                    collection_id=collection_id,
+                    name=new_name,
+                    description=new_desc,
+                    expected_revision=req.revision,
+                    now=now,
+                    actor_id=actor.user_id,
+                )
+            else:
+                current_content = self.vault.open(
+                    row.content_encrypted,
+                    CollectionContent,
+                    table=_TABLE_COLLECTION,
+                    row_id=row.id,
+                    purpose="content",
+                    key_version=row.key_version,
+                )
+                merged_content = CollectionContent(
+                    folders=req.folders
+                    if not isinstance(req.folders, msgspec.UnsetType)
+                    else current_content.folders,
+                    auth=req.auth
+                    if not isinstance(req.auth, msgspec.UnsetType)
+                    else current_content.auth,
+                    headers=req.headers
+                    if not isinstance(req.headers, msgspec.UnsetType)
+                    else current_content.headers,
+                    variables=req.variables
+                    if not isinstance(req.variables, msgspec.UnsetType)
+                    else current_content.variables,
+                    route=req.route
+                    if not isinstance(req.route, msgspec.UnsetType)
+                    else current_content.route,
+                )
+                sealed = self.vault.seal(
+                    merged_content,
+                    table=_TABLE_COLLECTION,
+                    row_id=collection_id,
+                    purpose="content",
+                    compress=True,
+                )
+                ok = update_collection_content(
+                    conn,
+                    collection_id=collection_id,
+                    name=new_name,
+                    description=new_desc,
+                    content_encrypted=sealed,
+                    key_version=KEY_VERSION,
+                    expected_revision=req.revision,
+                    now=now,
+                    actor_id=actor.user_id,
+                )
+
+            if not ok:
+                raise TesterError(
+                    "api_client.conflict",
+                    "Collection was modified concurrently. Please refresh.",
+                    409,
+                )
+            record_audit(
+                conn,
+                action="api_client.collection_updated",
+                outcome="success",
+                request_id=request_id or str(uuid_utils.uuid7()),
+                actor_user_id=actor.user_id,
+                team_id=actor.team_id,
+                credential=actor.credential,
+                details={"id": collection_id, "revision": req.revision + 1, "partial": True},
+            )
+            return CollectionSummary(
+                id=row.id,
+                name=new_name,
+                description=new_desc,
+                owner=CollectionOwner(id=row.owner_user_id, full_name=row.owner_name),
+                team_id=row.team_id,
+                team_access=row.team_access,
+                access=access,
+                can_manage=can_manage,
+                revision=req.revision + 1,
+                request_count=row.request_count,
+                created_at=row.created_at,
+                updated_at=now,
+                updated_by_name=actor.full_name,
+            )
+
+        return await self.writer.execute_write(_action)
+
+    async def import_collection(
+        self,
+        actor: Actor,
+        req: ImportCollectionRequest,
+        *,
+        request_id: str = "",
+    ) -> CollectionDetail:
+        """Atomically insert a collection, all requests, and one audit event in a single transaction."""
+        name = req.name.strip()
+        if not name or len(name) > 120:
+            raise _err("Name must be 1 to 120 characters.", "name")
+        if len(req.requests) > MAX_IMPORT_REQUESTS:
+            raise _err(
+                f"Cannot import more than {MAX_IMPORT_REQUESTS} requests per collection.",
+                "requests",
+            )
+        team_id = actor.team_id if req.team_access != "none" else None
+        now = _now_ms()
+        collection_id = f"col_{uuid_utils.uuid7()}"
+        sealed_content = self.vault.seal(
+            req.content,
+            table=_TABLE_COLLECTION,
+            row_id=collection_id,
+            purpose="content",
+            compress=True,
+        )
+
+        prepared_requests: list[tuple[str, CreateRequestInput, str, bytes]] = []
+        summaries: list[RequestSummary] = []
+        for idx, item in enumerate(req.requests):
+            r_name = item.name.strip()
+            if not r_name or len(r_name) > 200:
+                raise _err("Request name must be 1 to 200 characters.", "requests")
+            r_id = f"req_{uuid_utils.uuid7()}"
+            r_url = item.url.strip()
+            r_sort = item.sort_order if item.sort_order is not None else idx
+            sealed_req = self.vault.seal(
+                item.data,
+                table=_TABLE_REQUEST,
+                row_id=r_id,
+                purpose="data",
+                compress=True,
+            )
+            prepared_requests.append((r_id, item, r_name, sealed_req))
+            summaries.append(
+                RequestSummary(
+                    id=r_id,
+                    collection_id=collection_id,
+                    owner_user_id=actor.user_id,
+                    folder=item.folder,
+                    name=r_name,
+                    method=item.method,
+                    url=r_url,
+                    body_type=item.data.body_type,
+                    sort_order=r_sort,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+
+        def _action(conn: apsw.Connection) -> None:
+            insert_collection(
+                conn,
+                collection_id=collection_id,
+                owner_user_id=actor.user_id,
+                team_id=team_id,
+                team_access=req.team_access,
+                name=name,
+                description=req.description.strip() if req.description else None,
+                content_encrypted=sealed_content,
+                key_version=KEY_VERSION,
+                now=now,
+            )
+            for idx, (r_id, item, r_name, sealed_req) in enumerate(prepared_requests):
+                insert_request(
+                    conn,
+                    request_id=r_id,
+                    collection_id=collection_id,
+                    owner_user_id=actor.user_id,
+                    folder=item.folder,
+                    name=r_name,
+                    method=item.method,
+                    url=item.url.strip(),
+                    data_encrypted=sealed_req,
+                    key_version=KEY_VERSION,
+                    sort_order=item.sort_order if item.sort_order is not None else idx,
+                    now=now,
+                    body_type=item.data.body_type,
+                    timeout_seconds=item.data.timeout_seconds,
+                    follow_redirects=item.data.follow_redirects,
+                    tls_verify=item.data.tls_verify,
+                    route_mode=item.data.route_mode,
+                    tunnel_id=item.data.tunnel_id,
+                    tunnel_target_id=item.data.tunnel_target_id,
+                    schema_v=2,
+                )
+            record_audit(
+                conn,
+                action="api_client.collection_imported",
+                outcome="success",
+                request_id=request_id or str(uuid_utils.uuid7()),
+                actor_user_id=actor.user_id,
+                team_id=actor.team_id,
+                credential=actor.credential,
+                details={"id": collection_id, "name": name, "request_count": len(prepared_requests)},
+            )
+
+        await self.writer.execute_write(_action)
+        col_summary = CollectionSummary(
+            id=collection_id,
+            name=name,
+            description=req.description.strip() if req.description else None,
+            owner=CollectionOwner(id=actor.user_id, full_name=actor.full_name),
+            team_id=team_id,
+            team_access=req.team_access,
+            access="owner",
+            can_manage=True,
+            revision=1,
+            request_count=len(summaries),
+            created_at=now,
+            updated_at=now,
+            updated_by_name=actor.full_name,
+        )
+        return CollectionDetail(summary=col_summary, content=req.content, requests=summaries)
 
     async def share_collection(
         self, actor: Actor, collection_id: str, req: ShareResourceRequest
@@ -649,6 +907,18 @@ class ApiClientService:
                 purpose="data",
                 key_version=req_row.key_version,
             )
+            if req_row.schema_v >= 2:
+                # Typed SQL columns are authoritative for hot flags after migration to schema_v=2.
+                data = msgspec.structs.replace(
+                    data,
+                    body_type=req_row.body_type if req_row.body_type in ("none", "json", "form-data", "x-www-form-urlencoded", "raw", "binary") else data.body_type,  # type: ignore[arg-type]
+                    timeout_seconds=req_row.timeout_seconds,
+                    follow_redirects=req_row.follow_redirects,
+                    tls_verify=req_row.tls_verify,
+                    route_mode=req_row.route_mode,  # type: ignore[arg-type]
+                    tunnel_id=req_row.tunnel_id,
+                    tunnel_target_id=req_row.tunnel_target_id,
+                )
 
             summary = RequestSummary(
                 id=req_row.id,
@@ -687,6 +957,7 @@ class ApiClientService:
             table=_TABLE_REQUEST,
             row_id=request_id,
             purpose="data",
+            compress=True,
         )
 
         def _action(conn: apsw.Connection) -> None:
@@ -703,10 +974,33 @@ class ApiClientService:
                 key_version=KEY_VERSION,
                 sort_order=inp.sort_order,
                 now=now,
+                body_type=inp.data.body_type,
+                timeout_seconds=inp.data.timeout_seconds,
+                follow_redirects=inp.data.follow_redirects,
+                tls_verify=inp.data.tls_verify,
+                route_mode=inp.data.route_mode,
+                tunnel_id=inp.data.tunnel_id,
+                tunnel_target_id=inp.data.tunnel_target_id,
+                schema_v=2,
             )
 
         await self.writer.execute_write(_action)
-        return await self.get_request_detail(actor, request_id)
+        return RequestDetail(
+            summary=RequestSummary(
+                id=request_id,
+                collection_id=collection_id,
+                owner_user_id=actor.user_id,
+                folder=inp.folder,
+                name=name,
+                method=inp.method,
+                url=inp.url.strip(),
+                body_type=inp.data.body_type,
+                sort_order=inp.sort_order,
+                created_at=now,
+                updated_at=now,
+            ),
+            data=inp.data,
+        )
 
     async def update_request(
         self, actor: Actor, request_id: str, inp: UpdateRequestInput
@@ -741,9 +1035,10 @@ class ApiClientService:
             table=_TABLE_REQUEST,
             row_id=request_id,
             purpose="data",
+            compress=True,
         )
 
-        def _action(conn: apsw.Connection) -> None:
+        def _action(conn: apsw.Connection) -> RequestDetail:
             update_request(
                 conn,
                 request_id=request_id,
@@ -755,10 +1050,205 @@ class ApiClientService:
                 key_version=KEY_VERSION,
                 sort_order=inp.sort_order,
                 now=now,
+                body_type=inp.data.body_type,
+                timeout_seconds=inp.data.timeout_seconds,
+                follow_redirects=inp.data.follow_redirects,
+                tls_verify=inp.data.tls_verify,
+                route_mode=inp.data.route_mode,
+                tunnel_id=inp.data.tunnel_id,
+                tunnel_target_id=inp.data.tunnel_target_id,
+                schema_v=2,
+            )
+            return RequestDetail(
+                summary=RequestSummary(
+                    id=request_id,
+                    collection_id=existing.collection_id,
+                    owner_user_id=existing.owner_user_id,
+                    folder=inp.folder,
+                    name=name,
+                    method=inp.method,
+                    url=inp.url.strip(),
+                    body_type=inp.data.body_type,
+                    sort_order=inp.sort_order,
+                    created_at=existing.created_at,
+                    updated_at=now,
+                ),
+                data=inp.data,
             )
 
-        await self.writer.execute_write(_action)
-        return await self.get_request_detail(actor, request_id)
+        return await self.writer.execute_write(_action)
+
+    async def patch_request(
+        self,
+        actor: Actor,
+        request_id: str,
+        inp: PatchRequestInput,
+        *,
+        request_id_audit: str = "",
+    ) -> RequestDetail | RequestSummary:
+        """Partially update a request in one transaction (zero vault open/seal for meta/flag edits)."""
+        if not _ID_RE.match(request_id):
+            raise _not_found("Request")
+        blob_fields_set = any(
+            not isinstance(v, msgspec.UnsetType)
+            for v in (
+                inp.headers,
+                inp.params,
+                inp.auth,
+                inp.body_content,
+                inp.pre_request_script,
+                inp.post_request_script,
+            )
+        )
+        hot_flag_fields_set = any(
+            not isinstance(v, msgspec.UnsetType)
+            for v in (
+                inp.body_type,
+                inp.timeout_seconds,
+                inp.follow_redirects,
+                inp.tls_verify,
+                inp.route_mode,
+                inp.tunnel_id,
+                inp.tunnel_target_id,
+            )
+        )
+        now = _now_ms()
+
+        def _action(conn: apsw.Connection) -> RequestDetail | RequestSummary:
+            existing = get_request(conn, request_id)
+            if existing is None:
+                raise _not_found("Request")
+            _, access, _ = self._collection_access(conn, actor, existing.collection_id)
+            if access == "read":
+                raise _forbidden()
+            if (
+                inp.expected_updated_at is not None
+                and existing.updated_at != inp.expected_updated_at
+            ):
+                raise TesterError(
+                    "api_client.conflict",
+                    "This request was updated in another tab or by another user. Reload the latest version or overwrite.",
+                    409,
+                )
+
+            updates: dict[str, Any] = {"updated_at": now}
+            new_name = existing.name
+            new_method = existing.method
+            new_url = existing.url
+            new_folder = existing.folder
+            new_sort = existing.sort_order
+            new_body_type = existing.body_type
+
+            if not isinstance(inp.name, msgspec.UnsetType):
+                cleaned = inp.name.strip()
+                if not cleaned or len(cleaned) > 200:
+                    raise _err("Request name must be 1 to 200 characters.", "name")
+                updates["name"] = cleaned
+                new_name = cleaned
+            if not isinstance(inp.method, msgspec.UnsetType):
+                updates["method"] = inp.method
+                new_method = inp.method
+            if not isinstance(inp.url, msgspec.UnsetType):
+                updates["url"] = inp.url.strip()
+                new_url = inp.url.strip()
+            if not isinstance(inp.folder, msgspec.UnsetType):
+                updates["folder"] = inp.folder
+                new_folder = inp.folder
+            if not isinstance(inp.sort_order, msgspec.UnsetType):
+                updates["sort_order"] = inp.sort_order
+                new_sort = inp.sort_order
+            if not isinstance(inp.body_type, msgspec.UnsetType):
+                updates["body_type"] = inp.body_type
+                new_body_type = inp.body_type
+            if not isinstance(inp.timeout_seconds, msgspec.UnsetType):
+                updates["timeout_seconds"] = float(inp.timeout_seconds)
+            if not isinstance(inp.follow_redirects, msgspec.UnsetType):
+                updates["follow_redirects"] = 1 if inp.follow_redirects else 0
+            if not isinstance(inp.tls_verify, msgspec.UnsetType):
+                updates["tls_verify"] = 1 if inp.tls_verify else 0
+            if not isinstance(inp.route_mode, msgspec.UnsetType):
+                updates["route_mode"] = inp.route_mode
+            if not isinstance(inp.tunnel_id, msgspec.UnsetType):
+                updates["tunnel_id"] = inp.tunnel_id
+            if not isinstance(inp.tunnel_target_id, msgspec.UnsetType):
+                updates["tunnel_target_id"] = inp.tunnel_target_id
+
+            # Only touch data_encrypted when blob fields change, or once to upgrade a legacy schema_v=1 row.
+            must_upgrade_v1 = existing.schema_v < 2 and hot_flag_fields_set
+            need_blob_write = blob_fields_set or must_upgrade_v1
+            merged_data: RequestData | None = None
+            if need_blob_write or inp.include_data:
+                cur_data = self.vault.open(
+                    existing.data_encrypted,
+                    RequestData,
+                    table=_TABLE_REQUEST,
+                    row_id=existing.id,
+                    purpose="data",
+                    key_version=existing.key_version,
+                )
+                merged_data = RequestData(
+                    headers=inp.headers if not isinstance(inp.headers, msgspec.UnsetType) else cur_data.headers,
+                    params=inp.params if not isinstance(inp.params, msgspec.UnsetType) else cur_data.params,
+                    auth=inp.auth if not isinstance(inp.auth, msgspec.UnsetType) else cur_data.auth,
+                    body_type=inp.body_type if not isinstance(inp.body_type, msgspec.UnsetType) else (existing.body_type if existing.schema_v >= 2 else cur_data.body_type),  # type: ignore[arg-type]
+                    body_content=inp.body_content if not isinstance(inp.body_content, msgspec.UnsetType) else cur_data.body_content,
+                    timeout_seconds=inp.timeout_seconds if not isinstance(inp.timeout_seconds, msgspec.UnsetType) else (existing.timeout_seconds if existing.schema_v >= 2 else cur_data.timeout_seconds),
+                    follow_redirects=inp.follow_redirects if not isinstance(inp.follow_redirects, msgspec.UnsetType) else (existing.follow_redirects if existing.schema_v >= 2 else cur_data.follow_redirects),
+                    tls_verify=inp.tls_verify if not isinstance(inp.tls_verify, msgspec.UnsetType) else (existing.tls_verify if existing.schema_v >= 2 else cur_data.tls_verify),
+                    route_mode=inp.route_mode if not isinstance(inp.route_mode, msgspec.UnsetType) else (existing.route_mode if existing.schema_v >= 2 else cur_data.route_mode),  # type: ignore[arg-type]
+                    tunnel_target_id=inp.tunnel_target_id if not isinstance(inp.tunnel_target_id, msgspec.UnsetType) else (existing.tunnel_target_id if existing.schema_v >= 2 else cur_data.tunnel_target_id),
+                    tunnel_id=inp.tunnel_id if not isinstance(inp.tunnel_id, msgspec.UnsetType) else (existing.tunnel_id if existing.schema_v >= 2 else cur_data.tunnel_id),
+                    pre_request_script=inp.pre_request_script if not isinstance(inp.pre_request_script, msgspec.UnsetType) else cur_data.pre_request_script,
+                    post_request_script=inp.post_request_script if not isinstance(inp.post_request_script, msgspec.UnsetType) else cur_data.post_request_script,
+                )
+                if need_blob_write:
+                    updates["data_encrypted"] = self.vault.seal(
+                        merged_data,
+                        table=_TABLE_REQUEST,
+                        row_id=existing.id,
+                        purpose="data",
+                        compress=True,
+                    )
+                    updates["key_version"] = KEY_VERSION
+                    updates["body_type"] = merged_data.body_type
+                    updates["timeout_seconds"] = float(merged_data.timeout_seconds)
+                    updates["follow_redirects"] = 1 if merged_data.follow_redirects else 0
+                    updates["tls_verify"] = 1 if merged_data.tls_verify else 0
+                    updates["route_mode"] = merged_data.route_mode
+                    updates["tunnel_id"] = merged_data.tunnel_id
+                    updates["tunnel_target_id"] = merged_data.tunnel_target_id
+                    updates["schema_v"] = 2
+                    new_body_type = merged_data.body_type
+
+            update_request_columns(conn, request_id=request_id, fields=updates)
+            record_audit(
+                conn,
+                action="api_client.request_updated",
+                outcome="success",
+                request_id=request_id_audit or str(uuid_utils.uuid7()),
+                actor_user_id=actor.user_id,
+                team_id=actor.team_id,
+                credential=actor.credential,
+                details={"id": request_id, "partial": True, "blob_rewritten": need_blob_write},
+            )
+            summary = RequestSummary(
+                id=request_id,
+                collection_id=existing.collection_id,
+                owner_user_id=existing.owner_user_id,
+                folder=new_folder,
+                name=new_name,
+                method=new_method,
+                url=new_url,
+                body_type=new_body_type if new_body_type in ("none", "json", "form-data", "x-www-form-urlencoded", "raw", "binary") else "none",  # type: ignore[arg-type]
+                sort_order=new_sort,
+                created_at=existing.created_at,
+                updated_at=now,
+            )
+            if inp.include_data and merged_data is not None:
+                return RequestDetail(summary=summary, data=merged_data)
+            return summary
+
+        return await self.writer.execute_write(_action)
 
     async def delete_request(self, actor: Actor, request_id: str) -> None:
         conn = self._conn()
@@ -1797,7 +2287,11 @@ class ApiClientService:
             error_message=error.message if error else None,
         )
         sealed = self.vault.seal(
-            detail, table=_TABLE_HISTORY, row_id=new_history_id, purpose="detail"
+            detail,
+            table=_TABLE_HISTORY,
+            row_id=new_history_id,
+            purpose="detail",
+            compress=True,
         )
         now = _now_ms()
 

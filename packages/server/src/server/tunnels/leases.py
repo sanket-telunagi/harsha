@@ -16,7 +16,7 @@ import psutil
 import uuid_utils
 
 from server.auth.throttle import record_audit
-from server.database.connection import open_connection
+from server.database.connection import borrow_read_connection
 from server.database.writer import DatabaseWriter
 from server.errors import TesterError
 from server.paths import get_db_path
@@ -180,9 +180,11 @@ class TunnelManager:
         self._leases: dict[str, Lease] = {}
         self._maintenance_task: asyncio.Task[None] | None = None
         self.on_sweep: Callable[[], Awaitable[None]] | None = None
+        # Coalesce repeated tunnel.lease.denied audits: (user, target, reason) -> (window_start, suppressed_count)
+        self._denied_audit_windows: dict[tuple[str, str, str], tuple[float, int]] = {}
 
-    def _conn(self) -> apsw.Connection:
-        return open_connection(self._db_path or get_db_path())
+    def _read_conn(self):
+        return borrow_read_connection(self._db_path or get_db_path())
 
     async def _audit(
         self,
@@ -214,11 +216,8 @@ class TunnelManager:
             self._maintenance_task = asyncio.create_task(self._maintenance())
         from server.tunnels.repository import list_keep_warm_tunnel_ids
 
-        conn = self._conn()
-        try:
+        with self._read_conn() as conn:
             warm = list_keep_warm_tunnel_ids(conn)
-        finally:
-            conn.close()
         for tunnel_id in warm:
             self.runtime(tunnel_id).start()
 
@@ -240,14 +239,11 @@ class TunnelManager:
         self._runtimes.clear()
 
     async def load_spec(self, tunnel_id: str) -> TunnelSpec | None:
-        conn = self._conn()
-        try:
+        with self._read_conn() as conn:
             tunnel = get_tunnel(conn, tunnel_id)
             if tunnel is None:
                 return None
             hops = get_hops(conn, tunnel_id)
-        finally:
-            conn.close()
         enabled = tunnel.enabled and (
             tunnel.owner_team_id is None or tunnel.owner_team_status == "active"
         )
@@ -344,8 +340,7 @@ class TunnelManager:
         consumer: Consumer = "http",
         request_id: str | None = None,
     ) -> Lease:
-        conn = self._conn()
-        try:
+        with self._read_conn() as conn:
             tunnel = get_tunnel(conn, tunnel_id)
             if tunnel is None:
                 raise TesterError("tunnel.not_found", "Tunnel not found.", 404)
@@ -376,8 +371,6 @@ class TunnelManager:
                     "Dynamic tunnel forwarding requires tunnel manager privileges.",
                     403,
                 )
-        finally:
-            conn.close()
 
         if (
             self.leases_for_actor(principal.user_id)
@@ -422,22 +415,15 @@ class TunnelManager:
         consumer: Consumer,
         request_id: str | None = None,
     ) -> Lease:
-        conn = self._conn()
-        try:
+        with self._read_conn() as conn:
             try:
                 target = authorize_use(conn, principal, target_id, access, consumer)
             except TesterError as exc:
                 if exc.status_code in (403, 404):
-                    await self._audit(
-                        "tunnel.lease.denied",
-                        "denied",
-                        principal,
-                        {"targetId": target_id, "access": access, "reason": exc.code},
-                        request_id,
+                    await self._audit_lease_denied(
+                        principal, target_id, access, exc.code, request_id
                     )
                 raise
-        finally:
-            conn.close()
         if (
             self.leases_for_actor(principal.user_id)
             >= self.settings.max_leases_per_actor
@@ -470,6 +456,35 @@ class TunnelManager:
             request_id,
         )
         return lease
+
+    async def _audit_lease_denied(
+        self,
+        principal: Principal,
+        target_id: str,
+        access: Access,
+        reason: str,
+        request_id: str | None,
+    ) -> None:
+        key = (principal.user_id, target_id, reason)
+        now = time.monotonic()
+        entry = self._denied_audit_windows.get(key)
+        if entry is not None and (now - entry[0]) < 60.0:
+            self._denied_audit_windows[key] = (entry[0], entry[1] + 1)
+            return
+        suppressed = entry[1] if entry is not None else 0
+        if len(self._denied_audit_windows) > 1024:
+            self._denied_audit_windows.clear()
+        self._denied_audit_windows[key] = (now, 0)
+        details: dict[str, Any] = {
+            "targetId": target_id,
+            "access": access,
+            "reason": reason,
+        }
+        if suppressed > 0:
+            details["suppressedCount"] = suppressed
+        await self._audit(
+            "tunnel.lease.denied", "denied", principal, details, request_id
+        )
 
     def _target_open(self, target_id: str) -> int:
         return sum(
@@ -675,8 +690,7 @@ class TunnelManager:
         )
 
     def _recheck_sync(self, lease: Lease) -> bool:
-        conn = self._conn()
-        try:
+        with self._read_conn() as conn:
             principal = _credential_principal(conn, lease.principal, now_ms())
             if principal is None:
                 return False
@@ -692,8 +706,6 @@ class TunnelManager:
                 lease.target_host,
                 lease.target_port,
             )
-        finally:
-            conn.close()
 
     async def reauthorize(
         self,
@@ -724,11 +736,8 @@ class TunnelManager:
         if runtime is not None:
             await runtime.reload()
         else:
-            conn = self._conn()
-            try:
+            with self._read_conn() as conn:
                 tunnel = get_tunnel(conn, tunnel_id)
-            finally:
-                conn.close()
             if tunnel is not None and tunnel.enabled and tunnel.keep_warm:
                 self.runtime(tunnel_id).start()
 

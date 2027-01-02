@@ -892,6 +892,11 @@ async def on_startup(app: Litestar) -> None:
         import threading
 
         from server.custom_tools.marimo_embed import warmup_marimo_imports
+        from server.database.maintenance import DatabaseMaintenanceLoop
+
+        db_maint = DatabaseMaintenanceLoop(writer)
+        app.state.db_maintenance = db_maint
+        await db_maint.start()
 
         threading.Thread(
             target=warmup_marimo_imports,
@@ -955,6 +960,9 @@ async def on_shutdown(app: Litestar) -> None:
     lock = getattr(app.state, "tunnel_lock", None)
     if isinstance(lock, SupervisorLock):
         lock.release()
+    db_maint = getattr(app.state, "db_maintenance", None)
+    if db_maint is not None:
+        await db_maint.stop()
     writer = getattr(app.state, "db_writer", None)
     if isinstance(writer, DatabaseWriter):
         await writer.stop()

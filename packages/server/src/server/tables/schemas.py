@@ -40,6 +40,7 @@ class TableRowSpec(msgspec.Struct, kw_only=True):
     id: str
     cells: dict[str, Any] = msgspec.field(default_factory=dict)
     source: dict[str, Any] = msgspec.field(default_factory=dict)
+    meta: dict[str, Any] = msgspec.field(default_factory=dict)
     notes: str = ""
     created_at: str
     updated_at: str
@@ -164,6 +165,7 @@ class CreateRowRequest(msgspec.Struct, kw_only=True):
     id: str | None = None
     cells: dict[str, Any] = msgspec.field(default_factory=dict)
     source: dict[str, Any] = msgspec.field(default_factory=dict)
+    meta: dict[str, Any] = msgspec.field(default_factory=dict)
     notes: str = ""
     created_at: str | None = None
     updated_at: str | None = None
@@ -172,6 +174,23 @@ class CreateRowRequest(msgspec.Struct, kw_only=True):
 class UpdateRowRequest(msgspec.Struct, kw_only=True):
     cells: dict[str, Any] = msgspec.field(default_factory=dict)
     notes: str | None = None
+    meta: dict[str, Any] | None = None
+
+
+class PatchColumnRequest(msgspec.Struct, kw_only=True):
+    name: str | None = None
+    type: ColumnType | None = None
+    width: int | None = None
+    options: list[dict[str, Any]] | None = None
+    config: dict[str, Any] | None = None
+
+
+class ReorderColumnsRequest(msgspec.Struct, kw_only=True):
+    column_ids: list[str] = msgspec.field(default_factory=list)
+
+
+class PatchViewRequest(msgspec.Struct, kw_only=True):
+    patch: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
 class DeleteRowsRequest(msgspec.Struct, kw_only=True):

@@ -1,4 +1,4 @@
-import { del, get, patch, post } from "@/api/client";
+import { del, get, patch, post, put } from "@/api/client";
 import { notifyServerChange } from "@/api/live-sync";
 import type {
   PageFontStyle,
@@ -17,6 +17,7 @@ export interface ServerTableRowSpec {
   id: string;
   cells: Record<string, unknown>;
   source: Record<string, unknown>;
+  meta?: Record<string, unknown>;
   notes: string;
   created_at: string;
   updated_at: string;
@@ -103,15 +104,16 @@ export function fromServerRow(
   r: ServerTableRowSpec,
   rowExtras?: Record<string, RowExtraMeta>,
 ): TableRow {
+  const rowMeta = (r.meta ?? undefined) as RowExtraMeta | undefined;
   const extra = rowExtras?.[r.id];
   const sourceMeta = (r.source?.notion as RowExtraMeta | undefined) ?? undefined;
   return {
     id: r.id,
     cells: r.cells as TableRow["cells"],
     notes: r.notes || undefined,
-    icon: extra?.icon ?? sourceMeta?.icon,
-    cover: extra?.cover ?? sourceMeta?.cover,
-    blocks: extra?.blocks ?? sourceMeta?.blocks,
+    icon: rowMeta?.icon ?? extra?.icon ?? sourceMeta?.icon,
+    cover: rowMeta?.cover ?? extra?.cover ?? sourceMeta?.cover,
+    blocks: rowMeta?.blocks ?? extra?.blocks ?? sourceMeta?.blocks,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -259,14 +261,47 @@ export const tablesApi = {
   updateRow: (
     tableRef: string,
     rowId: string,
-    input: { cells?: Record<string, unknown>; notes?: string },
+    input: {
+      cells?: Record<string, unknown>;
+      notes?: string;
+      meta?: Record<string, unknown>;
+    },
   ) =>
     patch<ServerTableRowSpec>(
       `/api/tables/${encodeURIComponent(tableRef)}/rows/${encodeURIComponent(rowId)}`,
       {
         cells: input.cells ?? {},
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(input.meta !== undefined ? { meta: input.meta } : {}),
       },
+    ),
+  addColumn: (tableRef: string, column: TableColumn) =>
+    post<ServerTableSpec>(`/api/tables/${encodeURIComponent(tableRef)}/columns`, {
+      id: column.id,
+      name: column.name,
+      type: column.type,
+      width: column.width ?? null,
+      options: column.options ?? [],
+      config: column.config ?? {},
+    }),
+  patchColumn: (tableRef: string, colId: string, patchData: Partial<TableColumn>) =>
+    patch<TableColumn>(
+      `/api/tables/${encodeURIComponent(tableRef)}/columns/${encodeURIComponent(colId)}`,
+      patchData,
+    ),
+  deleteColumn: (tableRef: string, colId: string) =>
+    del<void>(
+      `/api/tables/${encodeURIComponent(tableRef)}/columns/${encodeURIComponent(colId)}`,
+    ),
+  reorderColumns: (tableRef: string, columnIds: string[]) =>
+    put<TableColumn[]>(
+      `/api/tables/${encodeURIComponent(tableRef)}/columns/order`,
+      { column_ids: columnIds },
+    ),
+  patchView: (tableRef: string, viewId: string, patchData: Partial<TableView>) =>
+    patch<TableView>(
+      `/api/tables/${encodeURIComponent(tableRef)}/views/${encodeURIComponent(viewId)}`,
+      { patch: patchData },
     ),
   deleteRows: (tableRef: string, rowIds: string[]) =>
     post<{ deleted: number }>(

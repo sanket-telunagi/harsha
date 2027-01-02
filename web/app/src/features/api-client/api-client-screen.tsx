@@ -1562,7 +1562,25 @@ export function ApiClientScreen() {
           updatedAt: saved.summary.updated_at,
           data: saved.data,
         });
-        void afterSave(saved.summary.collection_id);
+        // Patch local summary directly instead of re-fetching/decrypting the entire collection.
+        setDetails((prev) => {
+          const current = prev[saved.summary.collection_id];
+          if (!current) return prev;
+          const exists = current.requests.some((r) => r.id === saved.summary.id);
+          const nextReqs = exists
+            ? current.requests.map((r) => (r.id === saved.summary.id ? saved.summary : r))
+            : [...current.requests, saved.summary];
+          nextReqs.sort((a, b) => a.sort_order - b.sort_order);
+          return {
+            ...prev,
+            [saved.summary.collection_id]: {
+              ...current,
+              summary: { ...current.summary, request_count: nextReqs.length },
+              requests: nextReqs,
+            },
+          };
+        });
+        setExpanded((prev) => new Set(prev).add(saved.summary.collection_id));
         if (!silent) {
           toast.success(`Saved "${saved.summary.name}"`);
         }
@@ -1649,8 +1667,30 @@ export function ApiClientScreen() {
           name: created.summary.name,
           sortOrder: created.summary.sort_order,
           dirty: false,
+          baseUpdatedAt: created.summary.updated_at,
         });
-        await afterSave(collectionId);
+        setDetails((prev) => {
+          const current = prev[collectionId];
+          if (!current) return prev;
+          const nextReqs = [...current.requests, created.summary].sort(
+            (a, b) => a.sort_order - b.sort_order,
+          );
+          return {
+            ...prev,
+            [collectionId]: {
+              ...current,
+              summary: { ...current.summary, request_count: nextReqs.length },
+              requests: nextReqs,
+            },
+          };
+        });
+        setCollections(
+          (prev) =>
+            prev?.map((c) =>
+              c.id === collectionId ? { ...c, request_count: c.request_count + 1 } : c,
+            ) ?? prev,
+        );
+        setExpanded((prev) => new Set(prev).add(collectionId));
         toast.success(`Request "${name}" saved`);
       } catch (err) {
         toast.error("Failed to save request", errorText(err));
@@ -1758,17 +1798,17 @@ export function ApiClientScreen() {
           confirm: "Save",
           onSubmit: async (name) => {
             try {
-              const detail = (await loadDetail(summary.id, true)) ?? detailsRef.current[summary.id];
-              if (!detail) throw new Error("Collection details could not be loaded.");
-              const updated = await apiClient.updateCollection(summary.id, {
+              const latestSummary = await apiClient.patchCollection(summary.id, {
                 name,
-                description: detail.summary.description,
-                content: detail.content,
-                revision: detail.summary.revision,
+                revision: detailsRef.current[summary.id]?.summary.revision ?? summary.revision,
               });
-              setDetails((prev) => ({ ...prev, [summary.id]: updated }));
+              setDetails((prev) => {
+                const cur = prev[summary.id];
+                if (!cur) return prev;
+                return { ...prev, [summary.id]: { ...cur, summary: latestSummary } };
+              });
               setCollections(
-                (prev) => prev?.map((c) => (c.id === summary.id ? updated.summary : c)) ?? prev,
+                (prev) => prev?.map((c) => (c.id === summary.id ? latestSummary : c)) ?? prev,
               );
               toast.success(`Renamed collection to "${name}"`);
             } catch (err) {
@@ -2002,17 +2042,30 @@ export function ApiClientScreen() {
           initial: summary.name,
           confirm: "Rename",
           onSubmit: async (name) => {
-            const detail = await apiClient.getRequest(summary.id);
-            await apiClient.updateRequest(summary.id, {
+            const updatedSummary = (await apiClient.patchRequest(summary.id, {
               name,
-              method: detail.summary.method,
-              url: detail.summary.url,
-              folder: detail.summary.folder,
-              data: detail.data,
-              sort_order: detail.summary.sort_order,
+              include_data: false,
+            })) as RequestSummary;
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.requestId === summary.id
+                  ? { ...t, name: updatedSummary.name, baseUpdatedAt: updatedSummary.updated_at }
+                  : t,
+              ),
+            );
+            setDetails((prev) => {
+              const cur = prev[summary.collection_id];
+              if (!cur) return prev;
+              return {
+                ...prev,
+                [summary.collection_id]: {
+                  ...cur,
+                  requests: cur.requests.map((r) =>
+                    r.id === summary.id ? updatedSummary : r,
+                  ),
+                },
+              };
             });
-            setTabs((prev) => prev.map((t) => (t.requestId === summary.id ? { ...t, name } : t)));
-            await loadDetail(summary.collection_id, true);
           },
         }),
       duplicateRequest: async (summary) => {
@@ -3009,7 +3062,27 @@ export function ApiClientScreen() {
                 data: data ?? emptyData(),
                 sort_order: details[collectionId]?.requests.length ?? 0,
               });
-              await loadDetail(collectionId, true);
+              setDetails((prev) => {
+                const cur = prev[collectionId];
+                if (!cur) return prev;
+                const nextReqs = [...cur.requests, created.summary].sort(
+                  (a, b) => a.sort_order - b.sort_order,
+                );
+                return {
+                  ...prev,
+                  [collectionId]: {
+                    ...cur,
+                    summary: { ...cur.summary, request_count: nextReqs.length },
+                    requests: nextReqs,
+                  },
+                };
+              });
+              setCollections(
+                (prev) =>
+                  prev?.map((c) =>
+                    c.id === collectionId ? { ...c, request_count: c.request_count + 1 } : c,
+                  ) ?? prev,
+              );
               openTab(draftFromDetail(created));
               setExpanded((prev) => new Set(prev).add(collectionId));
               toast.success(`Request "${name}" created`);

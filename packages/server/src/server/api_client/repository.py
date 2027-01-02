@@ -179,6 +179,29 @@ def update_collection_content(
     return conn.changes() == 1
 
 
+def update_collection_meta(
+    conn: apsw.Connection,
+    *,
+    collection_id: str,
+    name: str,
+    description: str | None,
+    expected_revision: int,
+    now: int,
+    actor_id: str,
+) -> bool:
+    """Update only collection name/description without touching content_encrypted."""
+    conn.cursor().execute(
+        """
+        UPDATE api_client_collections
+        SET name = ?, description = ?, revision = revision + 1,
+            updated_at = ?, updated_by = ?
+        WHERE id = ? AND revision = ?
+        """,
+        (name, description, now, actor_id, collection_id, expected_revision),
+    )
+    return conn.changes() == 1
+
+
 def update_collection_sharing(
     conn: apsw.Connection,
     *,
@@ -208,7 +231,9 @@ def delete_collection(conn: apsw.Connection, collection_id: str) -> None:
 
 _REQUEST_COLUMNS = """
     id, collection_id, owner_user_id, folder, name, method, url,
-    data_encrypted, key_version, sort_order, created_at, updated_at
+    data_encrypted, key_version, sort_order, created_at, updated_at,
+    body_type, timeout_seconds, follow_redirects, tls_verify,
+    route_mode, tunnel_id, tunnel_target_id, body_blob_id, schema_v
 """
 
 
@@ -225,6 +250,15 @@ class RequestRow(msgspec.Struct, frozen=True, kw_only=True):
     sort_order: int
     created_at: int
     updated_at: int
+    body_type: str = "none"
+    timeout_seconds: float = 30.0
+    follow_redirects: bool = True
+    tls_verify: bool = True
+    route_mode: str | None = None
+    tunnel_id: str | None = None
+    tunnel_target_id: str | None = None
+    body_blob_id: str | None = None
+    schema_v: int = 1
 
 
 def _request_row(raw: Any) -> RequestRow:
@@ -241,6 +275,15 @@ def _request_row(raw: Any) -> RequestRow:
         sort_order=int(raw[9]),
         created_at=int(raw[10]),
         updated_at=int(raw[11]),
+        body_type=str(raw[12] or "none"),
+        timeout_seconds=float(raw[13] if raw[13] is not None else 30.0),
+        follow_redirects=bool(raw[14] if raw[14] is not None else 1),
+        tls_verify=bool(raw[15] if raw[15] is not None else 1),
+        route_mode=cast(str | None, raw[16]),
+        tunnel_id=cast(str | None, raw[17]),
+        tunnel_target_id=cast(str | None, raw[18]),
+        body_blob_id=cast(str | None, raw[19]),
+        schema_v=int(raw[20] or 1),
     )
 
 
@@ -280,13 +323,24 @@ def insert_request(
     key_version: int,
     sort_order: int,
     now: int,
+    body_type: str = "none",
+    timeout_seconds: float = 30.0,
+    follow_redirects: bool = True,
+    tls_verify: bool = True,
+    route_mode: str | None = None,
+    tunnel_id: str | None = None,
+    tunnel_target_id: str | None = None,
+    body_blob_id: str | None = None,
+    schema_v: int = 2,
 ) -> None:
     conn.cursor().execute(
         """
         INSERT INTO api_client_requests (
           id, collection_id, owner_user_id, folder, name, method, url,
-          data_encrypted, key_version, sort_order, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          data_encrypted, key_version, sort_order, created_at, updated_at,
+          body_type, timeout_seconds, follow_redirects, tls_verify,
+          route_mode, tunnel_id, tunnel_target_id, body_blob_id, schema_v
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             request_id,
@@ -301,6 +355,15 @@ def insert_request(
             sort_order,
             now,
             now,
+            body_type,
+            float(timeout_seconds),
+            1 if follow_redirects else 0,
+            1 if tls_verify else 0,
+            route_mode,
+            tunnel_id,
+            tunnel_target_id,
+            body_blob_id,
+            schema_v,
         ),
     )
 
@@ -317,12 +380,24 @@ def update_request(
     key_version: int,
     sort_order: int,
     now: int,
+    body_type: str = "none",
+    timeout_seconds: float = 30.0,
+    follow_redirects: bool = True,
+    tls_verify: bool = True,
+    route_mode: str | None = None,
+    tunnel_id: str | None = None,
+    tunnel_target_id: str | None = None,
+    body_blob_id: str | None = None,
+    schema_v: int = 2,
 ) -> None:
     conn.cursor().execute(
         """
         UPDATE api_client_requests
         SET folder = ?, name = ?, method = ?, url = ?, data_encrypted = ?,
-            key_version = ?, sort_order = ?, updated_at = ?
+            key_version = ?, sort_order = ?, updated_at = ?,
+            body_type = ?, timeout_seconds = ?, follow_redirects = ?, tls_verify = ?,
+            route_mode = ?, tunnel_id = ?, tunnel_target_id = ?, body_blob_id = ?,
+            schema_v = ?
         WHERE id = ?
         """,
         (
@@ -334,8 +409,55 @@ def update_request(
             key_version,
             sort_order,
             now,
+            body_type,
+            float(timeout_seconds),
+            1 if follow_redirects else 0,
+            1 if tls_verify else 0,
+            route_mode,
+            tunnel_id,
+            tunnel_target_id,
+            body_blob_id,
+            schema_v,
             request_id,
         ),
+    )
+
+
+def update_request_columns(
+    conn: apsw.Connection,
+    *,
+    request_id: str,
+    fields: dict[str, Any],
+) -> None:
+    """Update a validated subset of typed columns on api_client_requests (zero blob rewrite)."""
+    allowed = {
+        "folder",
+        "name",
+        "method",
+        "url",
+        "sort_order",
+        "body_type",
+        "timeout_seconds",
+        "follow_redirects",
+        "tls_verify",
+        "route_mode",
+        "tunnel_id",
+        "tunnel_target_id",
+        "body_blob_id",
+        "data_encrypted",
+        "key_version",
+        "schema_v",
+        "updated_at",
+    }
+    unknown = set(fields) - allowed
+    if unknown:
+        raise ValueError(f"Unknown api_client_requests fields: {sorted(unknown)}")
+    if not fields:
+        return
+    assignments = ", ".join(f"{k} = ?" for k in fields)
+    conn.cursor().execute(
+        f"UPDATE api_client_requests SET {assignments} WHERE id = ?",
+        (*fields.values(), request_id),
     )
 
 
@@ -737,6 +859,17 @@ def get_history_detail(
 
 
 def prune_history(conn: apsw.Connection, user_id: str, keep: int) -> None:
+    # Fast amortized check: only run DELETE once user exceeds keep + 25 rows.
+    raw = (
+        conn.cursor()
+        .execute(
+            "SELECT COUNT(*) FROM api_client_history WHERE user_id = ?",
+            (user_id,),
+        )
+        .fetchone()
+    )
+    if raw is None or int(raw[0]) <= keep + 25:
+        return
     conn.cursor().execute(
         """
         DELETE FROM api_client_history

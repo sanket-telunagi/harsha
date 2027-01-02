@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated, Any
 
 from litestar import Request, delete, get, patch, post, put
@@ -14,6 +15,10 @@ from server.tables.schemas import (
     ExportTableRequest,
     ExportTableResponse,
     GrantTableShareRequest,
+    PatchColumnRequest,
+    PatchViewRequest,
+    ReorderColumnsRequest,
+    TableColumnSpec,
     TableRowsPageResponse,
     TableRowSpec,
     TableShareableUserView,
@@ -49,7 +54,9 @@ async def list_tables(
     request: Request[Any, Any, Any],
     include_rows: Annotated[bool, Parameter(query="include_rows")] = True,
 ) -> list[UserTableSpec]:
-    return _svc(request).list_tables(_actor(request), include_rows=include_rows)
+    return await asyncio.to_thread(
+        _svc(request).list_tables, _actor(request), include_rows=include_rows
+    )
 
 
 @get("/api/tables/share-users", guards=READ_GUARDS)
@@ -57,7 +64,9 @@ async def search_table_share_users(
     request: Request[Any, Any, Any],
     q: Annotated[str, Parameter(query="q")] = "",
 ) -> list[TableShareableUserView]:
-    return _svc(request).search_shareable_users(_actor(request), query=q)
+    return await asyncio.to_thread(
+        _svc(request).search_shareable_users, _actor(request), query=q
+    )
 
 
 @get("/api/tables/{table_ref:str}", guards=READ_GUARDS)
@@ -66,8 +75,11 @@ async def get_table(
     table_ref: str,
     include_rows: Annotated[bool, Parameter(query="include_rows")] = True,
 ) -> UserTableSpec:
-    return _svc(request).get_table(
-        _actor(request), table_ref, include_rows=include_rows
+    return await asyncio.to_thread(
+        _svc(request).get_table,
+        _actor(request),
+        table_ref,
+        include_rows=include_rows,
     )
 
 
@@ -81,7 +93,8 @@ async def get_table_rows(
     sort_col: Annotated[str | None, Parameter(query="sort_col")] = None,
     sort_dir: Annotated[str, Parameter(query="sort_dir")] = "desc",
 ) -> TableRowsPageResponse:
-    return _svc(request).get_table_rows(
+    return await asyncio.to_thread(
+        _svc(request).get_table_rows,
         _actor(request),
         table_ref,
         limit=limit,
@@ -115,8 +128,85 @@ async def update_table_row(
     data: UpdateRowRequest,
 ) -> TableRowSpec:
     return await _svc(request).update_row(
-        _actor(request), table_ref, row_id, cells=data.cells, notes=data.notes
+        _actor(request),
+        table_ref,
+        row_id,
+        cells=data.cells,
+        notes=data.notes,
+        meta=data.meta,
     )
+
+
+@post(
+    "/api/tables/{table_ref:str}/columns",
+    guards=WRITE_GUARDS,
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
+async def add_table_column(
+    request: Request[Any, Any, Any], table_ref: str, data: TableColumnSpec
+) -> UserTableSpec:
+    return await _svc(request).add_column(_actor(request), table_ref, data)
+
+
+@patch(
+    "/api/tables/{table_ref:str}/columns/{col_id:str}",
+    guards=WRITE_GUARDS,
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
+async def patch_table_column(
+    request: Request[Any, Any, Any],
+    table_ref: str,
+    col_id: str,
+    data: PatchColumnRequest,
+) -> TableColumnSpec:
+    patch_dict = {
+        k: v
+        for k, v in (
+            ("name", data.name),
+            ("type", data.type),
+            ("width", data.width),
+            ("options", data.options),
+            ("config", data.config),
+        )
+        if v is not None
+    }
+    return await _svc(request).patch_column(_actor(request), table_ref, col_id, patch_dict)
+
+
+@put(
+    "/api/tables/{table_ref:str}/columns/order",
+    guards=WRITE_GUARDS,
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
+async def reorder_table_columns(
+    request: Request[Any, Any, Any], table_ref: str, data: ReorderColumnsRequest
+) -> list[TableColumnSpec]:
+    return await _svc(request).reorder_columns(_actor(request), table_ref, data.column_ids)
+
+
+@delete(
+    "/api/tables/{table_ref:str}/columns/{col_id:str}",
+    guards=WRITE_GUARDS,
+    status_code=204,
+)
+async def delete_table_column(
+    request: Request[Any, Any, Any], table_ref: str, col_id: str
+) -> None:
+    await _svc(request).delete_column(_actor(request), table_ref, col_id)
+
+
+@patch(
+    "/api/tables/{table_ref:str}/views/{view_id:str}",
+    guards=WRITE_GUARDS,
+    request_max_body_size=TABLE_BODY_LIMIT,
+)
+async def patch_table_view(
+    request: Request[Any, Any, Any],
+    table_ref: str,
+    view_id: str,
+    data: PatchViewRequest,
+) -> dict[str, Any]:
+    return await _svc(request).patch_view(_actor(request), table_ref, view_id, data.patch)
 
 
 @post(
@@ -173,7 +263,9 @@ async def capture_table_records(
 async def export_table_records(
     request: Request[Any, Any, Any], table_ref: str, data: ExportTableRequest
 ) -> ExportTableResponse:
-    return _svc(request).export_table(_actor(request), table_ref, data)
+    return await asyncio.to_thread(
+        _svc(request).export_table, _actor(request), table_ref, data
+    )
 
 
 @put(
@@ -244,6 +336,11 @@ table_handlers: tuple[BaseRouteHandler, ...] = (
     create_table_row,
     update_table_row,
     delete_table_rows,
+    add_table_column,
+    patch_table_column,
+    reorder_table_columns,
+    delete_table_column,
+    patch_table_view,
     update_table_meta,
     update_table_sharing,
     list_table_shares,

@@ -147,44 +147,26 @@ export function ImportCollectionsDialog({
         const basePercent = 30 + Math.floor((cIdx / totalCollections) * 60);
 
         setImportProgress({
-          step: `Creating collection "${col.name}" (${cIdx + 1}/${totalCollections})...`,
+          step: `Importing "${col.name}" (${col.requests.length} requests)...`,
           percent: basePercent,
         });
 
-        const detail = await apiClient.createCollection({
+        // Atomic single-transaction import on server (replaces 2N round trips).
+        const detail = await apiClient.importCollection({
           name: col.name,
           description: col.description,
           content: col.content,
+          requests: col.requests.map((req, idx) => ({
+            name: req.name,
+            method: req.method,
+            url: req.url,
+            folder: req.folder,
+            data: req.data,
+            sort_order: idx,
+          })),
         });
 
         created.push(detail.summary);
-
-        const totalReqs = col.requests.length;
-        // Upload requests in chunks of 5 for optimal speed and concurrency without payload blowout
-        const CHUNK_SIZE = 5;
-        for (let i = 0; i < totalReqs; i += CHUNK_SIZE) {
-          const chunk = col.requests.slice(i, i + CHUNK_SIZE);
-          const reqPercent =
-            basePercent + Math.floor(((i + chunk.length) / Math.max(totalReqs, 1)) * 30);
-          setImportProgress({
-            step: `Importing requests (${Math.min(i + chunk.length, totalReqs)}/${totalReqs}) for "${col.name}"...`,
-            percent: Math.min(reqPercent, 95),
-            details: chunk.map((r) => r.name).join(", "),
-          });
-
-          await Promise.all(
-            chunk.map((req, offset) =>
-              apiClient.createRequest(detail.summary.id, {
-                name: req.name,
-                method: req.method,
-                url: req.url,
-                folder: req.folder,
-                data: req.data,
-                sort_order: i + offset,
-              }),
-            ),
-          );
-        }
       }
 
       setImportProgress({ step: "Import complete!", percent: 100 });
