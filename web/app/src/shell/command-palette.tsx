@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Kbd } from "@/components/ui/kbd";
+import { ADMIN_NAV_ITEMS } from "@/features/admin/nav";
 import { invalidateAuthStatus } from "@/features/auth";
 import { cn } from "@/lib/utils";
 import { post } from "../api/client";
@@ -246,32 +247,21 @@ export function CommandPalette({ open, onClose, isPlatformAdmin = false }: Comma
         },
       },
       ...(isPlatformAdmin
-        ? ([
-            {
-              id: "admin",
-              title: "Admin Dashboard",
+        ? (ADMIN_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return {
+              id: `admin-${item.id}`,
+              title: item.id === "overview" ? "Admin Console" : `Admin — ${item.label}`,
               category: "Platform",
               badge: "Admin",
-              icon: <Shield className="size-15" />,
-              keywords: ["admin", "users", "storage", "settings", "platform"],
+              icon: <Icon className="size-15" />,
+              keywords: item.keywords,
               run: () => {
                 onClose();
-                void navigate({ to: "/admin" });
+                void navigate({ to: item.path });
               },
-            },
-            {
-              id: "mcp",
-              title: "MCP Tools — Testing Suite",
-              category: "Platform",
-              badge: "Admin",
-              icon: <Terminal className="size-15" />,
-              keywords: ["mcp", "tools", "rpc", "testing", "runner"],
-              run: () => {
-                onClose();
-                void navigate({ to: "/admin", search: { tab: "mcp" } });
-              },
-            },
-          ] as PaletteAction[])
+            };
+          }) as PaletteAction[])
         : []),
       {
         id: "theme",

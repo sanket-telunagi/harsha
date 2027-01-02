@@ -32,6 +32,7 @@
     "@scalar/api-reference": "^1.75.0",
     "@scalar/types": "^0.24.0",
     "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
+    "@tanstack/charts": "^1.7.2",
     "@tanstack/react-form": "^1.33.5",
     "@tanstack/react-router": "^1.170.42",
     "@tanstack/react-table": "^9.3.1",

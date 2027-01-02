@@ -396,6 +396,13 @@ VAULT_SPECS: tuple[EncryptedColumnSpec, ...] = (
         aad_builder=_std_aad("job_alerts", "secret", _id_str(), fixed_kv=1),
         key_version_col=None,
     ),
+    EncryptedColumnSpec(
+        table="smtp_settings",
+        pk_cols=("id",),
+        blob_col="password_encrypted",
+        vault_purpose="smtp password encryption",
+        aad_builder=_std_aad("smtp_settings", "password", _id_str()),
+    ),
 )
 
 SPECS_BY_TABLE: dict[str, tuple[EncryptedColumnSpec, ...]] = {}

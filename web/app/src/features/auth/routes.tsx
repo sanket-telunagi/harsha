@@ -1,5 +1,8 @@
-import { createRoute, lazyRouteComponent, Outlet } from "@tanstack/react-router";
+import { createRoute, lazyRouteComponent, Outlet, redirect } from "@tanstack/react-router";
 import { rootRoute } from "@/app/root";
+import { AdminLayout } from "@/features/admin/admin-layout";
+import { resolveLegacyAdminRedirect } from "@/features/admin/nav";
+import { parseAdminSearch } from "@/features/admin/search";
 import { safeReturnPath } from "./guard";
 import { loadAuthGuard } from "./route-context";
 import { ConnectionErrorScreen } from "./screens/connection-error";
@@ -107,9 +110,186 @@ export const notebooksRoute = createRoute({
 export const adminRoute = createRoute({
   getParentRoute: parent,
   path: "/admin",
-  validateSearch: teamSearch,
-  component: lazyRouteComponent(() => import("./screens/admin"), "AdminDashboardScreen"),
+  component: AdminLayout,
 });
+
+const adminIndexRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/",
+  validateSearch: parseAdminSearch,
+  beforeLoad: ({ search }) => {
+    const legacyTarget = resolveLegacyAdminRedirect(search.tab);
+    if (legacyTarget) {
+      throw redirect({ to: legacyTarget });
+    }
+  },
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/overview-screen"),
+    "AdminOverviewScreen",
+  ),
+});
+
+const adminUsersRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/users",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/users-screen"),
+    "AdminUsersScreen",
+  ),
+});
+
+const adminTeamsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/teams",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/teams-screen"),
+    "AdminTeamsScreen",
+  ),
+});
+
+const adminSessionsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/sessions",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/sessions-screen"),
+    "AdminSessionsScreen",
+  ),
+});
+
+const adminAuditRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/audit",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/audit-screen"),
+    "AdminAuditScreen",
+  ),
+});
+
+const adminAuthEventsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/auth-events",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/auth-events-screen"),
+    "AdminAuthEventsScreen",
+  ),
+});
+
+const adminPoliciesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/policies",
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/policies-screen"),
+    "AdminPoliciesScreen",
+  ),
+});
+
+const adminModulesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/modules",
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/modules-screen"),
+    "AdminModulesScreen",
+  ),
+});
+
+const adminMcpRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/mcp",
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/mcp-screen"),
+    "AdminMcpScreen",
+  ),
+});
+
+const adminBackupRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/backup",
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/backup-screen"),
+    "AdminBackupScreen",
+  ),
+});
+
+const adminStorageRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/storage",
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/storage-screen"),
+    "AdminStorageScreen",
+  ),
+});
+
+const adminLogsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/logs",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/logs-screen"),
+    "AdminLogsScreen",
+  ),
+});
+
+const adminSchedulerRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/scheduler",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/scheduler-screen"),
+    "AdminSchedulerScreen",
+  ),
+});
+
+const adminMailRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/mail",
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/mail-screen"),
+    "AdminMailScreen",
+  ),
+});
+
+const adminRuntimeRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/runtime",
+  validateSearch: parseAdminSearch,
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/runtime-screen"),
+    "AdminRuntimeScreen",
+  ),
+});
+
+const adminUpdatesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/updates",
+  component: lazyRouteComponent(
+    () => import("@/features/admin/screens/updates-screen"),
+    "AdminUpdatesScreen",
+  ),
+});
+
+const adminRouteTree = adminRoute.addChildren([
+  adminIndexRoute,
+  adminLogsRoute,
+  adminAuditRoute,
+  adminAuthEventsRoute,
+  adminUsersRoute,
+  adminTeamsRoute,
+  adminSessionsRoute,
+  adminPoliciesRoute,
+  adminModulesRoute,
+  adminMcpRoute,
+  adminSchedulerRoute,
+  adminBackupRoute,
+  adminMailRoute,
+  adminRuntimeRoute,
+  adminUpdatesRoute,
+  adminStorageRoute,
+]);
 
 export const tunnelsRoute = createRoute({
   getParentRoute: parent,
@@ -277,7 +457,7 @@ const returnSearch = (search: Record<string, unknown>): { next?: string } => {
 export const authRoutes = [
   accountRoute,
   settingsRoute,
-  adminRoute,
+  adminRouteTree,
   createRoute({
     getParentRoute: parent,
     path: "/sign-in",

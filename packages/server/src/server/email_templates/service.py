@@ -345,10 +345,13 @@ class EmailTemplateService:
                     f"Invalid email address: {addr}",
                     400,
                 )
-        if not self.settings.mail or not self.settings.mail.host:
+        from server.admin.mail_settings import resolve_mail_settings_from_disk
+
+        mail_cfg = resolve_mail_settings_from_disk(self.settings)
+        if not mail_cfg or not mail_cfg.host:
             raise TesterError(
                 "email_templates.smtp_not_configured",
-                "SMTP mail settings are not configured on this server (configure `mail` in tester.toml).",
+                "SMTP mail settings are not configured on this server (configure SMTP in Admin -> Mail or tester.toml).",
                 400,
             )
         if actor.platform_role != "admin":
@@ -405,7 +408,7 @@ class EmailTemplateService:
         final_subject = (req.subject_override or "").strip() or rendered.subject
         try:
             sent_count = send_html_email(
-                self.settings.mail,
+                mail_cfg,
                 recipients,
                 subject=final_subject,
                 html_body=rendered.html,

@@ -477,10 +477,10 @@ export function LeftDock({
                       {renderRailTooltip(
                         "Admin",
                         <SidebarMenuButton
-                          isActive={currentPath === "/admin" && !isMcpActive}
+                          isActive={currentPath.startsWith("/admin") && !currentPath.startsWith("/admin/mcp")}
                           icon={<Shield className="size-16" />}
                           title=""
-                          onClick={() => go("/admin", workspaceSearch)}
+                          onClick={() => go("/admin")}
                         >
                           Admin
                         </SidebarMenuButton>,
@@ -490,10 +490,10 @@ export function LeftDock({
                       {renderRailTooltip(
                         "MCP Tools",
                         <SidebarMenuButton
-                          isActive={currentPath === "/admin" && isMcpActive}
+                          isActive={currentPath === "/admin/mcp"}
                           icon={<Terminal className="size-16" />}
                           title=""
-                          onClick={() => go("/admin", { ...(workspaceSearch ?? {}), tab: "mcp" })}
+                          onClick={() => go("/admin/mcp")}
                         >
                           MCP Tools
                         </SidebarMenuButton>,

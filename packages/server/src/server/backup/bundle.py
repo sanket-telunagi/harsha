@@ -85,6 +85,7 @@ _VALID_USER_STATUS = frozenset({"active", "disabled", "suspended"})
 SCOPE_TABLES: dict[str, tuple[str, ...]] = {
     "rbac": (
         "platform_settings",
+        "smtp_settings",
         "users",
         "password_credentials",
         "totp_credentials",

@@ -1819,9 +1819,12 @@ class TunnelService:
             ]
 
         emails = await self.writer.execute_write(write)
-        if self.settings.mail and emails:
+        from server.admin.mail_settings import resolve_mail_settings_from_disk
+
+        resolved_mail = resolve_mail_settings_from_disk(self.settings)
+        if resolved_mail and resolved_mail.host and emails:
             send_tunnel_access_request_email(
-                self.settings.mail,
+                resolved_mail,
                 emails,
                 target_name=target.name,
                 environment=target.environment,
@@ -2043,9 +2046,12 @@ class TunnelService:
             )
 
         await self.writer.execute_write(write)
-        if self.settings.mail:
+        from server.admin.mail_settings import resolve_mail_settings_from_disk
+
+        resolved_mail = resolve_mail_settings_from_disk(self.settings)
+        if resolved_mail and resolved_mail.host:
             send_tunnel_access_decision_email(
-                self.settings.mail,
+                resolved_mail,
                 row["user_email"],
                 target_name=row["target_name"],
                 approved=data.action == "approve",

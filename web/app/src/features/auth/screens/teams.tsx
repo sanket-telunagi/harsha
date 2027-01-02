@@ -861,10 +861,7 @@ export function WorkspaceScreen() {
           {isPlatformAdmin ? (
             <TextAction
               onPress={() => {
-                void navigate({
-                  to: "/admin",
-                  search: teamIdFromSearch ? { team: teamIdFromSearch } : {},
-                });
+                void navigate({ to: "/admin" });
               }}
             >
               Platform administration →

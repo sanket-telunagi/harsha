@@ -256,9 +256,12 @@ class AuthService:
         installation_epoch = (
             str(inst[0]) if inst is not None else "uninitialized"
         )
+        from server.admin.mail_settings import resolve_mail_settings
+
+        resolved_mail, _ = resolve_mail_settings(db_conn, self.settings)
         pw_reset_mode: Literal["email", "administrator"] = (
             "email"
-            if (self.settings.mail and self.settings.mail.host)
+            if (resolved_mail and resolved_mail.host)
             else "administrator"
         )
 
@@ -1324,9 +1327,12 @@ class AuthService:
                 client_ip=client_ip,
             )
 
-            if self.settings.mail and self.settings.mail.host:
+            from server.admin.mail_settings import resolve_mail_settings
+
+            resolved_mail, _ = resolve_mail_settings(conn, self.settings)
+            if resolved_mail and resolved_mail.host:
                 link = f"{self.settings.origin}/reset-password/new#token={raw_token}"
-                send_password_reset_email(self.settings.mail, user["email"], link)
+                send_password_reset_email(resolved_mail, user["email"], link)
 
         await self.writer.execute_write(_write)
 
@@ -2232,7 +2238,10 @@ class AuthService:
             )
 
             # Send email notification to team owners if mail delivery is configured
-            if self.settings.mail:
+            from server.admin.mail_settings import resolve_mail_settings
+
+            resolved_mail, _ = resolve_mail_settings(conn, self.settings)
+            if resolved_mail and resolved_mail.host:
                 cursor.execute(
                     """
                     SELECT u.email FROM users u
@@ -2253,7 +2262,7 @@ class AuthService:
 
                 workspace_url = f"{self.settings.origin}/workspace?team={team_id}"
                 send_join_request_notification_email(
-                    self.settings.mail,
+                    resolved_mail,
                     owner_emails,
                     team["name"],
                     actor.full_name,

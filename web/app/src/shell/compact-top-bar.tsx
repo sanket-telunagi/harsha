@@ -284,9 +284,7 @@ export function CompactTopBar({
               </DropdownMenuItem>
             )}
             {userRole === "admin" && (
-              <DropdownMenuItem
-                onClick={() => void navigate({ to: "/admin", search: { tab: "mcp" } })}
-              >
+              <DropdownMenuItem onClick={() => void navigate({ to: "/admin/mcp" })}>
                 <Terminal className="mr-8 size-14 text-secondary" />
                 <span>MCP Tools</span>
               </DropdownMenuItem>

@@ -33,6 +33,12 @@ if TYPE_CHECKING:
 CancelHook = Callable[[], Awaitable[None]]
 
 
+def _resolve_mcp_mail(settings: Any) -> MailSettings | None:
+    from server.admin.mail_settings import resolve_mail_settings_from_disk
+
+    return resolve_mail_settings_from_disk(settings)
+
+
 def _service[T](state: Any, name: str, kind: type[T]) -> T | None:
     value = getattr(state, name, None)
     return value if isinstance(value, kind) else None
@@ -99,7 +105,7 @@ class ToolContext:
             kafka=getattr(state, "kafka", None),
             downloads=getattr(state, "downloads", None),
             custom_tools=getattr(state, "custom_tools", None),
-            mail_settings=getattr(getattr(state, "settings", None), "mail", None),
+            mail_settings=_resolve_mcp_mail(getattr(state, "settings", None)),
         )
 
     def require_custom_tools(self) -> Any:

@@ -210,3 +210,39 @@ def send_html_email(
             server.send_message(msg)
 
     return len(messages)
+
+
+def send_test_email(
+    mail_settings: MailSettings,
+    to_email: str,
+    *,
+    requested_by: str = "admin",
+) -> tuple[bool, str]:
+    """Synchronously send a diagnostic test email and return (ok, message)."""
+    recipient = to_email.strip()
+    if not recipient or "@" not in recipient or any(ch in recipient for ch in "\r\n\0"):
+        return False, "Enter a valid recipient email address."
+    if not mail_settings.host:
+        return False, "SMTP host is not configured."
+    try:
+        send_html_email(
+            mail_settings,
+            [recipient],
+            subject="Tester Admin — SMTP test message",
+            html_body=(
+                "<div style='font-family:sans-serif;font-size:14px;color:#18181b'>"
+                "<p><strong>SMTP test succeeded.</strong></p>"
+                f"<p>Sent via <code>{mail_settings.host}:{mail_settings.port}</code> "
+                f"(TLS: {'on' if mail_settings.tls else 'off'}) by {requested_by}.</p>"
+                "</div>"
+            ),
+            text_body=(
+                f"SMTP test succeeded.\nSent via {mail_settings.host}:{mail_settings.port} "
+                f"(TLS: {'on' if mail_settings.tls else 'off'}) by {requested_by}."
+            ),
+        )
+        return True, f"Test email delivered to {recipient} via {mail_settings.host}:{mail_settings.port}."
+    except Exception as exc:
+        logger.warning("SMTP test email failed: %s", exc)
+        return False, f"SMTP error: {exc}"
+

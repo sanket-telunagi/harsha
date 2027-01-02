@@ -15,6 +15,8 @@ from litestar.middleware.base import ASGIMiddleware
 from litestar.static_files import create_static_files_router
 from litestar.types import ASGIApp, Receive, Scope, Send
 
+from server.admin import admin_handlers
+from server.admin.log_store import RequestLogStore, load_log_settings
 from server.ai.routes import ai_handlers
 from server.ai.service import AIService
 from server.ai.vault import AIKeyVault
@@ -161,6 +163,57 @@ def ready(request: Request) -> Response[dict[str, str | int]]:
 
 _LAST_USED_THROTTLE_MS = 5 * 60 * 1000
 _token_last_used_cache: dict[str, int] = {}
+
+
+class RequestLogMiddleware(ASGIMiddleware):
+    scopes = (ScopeType.HTTP,)
+
+    async def handle(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        next_app: ASGIApp,
+    ) -> None:
+        path = scope.get("path", "")
+        app: Litestar = scope["app"]
+        log_store: RequestLogStore | None = getattr(app.state, "log_store", None)
+        if log_store is None or log_store.should_skip(path):
+            await next_app(scope, receive, send)
+            return
+
+        start = time.perf_counter()
+        status_code = 500
+
+        async def _send(message: Any) -> None:
+            nonlocal status_code
+            if message.get("type") == "http.response.start":
+                status_code = int(message.get("status", 500))
+            await send(message)
+
+        try:
+            await next_app(scope, receive, _send)
+        finally:
+            duration_ms = (time.perf_counter() - start) * 1000.0
+            state = scope.get("state") or {}
+            actor = state.get("actor")
+            headers = dict(scope.get("headers") or [])
+            ua_raw = headers.get(b"user-agent")
+            client = scope.get("client")
+            raw_query = (scope.get("query_string") or b"").decode("latin1")
+            log_store.record(
+                request_id=str(state.get("request_id", "")),
+                method=str(scope.get("method", "GET")),
+                path=path,
+                raw_query=raw_query,
+                status=status_code,
+                duration_ms=duration_ms,
+                user_id=actor.user_id if isinstance(actor, Actor) else None,
+                team_id=actor.team_id if isinstance(actor, Actor) else None,
+                credential=actor.credential if isinstance(actor, Actor) else None,
+                client_ip=client[0] if client else None,
+                user_agent=ua_raw.decode("latin1") if ua_raw else None,
+            )
 
 
 class RequestIdAndAuthMiddleware(ASGIMiddleware):
@@ -822,6 +875,15 @@ async def on_startup(app: Litestar) -> None:
         api_url_getter=lambda: api_base_url,
     )
     app.state.scheduler = scheduler
+    app.state.started_at_ms = int(time.time() * 1000)
+    log_store = RequestLogStore()
+    try:
+        with borrow_read_connection(get_db_path()) as lconn:
+            log_store.update_settings(load_log_settings(lconn))
+    except Exception:
+        pass
+    app.state.log_store = log_store
+    await log_store.start()
     app.state.is_shutting_down = False
     app.state.is_ready = True
     await scheduler.start()
@@ -896,6 +958,9 @@ async def on_shutdown(app: Litestar) -> None:
     writer = getattr(app.state, "db_writer", None)
     if isinstance(writer, DatabaseWriter):
         await writer.stop()
+    log_store = getattr(app.state, "log_store", None)
+    if isinstance(log_store, RequestLogStore):
+        await log_store.stop()
     mcp_sessions = getattr(app.state, "mcp_sessions", None)
     if isinstance(mcp_sessions, McpSessionStore):
         mcp_sessions.clear()
@@ -931,6 +996,7 @@ def create_app() -> Litestar:
         ready,
         *mcp_handlers,
         *auth_handlers,
+        *admin_handlers,
         *backup_handlers,
         *capability_handlers,
         *workbook_handlers,
@@ -973,6 +1039,7 @@ def create_app() -> Litestar:
             SandboxWorkerCspMiddleware(),
             StaticCacheControlMiddleware(),
             RequestIdAndAuthMiddleware(),
+            RequestLogMiddleware(),
             ModuleCapabilityMiddleware(),
         ],
         exception_handlers={
