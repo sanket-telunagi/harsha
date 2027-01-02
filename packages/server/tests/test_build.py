@@ -166,3 +166,71 @@ def test_build_clean_removes_out_dir(tmp_path: Path) -> None:
 
     # Running again when nothing exists is a clean no-op
     assert run_build(out_dir=target, clean=True) == 0
+
+
+def test_archive_release_manifest_preserves_original_on_drift(tmp_path: Path) -> None:
+    from server.build import _archive_release_manifest
+    from server.update.manifest import ReleaseManifest
+
+    m1 = ReleaseManifest(
+        version="0.2.6+1b07c7d",
+        base_version="0.2.6",
+        git_sha="1b07c7d",
+        build_seq=88,
+        created_at="2027-01-02T16:25:00Z",
+        platform="windows-x86_64",
+        python_abi="cp312-win_amd64",
+        runtime_hash="b3:aaa",
+        frontend={"assets/old.js": {"blake3": "b3:111", "size": 10}},
+    )
+    m2_same = ReleaseManifest(
+        version="0.2.6+1b07c7d",
+        base_version="0.2.6",
+        git_sha="1b07c7d",
+        build_seq=88,
+        created_at="2027-01-02T16:30:00Z",
+        platform="windows-x86_64",
+        python_abi="cp312-win_amd64",
+        runtime_hash="b3:aaa",
+        frontend={"assets/old.js": {"blake3": "b3:111", "size": 10}},
+    )
+    m3_drifted = ReleaseManifest(
+        version="0.2.6+1b07c7d",
+        base_version="0.2.6",
+        git_sha="1b07c7d",
+        build_seq=88,
+        created_at="2027-01-02T16:47:00Z",
+        platform="windows-x86_64",
+        python_abi="cp312-win_amd64",
+        runtime_hash="b3:aaa",
+        frontend={"assets/new.js": {"blake3": "b3:222", "size": 20}},
+    )
+
+    p1 = _archive_release_manifest(tmp_path, m1)
+    assert p1.name == "manifest-0.2.6+1b07c7d.json"
+
+    # Same inventory keeps the canonical path untouched
+    p2 = _archive_release_manifest(tmp_path, m2_same)
+    assert p2 == p1
+
+    # Different inventory MUST NOT overwrite the canonical shipped manifest
+    p3 = _archive_release_manifest(tmp_path, m3_drifted)
+    assert p3 != p1
+    assert ".alt-" in p3.name
+    assert ReleaseManifest.from_bytes(p1.read_bytes()).frontend == m1.frontend
+    assert ReleaseManifest.from_bytes(p3.read_bytes()).frontend == m3_drifted.frontend
+
+
+def test_verify_frontend_asset_refs_detects_missing(tmp_path: Path) -> None:
+    from server.update.manifest import verify_frontend_asset_refs
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "ok.js").write_text("export {};", encoding="utf-8")
+    (tmp_path / "index.html").write_text(
+        '<script type="module" src="/assets/ok.js"></script>'
+        '<link rel="modulepreload" href="/assets/missing.js?v=1">',
+        encoding="utf-8",
+    )
+    total, missing = verify_frontend_asset_refs(tmp_path)
+    assert total == 2
+    assert missing == ["assets/missing.js"]

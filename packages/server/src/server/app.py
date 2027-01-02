@@ -987,27 +987,9 @@ async def on_shutdown(app: Litestar) -> None:
 
 
 def _resolve_static_dir() -> Path | None:
-    override = os.environ.get("TESTER_STATIC_DIR")
-    if override:
-        path = Path(override)
-        if path.is_dir() and (path / "index.html").is_file():
-            return path
-    from server.paths import get_bundle_dir
+    from server.paths import resolve_static_dir
 
-    bundle_dist = get_bundle_dir() / "web" / "app" / "dist"
-    if bundle_dist.is_dir() and (bundle_dist / "index.html").is_file():
-        return bundle_dist
-    repo_root = Path(__file__).resolve().parents[4]
-    repo_dist = repo_root / "web" / "app" / "dist"
-    if repo_dist.is_dir() and (repo_dist / "index.html").is_file():
-        return repo_dist
-    cwd_dist = Path.cwd() / "web" / "app" / "dist"
-    if cwd_dist.is_dir() and (cwd_dist / "index.html").is_file():
-        return cwd_dist
-    data_dist = get_data_dir() / "dist"
-    if data_dist.is_dir() and (data_dist / "index.html").is_file():
-        return data_dist
-    return None
+    return resolve_static_dir()
 
 
 def create_app() -> Litestar:

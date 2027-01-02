@@ -311,3 +311,26 @@ def get_user_plugin_data_dir(user_id: str) -> Path:
 
 def get_user_ide_preview_data_dir(user_id: str) -> Path:
     return get_user_root_dir(user_id) / "ide_preview_data"
+
+
+def resolve_static_dir() -> Path | None:
+    """Locate the built frontend `dist/` directory without importing the Litestar app."""
+    override = os.environ.get("TESTER_STATIC_DIR")
+    if override:
+        path = Path(override)
+        if path.is_dir() and (path / "index.html").is_file():
+            return path
+    bundle_dist = get_bundle_dir() / "web" / "app" / "dist"
+    if bundle_dist.is_dir() and (bundle_dist / "index.html").is_file():
+        return bundle_dist
+    repo_root = Path(__file__).resolve().parents[4]
+    repo_dist = repo_root / "web" / "app" / "dist"
+    if repo_dist.is_dir() and (repo_dist / "index.html").is_file():
+        return repo_dist
+    cwd_dist = Path.cwd() / "web" / "app" / "dist"
+    if cwd_dist.is_dir() and (cwd_dist / "index.html").is_file():
+        return cwd_dist
+    data_dist = get_data_dir() / "dist"
+    if data_dist.is_dir() and (data_dist / "index.html").is_file():
+        return data_dist
+    return None

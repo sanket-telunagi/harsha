@@ -9,6 +9,27 @@ from server.database.connection import open_connection
 from server.database.migrate import inspect_migrations
 
 
+def _unwrap_rich(text: str) -> str:
+    """Rejoin Rich table-wrapped cells so substring assertions ignore 80-col border wraps."""
+    lines = []
+    for raw in text.splitlines():
+        if "│" in raw:
+            parts = raw.split("│")
+            if len(parts) >= 4:
+                lines.append(parts[-2].strip())
+                continue
+        lines.append(raw.strip())
+    joined = "".join(lines)
+    # Also allow checks where Rich wrapped on whitespace inside a cell (dropping the space).
+    return joined
+
+
+def _norm_ws(text: str) -> str:
+    import re
+
+    return re.sub(r"\s+", "", _unwrap_rich(text))
+
+
 def test_doctor_is_read_only_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -133,10 +154,10 @@ def test_get_data_dir_and_doctor_read_install_manifest(
 
     assert paths.get_data_dir() == custom_data
     assert cli.doctor() == 0
-    out = capsys.readouterr().out
+    out = _norm_ws(capsys.readouterr().out)
     assert str(custom_data) in out
-    assert f"Loaded from {custom_key}" in out
-    assert "global OS keyring" not in out
+    assert f"Loadedfrom{custom_key}" in out
+    assert "globalOSkeyring" not in out
 
 
 def test_setup_cmd_uses_install_manifest_and_token_redeems_in_same_db(
@@ -193,7 +214,7 @@ def test_setup_cmd_uses_install_manifest_and_token_redeems_in_same_db(
     monkeypatch.setattr(paths.sys, "frozen", False, raising=False)
 
     assert cli.doctor() == 0
-    doc_out = capsys.readouterr().out
+    doc_out = _unwrap_rich(capsys.readouterr().out)
     assert str(custom_data / "tester.toml") in doc_out
     assert "http://localhost:9191" in doc_out
     assert str(install_root / "install-manifest.json") in doc_out
@@ -281,3 +302,32 @@ def test_manifest_and_toml_tolerate_powershell_utf8_bom(
     assert str(custom_data) in out
     assert str(custom_data / "tester.sqlite3") in out
     assert "http://127.0.0.1:9292/setup" in out
+
+
+def test_doctor_verbose_lists_every_missing_asset_and_timings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = tmp_path / "data"
+    key_file = tmp_path / "data.key"
+    dist_dir = tmp_path / "dist"
+    (dist_dir / "assets").mkdir(parents=True)
+    missing_names = [f"chunk-{i:02d}.js" for i in range(6)]
+    tags = "\n".join(f'<script type="module" src="/assets/{n}"></script>' for n in missing_names)
+    (dist_dir / "index.html").write_text(f"<html><head>{tags}</head></html>", encoding="utf-8")
+
+    monkeypatch.setenv("TESTER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("TESTER_DATA_KEY_FILE", str(key_file))
+    monkeypatch.setenv("TESTER_STATIC_DIR", str(dist_dir))
+
+    # Non-verbose mode truncates preview
+    assert cli.doctor() == 1
+    out_compact = capsys.readouterr().out
+    assert "(+3 more)" in out_compact
+
+    # Verbose mode prints every single missing asset and timing column
+    assert cli.doctor(verbose=True) == 1
+    out_verbose = _unwrap_rich(capsys.readouterr().out)
+    for name in missing_names:
+        assert name in out_verbose
+    assert "Detailed Errors" in out_verbose or "Missing assets (6/6)" in out_verbose
+    assert "ms" in out_verbose

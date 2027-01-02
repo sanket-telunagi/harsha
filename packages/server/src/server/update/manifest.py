@@ -52,6 +52,37 @@ def blake3_file(path: Path) -> str:
     return "b3:" + hasher.hexdigest()
 
 
+_HTML_ASSET_REF_RE = re.compile(
+    r"""(?:src|href)\s*=\s*["'](/assets/[^"'?#]+)(?:[?#][^"']*)?["']""",
+    re.IGNORECASE,
+)
+
+
+def extract_html_asset_refs(html_text: str) -> list[str]:
+    """Return sorted unique relative `/assets/...` paths referenced by `index.html`."""
+    refs: set[str] = set()
+    for raw in _HTML_ASSET_REF_RE.findall(html_text):
+        cleaned = raw.lstrip("/").replace("\\", "/")
+        if cleaned:
+            refs.add(cleaned)
+    return sorted(refs)
+
+
+def verify_frontend_asset_refs(dist_dir: Path) -> tuple[int, list[str]]:
+    """Verify every `/assets/*` referenced by `dist_dir/index.html` exists on disk.
+
+    Returns `(total_refs, missing_rel_paths)`. Raises nothing if `index.html` is absent
+    (returns `(0, ["index.html"])`).
+    """
+    index_html = dist_dir / "index.html"
+    if not index_html.is_file():
+        return 0, ["index.html"]
+    html_text = index_html.read_text(encoding="utf-8", errors="ignore")
+    refs = extract_html_asset_refs(html_text)
+    missing = [ref for ref in refs if not (dist_dir / ref).is_file()]
+    return len(refs), missing
+
+
 def _hash_one_file(item: tuple[Path, str]) -> tuple[str, str, int]:
     fp, rel = item
     return rel, blake3_file(fp), fp.stat().st_size

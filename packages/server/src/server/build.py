@@ -2407,11 +2407,45 @@ def _load_last_manifests(base_out: Path) -> tuple[Path | None, Path | None]:
 
 
 def _archive_release_manifest(base_out: Path, rel_manifest: Any) -> Path:
-    """Persist every built manifest under target/release/manifests/ by version+SHA."""
+    """Persist every built manifest under target/release/manifests/ by version+SHA.
+
+    Never silently overwrites an existing canonical manifest whose file inventory
+    differs: overwriting a shipped commit's manifest caused subsequent delta
+    patches to omit assets that were never actually sent to deployed servers.
+    """
+    from server.update.manifest import blake3_bytes
+
     archive_dir = base_out / "manifests"
     archive_dir.mkdir(parents=True, exist_ok=True)
+    new_bytes = rel_manifest.to_bytes()
     archive_path = archive_dir / f"manifest-{rel_manifest.version}.json"
-    archive_path.write_bytes(rel_manifest.to_bytes())
+    if archive_path.is_file():
+        existing_bytes = archive_path.read_bytes()
+        if existing_bytes == new_bytes:
+            return archive_path
+        try:
+            import json
+
+            old_data = json.loads(existing_bytes.decode("utf-8"))
+            new_data = json.loads(new_bytes.decode("utf-8"))
+            layers = ("frontend", "backend", "tools", "plugin_templates", "migrations")
+            same_inventory = all(
+                old_data.get(layer) == new_data.get(layer) for layer in layers
+            ) and old_data.get("launcher_blake3") == new_data.get("launcher_blake3")
+            if same_inventory:
+                return archive_path
+        except Exception:
+            pass
+        short_digest = blake3_bytes(new_bytes).removeprefix("b3:")[:8]
+        alt_path = archive_dir / f"manifest-{rel_manifest.version}.alt-{short_digest}.json"
+        alt_path.write_bytes(new_bytes)
+        print(
+            f"[WARN] Canonical manifest {archive_path.name} already exists with a different "
+            f"file inventory! Preserving original so prior patches stay accurate; "
+            f"saved this snapshot to {alt_path.name}. Commit changes or use --cumulative."
+        )
+        return alt_path
+    archive_path.write_bytes(new_bytes)
     return archive_path
 
 

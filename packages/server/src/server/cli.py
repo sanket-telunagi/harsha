@@ -185,12 +185,23 @@ def serve(
     ).serve()
 
 
-def doctor(*, init: bool = False) -> int:
+def doctor(*, init: bool = False, verbose: bool = False) -> int:
+    import concurrent.futures
+    import json
+    import platform
+    import re as _re
+    import shutil
+    import traceback
+    import urllib.error
+    import urllib.request
+
     import apsw
 
+    from server.cli_ui import console, render_banner, render_doctor_table
     from server.config import load_settings
     from server.database.connection import open_connection
     from server.database.migrate import inspect_migrations, run_migrations
+    from server.format import format_bytes
     from server.paths import (
         _portable_app_dir,
         find_install_manifest_path,
@@ -202,33 +213,33 @@ def doctor(*, init: bool = False) -> int:
         get_plugin_data_dir,
         get_plugins_dir,
         read_install_manifest,
+        resolve_static_dir,
     )
     from server.security.keys import get_or_create_data_key, inspect_data_key
+    from server.update.manifest import extract_html_asset_refs
+    from server.version import get_release_identity
 
+    t_start = time.perf_counter()
+    ident = get_release_identity()
     manifest = read_install_manifest()
     manifest_path = find_install_manifest_path()
     data_dir = get_data_dir()
     db_path = get_db_path()
     config_path = get_config_path()
+    logs_db = data_dir / "logs.sqlite3"
+    backups_dir = data_dir / "backups"
 
-    import platform
-    import shutil
-
-    from server.cli_ui import console, render_banner, render_doctor_table
-    from server.format import format_bytes
-    from server.version import get_release_identity
-
-    ident = get_release_identity()
     render_banner(
         title="Harsha Doctor",
         version=ident.version,
         git_sha=ident.git_sha,
         build_seq=ident.build_seq,
-        subtitle=f"Python {sys.version.split()[0]} | {platform.system()} {platform.release()} ({platform.machine()}) | {sys.executable}",
+        subtitle=(
+            f"Python {sys.version.split()[0]} | "
+            f"{platform.system()} {platform.release()} ({platform.machine()}) | "
+            f"{sys.executable}"
+        ),
     )
-    checks: list[tuple[str, str, str, str]] = []
-    warnings: list[str] = []
-    telemetry: list[tuple[str, str]] = []
 
     # Auto-resolve key file from install-manifest.json or <data_dir>/data-key when env isn't set.
     prev_key_env = os.environ.get("TESTER_DATA_KEY_FILE")
@@ -246,183 +257,476 @@ def doctor(*, init: bool = False) -> int:
         if resolved_key_file is not None:
             os.environ["TESTER_DATA_KEY_FILE"] = str(resolved_key_file)
 
-    checks.append(("Data directory", "ok" if data_dir.exists() else "missing", str(data_dir), ""))
-    checks.append(("Database path", "ok" if db_path.exists() else "missing", str(db_path), ""))
-    checks.append(("Config file", "ok" if config_path.is_file() else "info", str(config_path), ""))
-    logs_db = data_dir / "logs.sqlite3"
-    checks.append((
-        "Request logs",
-        "ok" if logs_db.is_file() else "info",
-        f"{logs_db} ({logs_db.stat().st_size:,} bytes)" if logs_db.is_file() else f"{logs_db} (not created yet)",
-        "",
-    ))
-    backups_dir = data_dir / "backups"
-    snap_count = len(list(backups_dir.glob("tester-*.sqlite3"))) if backups_dir.is_dir() else 0
-    checks.append(("Snapshots", "ok" if snap_count > 0 else "info", f"{backups_dir} ({snap_count} snapshot(s))", ""))
-    if snap_count == 0:
-        warnings.append("No local SQLite snapshots found yet.")
-    if manifest is not None:
-        manifest_label = str(manifest_path) if manifest_path is not None else "manifest detected"
-        print(f"Install mode:   {manifest.get('mode', 'unknown')} (manifest: {manifest_label})")
-        if manifest.get("install_dir"):
-            print(f"Install dir:    {manifest['install_dir']}")
+    # Parse config early so the live HTTP probe can run concurrently with DB/asset checks.
+    cfg_host = "127.0.0.1"
+    cfg_port = 8787
+    cfg_row: tuple[str, str, str, str] | None = None
+    cfg_err_detail: list[str] = []
     if config_path.is_file():
         try:
             cfg = load_settings(config_path)
-            print(f"Listen config:  {cfg.host}:{cfg.port} (origin: {cfg.origin})")
-            if cfg.allowed_origins:
-                print(f"Allowed origin: {', '.join(cfg.allowed_origins)}")
+            cfg_host = cfg.host or "127.0.0.1"
+            cfg_port = cfg.port or 8787
+            extra_origins = (
+                f" | allowed: {', '.join(cfg.allowed_origins)}"
+                if cfg.allowed_origins
+                else ""
+            )
+            cfg_row = (
+                "Config file",
+                "ok",
+                f"{config_path} | {cfg.host}:{cfg.port} (origin: {cfg.origin}){extra_origins}",
+                "",
+            )
         except Exception as exc:
-            print(f"Listen config:  Error reading {config_path}: {exc}")
-    print(
-        f"Internal libs:  {get_internal_lib_dir()} (exists: {get_internal_lib_dir().exists()})"
-    )
-    print(f"Plugins (ext):  {get_plugins_dir()} (exists: {get_plugins_dir().exists()})")
-    print(
-        f"External libs:  {get_external_lib_dir()} (exists: {get_external_lib_dir().exists()})"
-    )
-    print(
-        f"Plugin data:    {get_plugin_data_dir()} (exists: {get_plugin_data_dir().exists()})"
-    )
+            cfg_row = (
+                "Config file",
+                "error",
+                f"Error reading {config_path}: {exc}",
+                "Fix TOML syntax or regenerate config.",
+            )
+            if verbose:
+                cfg_err_detail.append(traceback.format_exc().strip())
+    else:
+        cfg_row = ("Config file", "info", str(config_path), "")
+    if manifest and isinstance(manifest.get("port"), int) and not config_path.is_file():
+        cfg_port = int(manifest["port"])
 
-    if (
-        _portable_app_dir() is not None
-        and not os.environ.get("TESTER_DATA_KEY_FILE")
-        and not os.environ.get("HARSHA_DATA_KEY_FILE")
-    ):
-        print(
-            "Warning:        Portable runtime detected without TESTER_DATA_KEY_FILE; "
-            "key is shared via the global OS keyring."
-        )
+    def _run_timed(fn):
+        t0 = time.perf_counter()
+        result = fn()
+        return result, (time.perf_counter() - t0) * 1000.0
 
-    healthy = True
-    try:
+    def _check_paths():
+        rows: list[tuple[str, str, str, str]] = [
+            ("Data directory", "ok" if data_dir.exists() else "missing", str(data_dir), ""),
+            ("Database path", "ok" if db_path.exists() else "missing", str(db_path), ""),
+            cfg_row,
+        ]
+        if manifest is not None:
+            manifest_label = str(manifest_path) if manifest_path is not None else "manifest detected"
+            install_info = f"mode={manifest.get('mode', 'unknown')} | manifest: {manifest_label}"
+            if manifest.get("install_dir"):
+                install_info += f" | dir: {manifest['install_dir']}"
+            rows.append(("Install mode", "ok", install_info, ""))
+            install_dir_raw = manifest.get("install_dir")
+            if isinstance(install_dir_raw, str) and install_dir_raw.strip():
+                rs_path = Path(install_dir_raw) / "release-state.json"
+                if rs_path.is_file():
+                    try:
+                        rs = json.loads(rs_path.read_text(encoding="utf-8-sig"))
+                        active = rs.get("active") or "none"
+                        lkg = rs.get("last_known_good") or "none"
+                        prev = rs.get("previous") or "none"
+                        pending_rel = rs.get("pending") or "none"
+                        res_label = rs.get("last_update_result") or "unknown"
+                        status = "warn" if rs.get("pending") else "ok"
+                        rows.append((
+                            "Release state",
+                            status,
+                            f"active={active} | lkg={lkg} | prev={prev} | pending={pending_rel} | last={res_label}",
+                            "Check update logs if a release is still pending." if rs.get("pending") else "",
+                        ))
+                    except Exception as exc:
+                        rows.append(("Release state", "warn", f"Unreadable {rs_path}: {exc}", ""))
+        if verbose:
+            for label, p in (
+                ("Internal libs", get_internal_lib_dir()),
+                ("Plugins (ext)", get_plugins_dir()),
+                ("External libs", get_external_lib_dir()),
+                ("Plugin data", get_plugin_data_dir()),
+            ):
+                rows.append((label, "ok" if p.exists() else "info", str(p), ""))
+        else:
+            lib_summary = (
+                f"internal={int(get_internal_lib_dir().exists())} | "
+                f"ext={int(get_plugins_dir().exists())} | "
+                f"external={int(get_external_lib_dir().exists())} | "
+                f"plugin_data={int(get_plugin_data_dir().exists())}"
+            )
+            rows.append(("Libraries", "ok", lib_summary, ""))
+        snap_count = len(list(backups_dir.glob("tester-*.sqlite3"))) if backups_dir.is_dir() else 0
+        warns: list[str] = []
+        if snap_count == 0:
+            warns.append("No local SQLite snapshots found yet.")
+        rows.append(("Snapshots", "ok" if snap_count > 0 else "info", f"{backups_dir} ({snap_count} snapshot(s))", ""))
+        return rows, warns, snap_count
+
+    def _check_key():
+        rows: list[tuple[str, str, str, str]] = []
+        warns: list[str] = []
+        errs: list[tuple[str, list[str]]] = []
+        ok = True
+        if (
+            _portable_app_dir() is not None
+            and not os.environ.get("TESTER_DATA_KEY_FILE")
+            and not os.environ.get("HARSHA_DATA_KEY_FILE")
+        ):
+            warns.append(
+                "Portable runtime detected without TESTER_DATA_KEY_FILE; "
+                "key is shared via the global OS keyring."
+            )
         try:
             if init:
                 key = get_or_create_data_key()
-                print(f"Data key:       Loaded/created successfully ({len(key)} bytes)")
+                rows.append(("Data key", "ok", f"Loaded/created successfully ({len(key)} bytes)", ""))
             else:
                 _, detail = inspect_data_key()
-                print(f"Data key:       {detail}")
+                rows.append(("Data key", "ok", detail, ""))
         except Exception as e:
-            print(f"Data key:       Error: {e}")
-            healthy = False
-    finally:
-        if prev_key_env is None and resolved_key_file is not None:
-            os.environ.pop("TESTER_DATA_KEY_FILE", None)
+            ok = False
+            rows.append(("Data key", "error", f"Error: {e}", "Verify TESTER_DATA_KEY_FILE or OS keyring access."))
+            if verbose:
+                errs.append(("Data key", [traceback.format_exc().strip()]))
+        return rows, warns, errs, ok
 
-    if init:
+    def _check_db():
+        rows: list[tuple[str, str, str, str]] = []
+        warns: list[str] = []
+        errs: list[tuple[str, list[str]]] = []
+        ok = True
+        if init:
+            conn = None
+            try:
+                conn = open_connection(db_path)
+                run_migrations(conn)
+                applied, pending = inspect_migrations(conn)
+                rows.append(("Database", "ok", "Connected, SQLite WAL active, migrations applied.", ""))
+                rows.append(("Migrations", "ok", f"{len(applied)}/{len(applied) + len(pending)} applied", ""))
+            except Exception as e:
+                ok = False
+                rows.append(("Database", "error", f"Error: {e}", ""))
+                if verbose:
+                    errs.append(("Database", [traceback.format_exc().strip()]))
+            finally:
+                if conn is not None:
+                    conn.close()
+        elif not db_path.exists():
+            rows.append((
+                "Database",
+                "info",
+                "Not initialized yet (run 'tester serve', 'tester setup', or 'tester doctor --init' to create it).",
+                "",
+            ))
+        else:
+            conn = None
+            try:
+                conn = apsw.Connection(str(db_path), flags=apsw.SQLITE_OPEN_READONLY)
+                cursor = conn.cursor()
+                mode_row = cursor.execute("PRAGMA journal_mode;").fetchone()
+                journal_mode = str(mode_row[0]).upper() if mode_row else "unknown"
+                check_row = cursor.execute("PRAGMA quick_check;").fetchone()
+                check_status = str(check_row[0]) if check_row else "unknown"
+                if check_status.lower() != "ok":
+                    ok = False
+                applied, pending = inspect_migrations(conn)
+                total = len(applied) + len(pending)
+                rows.append((
+                    "Database",
+                    "ok" if check_status.lower() == "ok" else "error",
+                    f"Readable | journal={journal_mode} | integrity={check_status} | migrations={len(applied)}/{total}",
+                    "" if check_status.lower() == "ok" else "Restore from a verified SQLite snapshot.",
+                ))
+                if pending:
+                    if verbose:
+                        detail_m = f"{len(applied)}/{total} applied | pending: {', '.join(pending)}"
+                    else:
+                        preview = ", ".join(pending[:5])
+                        suffix = f" (+{len(pending) - 5} more)" if len(pending) > 5 else ""
+                        detail_m = f"{len(applied)}/{total} applied | pending: {preview}{suffix}"
+                    rows.append(("Migrations", "warn", detail_m, "Run `harsha doctor --init` or restart server to apply."))
+                    warns.append(f"{len(pending)} pending database migration(s).")
+                    if verbose:
+                        errs.append(("Pending migrations", list(pending)))
+                else:
+                    rows.append(("Migrations", "ok", f"{len(applied)}/{total} applied", ""))
+                # Read-only SMTP configuration summary (Option B DB override vs env)
+                try:
+                    smtp_row = cursor.execute(
+                        "SELECT host, port, enabled FROM smtp_settings WHERE id = 1;"
+                    ).fetchone()
+                    if smtp_row and smtp_row[2]:
+                        rows.append(("SMTP config", "ok", f"DB override enabled | {smtp_row[0]}:{smtp_row[1]}", ""))
+                    elif os.environ.get("TESTER_SMTP_HOST") or os.environ.get("HARSHA_SMTP_HOST"):
+                        env_host = os.environ.get("HARSHA_SMTP_HOST") or os.environ.get("TESTER_SMTP_HOST")
+                        rows.append(("SMTP config", "ok", f"Environment | {env_host}", ""))
+                    else:
+                        rows.append(("SMTP config", "info", "Not configured (dev console / disabled)", ""))
+                except Exception:
+                    pass
+            except Exception as e:
+                ok = False
+                rows.append(("Database", "error", str(e), ""))
+                if verbose:
+                    errs.append(("Database", [traceback.format_exc().strip()]))
+            finally:
+                if conn is not None:
+                    conn.close()
+        return rows, warns, errs, ok
+
+    def _check_logs_db():
+        if not logs_db.is_file():
+            return ("Request logs", "info", f"{logs_db} (not created yet)", ""), None
+        sz = logs_db.stat().st_size
+        detail = f"{logs_db} ({format_bytes(sz)})"
         conn = None
         try:
-            conn = open_connection(db_path)
-            run_migrations(conn)
-            print("Database:       Connected, SQLite WAL active, migrations applied.")
-        except Exception as e:
-            print(f"Database:       Error: {e}")
-            healthy = False
+            conn = apsw.Connection(str(logs_db), flags=apsw.SQLITE_OPEN_READONLY)
+            cur = conn.cursor()
+            row = cur.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='request_logs';"
+            ).fetchone()
+            if row and row[0]:
+                # Approximate count quickly via MAX(rowid) when table exists
+                max_row = cur.execute("SELECT COALESCE(MAX(rowid), 0) FROM request_logs;").fetchone()
+                if max_row is not None:
+                    detail += f" | ~{int(max_row[0]):,} row(s)"
+            return ("Request logs", "ok", detail, ""), None
+        except Exception as exc:
+            return ("Request logs", "warn", f"{detail} | unreadable: {exc}", ""), f"logs.sqlite3 unreadable: {exc}"
         finally:
             if conn is not None:
                 conn.close()
-    elif not db_path.exists():
-        print(
-            "Database:       Not initialized yet (run 'tester serve', 'tester setup', "
-            "or 'tester doctor --init' to create it)."
-        )
-    else:
-        conn = None
-        try:
-            conn = apsw.Connection(str(db_path), flags=apsw.SQLITE_OPEN_READONLY)
-            cursor = conn.cursor()
-            mode_row = cursor.execute("PRAGMA journal_mode;").fetchone()
-            journal_mode = str(mode_row[0]).upper() if mode_row else "unknown"
-            check_row = cursor.execute("PRAGMA quick_check;").fetchone()
-            check_status = str(check_row[0]) if check_row else "unknown"
-            if check_status.lower() != "ok":
-                healthy = False
-            applied, pending = inspect_migrations(conn)
-            total = len(applied) + len(pending)
-            print(
-                f"Database:       Readable, journal={journal_mode}, "
-                f"integrity={check_status}, migrations={len(applied)}/{total}"
-            )
-            if pending:
-                preview = ", ".join(pending[:5])
-                suffix = f" (+{len(pending) - 5} more)" if len(pending) > 5 else ""
-                checks.append(("Migrations", "warn", f"{len(applied)}/{total} applied | pending: {preview}{suffix}", ""))
-                warnings.append(f"{len(pending)} pending database migration(s).")
-            else:
-                checks.append(("Migrations", "ok", f"{len(applied)}/{total} applied", ""))
-        except Exception as e:
-            checks.append(("Database", "error", str(e), ""))
-            healthy = False
-        finally:
-            if conn is not None:
-                conn.close()
 
-    # Static frontend assets integrity check (catches mismatched index.html vs dist/assets/)
-    from server.app import _resolve_static_dir
-
-    static_dir = _resolve_static_dir()
-    if static_dir is None:
-        checks.append(("Static assets", "warn", "No built web/app/dist directory found", ""))
-    else:
-        import re as _re
-
+    def _check_static_assets():
+        rows: list[tuple[str, str, str, str]] = []
+        warns: list[str] = []
+        errs: list[tuple[str, list[str]]] = []
+        ok = True
+        static_dir = resolve_static_dir()
+        if static_dir is None:
+            rows.append(("Static assets", "warn", "No built web/app/dist directory found", "Run frontend build if serving the UI."))
+            return rows, warns, errs, ok
         index_html = static_dir / "index.html"
         if not index_html.is_file():
-            checks.append(("Static assets", "error", f"Missing index.html in {static_dir}", ""))
-            healthy = False
-        else:
-            html_text = index_html.read_text(encoding="utf-8", errors="ignore")
-            asset_refs = sorted(set(_re.findall(r'"(/assets/[^"]+)"', html_text)))
-            missing_assets = [
-                ref for ref in asset_refs if not (static_dir / ref.lstrip("/")).is_file()
-            ]
-            if missing_assets:
-                preview = ", ".join(missing_assets[:3])
-                extra = f" (+{len(missing_assets) - 3} more)" if len(missing_assets) > 3 else ""
-                checks.append((
-                    "Static assets",
-                    "error",
-                    f"{len(missing_assets)}/{len(asset_refs)} missing in {static_dir}: {preview}{extra}",
-                    "Rebuild full frontend (without --skip-frontend) or re-apply patch.",
-                ))
-                warnings.append(
-                    f"Missing frontend chunk(s) in {static_dir}: {preview}{extra}"
-                )
-                healthy = False
-            else:
-                checks.append((
-                    "Static assets",
-                    "ok",
-                    f"{len(asset_refs)}/{len(asset_refs)} chunks present in {static_dir}",
-                    "",
-                ))
+            ok = False
+            rows.append(("Static assets", "error", f"Missing index.html in {static_dir}", "Rebuild frontend or apply a --cumulative patch."))
+            return rows, warns, errs, ok
 
-    with console.status("[bold cyan]Collecting system & storage telemetry…[/]", spinner="dots"):
+        html_text = index_html.read_text(encoding="utf-8", errors="ignore")
+        asset_refs = extract_html_asset_refs(html_text)
+        missing_assets = [
+            ref for ref in asset_refs if not (static_dir / ref).is_file()
+        ]
+        # Build info SHA drift check
+        build_info_path = static_dir / ".build-info.json"
+        bi_suffix = ""
+        if build_info_path.is_file():
+            try:
+                bi = json.loads(build_info_path.read_text(encoding="utf-8"))
+                fe_sha = str(bi.get("git_sha") or "?")
+                bi_suffix = f" | build_sha={fe_sha}"
+                if fe_sha != "?" and ident.git_sha not in ("unknown", "") and fe_sha != ident.git_sha:
+                    warns.append(f"Frontend .build-info.json sha ({fe_sha}) differs from backend sha ({ident.git_sha}).")
+            except Exception:
+                pass
+
+        # In verbose mode, verify relative chunk imports across assets/ in parallel
+        # using a single os.listdir() set for O(1) existence checks (hides Windows AV latency).
+        broken_imports: list[str] = []
+        if verbose:
+            import_re = _re.compile(r"""(?:from|import)\s*\(?["'](\./[^"'?#]+\.(?:js|css))["']\)?""")
+            assets_dir = static_dir / "assets"
+            if assets_dir.is_dir():
+                existing_assets = set(os.listdir(assets_dir))
+                js_files = [
+                    assets_dir / name
+                    for name in sorted(existing_assets)
+                    if name.endswith(".js")
+                ]
+
+                def _scan_js(jf: Path) -> list[str]:
+                    try:
+                        text = jf.read_text(encoding="utf-8", errors="ignore")
+                    except OSError:
+                        return []
+                    hits: list[str] = []
+                    for imp in import_re.findall(text):
+                        rel_name = imp.removeprefix("./")
+                        if "/" in rel_name:
+                            if not (assets_dir / rel_name).is_file():
+                                hits.append(f"{jf.name} -> {imp}")
+                        elif rel_name not in existing_assets:
+                            hits.append(f"{jf.name} -> {imp}")
+                    return hits
+
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(16, max(4, (os.cpu_count() or 4) * 2))
+                ) as scan_pool:
+                    for hits in scan_pool.map(_scan_js, js_files, chunksize=8):
+                        broken_imports.extend(hits)
+
+        if missing_assets:
+            ok = False
+            if verbose:
+                summary_list = ", ".join(f"/{a}" for a in missing_assets)
+                detail_msg = (
+                    f"{len(missing_assets)}/{len(asset_refs)} missing in {static_dir}{bi_suffix}"
+                )
+                errs.append((
+                    f"Missing assets ({len(missing_assets)}/{len(asset_refs)})",
+                    [f"/{a}" for a in missing_assets],
+                ))
+                warns.append(f"Missing {len(missing_assets)} frontend chunk(s) in {static_dir}: {summary_list}")
+            else:
+                preview = ", ".join(f"/{a}" for a in missing_assets[:3])
+                extra = f" (+{len(missing_assets) - 3} more)" if len(missing_assets) > 3 else ""
+                detail_msg = f"{len(missing_assets)}/{len(asset_refs)} missing in {static_dir}{bi_suffix}: {preview}{extra}"
+                warns.append(f"Missing frontend chunk(s) in {static_dir}: {preview}{extra}")
+            rows.append((
+                "Static assets",
+                "error",
+                detail_msg,
+                "Apply a --cumulative .tpatch (recommended) or redeploy a full release build.",
+            ))
+        else:
+            rows.append((
+                "Static assets",
+                "ok",
+                f"{len(asset_refs)}/{len(asset_refs)} chunks present in {static_dir}{bi_suffix}",
+                "",
+            ))
+
+        if broken_imports:
+            ok = False
+            unique_broken = sorted(set(broken_imports))
+            rows.append((
+                "JS chunk imports",
+                "error",
+                f"{len(unique_broken)} unresolved relative import(s) in assets/",
+                "Apply a --cumulative .tpatch or rebuild the full frontend dist.",
+            ))
+            errs.append((f"Broken JS imports ({len(unique_broken)})", unique_broken))
+        elif verbose:
+            rows.append(("JS chunk imports", "ok", "All relative JS/CSS imports resolved", ""))
+        return rows, warns, errs, ok
+
+    def _check_live_http():
+        probe_host = "127.0.0.1" if cfg_host in ("0.0.0.0", "::", "", None) else cfg_host
+        if ":" in probe_host and not probe_host.startswith("["):
+            probe_host = f"[{probe_host}]"
+        if manifest and isinstance(manifest.get("ready_url"), str) and manifest["ready_url"].strip():
+            ready_url = manifest["ready_url"].strip()
+            base_url = ready_url.split("/api/", 1)[0].rstrip("/")
+        else:
+            base_url = f"http://{probe_host}:{cfg_port}"
+            ready_url = f"{base_url}/api/ready"
+        health_url = f"{base_url}/api/health"
+        parts: list[str] = []
+        reachable = False
+        for label, url in (("health", health_url), ("ready", ready_url)):
+            t0 = time.perf_counter()
+            try:
+                req = urllib.request.Request(url, method="GET")
+                with urllib.request.urlopen(req, timeout=0.6) as resp:
+                    ms = (time.perf_counter() - t0) * 1000.0
+                    parts.append(f"{label}={resp.status} ({ms:.0f} ms)")
+                    reachable = True
+            except urllib.error.HTTPError as exc:
+                ms = (time.perf_counter() - t0) * 1000.0
+                parts.append(f"{label}=HTTP {exc.code} ({ms:.0f} ms)")
+                reachable = True
+            except Exception as exc:
+                parts.append(f"{label}=offline ({type(exc).__name__})" if verbose else f"{label}=offline")
+        status = "ok" if reachable else "info"
+        return ("Live server", status, f"{base_url} | {' | '.join(parts)}", "")
+
+    def _collect_telemetry():
+        items: list[tuple[str, str]] = []
         try:
             usage = shutil.disk_usage(data_dir if data_dir.exists() else Path.cwd())
-            telemetry.append(("Disk free / total", f"{format_bytes(usage.free)} free / {format_bytes(usage.total)} total"))
+            items.append(("Disk free / total", f"{format_bytes(usage.free)} free / {format_bytes(usage.total)} total"))
         except OSError:
             pass
         try:
             import psutil  # type: ignore[import-untyped]
 
             vm = psutil.virtual_memory()
-            telemetry.append(("CPU cores / usage", f"{psutil.cpu_count(logical=True) or '?'} logical | {psutil.cpu_percent(interval=0.1):.1f}%"))
-            telemetry.append(("Memory used / total", f"{format_bytes(vm.used)} / {format_bytes(vm.total)} ({vm.percent:.1f}%)"))
-            telemetry.append(("Process RSS", format_bytes(psutil.Process(os.getpid()).memory_info().rss)))
+            items.append(("CPU cores / usage", f"{psutil.cpu_count(logical=True) or '?'} logical | {psutil.cpu_percent(interval=0.05):.1f}%"))
+            items.append(("Memory used / total", f"{format_bytes(vm.used)} / {format_bytes(vm.total)} ({vm.percent:.1f}%)"))
+            items.append(("Process RSS", format_bytes(psutil.Process(os.getpid()).memory_info().rss)))
         except Exception:
             pass
         db_bytes = db_path.stat().st_size if db_path.is_file() else 0
         wal_path = Path(f"{db_path}-wal")
         wal_bytes = wal_path.stat().st_size if wal_path.is_file() else 0
         logs_bytes = logs_db.stat().st_size if logs_db.is_file() else 0
-        telemetry.append(("Main SQLite DB", format_bytes(db_bytes)))
-        telemetry.append(("SQLite WAL", format_bytes(wal_bytes)))
-        telemetry.append(("Request Logs DB", format_bytes(logs_bytes)))
+        items.append(("Main SQLite DB", format_bytes(db_bytes)))
+        items.append(("SQLite WAL", format_bytes(wal_bytes)))
+        items.append(("Request Logs DB", format_bytes(logs_bytes)))
+        return items
 
-    render_doctor_table(checks, healthy=healthy, warnings=warnings, telemetry=telemetry)
+    checks: list[tuple[str, str, str, str]] = []
+    warnings: list[str] = []
+    error_details: list[tuple[str, list[str]]] = []
+    timings: dict[str, float] = {}
+    healthy = True
+
+    try:
+        with (
+            console.status("[bold cyan]Running parallel health & asset checks…[/]", spinner="dots"),
+            concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool,
+        ):
+            fut_paths = pool.submit(_run_timed, _check_paths)
+            fut_key = pool.submit(_run_timed, _check_key)
+            fut_db = pool.submit(_run_timed, _check_db)
+            fut_logs = pool.submit(_run_timed, _check_logs_db)
+            fut_assets = pool.submit(_run_timed, _check_static_assets)
+            fut_http = pool.submit(_run_timed, _check_live_http)
+            fut_tel = pool.submit(_run_timed, _collect_telemetry)
+
+            (p_rows, p_warns, _snap_count), p_ms = fut_paths.result()
+            (k_rows, k_warns, k_errs, k_ok), k_ms = fut_key.result()
+            (d_rows, d_warns, d_errs, d_ok), d_ms = fut_db.result()
+            (l_row, l_warn), l_ms = fut_logs.result()
+            (a_rows, a_warns, a_errs, a_ok), a_ms = fut_assets.result()
+            h_row, h_ms = fut_http.result()
+            telemetry, _t_ms = fut_tel.result()
+    finally:
+        if prev_key_env is None and resolved_key_file is not None:
+            os.environ.pop("TESTER_DATA_KEY_FILE", None)
+
+    for r in p_rows:
+        checks.append(r)
+        timings[r[0]] = p_ms
+    checks.append(l_row)
+    timings[l_row[0]] = l_ms
+    if l_warn:
+        warnings.append(l_warn)
+    for r in k_rows:
+        checks.append(r)
+        timings[r[0]] = k_ms
+    for r in d_rows:
+        checks.append(r)
+        timings[r[0]] = d_ms
+    for r in a_rows:
+        checks.append(r)
+        timings[r[0]] = a_ms
+    checks.append(h_row)
+    timings[h_row[0]] = h_ms
+
+    warnings.extend(p_warns)
+    warnings.extend(k_warns)
+    warnings.extend(d_warns)
+    warnings.extend(a_warns)
+    if cfg_err_detail:
+        error_details.append(("Config file", cfg_err_detail))
+    error_details.extend(k_errs)
+    error_details.extend(d_errs)
+    error_details.extend(a_errs)
+    healthy = k_ok and d_ok and a_ok
+
+    total_ms = (time.perf_counter() - t_start) * 1000.0
+    render_doctor_table(
+        checks,
+        healthy=healthy,
+        warnings=warnings,
+        telemetry=telemetry,
+        timings=timings,
+        total_ms=total_ms,
+        verbose=verbose,
+        error_details=error_details,
+    )
     return 0 if healthy else 1
 
 
@@ -940,6 +1244,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="Create the data directory, encryption key, database, and apply migrations",
     )
+    doctor_command.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Show all errors, every missing asset/migration, JS import checks, and per-check timings",
+    )
 
     setup_parser = commands.add_parser("setup", help="Generate single-use setup token")
     setup_parser.add_argument(
@@ -1252,7 +1563,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             reload=getattr(args, "reload", False),
         )
     elif args.command == "doctor":
-        raise SystemExit(doctor(init=getattr(args, "init", False)))
+        raise SystemExit(
+            doctor(
+                init=getattr(args, "init", False),
+                verbose=bool(getattr(args, "verbose", False)),
+            )
+        )
     elif args.command in ("commands", "hints"):
         raise SystemExit(commands_cmd(getattr(args, "topic", None)))
     elif args.command in ("reload", "restart"):

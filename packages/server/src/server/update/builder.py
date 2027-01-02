@@ -14,7 +14,7 @@ from typing import Any
 
 from server import __version__
 from server.format import format_bytes
-from server.update import EXIT_BAD_INPUT, EXIT_INCOMPATIBLE, UpdateError
+from server.update import EXIT_BAD_INPUT, EXIT_INCOMPATIBLE, EXIT_PREFLIGHT, UpdateError
 from server.update.logging_utils import UpdateLogger
 from server.update.manifest import (
     MANIFEST_FORMAT_VERSION,
@@ -22,11 +22,13 @@ from server.update.manifest import (
     blake3_file,
     compute_runtime_hash,
     current_python_abi,
+    extract_html_asset_refs,
     max_schema_version,
     normalize_relative_path,
     scan_migrations,
     scan_tree_blake3,
     validate_removed_path,
+    verify_frontend_asset_refs,
 )
 from server.update.signing import (
     DEFAULT_OFFLINE_EXPIRY_DAYS,
@@ -301,6 +303,18 @@ def create_patch(
         templates_root = app_dir / "plugin-templates"
         launcher_exe = target_dir / "tester.exe"
 
+    if frontend_root.is_dir():
+        ref_count, missing_refs = verify_frontend_asset_refs(frontend_root)
+        if missing_refs:
+            preview = ", ".join(missing_refs[:5])
+            extra = f" (+{len(missing_refs) - 5} more)" if len(missing_refs) > 5 else ""
+            raise UpdateError(
+                f"Target frontend dist is incomplete ({len(missing_refs)}/{ref_count} "
+                f"index.html asset(s) missing in {frontend_root}): {preview}{extra}. "
+                "Rebuild the frontend before packaging a patch.",
+                EXIT_PREFLIGHT,
+            )
+
     kind = "cumulative" if cumulative else "delta"
     files_manifest: dict[str, list[dict[str, Any]]] = {
         "backend": [],
@@ -378,6 +392,34 @@ def create_patch(
             full_removed = validate_removed_path(dest_prefix + normalize_relative_path(rel))
             removed_paths.append(full_removed)
             log.detail("DELETE", full_removed)
+
+    # Sanity-check that applying this patch on top of `base.frontend` leaves every
+    # index.html-referenced asset present in the resulting frontend tree.
+    index_path = frontend_root / "index.html"
+    if index_path.is_file():
+        expected_refs = extract_html_asset_refs(
+            index_path.read_text(encoding="utf-8", errors="ignore")
+        )
+        resulting_fe = set(base.frontend.keys())
+        for item in files_manifest["frontend"]:
+            resulting_fe.add(item["path"])
+        for rem in removed_paths:
+            if rem.startswith("app/dist/"):
+                resulting_fe.discard(rem[len("app/dist/") :])
+        missing_in_result = [r for r in expected_refs if r not in resulting_fe]
+        if missing_in_result:
+            preview = ", ".join(missing_in_result[:5])
+            extra = (
+                f" (+{len(missing_in_result) - 5} more)"
+                if len(missing_in_result) > 5
+                else ""
+            )
+            raise UpdateError(
+                f"Patch frontend delta would leave {len(missing_in_result)}/{len(expected_refs)} "
+                f"index.html asset(s) missing: {preview}{extra}. "
+                "Use --cumulative or rebuild against the deployed base manifest.",
+                EXIT_PREFLIGHT,
+            )
 
     migrations_added = [
         name for name in sorted(target.migrations) if name not in base.migrations

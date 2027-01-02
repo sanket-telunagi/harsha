@@ -52,6 +52,7 @@ from server.update.manifest import (
     current_python_abi,
     normalize_relative_path,
     validate_removed_path,
+    verify_frontend_asset_refs,
 )
 from server.update.service_control import (
     ServiceController,
@@ -1109,6 +1110,29 @@ def apply_patch(
                 )
 
             _update_staged_release_manifest(active_dir, staged_dir, manifest)
+
+            # Fast integrity guard: verify every /assets/* referenced by index.html
+            # exists in the staged release before stopping or swapping the service.
+            staged_dist = staged_dir / "app" / "dist"
+            if staged_dist.is_dir():
+                ref_count, missing_assets = verify_frontend_asset_refs(staged_dist)
+                if missing_assets:
+                    preview = ", ".join(missing_assets[:5])
+                    extra = (
+                        f" (+{len(missing_assets) - 5} more)"
+                        if len(missing_assets) > 5
+                        else ""
+                    )
+                    raise UpdateError(
+                        f"Staged frontend is missing {len(missing_assets)}/{ref_count} "
+                        f"asset(s) referenced by index.html: {preview}{extra}. "
+                        "Apply a --cumulative patch to repair a drifted install.",
+                        EXIT_PREFLIGHT,
+                    )
+                logger.detail(
+                    "VERIFY",
+                    f"frontend index.html refs OK ({ref_count}/{ref_count} assets present)",
+                )
 
             if full_verify:
                 t_fv = time.perf_counter()

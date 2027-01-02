@@ -59,6 +59,10 @@ def render_doctor_table(
     healthy: bool,
     warnings: Sequence[str] = (),
     telemetry: Sequence[tuple[str, str]] = (),
+    timings: dict[str, float] | None = None,
+    total_ms: float | None = None,
+    verbose: bool = False,
+    error_details: Sequence[tuple[str, Sequence[str]]] = (),
 ) -> None:
     table = Table(
         title="[bold cyan]Environment & Health Checks[/]",
@@ -70,9 +74,22 @@ def render_doctor_table(
     )
     table.add_column("Check", style="bold white", no_wrap=True, min_width=16)
     table.add_column("Status", no_wrap=True, width=9)
+    if verbose:
+        table.add_column("Time", style="dim cyan", no_wrap=True, justify="right", width=10)
     table.add_column("Details", style="white", overflow="fold")
-    for name, status, detail, _hint in rows:
-        table.add_row(name, status_badge(status), detail)
+    for name, status, detail, hint in rows:
+        cell_text = f"{detail}\n[dim]↳ {hint}[/]" if (verbose and hint) else detail
+        if verbose:
+            elapsed = (timings or {}).get(name)
+            if elapsed is None:
+                t_str = "—"
+            elif elapsed >= 1000.0:
+                t_str = f"{elapsed / 1000.0:.2f} s"
+            else:
+                t_str = f"{elapsed:.1f} ms"
+            table.add_row(name, status_badge(status), t_str, cell_text)
+        else:
+            table.add_row(name, status_badge(status), cell_text)
     console.print(table)
 
     if telemetry:
@@ -90,23 +107,50 @@ def render_doctor_table(
             t_table.add_row(metric, value)
         console.print(t_table)
 
+    if error_details:
+        d_table = Table(
+            title="[bold red]Detailed Errors & Missing Items[/]",
+            title_justify="left",
+            box=box.ROUNDED,
+            border_style="red",
+            header_style="bold dim",
+            expand=True,
+        )
+        d_table.add_column("Section", style="bold red", no_wrap=True, min_width=16)
+        d_table.add_column("Entries", style="white", overflow="fold")
+        for section, items in error_details:
+            d_table.add_row(section, "\n".join(items))
+        console.print(d_table)
+
     for warn in warnings:
         console.print(f"[bold yellow]![/] [yellow]{warn}[/]")
+
+    timing_suffix = f"  [dim]|  completed in {total_ms:.0f} ms[/]" if total_ms is not None else ""
+    verbose_hint = (
+        ""
+        if verbose
+        else " [dim]Re-run with `--verbose` to inspect every error, asset, and timing.[/]"
+    )
 
     if healthy and not warnings:
         console.print(
             Panel(
-                "[bold green]All checks passed.[/]",
+                f"[bold green]All checks passed.[/]{timing_suffix}",
                 border_style="green",
                 box=box.ROUNDED,
                 padding=(0, 2),
             )
         )
     elif healthy:
+        mig_hint = (
+            " [dim]Run `harsha doctor --init` to apply pending migrations.[/]"
+            if any("migration" in w.lower() for w in warnings)
+            else ""
+        )
         console.print(
             Panel(
-                f"[bold yellow]Healthy with {len(warnings)} warning(s).[/] "
-                "[dim]Run `harsha doctor --init` if migrations are pending.[/]",
+                f"[bold yellow]Healthy with {len(warnings)} warning(s).[/]{timing_suffix}"
+                f"{mig_hint}{verbose_hint}",
                 border_style="yellow",
                 box=box.ROUNDED,
                 padding=(0, 2),
@@ -115,8 +159,8 @@ def render_doctor_table(
     else:
         console.print(
             Panel(
-                "[bold red]One or more checks failed.[/] "
-                "[dim]Review the FAIL rows above.[/]",
+                f"[bold red]One or more checks failed.[/]{timing_suffix} "
+                f"[dim]Review the FAIL rows above.[/]{verbose_hint}",
                 border_style="red",
                 box=box.ROUNDED,
                 padding=(0, 2),
