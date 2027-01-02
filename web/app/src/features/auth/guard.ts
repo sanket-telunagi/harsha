@@ -37,7 +37,7 @@ export function defaultAuthenticatedPath(status: AuthStatus): string {
   if (status.stage === "full") {
     if (status.team?.id) return "/workspace";
     if (isPlatformAdmin(status)) {
-      return "/admin";
+      return "/workspace";
     }
     switch (status.next) {
       case "create-team":
@@ -45,7 +45,7 @@ export function defaultAuthenticatedPath(status: AuthStatus): string {
       case "choose-team":
         return "/teams";
       case "workbook":
-        return "/databases/workbook";
+        return "/workspace";
       case "account":
       case "pending":
       default:
@@ -56,6 +56,9 @@ export function defaultAuthenticatedPath(status: AuthStatus): string {
 }
 
 export function isAllowedTeamlessPath(pathname: string, status: AuthStatus): boolean {
+  if (pathname === "/workspace") {
+    return isPlatformAdmin(status) || status.allowPersonalWorkbook !== false;
+  }
   if (pathname === "/account" || pathname === "/settings" || pathname.startsWith("/settings/"))
     return true;
   if (pathname === "/teams" || pathname === "/teams/pending") return true;

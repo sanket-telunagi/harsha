@@ -21,11 +21,11 @@ import {
 } from "./screens/setup";
 import { RecoveryCodeScreen, SignInScreen, VerifyAuthenticatorScreen } from "./screens/sign-in";
 import { SignUpScreen } from "./screens/sign-up";
+import { WorkspaceScreen } from "@/features/workspace";
 import {
   ChooseTeamScreen,
   CreateFirstTeamScreen,
   TeamAccessPendingScreen,
-  WorkspaceScreen,
 } from "./screens/teams";
 
 const teamSearch = (

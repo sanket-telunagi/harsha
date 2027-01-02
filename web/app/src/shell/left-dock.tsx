@@ -221,6 +221,7 @@ export function LeftDock({
                     <SidebarMenuButton
                       isActive={currentPath === "/workspace"}
                       icon={<LayoutGrid className="size-16" />}
+                      badge={canReviewJoinRequests ? pendingRequestsCount : undefined}
                       title=""
                       onClick={() =>
                         go(activeTeamId || isPlatformAdmin ? "/workspace" : "/teams", workspaceSearch)
@@ -230,22 +231,6 @@ export function LeftDock({
                     </SidebarMenuButton>,
                   )}
                 </SidebarMenuItem>
-                {canReviewJoinRequests && (
-                  <SidebarMenuItem>
-                    {renderRailTooltip(
-                      "Join requests",
-                      <SidebarMenuButton
-                        isActive={currentPath === "/workspace"}
-                        icon={<Inbox className="size-16" />}
-                        badge={pendingRequestsCount}
-                        title=""
-                        onClick={() => go("/workspace", workspaceSearch)}
-                      >
-                        Join requests
-                      </SidebarMenuButton>,
-                    )}
-                  </SidebarMenuItem>
-                )}
               </SidebarMenu>
             </SidebarGroup>
 

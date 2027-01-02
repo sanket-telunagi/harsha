@@ -1,5 +1,16 @@
 import { useNavigate } from "@tanstack/react-router";
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import {
   fetchAuthStatus,
@@ -35,6 +46,30 @@ function readAiLayout(): [number, number] {
     // ignore corrupt layout
   }
   return [72, 28];
+}
+
+export interface WorkspaceShellUserData {
+  email: string;
+  fullName: string;
+  platformRole: "admin" | "member";
+  team: TeamInfo | null;
+  capabilities?: string[];
+}
+
+export interface WorkspaceShellContextValue {
+  userData: WorkspaceShellUserData | null;
+  pendingRequestsCount: number;
+  tunnelReviewsCount: number;
+  hasCap: (cap: string) => boolean;
+  openSearch: () => void;
+  openAssistant: () => void;
+  refreshShell: () => void;
+}
+
+const WorkspaceShellContext = createContext<WorkspaceShellContextValue | null>(null);
+
+export function useWorkspaceShell(): WorkspaceShellContextValue | null {
+  return useContext(WorkspaceShellContext);
 }
 
 export interface AppLayoutProps {
@@ -254,9 +289,42 @@ export function AppLayout({
       ? "w-full max-w-none"
       : "mx-auto w-full max-w-960";
 
+  const hasCap = useCallback(
+    (cap: string) => {
+      if (!userData) return false;
+      if (userData.platformRole === "admin") return true;
+      if (!userData.capabilities) return true;
+      return userData.capabilities.includes(cap);
+    },
+    [userData],
+  );
+
+  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const openAssistant = useCallback(() => {
+    setAssistantOpen(true);
+    localStorage.setItem("tester_ai_dock_open", "true");
+  }, []);
+
+  const shellContextValue = useMemo<WorkspaceShellContextValue>(
+    () => ({
+      userData,
+      pendingRequestsCount,
+      tunnelReviewsCount,
+      hasCap,
+      openSearch,
+      openAssistant,
+      refreshShell: loadMe,
+    }),
+    [userData, pendingRequestsCount, tunnelReviewsCount, hasCap, openSearch, openAssistant, loadMe],
+  );
+
   const mainPane = (
     <main id="main-content" tabIndex={-1} className={mainClass}>
-      <div className={innerClass}>{children}</div>
+      <div className={innerClass}>
+        <WorkspaceShellContext.Provider value={shellContextValue}>
+          {children}
+        </WorkspaceShellContext.Provider>
+      </div>
     </main>
   );
 
