@@ -177,7 +177,7 @@ export function AttachedDbPanel({
                   </button>
 
                   <div className="flex shrink-0 items-center gap-4">
-                    <span className="text-[11px] uppercase tracking-wide text-secondary/70">
+                    <span className="text-[11px] text-secondary/70">
                       {table.kind}
                     </span>
                     <span className="tabular-nums text-[11px] text-secondary">

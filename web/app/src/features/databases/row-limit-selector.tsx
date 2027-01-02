@@ -98,7 +98,7 @@ export function RowLimitSelector({
         align="start"
         className="w-48 select-none rounded-lg border border-line bg-popover p-4 text-[12px] shadow-lg z-50 animate-in fade-in-0 zoom-in-95"
       >
-        <DropdownMenuLabel className="px-6 py-2 text-[11px] uppercase font-semibold text-secondary tracking-wider">
+        <DropdownMenuLabel className="px-6 py-2 text-[11px] font-semibold text-secondary">
           Query Output Row Limit
         </DropdownMenuLabel>
 

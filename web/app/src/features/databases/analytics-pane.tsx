@@ -100,14 +100,14 @@ export function AnalyticsPane({
           <>
             {/* Quick Metrics Grid */}
             <div>
-              <p className="text-[11px] font-medium uppercase tracking-wide text-secondary mb-6">
+              <p className="text-[11px] font-medium text-secondary mb-6">
                 Execution Performance
               </p>
               <div className="grid grid-cols-2 gap-6">
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <Clock className="size-11" />
-                    <span className="text-[11px] uppercase tracking-wide">Duration</span>
+                    <span className="text-[11px]">Duration</span>
                   </div>
                   <p className="mt-3 font-mono text-[16px] font-semibold text-primary">
                     {formatDuration(result.durationMs)}
@@ -117,7 +117,7 @@ export function AnalyticsPane({
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <Rows className="size-11" />
-                    <span className="text-[11px] uppercase tracking-wide">Rows</span>
+                    <span className="text-[11px]">Rows</span>
                   </div>
                   <p className="mt-3 font-mono text-[16px] font-semibold text-primary">
                     {formatRowCount(result.rows ? result.rows.length : (result.rowsAffected ?? 0))}
@@ -130,7 +130,7 @@ export function AnalyticsPane({
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <FileText className="size-11" />
-                    <span className="text-[11px] uppercase tracking-wide">Columns</span>
+                    <span className="text-[11px]">Columns</span>
                   </div>
                   <p className="mt-3 font-mono text-[16px] font-semibold text-primary">
                     {result.columns ? result.columns.length : 0}
@@ -140,7 +140,7 @@ export function AnalyticsPane({
                 <div className="rounded-control border border-line bg-subtle/40 p-8">
                   <div className="flex items-center gap-4 text-secondary">
                     <Database className="size-11" />
-                    <span className="text-[11px] uppercase tracking-wide">Engine</span>
+                    <span className="text-[11px]">Engine</span>
                   </div>
                   <p
                     className="mt-3 font-mono text-[13px] font-medium text-primary truncate"
@@ -177,7 +177,7 @@ export function AnalyticsPane({
             {/* Column Profiling */}
             <div>
               <div className="flex items-center justify-between mb-6">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-secondary">
+                <p className="text-[11px] font-medium text-secondary">
                   Data Profiling {profiling ? `(${profiling.length} columns)` : ""}
                 </p>
                 {isProfiling && (
@@ -189,7 +189,7 @@ export function AnalyticsPane({
               </div>
               {profiling && profiling.length > 0 ? (
                 <div className="rounded-control border border-line overflow-hidden">
-                  <div className="grid grid-cols-[minmax(0,1.2fr)_auto_auto] gap-6 border-b border-line bg-subtle/60 px-8 py-4 text-[11px] font-medium uppercase tracking-wide text-secondary">
+                  <div className="grid grid-cols-[minmax(0,1.2fr)_auto_auto] gap-6 border-b border-line bg-subtle/60 px-8 py-4 text-[11px] font-medium text-secondary">
                     <span>Column</span>
                     <span>Type</span>
                     <span className="text-right">Nulls</span>
@@ -229,7 +229,7 @@ export function AnalyticsPane({
 
             {/* Export & Sharing */}
             <div>
-              <p className="text-[11px] font-medium uppercase tracking-wide text-secondary mb-6">
+              <p className="text-[11px] font-medium text-secondary mb-6">
                 Exports & Sharing
               </p>
               <div className="flex flex-col gap-4">

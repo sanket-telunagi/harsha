@@ -136,7 +136,7 @@ export function TableSummaryPanel({
           <p className="px-10 py-12 text-caption text-secondary">No matching columns found.</p>
         ) : (
           <div className="p-6">
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] gap-6 border-b border-line/60 px-4 pb-4 pt-1 text-[11px] font-medium uppercase tracking-wide text-secondary">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] gap-6 border-b border-line/60 px-4 pb-4 pt-1 text-[11px] font-medium text-secondary">
               <span>Column</span>
               <span>Type</span>
               <span className="text-right">Keys</span>

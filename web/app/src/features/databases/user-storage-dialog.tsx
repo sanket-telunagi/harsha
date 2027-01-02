@@ -160,7 +160,7 @@ export function UserStorageDialog({
             <div className="rounded-lg border border-line bg-subtle/30 p-14 flex flex-col gap-10">
               <div className="flex items-center justify-between">
                 <div>
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-secondary">
+                  <span className="text-[11px] font-medium text-secondary">
                     Total Used Space
                   </span>
                   <div className="flex items-baseline gap-8 mt-2">

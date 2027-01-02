@@ -1016,7 +1016,7 @@ export function ResultsDataTable({
                     scope="col"
                     onClick={onCornerClick}
                     title={allRowsSelected ? "Clear selection" : "Select all rows"}
-                    className={`sticky left-0 top-0 z-30 h-[44px] cursor-pointer border-b border-r border-line p-0 text-center align-middle text-[11px] font-medium uppercase tracking-wide text-secondary ${
+                    className={`sticky left-0 top-0 z-30 h-[44px] cursor-pointer border-b border-r border-line p-0 text-center align-middle text-[11px] font-medium text-secondary ${
                       allRowsSelected
                         ? "bg-[#e8eeff] text-indigo-700 dark:bg-[#1f2338] dark:text-indigo-300 font-semibold"
                         : "bg-subtle hover:text-primary"

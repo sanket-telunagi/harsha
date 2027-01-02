@@ -265,7 +265,7 @@ export function CellDetailPanel({
               {columnName}
             </p>
           </div>
-          <span className="shrink-0 rounded bg-subtle px-5 py-1 text-[11px] font-medium uppercase tracking-wider text-secondary">
+          <span className="shrink-0 rounded bg-subtle px-5 py-1 text-[11px] font-medium text-secondary">
             {kind}
           </span>
         </div>
@@ -489,7 +489,7 @@ export function CellDetailPanel({
               <div className="min-w-max p-8 font-mono text-[12px]">
                 <table className="w-full border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
+                    <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary">
                       <th className="p-4 w-32 text-center text-secondary/60">#</th>
                       {subTableColumns.map((col) => (
                         <th key={col} className="p-6 font-medium text-primary">
@@ -532,7 +532,7 @@ export function CellDetailPanel({
               <div className="p-8 font-mono text-[12px]">
                 <table className="w-full border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary uppercase tracking-wider">
+                    <tr className="border-b border-line bg-subtle/50 text-[11px] font-semibold text-secondary">
                       <th className="p-6 w-140 font-medium text-primary">Key</th>
                       <th className="p-6 font-medium text-primary">Value</th>
                     </tr>
@@ -635,7 +635,7 @@ export function CellDetailPanel({
                         >
                           {col.name}
                         </span>
-                        <span className="text-[11px] uppercase tracking-wider text-secondary">
+                        <span className="text-[11px] text-secondary">
                           {k}
                         </span>
                       </div>

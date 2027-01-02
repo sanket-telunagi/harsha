@@ -473,7 +473,7 @@ export function ColumnHeaderMenu({
             {/* Filter Section */}
             <div className="px-6 py-2 flex flex-col gap-6" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary flex items-center gap-4">
+                <span className="text-[11px] font-semibold text-secondary flex items-center gap-4">
                   <Filter className="size-11 text-action" />
                   Filter Column
                 </span>

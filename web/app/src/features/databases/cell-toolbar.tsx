@@ -384,7 +384,7 @@ export function CellToolbar({
 
           {dialectMenuOpen && (
             <div className="absolute right-0 top-full z-50 mt-4 min-w-[250px] rounded-control border border-line bg-canvas p-4 shadow-lg">
-              <div className="flex items-center justify-between px-6 py-3 text-[11px] font-semibold uppercase tracking-wide text-secondary">
+              <div className="flex items-center justify-between px-6 py-3 text-[11px] font-semibold text-secondary">
                 <span>SQL Engine & Built-ins</span>
                 <span className="text-[11px] font-normal text-muted">Dialect Catalog</span>
               </div>
@@ -489,7 +489,7 @@ export function CellToolbar({
               {/* Ephemeral Databases List */}
               {ephemeralDbs.length > 0 && (
                 <>
-                  <div className="flex items-center gap-4 px-6 py-3 text-[11px] font-semibold uppercase tracking-wide text-indigo-400">
+                  <div className="flex items-center gap-4 px-6 py-3 text-[11px] font-semibold text-indigo-400">
                     <Zap className="size-10" />
                     <span>In-Browser (RAM)</span>
                   </div>
@@ -525,7 +525,7 @@ export function CellToolbar({
               {/* External Database Connections List */}
               {connections.length > 0 && (
                 <>
-                  <div className="flex items-center gap-4 px-6 py-3 text-[11px] font-semibold uppercase tracking-wide text-secondary">
+                  <div className="flex items-center gap-4 px-6 py-3 text-[11px] font-semibold text-secondary">
                     <Database className="size-10" />
                     <span>Database Connections</span>
                   </div>
@@ -593,7 +593,7 @@ export function CellToolbar({
               )}
 
               {/* Server Databases List */}
-              <div className="px-6 py-3 text-[11px] font-medium uppercase tracking-wide text-secondary">
+              <div className="px-6 py-3 text-[11px] font-medium text-secondary">
                 Attached Databases
               </div>
               <div className="max-h-48 overflow-y-auto space-y-1">
@@ -789,7 +789,7 @@ export function CellToolbar({
 
               {scripts.length > 0 && onLoadScript && (
                 <div className="relative group">
-                  <div className="px-8 py-3 text-[11px] font-medium uppercase tracking-wide text-secondary">
+                  <div className="px-8 py-3 text-[11px] font-medium text-secondary">
                     Saved Scripts
                   </div>
                   {scripts.slice(0, 5).map((script) => (

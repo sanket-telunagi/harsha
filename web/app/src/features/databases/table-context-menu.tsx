@@ -319,7 +319,7 @@ export function TableContextMenu({
               <>
                 <DropdownMenuSeparator className="my-2" />
                 {currentColName && (
-                  <DropdownMenuLabel className="px-6 py-2 text-[11px] uppercase font-semibold text-secondary truncate">
+                  <DropdownMenuLabel className="px-6 py-2 text-[11px] font-semibold text-secondary truncate">
                     Column: {currentColName}
                   </DropdownMenuLabel>
                 )}

@@ -68,7 +68,7 @@ function TableTreeItem({
         >
           {table.name}
         </button>
-        <span className="shrink-0 text-[11px] uppercase tracking-wide text-secondary">
+        <span className="shrink-0 text-[11px] text-secondary">
           {table.kind}
         </span>
         {hasColumns ? (
@@ -88,7 +88,7 @@ function TableTreeItem({
       </div>
       {expanded && hasColumns ? (
         <ul className="pb-6 pl-28 pr-6" role="group" aria-label={`Columns in ${table.name}`}>
-          <li className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] gap-6 border-b border-line/50 px-4 pb-4 pt-1 text-[11px] font-medium uppercase tracking-wide text-secondary">
+          <li className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_auto] gap-6 border-b border-line/50 px-4 pb-4 pt-1 text-[11px] font-medium text-secondary">
             <span>Column</span>
             <span>Type</span>
             <span className="text-right">Keys</span>

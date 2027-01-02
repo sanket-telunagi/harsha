@@ -446,7 +446,7 @@ export function WorkbookExplorer({
             onClick={() => setWorkbooksOpen((open) => !open)}
             aria-expanded={workbooksOpen}
             aria-controls="workbooks-tree"
-            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold uppercase tracking-wider text-secondary/80 transition-colors hover:text-primary"
+            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold text-secondary/80 transition-colors hover:text-primary"
           >
             <ChevronDown
               className={`size-12 shrink-0 transition-transform duration-150 ${
@@ -512,7 +512,7 @@ export function WorkbookExplorer({
 
             {visibleScripts.length > 0 ? (
               <div className="px-6 pt-6">
-                <p className="px-8 pb-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/60">
+                <p className="px-8 pb-4 text-[11px] font-semibold text-secondary/60">
                   Saved Queries
                 </p>
                 <ul className="space-y-2" aria-label="Saved queries">
@@ -547,7 +547,7 @@ export function WorkbookExplorer({
             onClick={() => setEphemeralOpen((open) => !open)}
             aria-expanded={ephemeralOpen}
             aria-controls="ephemeral-databases-tree"
-            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold uppercase tracking-wider text-secondary/80 transition-colors hover:text-primary"
+            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold text-secondary/80 transition-colors hover:text-primary"
           >
             <ChevronDown
               className={`size-12 shrink-0 transition-transform duration-150 ${
@@ -702,7 +702,7 @@ export function WorkbookExplorer({
             onClick={() => setDatabasesOpen((open) => !open)}
             aria-expanded={databasesOpen}
             aria-controls="attached-databases-tree"
-            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold uppercase tracking-wider text-secondary/80 transition-colors hover:text-primary"
+            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold text-secondary/80 transition-colors hover:text-primary"
           >
             <ChevronDown
               className={`size-12 shrink-0 transition-transform duration-150 ${
@@ -902,7 +902,7 @@ export function WorkbookExplorer({
             onClick={() => setConnectionsOpen((open) => !open)}
             aria-expanded={connectionsOpen}
             aria-controls="database-connections-tree"
-            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold uppercase tracking-wider text-secondary/80 transition-colors hover:text-primary"
+            className="flex min-w-0 flex-1 items-center gap-6 text-left text-[11px] font-semibold text-secondary/80 transition-colors hover:text-primary"
           >
             <ChevronDown
               className={`size-12 shrink-0 transition-transform duration-150 ${
@@ -925,7 +925,7 @@ export function WorkbookExplorer({
               <Plus className="size-13" aria-hidden="true" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-180 p-4">
-              <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/70">
+              <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold text-secondary/70">
                 Add Connection
               </DropdownMenuLabel>
               <DropdownMenuItem
@@ -1330,7 +1330,7 @@ export function WorkbookExplorer({
                 <Plus className="size-14" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-190 p-4">
-                <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/70">
+                <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold text-secondary/70">
                   New Object
                 </DropdownMenuLabel>
                 <DropdownMenuItem
@@ -1356,7 +1356,7 @@ export function WorkbookExplorer({
                 </DropdownMenuItem>
 
                 <DropdownMenuSeparator className="my-4 bg-line" />
-                <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold uppercase tracking-wider text-secondary/70">
+                <DropdownMenuLabel className="px-8 py-4 text-[11px] font-semibold text-secondary/70">
                   Data Sources
                 </DropdownMenuLabel>
                 <DropdownMenuItem
