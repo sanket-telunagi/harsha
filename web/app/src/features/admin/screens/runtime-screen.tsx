@@ -1,7 +1,7 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, CheckCircle2, Info, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Tabs, TabsList, TabsTrigger } from "ui";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -114,7 +114,7 @@ export function AdminRuntimeScreen() {
                 <AdminStatCard
                   label="Version"
                   value={`v${status.version}`}
-                  hint={`sha ${status.gitSha.slice(0, 7)} · seq ${status.buildSeq}`}
+                  hint={`sha ${status.gitSha.slice(0, 7)} | seq ${status.buildSeq}`}
                 />
                 <AdminStatCard
                   label="Uptime"
@@ -311,7 +311,7 @@ export function AdminRuntimeScreen() {
                       {resources.aiCredentials.map((c) => (
                         <div key={c.id} className="flex items-center justify-between py-6 text-caption">
                           <span className="text-primary">
-                            {c.provider} · <span className="text-secondary">{c.label}</span>
+                            {c.provider} | <span className="text-secondary">{c.label}</span>
                           </span>
                           <Badge variant="outline">v{c.keyVersion}</Badge>
                         </div>

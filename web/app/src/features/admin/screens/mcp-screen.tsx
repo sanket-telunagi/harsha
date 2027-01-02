@@ -328,7 +328,7 @@ export function AdminMcpScreen() {
               {isRunning ? "Executing…" : `Run ${isCustomRpc ? "JSON-RPC" : selectedTool}`}
             </Button>
             <span className="text-caption text-secondary">
-              Endpoint: <InlineCode>POST /mcp</InlineCode> · <InlineCode>⌘Enter</InlineCode>
+              Endpoint: <InlineCode>POST /mcp</InlineCode> | <InlineCode>⌘Enter</InlineCode>
             </span>
           </div>
 

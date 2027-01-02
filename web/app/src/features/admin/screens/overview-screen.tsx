@@ -91,13 +91,13 @@ export function AdminOverviewScreen() {
             <AdminStatCard
               label="Accounts"
               value={data.totalUsers}
-              hint={`${data.activeUsers} active · ${data.adminUsers} admin${data.adminUsers === 1 ? "" : "s"}${data.disabledUsers ? ` · ${data.disabledUsers} disabled` : ""}`}
+              hint={`${data.activeUsers} active | ${data.adminUsers} admin${data.adminUsers === 1 ? "" : "s"}${data.disabledUsers ? ` | ${data.disabledUsers} disabled` : ""}`}
               to="/admin/users"
             />
             <AdminStatCard
               label="Teams"
               value={data.activeTeams}
-              hint={`${data.totalTeams} total · ${data.pendingJoinRequests} pending request${data.pendingJoinRequests === 1 ? "" : "s"}`}
+              hint={`${data.totalTeams} total | ${data.pendingJoinRequests} pending request${data.pendingJoinRequests === 1 ? "" : "s"}`}
               to="/admin/teams"
             />
             <AdminStatCard
@@ -161,7 +161,7 @@ export function AdminOverviewScreen() {
                           {ev.action}
                         </span>
                         <span className="truncate text-[11px] text-secondary">
-                          {ev.actorEmail ?? ev.actorUserId ?? "system"} ·{" "}
+                          {ev.actorEmail ?? ev.actorUserId ?? "system"} |{" "}
                           {formatRelativeTime(ev.occurredAt)}
                         </span>
                       </div>

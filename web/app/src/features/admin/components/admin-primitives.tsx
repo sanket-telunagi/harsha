@@ -126,7 +126,7 @@ export function AdminStatCard({
   const content = (
     <>
       <div className="flex items-center justify-between gap-8">
-        <span className="text-eyebrow uppercase tracking-[0.05em] text-secondary">{label}</span>
+        <span className="text-caption font-medium text-secondary">{label}</span>
         {to && (
           <ArrowRight className="size-13 text-placeholder transition-transform group-hover:translate-x-2 group-hover:text-primary" />
         )}

@@ -148,7 +148,7 @@ function SnapshotsSection() {
               <div className="flex flex-col">
                 <span className="font-mono text-primary">{item.filename}</span>
                 <span className="text-[11px] text-secondary tabular-nums">
-                  {formatBytes(item.bytes)} · {formatRelativeTime(item.createdAt)}
+                  {formatBytes(item.bytes)} | {formatRelativeTime(item.createdAt)}
                 </span>
               </div>
               <div className="flex items-center gap-6">

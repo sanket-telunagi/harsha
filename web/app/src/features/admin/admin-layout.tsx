@@ -1,7 +1,6 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Menu, Shield, X } from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -35,7 +34,7 @@ function AdminSidebarNav({
       >
         {ADMIN_NAV_GROUPS.map((group) => (
           <div key={group.id} className="flex flex-col gap-4">
-            <span className="px-8 text-eyebrow uppercase tracking-[0.05em] text-placeholder">
+            <span className="px-8 text-caption font-medium text-placeholder">
               {group.label}
             </span>
             <div className="flex flex-col gap-2">
@@ -90,8 +89,32 @@ export function AdminLayout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const current = findAdminNavItem(pathname);
 
+  const topBarCenter = (
+    <div className="flex min-w-0 items-center gap-8">
+      <Button
+        variant="ghost"
+        size="icon"
+        className="md:hidden"
+        aria-label="Open admin menu"
+        onClick={() => setMobileNavOpen((v) => !v)}
+      >
+        {mobileNavOpen ? <X className="size-16" /> : <Menu className="size-16" />}
+      </Button>
+      <div className="flex min-w-0 items-baseline gap-8">
+        <h1 className="truncate text-label-strong font-semibold tracking-[-0.01em] text-primary">
+          {current?.label ?? "Admin Console"}
+        </h1>
+        {current?.description && (
+          <p className="hidden truncate text-caption text-secondary lg:block">
+            {current.description}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
   return (
-    <AppLayout flush>
+    <AppLayout flush topBarCenter={topBarCenter}>
       <div className="flex h-full min-h-0 w-full bg-canvas">
         {/* Desktop secondary sidebar */}
         <aside className="hidden w-[200px] shrink-0 border-r border-line bg-field md:flex md:flex-col lg:w-[228px]">
@@ -110,35 +133,6 @@ export function AdminLayout() {
 
         {/* Main admin content */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="flex h-56 shrink-0 items-center justify-between gap-12 border-b border-line bg-field px-16 md:px-24">
-            <div className="flex min-w-0 items-center gap-10">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="md:hidden"
-                aria-label="Open admin menu"
-                onClick={() => setMobileNavOpen((v) => !v)}
-              >
-                {mobileNavOpen ? <X className="size-16" /> : <Menu className="size-16" />}
-              </Button>
-              <div className="flex min-w-0 flex-col gap-2 leading-none">
-                <h1 className="truncate text-lg font-semibold leading-tight tracking-[-0.015em] text-primary">
-                  {current?.label ?? "Admin Console"}
-                </h1>
-                {current?.description && (
-                  <p className="hidden truncate text-caption text-secondary sm:block">
-                    {current.description}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-8">
-              <Badge variant="secondary" className="hidden sm:inline-flex">
-                Human session only
-              </Badge>
-            </div>
-          </header>
-
           <main className="flex-1 overflow-y-auto px-12 py-16 sm:px-16 md:px-24 md:py-20">
             <div className="flex w-full min-w-0 flex-col gap-16">
               <Outlet />

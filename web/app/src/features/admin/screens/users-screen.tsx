@@ -483,7 +483,7 @@ export function AdminUsersScreen() {
           }
         }}
         title={detail ? detail.user.fullName : "User Details"}
-        description={detail ? `${detail.user.email} · ${detail.user.id}` : "Loading account…"}
+        description={detail ? `${detail.user.email} | ${detail.user.id}` : "Loading account…"}
       >
         {detailLoading || !detail ? (
           <p className="text-caption text-secondary">Loading account details…</p>
@@ -533,7 +533,7 @@ export function AdminUsersScreen() {
             )}
 
             <section className="flex flex-col gap-8">
-              <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">Actions</h3>
+              <h3 className="text-caption font-medium text-secondary">Actions</h3>
               <div className="flex flex-wrap gap-8">
                 <Button
                   size="sm"
@@ -618,7 +618,7 @@ export function AdminUsersScreen() {
             </section>
 
             <section className="flex flex-col gap-8">
-              <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+              <h3 className="text-caption font-medium text-secondary">
                 Team Memberships ({detail.teams.length})
               </h3>
               {detail.teams.length === 0 ? (
@@ -642,7 +642,7 @@ export function AdminUsersScreen() {
             </section>
 
             <section className="flex flex-col gap-8">
-              <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+              <h3 className="text-caption font-medium text-secondary">
                 Active Sessions ({detail.sessions.length})
               </h3>
               {detail.sessions.length === 0 ? (
@@ -659,7 +659,7 @@ export function AdminUsersScreen() {
                           {s.userAgent || "Unknown client"}
                         </span>
                         <span className="font-mono text-[11px] text-secondary">
-                          {s.clientIp ?? "—"} · seen {formatRelativeTime(s.lastSeenAt)}
+                          {s.clientIp ?? "—"} | seen {formatRelativeTime(s.lastSeenAt)}
                         </span>
                       </div>
                       <Badge variant="secondary">{s.stage}</Badge>
@@ -670,7 +670,7 @@ export function AdminUsersScreen() {
             </section>
 
             <section className="flex flex-col gap-8">
-              <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+              <h3 className="text-caption font-medium text-secondary">
                 Personal Access Tokens ({detail.tokens.length})
               </h3>
               {detail.tokens.length === 0 ? (
@@ -685,7 +685,7 @@ export function AdminUsersScreen() {
                       <div className="flex min-w-0 flex-col">
                         <span className="truncate font-medium text-primary">{tok.name}</span>
                         <span className="font-mono text-[11px] text-secondary">
-                          {tok.tokenPrefix}… · {tok.teamName}
+                          {tok.tokenPrefix}… | {tok.teamName}
                         </span>
                       </div>
                       <Badge variant={tok.revokedAt ? "bad" : "good"}>

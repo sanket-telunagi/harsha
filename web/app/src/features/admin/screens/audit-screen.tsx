@@ -191,7 +191,7 @@ export function AdminAuditScreen() {
         }}
         title={selected ? selected.action : "Audit Event"}
         description={
-          selected ? `${new Date(selected.occurredAt).toLocaleString()} · ${selected.id}` : ""
+          selected ? `${new Date(selected.occurredAt).toLocaleString()} | ${selected.id}` : ""
         }
         footer={
           <Button variant="outline" onClick={() => setSelected(null)}>
@@ -230,7 +230,7 @@ export function AdminAuditScreen() {
 
             {(beforeObj || afterObj) && (
               <section className="flex flex-col gap-8">
-                <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+                <h3 className="text-caption font-medium text-secondary">
                   Changes (Before → After)
                 </h3>
                 <DiffViewer before={beforeObj} after={afterObj} />
@@ -238,7 +238,7 @@ export function AdminAuditScreen() {
             )}
 
             <section className="flex flex-col gap-8">
-              <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+              <h3 className="text-caption font-medium text-secondary">
                 Raw Details JSON
               </h3>
               <pre className="max-h-[300px] overflow-auto rounded-lg border border-line bg-subtle p-12 font-mono text-[11px] text-primary">

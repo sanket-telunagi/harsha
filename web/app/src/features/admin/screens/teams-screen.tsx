@@ -1,7 +1,7 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Archive, ArchiveRestore, Plus, Trash2, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Tabs, TabsList, TabsTrigger } from "ui";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -242,7 +242,7 @@ export function AdminTeamsScreen() {
       header: "Queues",
       className: "text-caption text-secondary tabular-nums",
       cell: (row) =>
-        `${row.pendingRequestCount} req · ${row.activeInviteCount} inv`,
+        `${row.pendingRequestCount} req | ${row.activeInviteCount} inv`,
     },
     {
       id: "created",
@@ -499,7 +499,7 @@ export function AdminTeamsScreen() {
           }
         }}
         title={detail ? detail.team.name : "Team Details"}
-        description={detail ? `${detail.team.id} · ${detail.team.joinPolicy}` : "Loading team…"}
+        description={detail ? `${detail.team.id} | ${detail.team.joinPolicy}` : "Loading team…"}
       >
         {detailLoading || !detail ? (
           <p className="text-caption text-secondary">Loading team details…</p>
@@ -530,7 +530,7 @@ export function AdminTeamsScreen() {
             </div>
 
             <section className="flex flex-col gap-8">
-              <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+              <h3 className="text-caption font-medium text-secondary">
                 Add / Update Member
               </h3>
               <div className="flex flex-wrap items-center gap-8">
@@ -568,7 +568,7 @@ export function AdminTeamsScreen() {
             </section>
 
             <section className="flex flex-col gap-8">
-              <h3 className="text-eyebrow uppercase tracking-[0.05em] text-secondary">
+              <h3 className="text-caption font-medium text-secondary">
                 Members ({detail.members.length})
               </h3>
               {detail.members.length === 0 ? (

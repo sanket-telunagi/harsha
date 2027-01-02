@@ -225,7 +225,7 @@ export function AdminLogsScreen() {
           <div className="flex items-center justify-between">
             <h2 className="text-label-strong text-primary">Traffic by Status (24h)</h2>
             <span className="font-mono text-[11px] text-secondary tabular-nums">
-              logs.sqlite3 · {formatBytes(data?.dbSizeBytes ?? 0)}
+              logs.sqlite3 | {formatBytes(data?.dbSizeBytes ?? 0)}
             </span>
           </div>
           <RequestsTimelineChart buckets={buckets} height={190} />

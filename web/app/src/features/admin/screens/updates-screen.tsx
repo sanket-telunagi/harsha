@@ -69,7 +69,7 @@ export function AdminUpdatesScreen() {
             <div className="rounded-md border border-line bg-subtle/40 p-10">
               <span className="text-secondary">Git SHA / Build Seq</span>
               <div className="mt-4 font-mono text-primary">
-                {status.gitSha.slice(0, 7)} · #{status.buildSeq}
+                {status.gitSha.slice(0, 7)} | #{status.buildSeq}
               </div>
             </div>
             <div className="rounded-md border border-line bg-subtle/40 p-10">
@@ -92,7 +92,7 @@ export function AdminUpdatesScreen() {
 
           {status.trustedKeys.length > 0 && (
             <div className="flex flex-col gap-6">
-              <h3 className="text-eyebrow uppercase text-secondary">Trusted Signing Keys</h3>
+              <h3 className="text-caption font-medium text-secondary">Trusted signing keys</h3>
               <div className="divide-y divide-line rounded-md border border-line">
                 {status.trustedKeys.map((k) => (
                   <div key={k.keyId} className="flex items-center justify-between px-12 py-8 text-caption">
