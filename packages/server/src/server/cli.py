@@ -519,10 +519,10 @@ def reload_cmd(*, ready_timeout: float = 30.0) -> int:
     from server.config import internal_api_url, load_settings
     from server.paths import get_config_path, get_data_dir
     from server.update.cli import _default_install_dir
+    from server.update.logging_utils import UpdateLogger
     from server.update.service_control import (
+        ServiceController,
         resolve_service_config,
-        start_service,
-        stop_service,
     )
     from server.version import get_release_identity
 
@@ -552,9 +552,20 @@ def reload_cmd(*, ready_timeout: float = 30.0) -> int:
         render_doctor_table(checks, healthy=True, warnings=warnings)
         return doctor(init=False)
 
+    cfg = load_settings(get_config_path())
+    base_url = internal_api_url(cfg)
+    controller = ServiceController(
+        mode=mode,
+        install_dir=install_dir,
+        data_dir=data_dir,
+        ready_url=f"{base_url}/api/ready",
+        service_name=svc_name,
+    )
+    upd_logger = UpdateLogger(verbose=False)
+
     with console.status(f"[bold cyan]Stopping service {svc_name}…[/]", spinner="dots"):
         try:
-            stop_service(mode, svc_name, install_dir=install_dir, data_dir=data_dir)
+            controller.stop(upd_logger)
             checks.append(("Service stop", "ok", f"Stopped {svc_name}", ""))
         except Exception as exc:
             checks.append(("Service stop", "error", str(exc), ""))
@@ -563,14 +574,12 @@ def reload_cmd(*, ready_timeout: float = 30.0) -> int:
     if healthy:
         with console.status(f"[bold cyan]Starting service {svc_name}…[/]", spinner="dots"):
             try:
-                start_service(mode, svc_name, install_dir=install_dir, data_dir=data_dir)
+                controller.start(upd_logger)
                 checks.append(("Service start", "ok", f"Started {svc_name}", ""))
             except Exception as exc:
                 checks.append(("Service start", "error", str(exc), ""))
                 healthy = False
 
-    cfg = load_settings(get_config_path())
-    base_url = internal_api_url(cfg)
     if healthy:
         deadline = time.monotonic() + max(5.0, ready_timeout)
         ready_ok = False
